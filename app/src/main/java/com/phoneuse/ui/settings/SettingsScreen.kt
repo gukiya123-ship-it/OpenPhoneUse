@@ -83,6 +83,7 @@ import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.app.cleanKey
 import com.phoneuse.ui.chat.DeleteDialog
 import com.phoneuse.ui.chat.EFFORT_OPTIONS
 import com.phoneuse.ui.chat.FAST_MODE_LABEL
@@ -841,6 +842,7 @@ private fun AccountCard(
                     Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
                     Text(tr("The key is stored encrypted on this device.", "키는 기기 안에 암호화해서 저장해요."), fontSize = 12.5.sp, color = c.textSub)
                 }
+                var keyShown by rememberSaveable(account.mode) { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val fieldShape = RoundedCornerShape(14.dp)
                     Box(
@@ -857,17 +859,35 @@ private fun AccountCard(
                             keyText,
                             { keyText = it; keySaved = false },
                             singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                            visualTransformation = if (keyShown) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (keyShown) KeyboardType.Text else KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                            ),
                             textStyle = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, color = c.text),
                             cursorBrush = SolidColor(c.accent),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    // A masked field hides a stray space or a line break in a pasted key; this shows what was pasted.
+                    Text(
+                        if (keyShown) tr("Hide", "가리기") else tr("Show", "보기"),
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(role = Role.Button) { keyShown = !keyShown }
+                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                        fontSize = 13.sp, color = c.textSub,
+                    )
                     PuButton(if (keySaved) tr("Saved", "저장됨") else tr("Save", "저장"), {
                         scope.launch {
-                            settings.setProviderKey(account.mode, keyText)
-                            keySaved = true
+                            // Spaces and line breaks from a wrapped copy go before the key is sealed and sent.
+                            val clean = cleanKey(keyText)
+                            settings.setProviderKey(account.mode, clean)
+                            keyText = clean
+                            // Read it back the way a request will: what the Keystore could not reopen would go out blank.
+                            val stored = settings.providerKey(account.mode).first()
+                            keySaved = stored == clean
+                            Toast.makeText(context, keyReadBackNotice(keySaved, stored), Toast.LENGTH_LONG).show()
                             onAccountChanged()
                         }
                     }, height = 44.dp, radius = 12.dp, fontSize = 14)
@@ -884,6 +904,7 @@ private fun AccountCard(
 @Composable
 private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo, scope: CoroutineScope, onAccountChanged: () -> Unit) {
     val c = pu
+    val context = LocalContext.current
     var urlText by rememberSaveable { mutableStateOf(account.compatibleBaseUrl) }
     var keyText by rememberSaveable { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
@@ -934,9 +955,14 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
         when (val parsed = com.phoneuse.app.CompatibleEndpoints.parse(urlText)) {
             is com.phoneuse.app.CompatibleEndpoints.Parsed.Ok -> scope.launch {
                 settings.setCompatibleBaseUrl(parsed.baseUrl)
-                settings.setProviderKey(AuthMode.COMPATIBLE, keyText)
+                val clean = cleanKey(keyText)
+                settings.setProviderKey(AuthMode.COMPATIBLE, clean)
+                keyText = clean
                 urlText = parsed.baseUrl
-                saved = true
+                // The read-back is what a request sees: an unreadable Keystore value would go out as no key at all.
+                val stored = settings.providerKey(AuthMode.COMPATIBLE).first()
+                saved = stored == clean
+                Toast.makeText(context, keyReadBackNotice(saved, stored), Toast.LENGTH_LONG).show()
                 onAccountChanged()
             }
             com.phoneuse.app.CompatibleEndpoints.Parsed.NeedsHttps -> urlError = tr(
@@ -959,27 +985,57 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
 private fun CompatibleField(value: String, onChange: (String) -> Unit, placeholder: String, secret: Boolean) {
     val c = pu
     val fieldShape = RoundedCornerShape(14.dp)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(fieldShape)
-            .border(1.dp, c.inputBorder, fieldShape)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (value.isEmpty()) Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1)
-        BasicTextField(
-            value,
-            onChange,
-            singleLine = true,
-            visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri, autoCorrectEnabled = false),
-            textStyle = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, color = c.text),
-            cursorBrush = SolidColor(c.accent),
-            modifier = Modifier.fillMaxWidth(),
-        )
+    var shown by rememberSaveable { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier
+                .weight(1f)
+                .height(44.dp)
+                .clip(fieldShape)
+                .border(1.dp, c.inputBorder, fieldShape)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1)
+            BasicTextField(
+                value,
+                onChange,
+                singleLine = true,
+                visualTransformation = if (secret && !shown) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (!secret) KeyboardType.Uri else if (shown) KeyboardType.Text else KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
+                textStyle = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, color = c.text),
+                cursorBrush = SolidColor(c.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        // The key is pasted here: this shows what actually went in, spaces and line breaks included.
+        if (secret) {
+            Text(
+                if (shown) tr("Hide", "가리기") else tr("Show", "보기"),
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button) { shown = !shown }
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                fontSize = 13.sp, color = c.textSub,
+            )
+        }
     }
+}
+
+/**
+ * What the save button reports after storing a key: its first 4 characters and its length, as read back from the
+ * device. A key that did not come back is the one case where the save did not take, so it says so.
+ */
+private fun keyReadBackNotice(readBack: Boolean, stored: String): String = when {
+    !readBack -> tr(
+        "Saved, but the device could not read the key back. Enter it again.",
+        "저장은 했는데 기기에서 다시 읽지 못했어요. 키를 다시 넣어 주세요.",
+    )
+    stored.isEmpty() -> tr("Key cleared", "키를 비웠어요")
+    else -> tr("Saved: ${stored.take(4)}… (${stored.length} chars)", "저장됨: ${stored.take(4)}… (${stored.length}자)")
 }
 
 @Composable

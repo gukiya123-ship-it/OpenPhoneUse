@@ -1,5 +1,6 @@
 package com.phoneuse.model
 
+import com.phoneuse.i18n.tr
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -165,15 +166,18 @@ class ChatCompletionsClient(
             message.contains("reasoning effort", ignoreCase = true) || message.contains("reasoningEffort", ignoreCase = true))
 
     private suspend fun send(body: String, onTextDelta: (String) -> Unit): ModelTurn {
+        val url = endpoint.baseUrl + "chat/completions"
         val request = Request.Builder()
-            .url(endpoint.baseUrl + "chat/completions")
+            .url(url)
             .apply { if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey") }
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
         try {
             return withContext(Dispatchers.IO) { cancellable(request, onTextDelta) }
         } catch (e: ModelException) {
-            if (e.status == 401 || e.status == 403) throw ModelException(e.status, endpoint.unauthorizedMessage)
+            if (e.status == 401 || e.status == 403) {
+                throw ModelException(e.status, unauthorizedDetail(endpoint, apiKey, url, e.status, e.message))
+            }
             throw e
         }
     }
@@ -197,7 +201,9 @@ class ChatCompletionsClient(
                 acc.firstByteNs = System.nanoTime()
                 if (!response.isSuccessful) {
                     val text = try { response.body?.string().orEmpty() } catch (e: IOException) { "" }
-                    throw ModelException(response.code, errorMessage(text))
+                    // A rejected key keeps the server's own body too: it is what names the reason.
+                    val auth = response.code == 401 || response.code == 403
+                    throw ModelException(response.code, errorMessage(text, keepRaw = auth))
                 }
                 val source = response.body?.source() ?: throw ModelException(null, "stream ended early", failure = ModelFailure.STREAM_ENDED)
                 val parser = SseParser()
@@ -218,13 +224,15 @@ class ChatCompletionsClient(
         }
     }
 
-    private fun errorMessage(body: String): String {
+    private fun errorMessage(body: String, keepRaw: Boolean = false): String {
         val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
         // Google answers with a list of errors, xAI and OpenAI with one object.
         val root = (parsed as? JsonArray)?.firstOrNull() as? JsonObject ?: parsed as? JsonObject
         val error = root?.get("error")
         val message = (error as? JsonObject)?.string("message") ?: (error as? JsonPrimitive)?.contentOrNull
-        return (message ?: body).take(ERROR_BODY_LIMIT)
+        val text = (message ?: body).take(ERROR_BODY_LIMIT)
+        val raw = body.take(ERROR_BODY_LIMIT)
+        return if (keepRaw && raw.isNotBlank() && raw != text) "$text | $raw" else text
     }
 
     /** One streamed response: text, calls accumulated by index, usage, timings. */
@@ -336,7 +344,10 @@ class ChatCompletionsClient(
                 http.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
-                        if (response.code == 401 || response.code == 403) throw ModelException(response.code, endpoint.unauthorizedMessage)
+                        if (response.code == 401 || response.code == 403) {
+                            val raw = body.take(ERROR_BODY_LIMIT)
+                            throw ModelException(response.code, unauthorizedDetail(endpoint, apiKey, request.url.toString(), response.code, raw))
+                        }
                         throw ModelException(response.code, body.take(ERROR_BODY_LIMIT))
                     }
                     val data = Json.parseToJsonElement(body).jsonObject["data"] as? JsonArray ?: return emptyList()
@@ -349,4 +360,31 @@ class ChatCompletionsClient(
             }
         }
     }
+}
+
+/**
+ * What a rejected key is reported with: the provider's own line, then the HTTP status, the URL that was called, whether
+ * an Authorization header went with it (and the key's first 4 characters and length, never more) and the server's own
+ * error body as it came. The old one-line text hid all of that, so a key that never left the phone and a key the
+ * server refused looked the same.
+ */
+private fun unauthorizedDetail(
+    endpoint: ChatCompletionsClient.Endpoint,
+    apiKey: String,
+    url: String,
+    status: Int?,
+    server: String?,
+): String = buildString {
+    append(endpoint.unauthorizedMessage)
+    append(" (HTTP ").append(status?.toString() ?: "?").append(")\n")
+    append(tr("URL", "주소")).append(": ").append(url).append('\n')
+    append(tr("Authorization header", "Authorization 헤더")).append(": ")
+    if (apiKey.isBlank()) {
+        append(tr("not sent (no key saved in the app)", "보내지 않음(앱에 저장된 키가 없음)"))
+    } else {
+        append("Bearer ").append(apiKey.take(4)).append("… (len=").append(apiKey.length).append(")")
+    }
+    append('\n')
+    append(tr("Server said", "서버 응답")).append(": ")
+    append(server?.takeIf { it.isNotBlank() } ?: tr("(empty)", "(비어 있음)"))
 }

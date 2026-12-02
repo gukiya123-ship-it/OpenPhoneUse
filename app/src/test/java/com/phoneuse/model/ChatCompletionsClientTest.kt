@@ -127,14 +127,32 @@ class ChatCompletionsClientTest {
         assertFalse(bodyOf(server.takeRequest()).containsKey("reasoning_effort"))
     }
 
-    @Test fun aBadKeyIsReportedAsTheProvidersKeyMessage() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"bad key"}"""))
+    @Test fun aBadKeyIsReportedWithTheStatusUrlHeaderAndServerBody() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"Please pass a valid API key"}}"""))
         try {
             client().next("i", listOf(InputItem.UserText("go")), emptyList()) {}
             fail("expected ModelException")
         } catch (e: ModelException) {
             assertEquals(401, e.status)
-            assertEquals("check the key", e.message)
+            val message = e.message!!
+            // The provider's line first, then what a diagnosis needs; the key itself never appears.
+            assertTrue(message, message.startsWith("check the key (HTTP 401)"))
+            assertTrue(message, message.contains("/v1/chat/completions"))
+            assertTrue(message, message.contains("Bearer test… (len=8)"))
+            assertFalse(message, message.contains("test-key"))
+            assertTrue(message, message.contains("Please pass a valid API key"))
+        }
+    }
+
+    @Test fun aMissingKeyIsReportedAsNoHeaderRatherThanAsTheServersRefusal() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":"bad key"}"""))
+        val blank = ChatCompletionsClient(endpoint(), "", ModelOptions("m", fast = false, effort = "low"), http)
+        try {
+            blank.next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertTrue(e.message!!, e.message!!.contains("보내지 않음"))
+            assertNull(server.takeRequest().getHeader("Authorization"))
         }
     }
 

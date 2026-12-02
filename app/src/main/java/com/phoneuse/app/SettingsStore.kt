@@ -62,6 +62,12 @@ data class QuietHours(val on: Boolean = true, val startMin: Int = 23 * 60, val e
 
 val MODEL_PRESETS = listOf("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-terra")
 
+/**
+ * A pasted API key without the spaces and line breaks a wrapped or double-tapped copy brings. A header value takes
+ * none of them, and a key that carries one is refused as invalid while a masked field still looks the same.
+ */
+fun cleanKey(v: String): String = v.filterNot { it.isWhitespace() }
+
 class SettingsStore internal constructor(
     private val store: DataStore<Preferences>,
     private val secrets: SecretBox,
@@ -74,7 +80,7 @@ class SettingsStore internal constructor(
 
     val apiKey: Flow<String> = store.data
         .onStart { migratePlaintextApiKey() }
-        .map { prefs -> prefs[secretKey(KEY_API)]?.let { openSecret(it) } ?: "" }
+        .map { prefs -> openStored(prefs, KEY_API) ?: "" }
 
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data.map { ModelProviders.chosenModel(it, modeOf(it)) }
@@ -104,7 +110,7 @@ class SettingsStore internal constructor(
     /** The API key of [mode] (Claude, Grok, Gemini or OpenAI); empty when none is saved. */
     fun providerKey(mode: AuthMode): Flow<String> {
         val name = ModelProviders.secretName(mode) ?: return flowOf("")
-        return if (name == KEY_API) apiKey else store.data.map { prefs -> prefs[secretKey(name)]?.let { secrets.open(it) } ?: "" }
+        return if (name == KEY_API) apiKey else store.data.map { prefs -> openStored(prefs, name) ?: "" }
     }
 
     /** [AuthMode.COMPATIBLE]'s server, a base URL ending with a slash; empty until one is saved. */
@@ -126,7 +132,7 @@ class SettingsStore internal constructor(
 
     suspend fun setProviderKey(mode: AuthMode, v: String) {
         val name = ModelProviders.secretName(mode) ?: return
-        if (name == KEY_API) setApiKey(v) else writeSecret(name, v.trim().ifEmpty { null })
+        if (name == KEY_API) setApiKey(v) else writeSecret(name, cleanKey(v).ifEmpty { null })
     }
 
     /** Board Memory "기억 끄기": memories are neither put into the prompt nor saved; on by default. */
@@ -214,8 +220,7 @@ class SettingsStore internal constructor(
 
     suspend fun readSecret(key: String): String? {
         if (key == KEY_API) migratePlaintextApiKey()
-        val sealed = store.data.first()[secretKey(key)] ?: return null
-        return openSecret(sealed)
+        return openStored(store.data.first(), key)
     }
 
     /**
@@ -223,18 +228,40 @@ class SettingsStore internal constructor(
      * the value isn't lost, so it shouldn't be replaced. An old value alone unreadable is gone for good (a key reset).
      */
     suspend fun secretInTrouble(key: String): Boolean {
-        val sealed = store.data.first()[secretKey(key)] ?: return false
+        val prefs = store.data.first()
+        val sealed = prefs[secretKey(key)] ?: return false
         if (openSecret(sealed) != null) return false
+        // A readable plain fallback still holds the value (see [writeSecret]), so nothing is in trouble.
+        if (key in PLAIN_FALLBACK && !prefs[plainKey(key)].isNullOrEmpty()) return false
         return runCatching { openSecret(sealSecret("probe")) }.getOrNull() == null
     }
 
-    /** null deletes the stored value. */
+    /**
+     * null deletes the stored value. Provider API keys also keep a plain copy ([PLAIN_FALLBACK]): the Keystore can
+     * become unreadable for this app (its key lost or reset, data restored on another install) while the value is
+     * still there, and then the key would go out blank and the server would answer 401 for a key the user did save.
+     */
     suspend fun writeSecret(key: String, value: String?) {
         if (value == null) {
-            store.edit { it.remove(secretKey(key)) }
-        } else {
-            val sealed = sealSecret(value)
-            store.edit { it[secretKey(key)] = sealed }
+            store.edit {
+                it.remove(secretKey(key))
+                it.remove(plainKey(key))
+            }
+            return
+        }
+        val fallback = key in PLAIN_FALLBACK
+        val sealed = try {
+            sealSecret(value)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Only a key the fallback covers is kept without encryption; anything else fails as it did before.
+            if (!fallback) throw e
+            null
+        }
+        store.edit { prefs ->
+            if (sealed != null) prefs[secretKey(key)] = sealed else prefs.remove(secretKey(key))
+            if (fallback) prefs[plainKey(key)] = value else prefs.remove(plainKey(key))
         }
     }
 
@@ -258,7 +285,7 @@ class SettingsStore internal constructor(
     }
 
     suspend fun setApiKey(v: String) {
-        val key = v.trim()
+        val key = cleanKey(v)
         writeSecret(KEY_API, key.ifEmpty { null })
         store.edit { it.remove(LEGACY_API_KEY) }
     }
@@ -406,12 +433,27 @@ class SettingsStore internal constructor(
 
     private suspend fun sealSecret(plain: String): String = withContext(Dispatchers.IO) { secrets.seal(plain) }
 
+    /**
+     * The value of [key]: the sealed one when the Keystore can open it, otherwise the plain fallback copy that a lost
+     * or reset Keystore key left as the only readable one ([PLAIN_FALLBACK]).
+     */
+    private suspend fun openStored(prefs: Preferences, key: String): String? {
+        prefs[secretKey(key)]?.let { sealed ->
+            openSecret(sealed)?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        if (key !in PLAIN_FALLBACK) return null
+        return prefs[plainKey(key)]?.takeIf { it.isNotEmpty() }
+    }
+
     /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
     private suspend fun migratePlaintextApiKey() {
         val legacy = store.data.first()[LEGACY_API_KEY] ?: return
         val sealed = if (legacy.isBlank()) null else sealSecret(legacy)
         store.edit { prefs ->
-            if (sealed != null && prefs[secretKey(KEY_API)] == null) prefs[secretKey(KEY_API)] = sealed
+            if (sealed != null && prefs[secretKey(KEY_API)] == null) {
+                prefs[secretKey(KEY_API)] = sealed
+                if (prefs[plainKey(KEY_API)].isNullOrEmpty()) prefs[plainKey(KEY_API)] = legacy
+            }
             prefs.remove(LEGACY_API_KEY)
         }
     }
@@ -483,5 +525,20 @@ class SettingsStore internal constructor(
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 
         private fun secretKey(name: String) = stringPreferencesKey("secret_$name")
+
+        /** The plain fallback of a key ([writeSecret]): `plain_api_key`, `plain_gemini_api_key` and so on. */
+        private fun plainKey(name: String) = stringPreferencesKey("plain_$name")
+
+        /**
+         * The secrets that also keep a plain copy, so a Keystore key that this install can no longer open leaves no
+         * blank provider key behind. Sign-in tokens and connector passwords stay sealed only.
+         */
+        private val PLAIN_FALLBACK = setOf(
+            KEY_API,
+            ModelProviders.KEY_CLAUDE,
+            ModelProviders.KEY_XAI,
+            ModelProviders.KEY_GEMINI,
+            ModelProviders.KEY_COMPATIBLE,
+        )
     }
 }
