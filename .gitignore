@@ -18,5 +18,7 @@ docs/internal/
 keystore.properties
 *.jks
 *.keystore
+# The fork's fixed signing key is committed on purpose, so builds here can update the installed app.
+!app/openphoneuse-signing/openphoneuse-fixed.jks
 .env
 galaxy-test/

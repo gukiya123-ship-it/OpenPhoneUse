@@ -7,6 +7,13 @@ plugins {
     alias(libs.plugins.aboutlibraries)
 }
 
+// This fork's fixed signing key, committed under app/openphoneuse-signing/. Every build is signed with it, so a new
+// APK installs as an update over the previous one. It is not the key upstream releases use and holds no store identity.
+val forkSigning = Properties().apply {
+    val file = rootProject.file("app/openphoneuse-signing/signing.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.phoneuse"
     compileSdk = 37
@@ -15,8 +22,9 @@ android {
         applicationId = "com.phoneuse"
         minSdk = 30
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.0.8"
+        // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
+        versionCode = 9
+        versionName = "0.0.9"
     }
 
     // The release key stays outside the repository: in ~/.openphoneuse/keystore.properties on the maintainer's
@@ -38,13 +46,23 @@ android {
             keyAlias = releaseKeys.getProperty("keyAlias")
             keyPassword = releaseKeys.getProperty("keyPassword")
         }
+        if (forkSigning.isNotEmpty()) create("fork") {
+            storeFile = file(forkSigning.getProperty("storeFile"))
+            storePassword = forkSigning.getProperty("storePassword")
+            keyAlias = forkSigning.getProperty("keyAlias")
+            keyPassword = forkSigning.getProperty("keyPassword")
+        }
     }
     buildTypes {
+        debug {
+            // Replaces AGP's per-machine debug key, so a debug APK is also an in-place update.
+            signingConfig = signingConfigs.findByName("fork")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.findByName("fork")
         }
     }
 
