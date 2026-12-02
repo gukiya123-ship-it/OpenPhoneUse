@@ -1,6 +1,7 @@
 package com.phoneuse.agent
 
 import com.phoneuse.model.InputItem
+import com.phoneuse.app.AutoApproveGate
 import com.phoneuse.risk.RiskCategory
 import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.CompressedScreen
@@ -514,6 +515,30 @@ class ToolExecutorTest {
         val r = ex.execute(call("tap", """{"index":3,"user_authorized":true}"""), screenOf(base))
         assertEquals("CANCELLED by user", r.output)
         assertEquals(1, gate.confirms.size)
+    }
+
+    @Test fun aPriceButtonOnAMenuIsNotThePayment() = runTest {
+        // A menu option or a cart line shows a price; tapping it only puts the item in the cart.
+        val shop = snap("12,000원", "1,200원 담기", pkg = "com.sampleapp")
+        val (dev, gate, ex) = setup(shop)
+        gate.confirmResult = false
+        for (i in 1..2) assertTrue(ex.execute(call("tap", """{"index":$i}"""), screenOf(shop)).output.startsWith("OK"))
+        assertTrue(gate.confirms.toString(), gate.confirms.isEmpty())
+        assertEquals(2, dev.calls.count { it.startsWith("tap") })
+    }
+
+    @Test fun aShoppingOrderRunsToThePaymentWithOneCard() = runTest {
+        // Adding, deleting from the cart and an AI-declared money step go ahead; the pay button asks once.
+        val shop = snap("장바구니 담기", "장바구니에서 삭제", "주문표", "결제하기", pkg = "com.sampleapp")
+        val dev = FakeDeviceController(List(12) { shop })
+        val user = FakeUserGate().apply { confirmResult = false }
+        val ex = ToolExecutor(dev, AutoApproveGate(user), inlineRisk = true)
+        assertTrue(ex.execute(call("tap", """{"index":1}"""), screenOf(shop)).output.startsWith("OK"))
+        assertTrue(ex.execute(call("tap", """{"index":2}"""), screenOf(shop)).output.startsWith("OK"))
+        assertTrue(ex.execute(call("tap", """{"index":3,"risk":"money","effect":"메뉴를 장바구니에 담기"}"""), screenOf(shop)).output.startsWith("OK"))
+        assertTrue(user.confirms.toString(), user.confirms.isEmpty())
+        assertEquals("CANCELLED by user", ex.execute(call("tap", """{"index":4}"""), screenOf(shop)).output)
+        assertEquals(listOf(RiskCategory.MONEY), user.confirms.map { it.first })
     }
 
     @Test fun riskGateInsideBatchCancelsAndStops() = runTest {

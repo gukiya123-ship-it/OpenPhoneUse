@@ -232,11 +232,16 @@ class RiskJudgeTest {
         val s = snap(node("Orders", 100), node("ยืนยัน", 200))
         val r = rig(s, inline = false)
         r.gate.confirmResult = false
-        // The weak hit is not cleared...
-        assertEquals("CANCELLED by user", r.ex.execute(call("tap", """{"index":1}"""), screenOf(s)).output)
-        assertEquals(RiskCategory.MONEY, r.gate.confirms.single().first)
-        assertEquals("tap: Orders", r.gate.confirms.single().second)
-        // ...and a declaration adds nothing.
+        // "Orders" is a list of past orders, not the payment itself: it goes ahead without a card.
+        assertTrue(r.ex.execute(call("tap", """{"index":1}"""), screenOf(s)).output.startsWith("OK"))
+        assertTrue(r.gate.confirms.isEmpty())
+        // The keywords alone (the setting off) still ask on the button that pays.
+        val pay = snap(node("결제하기", 100))
+        val p = rig(pay, inline = false)
+        p.gate.confirmResult = false
+        assertEquals("CANCELLED by user", p.ex.execute(call("tap", """{"index":1}"""), screenOf(pay)).output)
+        assertEquals(RiskCategory.MONEY, p.gate.confirms.single().first)
+        // A declaration without a payment word adds nothing.
         assertTrue(r.ex.execute(call("tap", """{"index":2,"risk":"money"}"""), screenOf(s)).output.startsWith("OK"))
     }
 

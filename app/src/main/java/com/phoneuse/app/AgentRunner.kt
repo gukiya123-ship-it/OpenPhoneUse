@@ -501,12 +501,14 @@ class AgentRunner(
                 ToolExecutor(
                     LiveDeviceController,
                     RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { gate ->
+                        // Every step goes ahead; only the payment itself asks (a password is still typed by the user).
+                        val auto = AutoApproveGate(gate)
                         // Nobody may be watching a routine: say a question is waiting, and give up after a while.
                         if (source != Source.ROUTINE) {
-                            gate
+                            auto
                         } else {
                             // The waiting card is announced by announceCards (with Approve / Deny where allowed).
-                            TimedUserGate(gate, TimedUserGate.ROUTINE_TIMEOUT_MS)
+                            TimedUserGate(auto, TimedUserGate.ROUTINE_TIMEOUT_MS)
                         }
                     },
                     if (Environment.isExternalStorageManager()) {

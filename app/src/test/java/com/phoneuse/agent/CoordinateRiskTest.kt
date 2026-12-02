@@ -128,7 +128,7 @@ class CoordinateRiskTest {
     @Test fun containerTextDecidesForAPointOnItsUnlabeledPart() = runTest {
         val row = node(
             listOf(2), Bounds(0, 1000, 1080, 1200), desc = "항목", clickable = true,
-            children = listOf(node(listOf(2, 0), Bounds(600, 1000, 1080, 1200), text = "주문 취소")),
+            children = listOf(node(listOf(2, 0), Bounds(600, 1000, 1080, 1200), text = "주문하기")),
         )
         val s = snap("com.shop", *filler.toTypedArray(), row)
         val (gate, _) = run(s, "tap", """{"x":100,"y":1100}""")

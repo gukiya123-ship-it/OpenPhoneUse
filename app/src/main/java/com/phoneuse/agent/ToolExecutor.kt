@@ -758,6 +758,13 @@ class ToolExecutor(
         // The model's own declaration may add risk or clear a weak keyword hit; without one the keywords decide alone.
         val judgment = if (inlineRisk && RiskJudge.judges(tool, screen.packageName)) RiskJudge.fromArgs(args) else null
         val cat = RiskCombine.combine(match, judgment) ?: return null
+        // A step on the way to the payment (a price button, a menu option, a cart line, "주문표") is not the payment:
+        // only the button or dialog that really pays asks (see RiskGuard.finalPayment).
+        if (cat == RiskCategory.MONEY &&
+            !RiskGuard.finalPayment(label, context, judgment?.effect, screen.packageName)
+        ) {
+            return null
+        }
         val needsConfirm = when (cat) {
             RiskCategory.SEND -> tool in TWO_FINGER_TOOLS || !userAuthorized(args, screen, index.takeIf { typed != null }, typed)
             RiskCategory.DELETE -> tool in TWO_FINGER_TOOLS || !deleteSkips(judgment, label, context, name, screen.packageName)

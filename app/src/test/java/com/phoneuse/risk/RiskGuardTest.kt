@@ -1,6 +1,7 @@
 package com.phoneuse.risk
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -251,5 +252,38 @@ class RiskGuardTest {
         assertEquals(RiskCategory.MONEY, RiskGuard.classify("구매하기", pkg))
         assertEquals(RiskCategory.MONEY, RiskGuard.classify("주문하기 19,900원", pkg))
         assertEquals(RiskCategory.MONEY, RiskGuard.classify("1만명 이상 구매 · 결제하기", pkg))
+    }
+
+    // ---- the step that really pays, and the one that only leads there ----------------------------------------
+
+    @Test fun thePayingStepIsFinal() {
+        for (l in listOf(
+            "결제하기", "12,000원 결제하기", "총 32,000원 결제", "주문하기", "배달 주문하기", "주문 완료",
+            "구매하기", "바로구매", "송금", "이체하기", "충전하기", "밀어서 결제", "Pay now", "Checkout", "Place order",
+            "決済する", "支払う", "支付", "转账",
+        )) assertTrue(l, RiskGuard.finalPayment(l, null, null, "com.sampleapp"))
+    }
+
+    @Test fun shoppingStepsBeforeThePaymentAreNotFinal() {
+        for (l in listOf(
+            "장바구니 담기", "1,200원 담기", "12,000원", "₩4,900", "주문표", "주문내역", "주문 취소", "결제수단",
+            "간편결제", "카드 결제수단 변경", "2개", "옵션 선택", "멤버십 가입", "해지", "예약하기",
+        )) assertFalse(l, RiskGuard.finalPayment(l, null, null, "com.sampleapp"))
+    }
+
+    @Test fun aSumInAPaymentDialogIsFinalWhenItsTextSaysSo() {
+        // A bare "확인" takes its meaning from the dialog; the dialog names the payment.
+        assertTrue(RiskGuard.finalPayment("확인", "12,000원을 결제하시겠습니까?", null, "com.sampleapp"))
+        // The dialog naming only a sum still approves that sum.
+        assertTrue(RiskGuard.finalPayment("확인", "12,000원", null, "com.sampleapp"))
+        assertFalse(RiskGuard.finalPayment("확인", "배송지를 확인해 주세요", null, "com.sampleapp"))
+        // The model's own effect counts when it names the payment.
+        assertTrue(RiskGuard.finalPayment("ยืนยัน", null, "1,000바트 결제", "com.sampleapp"))
+    }
+
+    @Test fun anyMoneyInAPayAppIsThePayment() {
+        for (pkg in listOf("viva.republica.toss", "com.kakaopay.app", "com.android.vending")) {
+            assertTrue(pkg, RiskGuard.finalPayment(null, null, null, pkg))
+        }
     }
 }

@@ -245,6 +245,35 @@ object RiskGuard {
     /** A store or pay app: an unlabeled control there may be the pay button. */
     fun isPayPackage(packageName: String?): Boolean = packageName?.lowercase() in payPackages
 
+    /**
+     * A word on the step that really pays: the order or pay button, the dialog that approves a sum, a transfer.
+     * "결제수단", "간편결제", "주문 취소" and a bare "주문" are about a payment, not one.
+     */
+    private val finalMoney = Regex(
+        "(?<!간편)(?<!카드)(?<!현금)(?<!포인트)(?<!휴대폰)(?<!계좌)결제" +
+            "(?!\\s*(?:수단|방법|정보|내역|취소|예정|보기|비밀번호|카드|창|오류|혜택))|" +
+            "주문\\s*(?:하기|완료|확정)|구매\\s*(?:하기|완료)|바로\\s*구매|" +
+            "송금(?!\\s*내역)|이체(?!\\s*내역)|충전\\s*하기|" +
+            "(?<![a-z])pay(?:\\s*now)?(?![a-z])|check\\s*out|place\\s*order|order\\s*now|buy\\s*now|purchase|send\\s*money|" +
+            "決済|支払|購入|注文確定|送金|振込|" +
+            "支付|付款|购买|購買|下單|下单|转账|轉帳|匯款|汇款",
+    )
+
+    /**
+     * Whether this step is the payment itself, as opposed to a step on the way to it: what the label, the dialog
+     * that decided a bare "확인" and the model's declared effect say, or any money action inside a store, pay or
+     * bank app. A price ("1,200원"), a menu option, "장바구니 담기" and "주문표" are not a payment, so the gate
+     * lets them go (see ToolExecutor.requiredConfirmation).
+     */
+    fun finalPayment(label: String?, context: String?, effect: String?, packageName: String?): Boolean {
+        if (packageName?.lowercase() in payPackages) return true
+        val text = listOfNotNull(label, context, effect).joinToString(" ").lowercase()
+        if (finalMoney.containsMatchIn(text)) return true
+        // A bare 확인/OK in a dialog that names a sum approves the payment the dialog is about.
+        return label != null && affirmative.containsMatchIn(label.lowercase()) &&
+            amount.containsMatchIn(context.orEmpty().lowercase())
+    }
+
     private fun isMoneyTransfer(text: String, pay: Boolean): Boolean {
         if (!transferWord.containsMatchIn(text)) return false
         return pay || text.trim().matches(Regex("""transfers?(?:\s+now)?""")) ||
