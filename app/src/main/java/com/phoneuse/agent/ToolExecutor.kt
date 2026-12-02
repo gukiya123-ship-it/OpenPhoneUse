@@ -759,10 +759,11 @@ class ToolExecutor(
         val judgment = if (inlineRisk && RiskJudge.judges(tool, screen.packageName)) RiskJudge.fromArgs(args) else null
         val cat = RiskCombine.combine(match, judgment) ?: return null
         // A step on the way to the payment (a price button, a menu option, a cart line, "주문표") is not the payment:
-        // only the button or dialog that really pays asks (see RiskGuard.finalPayment). A point has no label, so the
-        // element or text its verdict named is read instead.
+        // only the button or dialog that really pays asks. A point has no label of its own, so the text its verdict
+        // named is read with the dialog's (see RiskGuard.finalPayment).
+        val paymentText = listOfNotNull(context, name).joinToString(" ").ifBlank { null }
         if (cat == RiskCategory.MONEY &&
-            !RiskGuard.finalPayment(label ?: name, context, judgment?.effect, screen.packageName)
+            !RiskGuard.finalPayment(label, paymentText, judgment?.effect, screen.packageName)
         ) {
             return null
         }
