@@ -51,10 +51,14 @@ import com.phoneuse.model.ModelOptions
 import com.phoneuse.model.OpenAiResponsesClient
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.MainActivity
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import com.phoneuse.agent.FastPath
+import com.phoneuse.agent.PauseGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -145,6 +149,9 @@ class AgentRunner(
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "uncaught runner error", e) },
     )
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Routes that already worked in an app, on this phone (see [FastPath]); offered to a later task in that app. */
+    private val fastPaths = FastPathStore(context)
     private val runSlot = RunSlot()
     val running: StateFlow<Boolean> = runSlot.running
 
@@ -165,6 +172,15 @@ class AgentRunner(
 
     /** The current run's step lines so far; cleared together with [streamingText] once the reply is saved. */
     val liveSteps: StateFlow<List<StepLog>> = _liveSteps.asStateFlow()
+
+    private val _liveShots = MutableStateFlow<Map<Int, ImageBitmap>>(emptyMap())
+
+    /**
+     * The screen each step of the current run was shown (a small thumbnail, by step number), so the chat can put
+     * the screen beside the action while the run goes on. Kept in memory for the run only; the database stores the
+     * step lines, not images.
+     */
+    val liveShots: StateFlow<Map<Int, ImageBitmap>> = _liveShots.asStateFlow()
 
     private val _liveSearches = MutableStateFlow(0)
 
@@ -249,6 +265,9 @@ class AgentRunner(
     @Volatile private var finishing = false
     @Volatile private var steering: SteeringQueue? = null
     @Volatile private var session: OverlaySession? = null
+
+    /** The state of the run in progress (null between runs); its [RunState.pauseGate] is what Pause/Resume reach. */
+    @Volatile private var currentRun: RunState? = null
     @Volatile private var steps: MutableList<StepLog>? = null
 
     /**
@@ -279,7 +298,12 @@ class AgentRunner(
             finishing = false
             runSource = source
             _currentTask.value = text.trim()
-            val o = OverlaySession(onStop = { stop() }, onSteer = { steer(it) })
+            val o = OverlaySession(
+                onStop = { stop() },
+                onSteer = { steer(it) },
+                onPause = { pause() },
+                onResume = { resume() },
+            )
             overlay = o
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
@@ -300,6 +324,7 @@ class AgentRunner(
                 rawStream = ""
                 _streamingText.value = ""
                 _liveSteps.value = emptyList()
+                _liveShots.value = emptyMap()
                 _liveSearches.value = 0
             }
         }
@@ -310,6 +335,30 @@ class AgentRunner(
     fun stop() {
         job?.cancel()
     }
+
+    /**
+     * The user takes the phone while the agent works: the run holds at its next step (nothing is cancelled), the
+     * touch blocker comes off so they can use the phone, and Resume sends the agent on from the screen they left.
+     */
+    fun pause() {
+        val gate = runState()?.pauseGate ?: return
+        if (gate.paused || job?.isActive != true) return
+        gate.pause()
+        session?.setPaused(true)
+        session?.addLine(tr("Paused · use the phone, then press Resume", "일시정지 · 폰을 쓰고 나서 계속을 누르세요"))
+    }
+
+    /** The run goes on from the screen the user left it on (the agent re-reads it first). */
+    fun resume() {
+        val gate = runState()?.pauseGate ?: return
+        if (!gate.paused) return
+        gate.resume()
+        session?.setPaused(false)
+        session?.addLine(tr("Resuming from the screen you left", "당신이 둔 화면에서 이어서 할게요"))
+    }
+
+    /** The run state of the job that is running now (see [run]): its pause gate, if any. */
+    private fun runState(): RunState? = currentRun?.takeIf { job?.isActive == true }
 
     /** Stops the run and waits until it has ended: its reply, memories and tips are written (or dropped) by then. */
     suspend fun stopAndWait() {
@@ -338,7 +387,7 @@ class AgentRunner(
         // A Stop used to abort the process here (ART: 'divide by zero' with a pending JobCancellationException)
         // while this cleanup sat at the end of the very large body, so nothing was saved, the chat never came
         // back and the running-task notification stayed.
-        val st = RunState()
+        val st = RunState().also { currentRun = it }
         try {
             runBody(st, conversationId, text, source, overlay, attachments, routine, suggested)
         } finally {
@@ -496,6 +545,7 @@ class AgentRunner(
                     true
                 },
             )
+            val gate = PauseGate().also { st.pauseGate = it }
             val loop = AgentLoop(
                 model,
                 ToolExecutor(
@@ -540,10 +590,15 @@ class AgentRunner(
                 },
                 queue,
                 instructions = instructions,
+                pause = gate,
                 onTimings = { Log.i(TAG, "timing ${it.format()}") },
                 helperModel = helperModel,
                 appTips = if (policy.appTips) {
-                    { pkg -> AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP)) }
+                    { pkg ->
+                        val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))
+                        val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
+                        listOfNotNull(tip, fast).joinToString("\n\n").takeIf { it.isNotEmpty() }
+                    }
                 } else {
                     null
                 },
@@ -580,6 +635,7 @@ class AgentRunner(
                     is AgentEvent.Card -> st.runCards += event.card
                     is AgentEvent.Remembered -> st.remembered += event.memory
                     is AgentEvent.Forgot -> st.forgotten += event.memory
+                    is AgentEvent.Shot -> addShot(event.jpeg, st.runSteps)
                     is AgentEvent.DeviceTaskDone -> st.learned = event
                     is AgentEvent.Searching -> {
                         st.turnSearches += event.id ?: "#${st.turnSearches.size}"
@@ -651,6 +707,38 @@ class AgentRunner(
         }
     }
 
+    /**
+     * Keeps the screenshot of the step just published as a small thumbnail for the chat. Decoding happens off the
+     * run thread; the newest [MAX_SHOTS] are kept and the rest dropped.
+     */
+    private fun addShot(jpeg: ByteArray, steps: MutableList<StepLog>) {
+        val index = synchronized(steps) { steps.size - 1 }
+        if (index < 0) return
+        scope.launch {
+            val thumb = try {
+                withContext(Dispatchers.Default) { thumbOf(jpeg) }
+            } catch (e: Exception) {
+                null
+            } ?: return@launch
+            _liveShots.update { old ->
+                val next = old + (index to thumb)
+                if (next.size <= MAX_SHOTS) next else next - next.keys.min()
+            }
+        }
+    }
+
+    /** A step thumbnail: the screenshot sampled down to about [THUMB_WIDTH] px wide, without its pixels kept twice. */
+    private fun thumbOf(jpeg: ByteArray): ImageBitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= THUMB_WIDTH) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options) ?: return null
+        return bitmap.asImageBitmap()
+    }
+
     /** Stores the run's user message; a conversation gone meanwhile is replaced by a new one, which the run follows. */
     private suspend fun storeUserMessage(conversationId: Long, text: String, attachments: List<Attachment>, thirdParty: Boolean): Long {
         val stored = ConversationStart.storeUserMessage(
@@ -695,6 +783,9 @@ class AgentRunner(
         val remembered: MutableList<MemoryRef> = Collections.synchronizedList(ArrayList())
         val forgotten: MutableList<ForgottenMemory> = Collections.synchronizedList(ArrayList())
         @Volatile var learned: AgentEvent.DeviceTaskDone? = null
+
+        /** Where this run holds while the user has the phone (see PauseGate); null once the run is over. */
+        @Volatile var pauseGate: PauseGate? = null
         // This run's executor: whether it read third-party text decides the conversation's flag.
         @Volatile var runExecutor: ToolExecutor? = null
         val flaggedThirdParty = AtomicBoolean(false)
@@ -770,6 +861,10 @@ class AgentRunner(
             val task = AppTips.task(tip.summary)
             if (e.tipsOn && answer != null && !e.cancelled && task != null && tip.actions.isNotEmpty()) {
                 guarded("app tip") { tips.add(tip.packageName, task, AppTips.steps(tip.actions)) }
+                // A successful, mechanical route becomes a fast path for the next task in this app.
+                if (!tip.actions.any { it.contains("결제") || it.contains("구매") }) {
+                    guarded("fast path") { fastPaths.remember(tip.packageName, tip.actions) }
+                }
             }
         }
         val calls = e.modelCalls
@@ -785,6 +880,7 @@ class AgentRunner(
         rawStream = ""
         _streamingText.value = ""
         _liveSteps.value = emptyList()
+        _liveShots.value = emptyMap()
         _liveSearches.value = 0
         // A run from the chat that operated another app brings the chat back, showing the reply.
         val usedDevice = e.deviceUsed && !uiVisible.value
@@ -965,6 +1061,12 @@ class AgentRunner(
         const val RESULT_LINGER_MS = 2000L
         const val TITLE_CHARS = 30
         const val TIPS_PER_APP = 3
+
+        /** Step thumbnails kept for the chat (the newest); each is a small sampled bitmap. */
+        const val MAX_SHOTS = 12
+
+        /** How wide a step thumbnail is decoded (it is shown about 40dp wide). */
+        const val THUMB_WIDTH = 200
         val SERVICE_LOST: String get() = tr("Accessibility service was turned off", "접근성 서비스가 꺼졌어요")
         val NO_SERVICE: String get() = tr("Please turn on the accessibility service", "접근성 서비스를 켜주세요")
         val NOT_SIGNED_IN: String get() = tr("Sign in or add an API key in Settings", "설정에서 로그인하거나 API 키를 넣어 주세요")

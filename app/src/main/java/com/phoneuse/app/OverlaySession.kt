@@ -31,7 +31,14 @@ import kotlinx.coroutines.withContext
  * The overlay side of one run. Nothing is shown and no touches are blocked until [engage]; once engaged,
  * [release] always gives touches back and hides the overlay, whatever happened.
  */
-internal class OverlaySession(private val onStop: () -> Unit, private val onSteer: (String) -> Boolean) {
+internal class OverlaySession(
+    private val onStop: () -> Unit,
+    private val onSteer: (String) -> Boolean,
+    /** The user paused the run (button, or their own touch on the blocked screen). */
+    private val onPause: () -> Unit = {},
+    /** The user resumed the paused run. */
+    private val onResume: () -> Unit = {},
+) {
     @Volatile
     private var overlay: OverlayManager? = null
 
@@ -82,6 +89,8 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
         overlayGate = OverlayUserGate(manager)
         manager.onStop = onStop
         manager.onSteer = onSteer
+        manager.onPause = onPause
+        manager.onResume = onResume
         manager.state.value = AgentUiState(AgentPhase.THINKING, listOf(firstLine), null)
         manager.setBlocking(true)
         return try {
@@ -111,6 +120,11 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
 
     fun addLine(line: String) {
         overlay?.state?.update { withLine(it, line) }
+    }
+
+    /** Shows the run as paused (or running again) and gives the screen to the user (or takes it back). */
+    fun setPaused(paused: Boolean) {
+        overlay?.setPaused(paused)
     }
 
     /**

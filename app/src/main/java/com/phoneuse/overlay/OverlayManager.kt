@@ -56,6 +56,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     var onStop: () -> Unit = {}
     var onSteer: (String) -> Boolean = { false }
+    /** Pause the run; the overlay then shows Resume and the screen is the user's again. */
+    var onPause: () -> Unit = {}
+    var onResume: () -> Unit = {}
     override var onCardResult: (id: Long, result: String) -> Boolean = { _, _ -> false }
     override var onClosed: () -> Unit = {}
 
@@ -123,7 +126,14 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     private fun addWindows(conversationId: Long?) {
         val bp = fullScreenParams(touchable = true)
-        val blockerView = View(service).apply { setOnTouchListener { _, _ -> true } }
+        val blockerView = View(service).apply {
+            setOnTouchListener { _, event ->
+                // The blocker swallows the screen from the user: a touch here is them taking the phone, so the run
+                // holds (and the screen is released) instead of ignoring them.
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onPause()
+                true
+            }
+        }
         wm.addView(blockerView, bp)
         blocker = blockerView
         blockerParams = bp
@@ -132,7 +142,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val borderView = composeView {
             val s by state.collectAsState()
             val marks by touches.collectAsState()
+            val spot by actions.collectAsState()
             BorderGlow(s.phase)
+            ActionSpotLayer(spot)
             TouchMarks(marks)
         }
         wm.addView(borderView, gp)
@@ -176,6 +188,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     if (handoff != null && state.value.card == handoff) moveHandoff()
                 },
                 handoffSize = handoffSize,
+                onPause = { onPause() },
+                onResume = { onResume() },
             )
         }
         wm.addView(dockView, dp)
@@ -202,6 +216,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         borderParams = null
         dockParams = null
         inputFocusable = false
+        actions.value = null
+        touches.value = emptyList()
         voiceRequest?.let(VoiceBridge::interrupt)
         voiceRequest = null
         panelDraft?.close()
@@ -256,6 +272,13 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         }
     }
 
+
+    /** The run holds for the user: the state says so and the screen is theirs again (no touch blocker). */
+    fun setPaused(paused: Boolean) = onMain {
+        state.value = state.value.copy(paused = paused)
+        blocking = !paused
+        applyState()
+    }
 
     /** False while the user drives the phone themselves (hand-off). */
     override fun setBlocking(enabled: Boolean) = onMain {
@@ -350,6 +373,19 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             val mark = TouchMark(++touchIds, x, y, x2, y2, long)
             touches.value = touches.value + mark
             main.postDelayed({ touches.value = touches.value - mark }, TOUCH_MARK_MS + if (long) 300 else 0)
+        }
+    }
+
+    /** The element being acted on, drawn on the border layer for [ACTION_SPOT_MS]. */
+    val actions = MutableStateFlow<ActionSpot?>(null)
+    private var spotIds = 0L
+
+    override fun showAction(bounds: Bounds?, label: String?, verb: String?) {
+        onMain {
+            if (!shown) return@onMain
+            val spot = ActionSpot(++spotIds, bounds ?: return@onMain, label, verb)
+            actions.value = spot
+            main.postDelayed({ if (actions.value?.id == spot.id) actions.value = null }, ACTION_SPOT_MS)
         }
     }
 
@@ -559,6 +595,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         const val APPLIED_TIMEOUT_MS = 400L
         /** How long a touch mark stays on screen. */
         const val TOUCH_MARK_MS = 700L
+
+        /** How long the outline of the element being acted on stays (the layer fades it out before this). */
+        const val ACTION_SPOT_MS = 1400L
         const val DOCK_BASE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         val NonCancellableMain = Dispatchers.Main + kotlinx.coroutines.NonCancellable
     }

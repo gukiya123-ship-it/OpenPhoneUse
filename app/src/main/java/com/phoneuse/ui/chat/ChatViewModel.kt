@@ -11,6 +11,7 @@ import com.phoneuse.chat.MessageRole
 import com.phoneuse.chat.StepLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,9 @@ interface ChatRunner {
     /** Web searches of the current run so far. */
     val liveSearches: StateFlow<Int> get() = NO_SEARCHES
 
+    /** The screen each step of the current run was shown, by step number (thumbnails; memory only). */
+    val liveShots: StateFlow<Map<Int, ImageBitmap>> get() = NO_SHOTS
+
     /**
      * Returns true when a run started. A null [conversationId] makes the runner create one. [fromCard] marks text
      * sent by a result-card button, which never authorizes a send by itself and never carries [attachments].
@@ -52,6 +56,7 @@ interface ChatRunner {
 }
 
 private val NO_SEARCHES: StateFlow<Int> = MutableStateFlow(0)
+private val NO_SHOTS: StateFlow<Map<Int, ImageBitmap>> = MutableStateFlow(emptyMap())
 
 internal class AttachmentDraft {
     val files = MutableStateFlow<List<Attachment>>(emptyList())
@@ -66,6 +71,7 @@ fun AgentRunner.asChatRunner(): ChatRunner {
         override val streamingText = runner.streamingText
         override val liveSteps = runner.liveSteps
         override val liveSearches = runner.liveSearches
+        override val liveShots = runner.liveShots
         override val card = runner.chatGate.card
         override fun send(conversationId: Long?, text: String, fromCard: Boolean, attachments: List<Attachment>) =
             (if (fromCard) Source.CARD else Source.APP).let { source -> runner.send(conversationId, text, source, source.allowed(attachments)) }
@@ -107,6 +113,7 @@ class ChatViewModel(
     val streamingText: StateFlow<String> get() = runner.streamingText
     val liveSteps: StateFlow<List<StepLog>> get() = runner.liveSteps
     val liveSearches: StateFlow<Int> get() = runner.liveSearches
+    val liveShots: StateFlow<Map<Int, ImageBitmap>> get() = runner.liveShots
     val card: StateFlow<ChatCard?> get() = runner.card
 
     /**

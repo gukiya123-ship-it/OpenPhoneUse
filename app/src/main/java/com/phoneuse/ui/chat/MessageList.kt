@@ -16,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -104,6 +107,8 @@ fun MessageList(
     modifier: Modifier = Modifier,
     onCardPrompt: (String) -> Unit = {},
     liveSearches: Int = 0,
+    /** Screenshots the in-progress run was shown, by step number (see [com.phoneuse.app.AgentRunner.liveShots]). */
+    liveShots: Map<Int, ImageBitmap> = emptyMap(),
     /** Ids of the memories that still exist (null until known); a "기억했어요" line whose memory is gone shows as undone. */
     memoryIds: Set<Long>? = null,
     onForgetMemory: (Long) -> Unit = {},
@@ -124,7 +129,7 @@ fun MessageList(
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
     ) {
         if (live) {
-            item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches) }
+            item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches, liveShots) }
         }
         items(messages.asReversed(), key = { it.id }) { m ->
             when (m.role) {
@@ -483,21 +488,38 @@ private fun StepsPanel(steps: List<StepLog>) {
             Icon(if (open) PuIcons.ChevronUp else PuIcons.ChevronDown, null, tint = pu.textSub, modifier = Modifier.size(16.dp))
         }
         AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
-            StepLines(steps, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+            StepLines(steps, modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
         }
     }
 }
 
 @Composable
-private fun StepLines(steps: List<StepLog>, modifier: Modifier = Modifier) {
+private fun StepLines(
+    steps: List<StepLog>,
+    shots: Map<Int, ImageBitmap> = emptyMap(),
+    modifier: Modifier = Modifier,
+) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(pu.lineSoft))
         Spacer(Modifier.height(6.dp))
-        for (s in steps) {
+        for ((i, s) in steps.withIndex()) {
             Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
                 Icon(PuIcons.Step, null, tint = pu.textSub, modifier = Modifier.padding(top = 3.dp).size(14.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(s.text, fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
+                Text(s.text, Modifier.weight(1f), fontSize = 13.5.sp, lineHeight = 19.sp, color = pu.text2)
+                // The screen this step was shown, so the user can check with their eyes what it did.
+                shots[i]?.let { shot ->
+                    Spacer(Modifier.width(10.dp))
+                    Image(
+                        bitmap = shot,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 40.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(1.dp, pu.lineSoft, RoundedCornerShape(6.dp)),
+                    )
+                }
             }
         }
     }
@@ -505,9 +527,9 @@ private fun StepLines(steps: List<StepLog>, modifier: Modifier = Modifier) {
 
 /** The in-progress answer: the blue "작업 중" row (once there are steps), streamed text, then "생각 중…". */
 @Composable
-private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int) {
+private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int, shots: Map<Int, ImageBitmap> = emptyMap()) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (steps.isNotEmpty()) LiveStepsRow(steps)
+        if (steps.isNotEmpty()) LiveStepsRow(steps, shots)
         if (searches > 0) SearchLine(searches)
         if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
         ThinkingDots()
@@ -515,7 +537,7 @@ private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int) {
 }
 
 @Composable
-private fun LiveStepsRow(steps: List<StepLog>) {
+private fun LiveStepsRow(steps: List<StepLog>, shots: Map<Int, ImageBitmap> = emptyMap()) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(14.dp)
     Column(
@@ -547,7 +569,7 @@ private fun LiveStepsRow(steps: List<StepLog>) {
             Text(tr("${steps.size} step${if (steps.size == 1) "" else "s"}", "${steps.size}단계"), style = MonoStyle, fontSize = 12.5.sp, color = pu.liveText.copy(alpha = 0.8f))
         }
         AnimatedVisibility(open, enter = expandVertically(), exit = shrinkVertically()) {
-            StepLines(steps, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
+            StepLines(steps, shots, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp))
         }
     }
 }

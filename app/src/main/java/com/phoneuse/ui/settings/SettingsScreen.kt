@@ -194,7 +194,7 @@ fun SettingsScreen(
     val riskJudge by settings.riskJudge.collectAsState(true)
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
-    val speed by settings.controlSpeed.collectAsState(ControlSpeed.NORMAL)
+    val speed by settings.controlSpeed.collectAsState(ControlSpeed.FAST)
     val summaryMinute by settings.summaryMinute.collectAsState(SettingsStore.DEFAULT_SUMMARY_MINUTE)
     val quiet by settings.quietHours.collectAsState(QuietHours())
     val fontSize by settings.fontSize.collectAsState(FontSize.DEFAULT)

@@ -6,6 +6,16 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 - In a batch, the step right after a two-finger rotation or swipe checks screen capture again even when the screen looks unchanged, and a two-finger gesture makes one capture check before it starts instead of two.
 
+## [0.0.10] - 2026-12-03
+
+- **Ads and popups are closed first.** A screen read now names an ad, promo, event, rating or update popup in its header with the element that closes it ("POPUP (ad/promo): tap [7] \"닫기\" first"), and tags that element `popup-close`. The agent closes it in one tap and carries on with the task instead of working out that the popup is not the task. A payment sheet or confirm the task itself opened is never reported.
+- **The working screen stays visible.** While the agent operates the phone the floating panel folds to one line (the current step, Stop, a tap to open it), and the element being acted on is outlined on the app's own screen with a short chip ("탭: 검색").
+- **Each step shows its screen in the chat.** The live steps panel puts a thumbnail of the screen that step saw next to the action (kept in memory for the run; step lines are still all that is stored).
+- **No more dead-end loops.** The third identical step aimed at an unchanged screen is not run; the result tells the agent to go back, scroll elsewhere or take another route.
+- **Load-aware waiting.** After an action, a screen that shows no loading indicator and has already changed ends the wait at once instead of sitting out the first-event window.
+- **Fast paths.** A successful, mechanical route in an app (no payment, send, delete or booking) is kept on the phone and offered next time as one batch, so the same task takes one turn instead of exploring the app again. Clearing app data removes them.
+- **Faster by default.** Control speed defaults to Fast and gains a Fastest setting; the speculation watch, window polling and quick settles are tighter.
+
 ## [0.0.9] - 2026-12-02
 
 - **Builds install as an update.** Every APK from this fork is signed with the fork's own key (app/openphoneuse-signing/), so it installs over the build already on the phone. An install from an older Actions run, signed with a throwaway debug key, has to be removed once. The APK workflow fails when the built APK is signed with any other certificate.

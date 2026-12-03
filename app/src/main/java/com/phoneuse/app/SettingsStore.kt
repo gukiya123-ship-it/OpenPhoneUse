@@ -34,7 +34,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class AssistAction { SUGGEST, TYPE }
 
 /** Settings "조작 속도": every settle wait of the agent is multiplied by [waitScale]. */
-enum class ControlSpeed(val waitScale: Double) { FAST(0.7), NORMAL(1.0), SLOW(1.4) }
+enum class ControlSpeed(val waitScale: Double) { TURBO(0.55), FAST(0.7), NORMAL(1.0), SLOW(1.4) }
 
 /** Settings "글자 크기": multiplies the system font scale inside the app. */
 enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f) }
@@ -174,7 +174,7 @@ class SettingsStore internal constructor(
     val understandNotifications: Flow<Boolean> = store.data.map { it[UNDERSTAND_NOTIFICATIONS] ?: true }
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], AssistAction.SUGGEST) }
-    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.NORMAL) }
+    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.FAST) }
 
     /** Settings "오늘 요약 받기": minute of the day for the daily digest notification; -1 = off. */
     val summaryMinute: Flow<Int> = store.data.map { prefs -> prefs[SUMMARY_MINUTE]?.takeIf { it in -1 until DAY_MINUTES } ?: DEFAULT_SUMMARY_MINUTE }

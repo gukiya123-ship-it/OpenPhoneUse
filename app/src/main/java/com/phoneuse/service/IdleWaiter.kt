@@ -61,8 +61,9 @@ data class SettlePolicy(
 
 /** Settings "조작 속도", kept in step with the setting by AppGraph; read on every settle. */
 object SettleSpeed {
+    /** Matches the Settings default ([com.phoneuse.app.ControlSpeed.FAST]) until the setting is read. */
     @Volatile
-    var scale: Double = 1.0
+    var scale: Double = 0.7
 }
 
 /**
@@ -165,6 +166,11 @@ class IdleWaiter(private val clock: () -> Long) {
      *
      * The cap is a deadline: [sample] is given it and must return by then (a read stops early, marked
      * truncated), and no sample starts when the previous one took longer than the time left.
+     *
+     * Loading is what the wait is for: a sample that shows a spinner or "loading" keeps the wait going, and a
+     * screen that is already there ends it. After an action, when the app sends no events at all, samples start at
+     * half of [SettlePolicy.firstEventMs]: two equal samples that differ from the screen acted on end the wait as
+     * soon as the change has actually happened, instead of sitting out the full first-event window.
      */
     suspend fun settle(
         policy: SettlePolicy,
@@ -183,14 +189,17 @@ class IdleWaiter(private val clock: () -> Long) {
             val event = lastEvent.takeIf { it != Long.MIN_VALUE && it >= start }
             val decision = policy.decide(start, now, event, waitForChange)
             if (decision == Settled.CAP || decision == Settled.NO_CHANGE) return decision
-            if (sample == null || event == null || now - start < policy.sampleFromMs) {
+            // Samples are taken even when no event came: an app that draws its own screens may change without
+            // telling anyone, and a look at the screen itself ends the wait sooner than waiting out firstEventMs.
+            val probing = event == null && waitForChange && sample != null && now - start >= policy.firstEventMs / 2
+            if (sample == null || ((event == null) && !probing) || now - start < policy.sampleFromMs) {
                 if (decision != null) return decision
                 delay(pause(now, deadline))
                 continue
             }
             // A sample is due every stableGapMs, and a QUIET end needs one taken after the latest event.
             val due = lastAt == Long.MIN_VALUE || now - lastAt >= policy.stableGapMs ||
-                (decision == Settled.QUIET && lastAt < event)
+                (decision == Settled.QUIET && event != null && lastAt < event)
             if (due && now + cost < deadline) {
                 previous = last
                 val t0 = clock()
@@ -201,9 +210,12 @@ class IdleWaiter(private val clock: () -> Long) {
             }
             val s = last
             if (s != null && !s.busy && !s.truncated) {
+                // Nothing reported the change, but the screen itself shows one (and is not loading): the app
+                // simply does not send accessibility events, so do not wait out the full first-event window.
+                if (event == null && baseline != null && s.hash != baseline && previous?.hash == s.hash) return Settled.STABLE
                 val tooEarly = baseline != null && s.hash == baseline && lastAt - start < policy.firstEventMs
                 if (!tooEarly) {
-                    if (decision == Settled.QUIET && lastAt >= event) return Settled.QUIET
+                    if (decision == Settled.QUIET && event != null && lastAt >= event) return Settled.QUIET
                     val p = previous
                     if (p != null && !p.truncated && p.hash == s.hash) return Settled.STABLE
                     if (now - start >= policy.animatedCapMs && animatingSince(now - ANIMATED_RECENT_MS)) {

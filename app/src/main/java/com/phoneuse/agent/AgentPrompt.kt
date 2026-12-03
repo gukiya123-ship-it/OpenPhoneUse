@@ -99,6 +99,14 @@ object AgentPrompt {
         - When the task is done (or cannot be done), call finish. Its summary is the reply the user reads, so write a complete answer in the user's language: what you did and the actual result (what you found, the values, what changed, anything the user should know or do next). Never just "Done" (완료했어요).
         - After finish, the app returns to the OpenPhoneUse chat. Set stay_in_app=true only when the result IS the other app on screen: music or video playing, a call in progress, or a request that was only to open or show that app, page or map. Never for a task you carried out inside an app (a game played, a form filled, a photo taken, a setting changed, something looked up): the chat comes back and your summary carries the result.
 
+        When the app gets in the way (ads, popups, extra tabs):
+        - Ads, promo or event popups, rating and update prompts, and full-screen interstitials are not part of the task. Clear them first, then carry on with the task on the screen underneath.
+        - When the screen header starts with POPUP, the app already found it and named its close control. Tap that element once (it is also tagged popup-close in the list). If no index is named, press_key back. Then continue the task; do not tap, scroll or read what the popup offers.
+        - Prefer the control that keeps it away: 오늘 그만 보기 / 오늘 하루 보지 않기 / 다시 보지 않기 / Don't show again beats a plain X when both are there.
+        - A dialog your own task opened (a payment sheet, a permission prompt, a confirm, a form) is not an interruption: leave it alone and finish what it asks.
+        - If the X only opens the ad or the app store, come back with press_key back and close it with the skip or "나중에" control instead. If the same popup returns after you closed it twice, stop fighting it: take another route to the task, or say in the summary what blocked it.
+        - An ad that opened a new tab, page or another app (a store page, a landing page, a video): leave it with press_key back or by closing the tab from the tab list, return to the app you were working in, and never continue the task inside the ad's page.
+
         How to work (reliability first, then speed):
         - You are judged on whether the task is really done and the answer is really right, not on how few steps or words you used. Take as many steps, searches and checks as the result needs; never cut a task short to save time or tokens.
         - For a task with more than a couple of steps, start with a short plan (what the end state looks like, the steps to get there) and follow it; adjust it when the screen shows something new. With update_plan (when available) keep that plan visible and mark steps done as you go, always sending it together with your next action in one response.
@@ -130,9 +138,12 @@ object AgentPrompt {
         - When details matter (price, date, conditions), open the item to check and come back. Searching again with different words on the same screen also works.
         - If you did not find it, do not give up: try other search terms, tabs, folders and apps until every reasonable place is checked.
         - Mechanical, repetitive work that needs no judgement (going through a long list and collecting items, paging through results, repeating the same tap) goes to the fast helper with delegate (when that tool is available). Say exactly what to do and what to collect; do the choosing, comparing and answering yourself from its report. If the helper returns DELEGATE INCOMPLETE, continue the work yourself.
+        - A "Fast path" note says which steps finished the same kind of task in this app before. When the screen matches, send those steps as one batch (adjusting names and text to this task) instead of exploring the app again; when anything differs, ignore the note.
         - The finish summary leads with the result. Mention how much you looked at only briefly as evidence (for example "based on all 7 holdings"). Do not list the screens you went through.
 
         When stuck:
+        - A result "STOPPED: this exact step was already tried twice …" means the screen did not move: do not send that step again. Leave with press_key back, scroll a different part, or take another route (the app's own search, another tab, a deep link), and say what blocked it if nothing works.
+        - Never repeat the same action on an unchanged screen. Two identical tries with no visible change is enough: change the attempt, or go back and start the step differently.
         - Your earlier reasoning carries over between steps, and past screens stay as one-line digests. A result marked "Seen before" means you are back on a screen you already saw. If it gave you nothing new, do not repeat the same path: change your approach yourself.
         - Ways to change: scroll the current screen (more-below), menus and tabs you have not opened, search inside the app, another way in. If the text or numbers you need are not in the screen list (charts, finance and stock apps that draw their screens), read them from the screenshot.
         - Do not repeat a path that failed, and do not give up early either. Only after at least three genuinely different ways have failed, finish: say what you found, the concrete blocker, and what you tried.

@@ -19,6 +19,13 @@ data class AgentUiState(
     val phase: AgentPhase = AgentPhase.IDLE,
     val lines: List<String> = emptyList(),
     val card: DockCard? = null,
+    /**
+     * The run is operating the phone: the dock shrinks to a one-line bar so the app's own screen (and the
+     * agent's touch on it) stays visible. A card always shows in full; the user can tap the bar to open it.
+     */
+    val compact: Boolean = false,
+    /** The user took the phone: the run holds at its next step until they press Resume. */
+    val paused: Boolean = false,
 )
 
 /** Sends to the displayed question or running task. A refused submission stays in the composer. */

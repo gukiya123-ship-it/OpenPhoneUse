@@ -264,6 +264,18 @@ class ToolExecutor(
     /** The live screen's hash (see [DeviceController.screenHash]). */
     suspend fun liveScreenHash(): Int? = device.screenHash()
 
+    /**
+     * The user had the phone: nothing read or tried before may stand in for the screen now, and the loop detector
+     * starts over on it.
+     */
+    fun refreshAfterUser() {
+        lastRead = null
+        actedOn = null
+        lastTriedStep = null
+        lastTriedScreen = null
+        sameTried = 0
+    }
+
     suspend fun observe(): ToolResult {
         markThirdParty()
         return screenResult("", refresh())
@@ -303,6 +315,9 @@ class ToolExecutor(
                 (screen.captureBlocked || protectedApps[screen.packageName] == true)
             ) {
                 throw WithheldScreen(screen)
+            }
+            if (screen != null && call.name in REPEAT_WATCHED) {
+                repeatNote(call.name, call.argumentsJson, screen)?.let { return screenResult(it, screen) }
             }
             dispatch(call, args, screen)
         } catch (e: ScreenInterruptedException) {
@@ -368,6 +383,27 @@ class ToolExecutor(
      * the step compares against it.
      */
     private var actedOn: CompressedScreen? = null
+
+    /** The last step that changed the screen (tool + arguments) and the screen it was aimed at. */
+    private var lastTriedStep: String? = null
+    private var lastTriedScreen: Int? = null
+
+    /** How many times in a row that same step was tried on that same, unchanged screen. */
+    private var sameTried = 0
+
+    /**
+     * Stops a step that keeps being sent to a screen that does not move: the same tool with the same arguments,
+     * on the same screen three times. A fourth try cannot work, so the model is told to leave instead (back,
+     * scroll, another route) and the step is not run. Null while the step may run.
+     */
+    private fun repeatNote(name: String, argsJson: String, screen: CompressedScreen): String? {
+        val signature = name + '\u0000' + argsJson
+        val hash = screen.text.hashCode()
+        sameTried = if (signature == lastTriedStep && hash == lastTriedScreen) sameTried + 1 else 1
+        lastTriedStep = signature
+        lastTriedScreen = hash
+        return if (sameTried >= REPEAT_LIMIT) REPEAT_STOPPED else null
+    }
 
     /** The live screen: [live] when the caller just read it (batch steps after the first), else read now. */
     private suspend fun liveScreen(live: CompressedScreen?): CompressedScreen =
@@ -1296,6 +1332,18 @@ class ToolExecutor(
         }
 
         private fun squash(t: String) = t.lowercase().replace(Regex("\\s+"), "")
+
+        /** Steps whose endless repetition is a dead end: they change a screen the model is treating as stuck. */
+        private val REPEAT_WATCHED = setOf("tap", "long_press", "type_text", "scroll", "batch", "press_key")
+
+        /** The third identical attempt on the same unchanged screen is refused. */
+        private const val REPEAT_LIMIT = 3
+
+        /** Told to the model instead of running the step that keeps failing to move the screen. */
+        private const val REPEAT_STOPPED =
+            "STOPPED: this exact step was already tried twice on this same screen and nothing changed. Nothing was done. " +
+                "Do not send it again: escape with press_key back, scroll the screen somewhere else, or take another route " +
+                "(the app's own search, another tab, a deep link)."
 
         private val BATCH_TOOLS = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait",

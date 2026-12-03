@@ -23,7 +23,7 @@ object Speculation {
     var enabled: Boolean = true
 
     /** Live screen checks while the model thinks, at most this often. */
-    const val POLL_MS = 120L
+    const val POLL_MS = 80L
 
     /** Restarts per step; after that the step waits like before. */
     const val MAX_RESTARTS = 2

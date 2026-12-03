@@ -42,6 +42,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,6 +165,8 @@ fun DockContent(
     onVoice: () -> Unit = {},
     onMoveHandoff: () -> Unit = {},
     handoffSize: IntSize? = null,
+    onPause: () -> Unit = {},
+    onResume: () -> Unit = {},
 ) {
     val card = state.card
     if (card is DockCard.HandOff) {
@@ -179,8 +182,15 @@ fun DockContent(
 
     var wantKeyboard by remember { mutableStateOf(false) }
     var sendRefused by remember(draft.text) { mutableStateOf(false) }
+    // While the agent operates the phone the dock is a one-line bar; a tap opens the full panel.
+    var opened by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+
+    if (card == null && (state.paused || (state.compact && !opened))) {
+        CompactBar(state, onStop, onPause, onResume, onOpen = { opened = true })
+        return
+    }
 
     LaunchedEffect(wantKeyboard) {
         if (wantKeyboard) {
@@ -258,7 +268,17 @@ fun DockContent(
                 )
             }
             if (card == null) {
-                StatusHeader(state.phase, onStop)
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    StatusHeader(state.phase, onStop, Modifier.weight(1f))
+                    PauseChip(state.paused, onPause, onResume)
+                    IconBtn(
+                        PuIcons.ChevronDown,
+                        tr("Shrink to one line", "한 줄로 접기"),
+                        onClick = { opened = false },
+                        tint = c.textSub,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
                 LogLines(state)
                 input(tr("Add instruction…", "지시 추가…"), false)
                 Row(
@@ -284,11 +304,42 @@ fun DockContent(
     }
 }
 
+/** Pause / Resume: the user takes the screen while the agent holds its next step. */
 @Composable
-private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit) {
+private fun PauseChip(paused: Boolean, onPause: () -> Unit, onResume: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (paused) c.accent else c.sunken)
+            .clickable(role = Role.Button, onClickLabel = if (paused) tr("Resume", "계속") else tr("Pause", "일시정지")) {
+                if (paused) onResume() else onPause()
+            }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (paused) PuIcons.Play else PuIcons.Pause,
+            null,
+            tint = if (paused) c.surface else c.text,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (paused) c.surface else c.text,
+        )
+    }
+}
+
+@Composable
+private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val c = pu
     val live = phase == AgentPhase.THINKING || phase == AgentPhase.ACTING
-    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         StatusDot(live)
         Spacer(Modifier.width(10.dp))
         Text(
@@ -315,6 +366,72 @@ private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit) {
             Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
             Spacer(Modifier.width(6.dp))
             Text(tr("Stop", "중단"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
+        }
+    }
+}
+
+/**
+ * The dock folded to one line while the agent operates the phone: the step it is on, Stop, and a tap anywhere to
+ * open the full panel. It keeps the app's own screen (and the agent's touch on it) visible.
+ */
+@Composable
+private fun CompactBar(state: AgentUiState, onStop: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onOpen: () -> Unit) {
+    val c = pu
+    val shape = RoundedCornerShape(20.dp)
+    Box(
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+                .clip(shape)
+                .background(c.surface.copy(alpha = 0.92f))
+                .border(1.dp, if (c.dark) c.line else Color(0xFFF6DCD1), shape)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = tr("Open the working panel", "작업 패널 열기"),
+                    onClick = onOpen,
+                )
+                .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StatusDot(!state.paused && (state.phase == AgentPhase.THINKING || state.phase == AgentPhase.ACTING))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (state.paused) {
+                    tr("Paused · the screen is yours", "일시정지 · 화면은 당신 거예요")
+                } else {
+                    state.lines.lastOrNull() ?: tr("Operating the phone", "폰 조작 중")
+                },
+                Modifier.weight(1f),
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = c.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            PauseChip(state.paused, onPause, onResume)
+            Box(
+                Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(c.dangerSoft)
+                    .clickable(role = Role.Button, onClick = onStop)
+                    .padding(start = 10.dp, end = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(tr("Stop", "중단"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
+            }
+            IconBtn(
+                PuIcons.ChevronUp,
+                tr("Open the working panel", "작업 패널 열기"),
+                onClick = onOpen,
+                tint = c.textSub,
+                modifier = Modifier.size(34.dp),
+            )
         }
     }
 }

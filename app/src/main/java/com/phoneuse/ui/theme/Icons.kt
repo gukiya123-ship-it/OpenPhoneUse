@@ -72,6 +72,8 @@ object PuIcons {
     }
     val Expand by lazy { stroke("expand", 2.2f, "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7") }
     val Close by lazy { stroke("close", 2.2f, "M6 6l12 12M18 6 6 18") }
+    val Pause by lazy { stroke("pause", 2.2f, "M9 5v14M15 5v14") }
+    val Play by lazy { stroke("play", 2.2f, "M8 5l11 7-11 7z") }
 
     // Attach sheet (ChatPhoto board).
     val Camera by lazy { stroke("camera", 2.1f, "M4 8h3l2-3h6l2 3h3v11H4z", circle(12f, 13f, 3.5f)) }

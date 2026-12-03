@@ -31,6 +31,7 @@ import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.ScreenBusy
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.agent.SettleKind
+import com.phoneuse.i18n.tr
 import android.os.SystemClock
 import com.phoneuse.screen.UiNode
 import kotlinx.coroutines.Dispatchers
@@ -303,6 +304,10 @@ class AccessibilityDeviceController(
             val n = cur ?: return false
             if (n.isEnabled && (if (long) n.isLongClickable else n.isClickable)) {
                 if (!n.isVisibleToUser) return false
+                val label = node.text ?: node.contentDescription
+                overlay?.showAction(
+                    node.bounds, label, tr(if (long) "long press" else "tap", if (long) "길게 누름" else "탭"),
+                )
                 overlay?.showTouch(node.bounds.centerX, node.bounds.centerY, long = long)
                 return n.performAction(action)
             }
@@ -440,6 +445,7 @@ class AccessibilityDeviceController(
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
+        overlay?.showAction(node.bounds, node.text ?: node.hint ?: node.contentDescription, tr("type", "입력"))
         val live = reader.resolve(node)
         if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
         // Fallback: tap the field and type into whatever took input focus, if it is safe to.
@@ -698,7 +704,8 @@ class AccessibilityDeviceController(
         const val CLICK_PARENT_DEPTH = 3
         const val TAP_MS = 50L
         const val APP_WINDOW_WAIT_MS = 2000L
-        const val APP_WINDOW_POLL_MS = 100L
+        /** Polled often: this wait runs only while no app window is up, and it comes before every read. */
+        const val APP_WINDOW_POLL_MS = 50L
 
         /** How long a window with nothing in it is waited for (a page not laid out yet). */
         const val BLANK_WAIT_MS = 1000L
@@ -727,9 +734,9 @@ class AccessibilityDeviceController(
          * Quick settles for speculative steps (see [Speculation]): they end at the first quiet point or a short
          * cap, and the agent loop watches the screen for the rest of the full settle while the model thinks.
          */
-        val QUICK_SETTLE = SettlePolicy(firstEventMs = 250, quietMs = 150, capMs = 600, animatedCapMs = 400)
-        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 600, quietMs = 300, capMs = 1200, animatedCapMs = 900, sampleFromMs = 600)
-        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 400, quietMs = 300, capMs = 1200, animatedCapMs = 800, sampleFromMs = 400)
+        val QUICK_SETTLE = SettlePolicy(firstEventMs = 220, quietMs = 150, capMs = 500, animatedCapMs = 350)
+        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 500, quietMs = 300, capMs = 1000, animatedCapMs = 800, sampleFromMs = 500)
+        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 350, quietMs = 300, capMs = 1000, animatedCapMs = 700, sampleFromMs = 350)
 
         /** How old a settle sample may be and still stand in for the read after the settle. */
         const val SAMPLE_REUSE_MS = 400L
@@ -741,7 +748,7 @@ class AccessibilityDeviceController(
         const val READ_BUDGET_MS = 4000L
 
         /** The speculation watch's reads give up sooner: an unfinished one just stops the watch. */
-        const val SCREEN_HASH_BUDGET_MS = 400L
+        const val SCREEN_HASH_BUDGET_MS = 300L
 
         /** The screens handed out recently, to find a settle baseline's structural hash. */
         const val SHOWN_KEPT = 4

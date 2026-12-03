@@ -19,6 +19,11 @@ class CompressedScreen(
     val listContinues: Boolean = false,
     /** This observation was redacted after capture failed. Screen actions need a fresh visible observation. */
     val captureBlocked: Boolean = false,
+    /**
+     * The ad, promo or update popup over the screen, when one was found (see [PopupGuard]): the header names its
+     * close control by index, and that element's line is tagged "popup-close".
+     */
+    val popup: PopupGuard.Popup? = null,
 ) {
     /** Where to touch element [index]: the centre of its bounds clipped to the display. */
     fun tapPoint(index: Int): Pair<Int, Int> {
@@ -32,6 +37,12 @@ object TreeCompressor {
     private const val MAX_LABEL = 80
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
+    /** In the header when an ad or promo popup covers the screen, with the element that closes it. */
+    const val POPUP_AD = "POPUP (ad/promo): not part of the task — tap"
+    const val POPUP_INTERSTITIAL = "POPUP (full-screen ad): not part of the task — tap"
+    /** In the header when the popup's close control is not in the list (beyond its limit). */
+    const val POPUP_CLOSE_WITH_BACK = "close it first with press_key back"
+    private const val POPUP_FIRST = "first, then continue your task"
 
     private class Entry(val node: UiNode, val fullLabel: String) {
         val label = truncate(fullLabel)
@@ -46,34 +57,50 @@ object TreeCompressor {
         val elements = LinkedHashMap<Int, UiNode>()
         val labels = LinkedHashMap<Int, String>()
         val fullLabels = LinkedHashMap<Int, String>()
+        // Found before the lines are written, so the close control's line can be tagged.
+        val popup = PopupGuard.find(s)
+        val closeIndex = popup?.let { p -> shown.indexOfFirst { it.node === p.close }.takeIf { it >= 0 }?.plus(1) } ?: 0
         val sb = StringBuilder()
         sb.append("app: ").append(s.packageName).append(" | screen ")
             .append(s.displayWidth).append('x').append(s.displayHeight)
         if (s.keyboardVisible) sb.append(" | keyboard open")
         val continues = shown.any { it.node.scrollable && it.node.moreAfter && !it.node.horizontal }
         if (continues) sb.append(" | $LIST_CONTINUES")
+        // One line of the header says what the screen is and what to do with it, so the model never spends a
+        // step working out that the popup is not the task.
+        if (popup != null) {
+            val head = if (popup.kind == PopupGuard.Kind.INTERSTITIAL) POPUP_INTERSTITIAL else POPUP_AD
+            sb.append(" | ")
+            if (closeIndex > 0) {
+                sb.append(head).append(" [").append(closeIndex).append("] \"")
+                    .append(shown[closeIndex - 1].label).append("\" ").append(POPUP_FIRST)
+            } else {
+                sb.append(head).append(' ').append(POPUP_CLOSE_WITH_BACK).append(' ').append(POPUP_FIRST)
+            }
+        }
         shown.forEachIndexed { idx, e ->
             val i = idx + 1
             elements[i] = e.node
             labels[i] = e.label
             fullLabels[i] = e.fullLabel
-            sb.append('\n').append(line(i, e, s))
+            sb.append('\n').append(line(i, e, s, popup != null && e.node === popup.close))
         }
         val omitted = entries.size - shown.size
         if (omitted > 0) sb.append("\n... ($omitted more elements omitted)")
         return CompressedScreen(
             sb.toString(), elements, labels, s.packageName, fullLabels, s.displayWidth, s.displayHeight, s.density,
-            continues,
+            continues, popup = popup,
         )
     }
 
-    private fun line(i: Int, e: Entry, s: ScreenSnapshot): String {
+    private fun line(i: Int, e: Entry, s: ScreenSnapshot, popupClose: Boolean): String {
         val n = e.node
         val sb = StringBuilder()
         sb.append('[').append(i).append("] ")
             .append(n.className?.substringAfterLast('.')?.ifEmpty { null } ?: "View")
             .append(" \"").append(e.label).append('"')
         if (n.clickable) sb.append(" clickable")
+        if (popupClose) sb.append(" popup-close")
         if (n.editable) sb.append(" editable")
         if (n.scrollable) {
             sb.append(" scrollable")

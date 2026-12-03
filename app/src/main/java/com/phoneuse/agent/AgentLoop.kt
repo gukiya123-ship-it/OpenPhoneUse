@@ -79,6 +79,12 @@ sealed interface AgentEvent {
      * and finish's [summary].
      */
     data class DeviceTaskDone(val packageName: String, val actions: List<String>, val summary: String = "") : AgentEvent
+
+    /**
+     * The screen a step was shown (JPEG, as the model saw it): the chat shows it as that step's thumbnail while
+     * the run goes on, so the user can check each step by eye. Never written to the database.
+     */
+    data class Shot(val jpeg: ByteArray) : AgentEvent
     data class Usage(val step: Int, val inputTokens: Int, val outputTokens: Int, val millis: Long, val cachedTokens: Int = 0) : AgentEvent
     /** [stayInApp]: the model's finish said the result is the other app on screen (see ReturnPolicy). */
     data class Finished(val summary: String, val stayInApp: Boolean = false) : AgentEvent
@@ -136,6 +142,11 @@ class AgentLoop(
     private val inputBudgetChars: Int = INPUT_BUDGET_CHARS,
     /** Jitter for retry waits (tests pass a seeded one). */
     private val random: kotlin.random.Random = kotlin.random.Random.Default,
+    /**
+     * Where the run holds while the user takes the phone (the overlay's Pause, or their own touch on the screen);
+     * null = no pause. It only ever holds between steps.
+     */
+    private val pause: PauseGate? = null,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
@@ -292,6 +303,14 @@ class AgentLoop(
         var watch: ScreenWatch? = null
         var overflowRetried = false
         while (true) {
+            // The user took the phone: hold here, then go on from whatever screen they left behind.
+            if (pause?.await() == true) {
+                executor.refreshAfterUser()
+                executor.observe().let { observed ->
+                    observed.screen?.let { current = it }
+                    addOutput(InputItem.UserText(RESUMED + observed.output.removePrefix("# Screen\n")), observed.screen)
+                }
+            }
             addSteering(input)
             if (step >= maxSteps) throw Fail(tr("Step limit exceeded", "단계 한도 초과"))
             step++
@@ -406,6 +425,16 @@ class AgentLoop(
                     r.screen?.let { current = it }
                     continue
                 }
+                if (pause?.await() == true) {
+                    // The phone was the user's while this call was being decided: it was chosen on a screen that
+                    // may be gone, so nothing is run and the model gets the screen the user left behind.
+                    executor.refreshAfterUser()
+                    val observed = executor.observe()
+                    current = observed.screen
+                    input += call
+                    addOutput(InputItem.FunctionOutput(call.callId, RESUMED + observed.output.removePrefix("# Screen\n")), observed.screen)
+                    continue
+                }
                 val result = executor.execute(call, current)
                 // Debug builds only: arguments and outputs carry typed text, messages and screen contents.
                 if (BuildConfig.DEBUG) {
@@ -416,7 +445,11 @@ class AgentLoop(
                 val output = if (overridden) NOT_FINISHED else result.output
                 input += call
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
-                result.screenshot?.let { addImage(input, it) }
+                result.screenshot?.let {
+                    addImage(input, it)
+                    // What the step saw, for the chat's step thumbnails (memory only, never stored).
+                    emit(AgentEvent.Shot(it))
+                }
                 result.screen?.let { current = it }
                 result.card?.let { emit(AgentEvent.Card(it)) }
                 result.remembered?.let { emit(AgentEvent.Remembered(it)) }
@@ -745,6 +778,9 @@ class AgentLoop(
         /** How much of an older tool result a trim keeps. */
         const val TRIM_HEAD_CHARS = 400
         const val TRIMMED = "\n[…trimmed]"
+
+        /** Sent when the user paused the run and resumed it: what the agent was about to do may not apply any more. */
+        const val RESUMED = "# The user took the phone and gave it back (see the screen below): check it again before acting\n"
 
         /** Starts the note sent when the screen changed while the model was deciding (see [Speculation]). */
         const val SCREEN_CHANGED = "# Screen changed while you were deciding (act on this one)\n"
