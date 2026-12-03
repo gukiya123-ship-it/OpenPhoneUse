@@ -29,8 +29,16 @@ object PopupGuard {
     /**
      * The screen's interruption, or null. Windows are judged from largest to smallest, so a full-screen ad is
      * found before the small dialog an app may float on top of it.
+     *
+     * A checkout is never an interruption, whatever it offers: its amounts and payment wording rule the screen
+     * out before anything is reported, so the note can never talk the model out of a payment it is making.
      */
     fun find(s: ScreenSnapshot): Popup? {
+        if (CHECKOUT.any { it in textOfAll(s) }) return null
+        return scan(s)
+    }
+
+    private fun scan(s: ScreenSnapshot): Popup? {
         val roots = s.appRoots
         if (roots.isEmpty()) return null
         val w = s.displayWidth
@@ -176,6 +184,12 @@ object PopupGuard {
         "광고",
     )
 
+    /** A checkout's own wording: the task's business, never an interruption. */
+    private val CHECKOUT = listOf(
+        "주문 금액", "결제 금액", "결제하기", "주문하기", "최종 결제", "결제 수단", "배송지", "받는 사람",
+        "order total", "payment method", "place order", "checkout", "shipping address",
+    )
+
     /** Review and update prompts: not selling, but still an interruption the task does not need. */
     private val NUDGE_MARKS = listOf(
         "리뷰", "review us", "rate us", "평가해", "별점", "만족하셨나요", "어떠셨나요",
@@ -192,6 +206,16 @@ object PopupGuard {
     private fun promoTitle(text: String): Boolean = text.length <= AD_TITLE_MAX && (promo(text) || nudge(text))
 
     // ---- text -----------------------------------------------------------------------------------
+
+    /** What every app window on the screen says, lower-cased and single-spaced (see [textOf]). */
+    private fun textOfAll(s: ScreenSnapshot): String {
+        val sb = StringBuilder()
+        for (root in s.appRoots) {
+            appendText(root, s, sb)
+            if (sb.length >= TEXT_MAX) break
+        }
+        return sb.toString().lowercase().replace(Regex("[\\s\\u00A0]+"), " ").trim()
+    }
 
     /** Everything the visible part of [node] says, lower-cased and single-spaced, up to [TEXT_MAX] chars. */
     fun textOf(node: UiNode, s: ScreenSnapshot): String {

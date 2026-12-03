@@ -130,6 +130,19 @@ class PopupGuardTest {
         assertNull(PopupGuard.find(screen))
     }
 
+    @Test fun aCheckoutIsNeverAnInterruption() {
+        // A payment sheet that mentions a coupon and offers a plain close: the task's own step, left alone.
+        val screen = snap(
+            window(
+                node(text = "쿠폰 적용", b = Bounds(0, 1500, 400, 1560)),
+                node(text = "결제 금액 12,000원", b = Bounds(0, 1700, 1080, 1780)),
+                node(text = "결제하기", b = Bounds(100, 2000, 980, 2100), clickable = true),
+                closeButton("닫기", Bounds(940, 1400, 1040, 1500)),
+            ),
+        )
+        assertNull(PopupGuard.find(screen))
+    }
+
     @Test fun noPopupKeepsTheHeaderAsBefore() {
         val c = TreeCompressor.compress(snap(window(node(text = "홈", b = Bounds(0, 100, 200, 200)))))
         assertEquals("app: com.example.shop | screen 1080x2400", c.text.lines().first())
