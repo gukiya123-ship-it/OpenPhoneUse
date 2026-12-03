@@ -47,6 +47,62 @@ class PauseResumeTest {
 
     private fun call(name: String, args: String) = InputItem.FunctionCall("c", name, args)
 
+    /** Keeps a copy of each model call's input, so a test can check what the model was shown. */
+    private class CapturingModel(private val script: List<ModelTurn>) : ModelClient {
+        private val queue = ArrayDeque(script)
+        val inputs = mutableListOf<List<InputItem>>()
+        override suspend fun next(
+            instructions: String,
+            input: List<InputItem>,
+            tools: List<ToolSpec>,
+            onTextDelta: (String) -> Unit,
+        ): ModelTurn {
+            inputs += input.toList()
+            return queue.removeFirst()
+        }
+    }
+
+    @Test fun anInstructionTypedWhilePausedGoesWithTheScreenLeftBehind() = runTest {
+        val gate = PauseGate()
+        val model = CapturingModel(listOf(ModelTurn(null, listOf(call("finish", """{"summary":"완료"}""")), null)))
+        val queue = SteeringQueue()
+        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()), queue, 20, pause = gate)
+        val events = mutableListOf<AgentEvent>()
+        gate.pause()
+        val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(events) }
+        runCurrent()
+        // The user types on the paused dock and sends: the runner queues it as their next instruction, then resumes.
+        queue.post("오른쪽 파란 버튼 눌러줘")
+        gate.resume()
+        job.join()
+        val texts = model.inputs.single().filterIsInstance<InputItem.UserText>().map { it.text }
+        val instruction = texts.indexOfFirst { it.contains("오른쪽 파란 버튼 눌러줘") }
+        assertTrue(instruction >= 0)
+        // It counts as the user's own words, and the screen it is about is the one read after the pause.
+        assertTrue(texts[instruction].startsWith("User instruction: "))
+        val screen = texts.indexOfLast { it.contains("검색") }
+        assertTrue("instruction at $instruction, screen at $screen", screen > instruction)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    @Test fun aResumeBeforeTheLoopHeldStillReReadsTheScreen() = runTest {
+        // Paused and resumed while a model call was in flight: the step it chose must not run unseen.
+        val gate = PauseGate().also { it.pause(); it.resume() }
+        val model = CapturingModel(listOf(ModelTurn(null, listOf(call("finish", """{"summary":"완료"}""")), null)))
+        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()), SteeringQueue(), 20, pause = gate)
+        val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(mutableListOf()) }
+        runCurrent()
+        job.join()
+        val texts = model.inputs.single().filterIsInstance<InputItem.UserText>().map { it.text }
+        assertTrue(texts.any { it.startsWith("# The user took the phone and gave it back") })
+    }
+
+    @Test fun theTookOverSignalIsConsumedOnce() = runTest {
+        val gate = PauseGate().also { it.pause(); it.resume() }
+        assertTrue(gate.await())
+        assertFalse(gate.await())
+    }
+
     @Test fun theGateHoldsUntilResume() = runTest {
         val gate = PauseGate()
         gate.pause()

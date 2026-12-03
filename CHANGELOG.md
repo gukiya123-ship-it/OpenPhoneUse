@@ -2,6 +2,13 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.11] - 2026-12-03
+
+- **A paused run takes an instruction where it stopped.** The panel shown while the run is paused now has an instruction field under Resume and Stop: type what to do, send it, and the run reads the screen in front of you and carries on with it. Correcting the agent no longer means stopping it and writing a new message in the chat.
+- **The screen stays yours while you type.** The paused bar is two lines at the bottom, only its field takes window focus (and the keyboard) while you type in it, and every touch outside the bar still reaches the app behind it. Sending drops the focus and the bar folds back to one line.
+- **Nothing is decided on a screen you changed.** A resume that arrives while the loop is still busy elsewhere (a model call in flight) now also makes it re-read the screen, so the step chosen on the screen you had is not run; the instruction you typed goes in with the fresh screen and counts as your own words.
+- The full panel says the screen is yours while paused, instead of that touch is locked.
+
 ## [Unreleased]
 
 - In a batch, the step right after a two-finger rotation or swipe checks screen capture again even when the screen looks unchanged, and a two-finger gesture makes one capture check before it starts instead of two.

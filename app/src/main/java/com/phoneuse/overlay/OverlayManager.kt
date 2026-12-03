@@ -178,7 +178,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 onStop = { onStop() },
                 onSubmit = { card ->
                     shown && !closing && card == state.value.card && draft.submit { text ->
-                        submitDockText(card, text, onCardResult, onSteer)
+                        // Typed on the paused dock: the user's next instruction, and the run goes on from here.
+                        if (card == null && state.value.paused) submitWhilePaused(text)
+                        else submitDockText(card, text, onCardResult, onSteer)
                     }
                 },
                 onCardResult = { id, result -> onCardResult(id, result) },
@@ -273,8 +275,21 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
 
+    /**
+     * Text the user typed on the paused dock: it is queued as their next instruction, and the run is resumed so it
+     * re-reads the screen in front of them and carries on with it. False when the run already ended (the text then
+     * stays in the field).
+     */
+    private fun submitWhilePaused(text: String): Boolean {
+        if (!onSteer(text)) return false
+        onResume()
+        return true
+    }
+
     /** The run holds for the user: the state says so and the screen is theirs again (no touch blocker). */
     fun setPaused(paused: Boolean) = onMain {
+        // Going on: the instruction field must not keep window focus (and the keyboard) over the app it works in.
+        if (!paused) dropInputFocus()
         state.value = state.value.copy(paused = paused)
         blocking = !paused
         applyState()

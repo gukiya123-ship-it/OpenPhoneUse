@@ -187,11 +187,6 @@ fun DockContent(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    if (card == null && (state.paused || (state.compact && !opened))) {
-        CompactBar(state, onStop, onPause, onResume, onOpen = { opened = true })
-        return
-    }
-
     LaunchedEffect(wantKeyboard) {
         if (wantKeyboard) {
             delay(120) // the window must become focusable before the IME can attach
@@ -222,6 +217,31 @@ fun DockContent(
         }
         sendRefused = false
         focusManager.clearFocus()
+        // A paused run goes on with it: the dock folds back to its one line over the app's screen.
+        if (state.paused) opened = false
+    }
+
+    // A paused run gets its own bar: the state, Resume, Stop, and an instruction field that resumes with it.
+    if (card == null && state.paused && !opened) {
+        PausedBar(
+            draft = draft,
+            onDraftChange = onDraftChange,
+            onSend = { send() },
+            onFocus = { focused ->
+                onInputFocus(focused)
+                if (focused) wantKeyboard = true
+            },
+            onResume = onResume,
+            onStop = onStop,
+            onOpen = { opened = true },
+            refused = sendRefused,
+        )
+        return
+    }
+
+    if (card == null && state.compact && !opened) {
+        CompactBar(state, onStop, onPause, onResume, onOpen = { opened = true })
+        return
     }
 
     val c = pu
@@ -269,7 +289,7 @@ fun DockContent(
             }
             if (card == null) {
                 Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusHeader(state.phase, onStop, Modifier.weight(1f))
+                    StatusHeader(state.phase, state.paused, onStop, Modifier.weight(1f))
                     PauseChip(state.paused, onPause, onResume)
                     IconBtn(
                         PuIcons.ChevronDown,
@@ -280,14 +300,27 @@ fun DockContent(
                     )
                 }
                 LogLines(state)
-                input(tr("Add instruction…", "지시 추가…"), false)
+                input(
+                    if (state.paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
+                    else tr("Add instruction…", "지시 추가…"),
+                    false,
+                )
                 Row(
                     Modifier.align(Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(PuIcons.Lock, null, tint = c.textSub, modifier = Modifier.size(12.dp))
+                    Icon(
+                        if (state.paused) PuIcons.Play else PuIcons.Lock,
+                        null,
+                        tint = c.textSub,
+                        modifier = Modifier.size(12.dp),
+                    )
                     Spacer(Modifier.width(4.dp))
-                    Text(tr("Screen touch is locked while I work", "작업 중에는 화면 터치가 잠겨요"), fontSize = 11.5.sp, color = c.textSub)
+                    Text(
+                        if (state.paused) tr("The screen is yours; sending carries on", "화면은 당신 거예요. 보내면 이어서 할게요")
+                        else tr("Screen touch is locked while I work", "작업 중에는 화면 터치가 잠겨요"),
+                        fontSize = 11.5.sp, color = c.textSub,
+                    )
                 }
             } else {
                 CardBody(card) { result -> onCardResult(card.id, result) }
@@ -336,14 +369,16 @@ private fun PauseChip(paused: Boolean, onPause: () -> Unit, onResume: () -> Unit
 }
 
 @Composable
-private fun StatusHeader(phase: AgentPhase, onStop: () -> Unit, modifier: Modifier = Modifier) {
+private fun StatusHeader(phase: AgentPhase, paused: Boolean, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val c = pu
-    val live = phase == AgentPhase.THINKING || phase == AgentPhase.ACTING
+    val live = !paused && (phase == AgentPhase.THINKING || phase == AgentPhase.ACTING)
     Row(modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         StatusDot(live)
         Spacer(Modifier.width(10.dp))
         Text(
-            when (phase) {
+            if (paused) {
+                tr("Paused · your screen", "일시정지 · 당신이 조작 중")
+            } else when (phase) {
                 AgentPhase.THINKING -> tr("Thinking", "생각 중")
                 AgentPhase.ACTING -> tr("Operating the phone", "폰 조작 중")
                 AgentPhase.WAITING_USER -> tr("Waiting for your answer", "답을 기다리는 중")
@@ -414,17 +449,7 @@ private fun CompactBar(state: AgentUiState, onStop: () -> Unit, onPause: () -> U
                 overflow = TextOverflow.Ellipsis,
             )
             PauseChip(state.paused, onPause, onResume)
-            Box(
-                Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(c.dangerSoft)
-                    .clickable(role = Role.Button, onClick = onStop)
-                    .padding(start = 10.dp, end = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(tr("Stop", "중단"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
-            }
+            StopChip(onStop)
             IconBtn(
                 PuIcons.ChevronUp,
                 tr("Open the working panel", "작업 패널 열기"),
@@ -433,6 +458,126 @@ private fun CompactBar(state: AgentUiState, onStop: () -> Unit, onPause: () -> U
                 modifier = Modifier.size(34.dp),
             )
         }
+    }
+}
+
+/**
+ * The dock while the run holds for the user: the state, Resume, Stop, and an instruction field under them. Text
+ * typed here is sent to the running task and resumes it from the screen in front of the user, so correcting the
+ * agent no longer means a Stop and a new message in the chat. The bar stays two lines tall, and only the field
+ * takes window focus (and the keyboard) while it is typed in, so the app behind keeps the rest of the screen.
+ */
+@Composable
+private fun PausedBar(
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    onSend: () -> Unit,
+    onFocus: (Boolean) -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+    onOpen: () -> Unit,
+    refused: Boolean,
+) {
+    val c = pu
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+                .clip(shape)
+                .background(c.surface.copy(alpha = 0.95f))
+                .border(1.dp, if (c.dark) c.line else Color(0xFFF6DCD1), shape)
+                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(false)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    tr("Paused", "일시정지"),
+                    Modifier.weight(1f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PauseChip(paused = true, onPause = {}, onResume = onResume)
+                Spacer(Modifier.width(6.dp))
+                StopChip(onStop)
+                IconBtn(
+                    PuIcons.ChevronUp,
+                    tr("Open the working panel", "작업 패널 열기"),
+                    onClick = onOpen,
+                    tint = c.textSub,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(c.sunken)
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                    if (draft.text.isEmpty()) {
+                        Text(
+                            tr("Type an instruction and I'll carry on", "지시를 입력하면 이어서 할게요"),
+                            fontSize = 13.5.sp,
+                            color = c.textSub,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { onFocus(it.isFocused) }
+                            .semantics { contentDescription = tr("Instruction to the agent", "에이전트에게 보낼 지시") },
+                        singleLine = true,
+                        textStyle = TextStyle(fontFamily = PlexSans, fontSize = 13.5.sp, color = c.text),
+                        cursorBrush = SolidColor(c.accent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSend() }),
+                    )
+                }
+                SendCircle(onSend, enabled = draft.text.isNotBlank(), size = 36.dp)
+            }
+            if (refused) {
+                Text(
+                    tr("Not sent: the task has just ended", "지금은 보낼 수 없어요. 작업이 끝났는지 확인해 주세요"),
+                    Modifier.padding(horizontal = 6.dp),
+                    fontSize = 12.sp,
+                    color = c.textSub,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopChip(onStop: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(c.dangerSoft)
+            .clickable(role = Role.Button, onClick = onStop)
+            .padding(start = 10.dp, end = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(tr("Stop", "중단"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
     }
 }
 

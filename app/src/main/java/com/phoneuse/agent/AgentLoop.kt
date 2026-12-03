@@ -305,6 +305,8 @@ class AgentLoop(
         while (true) {
             // The user took the phone: hold here, then go on from whatever screen they left behind.
             if (pause?.await() == true) {
+                // An instruction typed on the paused overlay comes before the screen it is about.
+                addSteering(input)
                 executor.refreshAfterUser()
                 executor.observe().let { observed ->
                     observed.screen?.let { current = it }
@@ -433,6 +435,8 @@ class AgentLoop(
                     current = observed.screen
                     input += call
                     addOutput(InputItem.FunctionOutput(call.callId, RESUMED + observed.output.removePrefix("# Screen\n")), observed.screen)
+                    // What they typed while it held: after the call's output, so the call keeps its own answer.
+                    addSteering(input)
                     continue
                 }
                 val result = executor.execute(call, current)
