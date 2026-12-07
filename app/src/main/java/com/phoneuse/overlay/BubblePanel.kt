@@ -156,6 +156,13 @@ internal fun BubblePanel(
                     .clip(RoundedCornerShape(23.dp))
                     .background(c.sunken)
                     .border(1.dp, c.inputBorder, RoundedCornerShape(23.dp))
+                    .clickable(
+                        interactionSource = null,
+                        indication = null,
+                    ) {
+                        runCatching { focus.requestFocus() }
+                        keyboard?.show()
+                    }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {

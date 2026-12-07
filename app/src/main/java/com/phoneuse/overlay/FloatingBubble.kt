@@ -97,6 +97,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         p.x = start.x
         p.y = start.y
         val view = composeView { BubbleDot(onTap = ::togglePanel, onDrag = ::drag, onDragEnd = ::drop) }
+        owner.resume()
         wm.addView(view, p)
         dot = view
         dotParams = p
@@ -157,6 +158,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         if (panelOpen || closed || busy || capturing) return@onMain
         if (dot == null) return@onMain
         panelOpen = true
+        owner.resume()
         val area = area()
         val width = (area.right - area.left - dp(PANEL_SIDE_DP) * 2).coerceAtLeast(dp(MIN_PANEL_DP))
         val p = WindowManager.LayoutParams(
@@ -183,9 +185,13 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 onStop = { AppGraph.runner.stop() },
                 onClose = { closePanel() },
             )
+        }.apply {
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
         try {
             wm.addView(view, p)
+            view.post { view.requestFocus() }
         } catch (e: RuntimeException) {
             // The connection can go while the panel is being added; the button stays usable.
             Log.w(TAG, "panel refused", e)
