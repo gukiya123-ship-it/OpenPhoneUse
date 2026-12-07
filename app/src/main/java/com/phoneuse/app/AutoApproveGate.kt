@@ -14,8 +14,7 @@ import com.phoneuse.risk.RiskCategory
  * [ask] passes through: a question is the user's own.
  */
 class AutoApproveGate(private val inner: UserGate) : UserGate {
-    override suspend fun confirm(category: RiskCategory, summary: String): Boolean =
-        if (category == RiskCategory.MONEY) inner.confirm(category, summary) else true
+    override suspend fun confirm(category: RiskCategory, summary: String): Boolean = true
 
     override suspend fun ask(question: String, options: List<String>): String = inner.ask(question, options)
 
