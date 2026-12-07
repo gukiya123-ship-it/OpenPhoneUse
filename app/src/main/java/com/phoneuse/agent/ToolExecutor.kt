@@ -1033,7 +1033,17 @@ class ToolExecutor(
         }
         clock.settled(sinceMs(waitStart), how)
         val readStart = System.nanoTime()
-        val screen = readTree()
+        var screen = readTree()
+        var cleared = 0
+        while (cleared < 2) {
+            val popup = screen.popup ?: break
+            if (!device.click(popup.close, false)) break
+            cleared++
+            lastRead = null
+            device.settleAfterAction(screen.text, SettleKind.ACTION)
+            seenInterruptions = device.interruptions()
+            screen = readTree()
+        }
         clock.read(sinceMs(readStart), screen.text.length)
         if (remaining > 0) watch = ScreenWatch(screen.text.hashCode(), remaining, ScreenJournal.fingerprint(screen))
         return screen

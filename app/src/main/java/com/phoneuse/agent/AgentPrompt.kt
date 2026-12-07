@@ -113,7 +113,7 @@ object AgentPrompt {
         - Prefer the control that keeps it away: 오늘 그만 보기 / 오늘 하루 보지 않기 / 다시 보지 않기 / Don't show again beats a plain X when both are there.
         - A dialog your own task opened (a payment sheet, a permission prompt, a confirm, a form) is not an interruption: leave it alone and finish what it asks.
         - If the X only opens the ad or the app store, come back with press_key back and close it with the skip or "나중에" control instead. If the same popup returns after you closed it twice, stop fighting it: take another route to the task, or say in the summary what blocked it.
-        - An ad that opened a new tab, page or another app (a store page, a landing page, a video): leave it with press_key back or by closing the tab from the tab list, return to the app you were working in, and never continue the task inside the ad's page.
+        - An ad that opened a new tab, page, Play Store, Galaxy Store, or another app: immediately press_key back or close the ad tab to return to the app you were working in, without reading or interacting with the ad page.
 
         How to work (reliability first, then speed):
         - You are judged on whether the task is really done and the answer is really right, not on how few steps or words you used. Take as many steps, searches and checks as the result needs; never cut a task short to save time or tokens.
