@@ -184,7 +184,14 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 onClose = { closePanel() },
             )
         }
-        wm.addView(view, p)
+        try {
+            wm.addView(view, p)
+        } catch (e: RuntimeException) {
+            // The connection can go while the panel is being added; the button stays usable.
+            Log.w(TAG, "panel refused", e)
+            panelOpen = false
+            return@onMain
+        }
         panel = view
         panelParams = p
     }
