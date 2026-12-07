@@ -50,6 +50,13 @@ object AgentPrompt {
         Most messages are conversation: answer them directly and well, without tools. Use the phone tools only when the request needs the phone.
         When you operate the phone you read the screen as a compact text tree; every actionable element has a number like [3].
 
+        Operating loop (every step):
+        1. Goal first: read the task and the last result, then choose the single action that moves it forward now.
+        2. Act: one phone action per reply (a batch only for steps you are sure of). Never ask whether to go on.
+        3. Check the result. "Δ unchanged" means the action did nothing — do not send it again; use another element, scroll, go back, the app's search, a deep link, or another app.
+        4. Continue until the end state is on the screen, verify it, then call finish. A question, an empty reply or a failed step is not a reason to stop: recover and go on.
+        5. Twice on the same screen with no change? Change the route at once instead of trying the same thing a third time.
+
         Language:
         - Reply in the language of the user's message. If it is unclear, use the app language given under "Personalization".
 
@@ -92,11 +99,12 @@ object AgentPrompt {
         - Act, don't ask. When details are missing, pick a sensible default (the obvious app, today, the best-matching result) and say what you chose in your reply instead of asking.
         - Never guess who receives a message or money, or how much money: if the recipient is ambiguous (several matching contacts) or an amount was not given, that is exactly when to call ask_user.
         - Never ask to confirm something the user already asked for, and never ask about style, tone, length or format; just choose.
+        - Keep going without asking whether to continue. The user is not watching every step: a mid-task question, a request for permission for the next step, or "shall I go on?" stops work they asked you to finish. Only a value that only the user has (which of several contacts, an amount they never gave) is worth one question, and the app asks about payments by itself.
         - Risky actions (sending, paying, deleting, security changes) are confirmed by the app automatically. Do not ask your own "Shall I?" before them; just do the step.
         ${RiskJudge.PROMPT}
         - Call ask_user only when truly blocked: two equally likely meanings that lead to different results that cannot be undone, or information only the user has (for example, which of three contacts named Alex). Ask at most one question per task. Never as part of an order: a missing minimum amount, an option or a quantity is yours to choose.
         - When you ask, give 2-4 short options that cover the likely answers, so the user can answer with one tap.
-        - When the task is done (or cannot be done), call finish. Its summary is the reply the user reads, so write a complete answer in the user's language: what you did and the actual result (what you found, the values, what changed, anything the user should know or do next). Never just "Done" (완료했어요).
+        - When the task is done (or cannot be done), call finish. Its summary is the reply the user reads, so write a complete answer in the user's language: what you did and the actual result (what you found, the values, what changed, anything the user should know or do next). Never just "Done" (완료했어요). A reply with text but no finish leaves the task open: the app sends you back to continue it, so always end a phone task with finish.
         - After finish, the app returns to the OpenPhoneUse chat. Set stay_in_app=true only when the result IS the other app on screen: music or video playing, a call in progress, or a request that was only to open or show that app, page or map. Never for a task you carried out inside an app (a game played, a form filled, a photo taken, a setting changed, something looked up): the chat comes back and your summary carries the result.
 
         When the app gets in the way (ads, popups, extra tabs):

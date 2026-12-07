@@ -202,6 +202,8 @@ fun SettingsScreen(
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
     val readAloud by settings.readAloud.collectAsState(false)
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
+    val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
+    var floatingGuide by remember { mutableStateOf(false) }
 
     if (permissionsOpen) {
         BackHandler { permissionsOpen = false }
@@ -301,6 +303,16 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                // A button over other apps: the quickest way in, and it rides on the accessibility service.
+                val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
+                SwitchRow(
+                    tr("Floating button", "플로팅 버튼"),
+                    tr("Tap it in any app to give an order without opening OpenPhoneUse", "다른 앱을 쓰는 중에도 눌러서 바로 시키기"),
+                    floating,
+                ) { v ->
+                    scope.launch { settings.setFloatingButton(v) }
+                    if (v && !accessibilityOn) floatingGuide = true
+                }
             }
 
             Section(tr("Notifications and routines", "알림과 루틴"))
@@ -376,6 +388,33 @@ fun SettingsScreen(
                 SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
+    }
+
+    if (floatingGuide) {
+        AlertDialog(
+            onDismissRequest = { floatingGuide = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text(tr("Turn on accessibility first", "접근성 서비스를 먼저 켜 주세요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            text = {
+                Text(
+                    tr(
+                        "The button sits on the accessibility service, which also draws over other apps. Switch OpenPhoneUse on in Accessibility, and the button appears right away.",
+                        "플로팅 버튼은 접근성이 켜져 있어야 다른 앱 위에 떠요. 설정에서 오픈폰 접근성을 켜면 바로 나타나요.",
+                    ),
+                    fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    floatingGuide = false
+                    Permissions.open(context, PermissionKey.ACCESSIBILITY)
+                }) { Text(tr("Open accessibility settings", "접근성 설정 열기"), color = c.accentText) }
+            },
+            dismissButton = {
+                TextButton(onClick = { floatingGuide = false }) { Text(tr("Close", "닫기"), color = c.text) }
+            },
+        )
     }
 
     if (themeDialog) {

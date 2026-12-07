@@ -2,6 +2,15 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.12] - 2026-12-07
+
+- **A floating button over every app.** A small circle sits at the screen edge while OpenPhoneUse works in the background: tap it, type an order, send, and the task starts in the app in front without opening the chat. It is draggable (it snaps to the nearer edge and comes back to the same spot), dims and steps out of the way while the agent operates the phone or reads a screenshot, and it opens a panel that shows the current step and offers Pause, Resume and Stop. Settings › Phone control turns it on or off; it needs the accessibility service, and the app says so and opens that screen when it is not on.
+- **Each step says what it did to the screen.** Every action's result now ends with one line: `Δ unchanged` when the screen is exactly as before (the step did nothing — do not repeat it), or `Δ screen changed` with the app it moved to. A weak model can no longer mistake a dead tap for progress.
+- **A short operating loop at the top of the instructions.** Goal first, one action, check the delta, change the route after two tries with no change, and finish only with the end state on the screen — written as five numbered lines so a smaller model can follow it, without adding to the long rules below.
+- **The run does not stop to ask, and resumes itself.** A text-only answer after the agent acted, an empty reply, or a model call that breaks off (network, a cut stream) no longer ends the task: the app sends it back to continue, up to a few times, and the step limit is raised from 150 to 400. Payments are still confirmed by the user; every other step goes ahead.
+- **Any model, more reliably.** Tool arguments written with a ```json fence, a trailing comma, a label in front, or full-width punctuation are repaired before they fail the step; a model that ignores the tools list and prints its call as JSON is still read as a call; and a server that rejects `stream_options` (or `reasoning_effort`) is retried without it instead of failing the run.
+- An unchanged screen no longer sends its screenshot again (the model is already looking at it), which saves time and tokens on every dead step; an explicit `screenshot` still always adds the picture.
+
 ## [0.0.11] - 2026-12-03
 
 - **A paused run takes an instruction where it stopped.** The panel shown while the run is paused now has an instruction field under Resume and Stop: type what to do, send it, and the run reads the screen in front of you and carries on with it. Correcting the agent no longer means stopping it and writing a new message in the chat.

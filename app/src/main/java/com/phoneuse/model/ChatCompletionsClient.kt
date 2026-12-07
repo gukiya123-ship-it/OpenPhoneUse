@@ -58,14 +58,23 @@ class ChatCompletionsClient(
         onTextDelta: (String) -> Unit,
     ): ModelTurn {
         var effort = options.effort.takeIf { effortKey() !in noEffort }
+        val names = tools.map { it.name }
         while (true) {
             try {
-                return send(body(instructions, input, tools, effort), onTextDelta)
+                return send(body(instructions, input, tools, effort), names, onTextDelta)
             } catch (e: ModelException) {
                 // Some models take no reasoning_effort: drop it for the rest of the session and try again.
-                if (e.status != 400 || effort == null || !rejectsEffort(e.message)) throw e
-                noEffort += effortKey()
-                effort = null
+                if (e.status == 400 && effort != null && rejectsEffort(e.message)) {
+                    noEffort += effortKey()
+                    effort = null
+                    continue
+                }
+                // A plain OpenAI-compatible server may not know stream_options either; ask without it.
+                if (e.status == 400 && effortKey() !in noStreamOptions && rejectsStreamOptions(e.message)) {
+                    noStreamOptions += effortKey()
+                    continue
+                }
+                throw e
             }
         }
     }
@@ -76,7 +85,9 @@ class ChatCompletionsClient(
             put("messages", messages(instructions, input))
             if (tools.isNotEmpty()) put("tools", buildJsonArray { tools.forEach { add(it.toJson()) } })
             put("stream", true)
-            put("stream_options", buildJsonObject { put("include_usage", true) })
+            if (effortKey() !in noStreamOptions) {
+                put("stream_options", buildJsonObject { put("include_usage", true) })
+            }
             effort?.let { put("reasoning_effort", it) }
         }.toString()
 
@@ -165,7 +176,11 @@ class ChatCompletionsClient(
         message != null && (message.contains("reasoning_effort", ignoreCase = true) ||
             message.contains("reasoning effort", ignoreCase = true) || message.contains("reasoningEffort", ignoreCase = true))
 
-    private suspend fun send(body: String, onTextDelta: (String) -> Unit): ModelTurn {
+    private fun rejectsStreamOptions(message: String?): Boolean =
+        message != null && (message.contains("stream_options", ignoreCase = true) ||
+            message.contains("include_usage", ignoreCase = true))
+
+    private suspend fun send(body: String, tools: List<String>, onTextDelta: (String) -> Unit): ModelTurn {
         val url = endpoint.baseUrl + "chat/completions"
         val request = Request.Builder()
             .url(url)
@@ -173,7 +188,7 @@ class ChatCompletionsClient(
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .build()
         try {
-            return withContext(Dispatchers.IO) { cancellable(request, onTextDelta) }
+            return withContext(Dispatchers.IO) { cancellable(request, tools, onTextDelta) }
         } catch (e: ModelException) {
             if (e.status == 401 || e.status == 403) {
                 throw ModelException(e.status, unauthorizedDetail(endpoint, apiKey, url, e.status, e.message))
@@ -182,13 +197,13 @@ class ChatCompletionsClient(
         }
     }
 
-    private suspend fun cancellable(request: Request, onTextDelta: (String) -> Unit): ModelTurn = coroutineScope {
+    private suspend fun cancellable(request: Request, tools: List<String>, onTextDelta: (String) -> Unit): ModelTurn = coroutineScope {
         val call = http.newCall(request)
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { call.cancel() }
         }
         try {
-            stream(call, Accumulator(onTextDelta))
+            stream(call, Accumulator(tools, onTextDelta))
         } finally {
             watcher.cancel()
         }
@@ -236,7 +251,7 @@ class ChatCompletionsClient(
     }
 
     /** One streamed response: text, calls accumulated by index, usage, timings. */
-    private inner class Accumulator(private val onTextDelta: (String) -> Unit) {
+    private inner class Accumulator(private val tools: List<String>, private val onTextDelta: (String) -> Unit) {
         private val text = StringBuilder()
         private var hasText = false
         private val calls = sortedMapOf<Int, PartialCall>()
@@ -304,13 +319,25 @@ class ChatCompletionsClient(
 
         fun turn(): ModelTurn {
             val turn = turns.incrementAndGet()
-            val out = calls.values.filter { it.name != null }.map { p ->
+            val streamed = calls.values.filter { it.name != null }.map { p ->
                 val id = p.id ?: "call_" + UUID.randomUUID().toString().replace("-", "").take(24)
                 callTurn[id] = turn
                 InputItem.FunctionCall(id, p.name!!, p.arguments.toString().ifBlank { "{}" }, p.extra)
             }
+            // A model that ignores the tools list and prints the call as text: read it, so the step still happens.
+            if (streamed.isEmpty() && hasText) {
+                val written = TextToolCalls.parse(text.toString(), tools)
+                if (written.isNotEmpty()) {
+                    val out = written.map {
+                        val id = "call_" + UUID.randomUUID().toString().replace("-", "").take(24)
+                        callTurn[id] = turn
+                        InputItem.FunctionCall(id, it.name, it.argumentsJson)
+                    }
+                    return ModelTurn(null, out, usage, firstByteMs = ms(firstByteNs), firstOutputMs = ms(firstOutputNs))
+                }
+            }
             return ModelTurn(
-                if (hasText) text.toString() else null, out, usage,
+                if (hasText) text.toString() else null, streamed, usage,
                 firstByteMs = ms(firstByteNs), firstOutputMs = ms(firstOutputNs),
             )
         }
@@ -332,6 +359,9 @@ class ChatCompletionsClient(
 
         /** baseUrl|model pairs that rejected reasoning_effort; it is not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** baseUrl|model pairs that rejected stream_options; it is left out for them from then on. */
+        private val noStreamOptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** The ids a [Endpoint] lists at `GET models`, "models/" prefix removed. Blocking. */
         fun listModels(endpoint: Endpoint, apiKey: String, http: OkHttpClient): List<String> {

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
@@ -175,6 +176,30 @@ class SettingsStore internal constructor(
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], AssistAction.SUGGEST) }
     val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.FAST) }
+
+    /**
+     * Settings "플로팅 버튼": a button over every app that opens the order panel (on by default). It rides on the
+     * accessibility service, which is also what lets the app draw over other apps at all.
+     */
+    val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: DEFAULT_FLOATING_BUTTON }
+
+    /** Where the floating button was left, as fractions of the usable screen; null = its default edge spot. */
+    val floatingButtonSpot: Flow<Pair<Float, Float>?> = store.data.map { prefs ->
+        val x = prefs[FLOATING_X]
+        val y = prefs[FLOATING_Y]
+        if (x == null || y == null) null else x / SPOT_SCALE.toFloat() to y / SPOT_SCALE.toFloat()
+    }
+
+    suspend fun setFloatingButton(v: Boolean) {
+        store.edit { it[FLOATING_BUTTON] = v }
+    }
+
+    suspend fun setFloatingButtonSpot(x: Float, y: Float) {
+        store.edit {
+            it[FLOATING_X] = (x.coerceIn(0f, 1f) * SPOT_SCALE).roundToInt()
+            it[FLOATING_Y] = (y.coerceIn(0f, 1f) * SPOT_SCALE).roundToInt()
+        }
+    }
 
     /** Settings "오늘 요약 받기": minute of the day for the daily digest notification; -1 = off. */
     val summaryMinute: Flow<Int> = store.data.map { prefs -> prefs[SUMMARY_MINUTE]?.takeIf { it in -1 until DAY_MINUTES } ?: DEFAULT_SUMMARY_MINUTE }
@@ -520,6 +545,15 @@ class SettingsStore internal constructor(
         private val VOICE_LANG = stringPreferencesKey("voice_language")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
+        private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
+        private val FLOATING_X = intPreferencesKey("floating_button_x")
+        private val FLOATING_Y = intPreferencesKey("floating_button_y")
+
+        /** Stored places are fractions of the usable screen in 1/10000 steps (DataStore has no float key). */
+        private const val SPOT_SCALE = 10_000
+
+        /** The floating button is part of the phone control the app exists for: it starts switched on. */
+        const val DEFAULT_FLOATING_BUTTON = true
 
         private inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

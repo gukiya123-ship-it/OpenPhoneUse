@@ -128,7 +128,7 @@ class AgentLoop(
     private val model: ModelClient,
     private val executor: ToolExecutor,
     private val steering: SteeringQueue,
-    private val maxSteps: Int = 150,
+    private val maxSteps: Int = 400,
     private val instructions: String = AgentPrompt.INSTRUCTIONS,
     private val appTips: (suspend (packageName: String) -> String?)? = null,
     /** Receives each step's [StepTimings] (logged to logcat by the app); null = not measured. */
@@ -198,7 +198,7 @@ class AgentLoop(
         emit(failure)
     }
 
-    private class Fail(override val message: String, val code: String? = null) : Exception(message)
+    private class Fail(override val message: String, val code: String? = null, val transient: Boolean = false) : Exception(message)
 
     private suspend fun FlowCollector<AgentEvent>.loop(
         history: List<InputItem>,
@@ -231,6 +231,11 @@ class AgentLoop(
         // The latest screen the model has seen; null until it has seen one.
         var current: CompressedScreen? = null
         var deviceUsed = false
+        // The run changed something on the phone (not only read a screen): then a reply without finish is unfinished.
+        var acted = false
+        // Replies that could not be read and text-only replies after acting: answered by continuing, not by stopping.
+        var emptyReplies = 0
+        var continues = 0
         // The run worked inside an app, instead of only opening one (see stayHonoured).
         var worked = false
         // Apps whose tips were already looked up, and the device actions taken in each app (for a new tip).
@@ -321,6 +326,7 @@ class AgentLoop(
 
             val started = System.nanoTime()
             var restarts = 0
+            var resumes = 0
             var turn: ModelTurn
             while (true) {
                 val next = try {
@@ -330,6 +336,15 @@ class AgentLoop(
                     if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error))
                     overflowRetried = true
                     continue
+                } catch (e: Fail) {
+                    // A call that broke off (network, a stream cut) is sent again instead of ending the task.
+                    if (e.transient && resumes < MAX_MODEL_RESUMES) {
+                        resumes++
+                        emit(AgentEvent.TextReset)
+                        delay(RESUME_DELAY_MS)
+                        continue
+                    }
+                    throw e
                 }
                 if (next != null) {
                     turn = next
@@ -373,13 +388,31 @@ class AgentLoop(
             stepStarts += input.size
             if (turn.calls.isEmpty()) {
                 reportTimings()
-                // An empty reply is a fault (a response we failed to read), never a silent success.
-                val text = turn.text ?: throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
+                // An empty reply is a fault (a response we failed to read), never a silent success: ask again.
+                val text = turn.text
+                if (text == null) {
+                    if (emptyReplies < MAX_EMPTY_REPLIES) {
+                        emptyReplies++
+                        input += turn.reasoning
+                        input += InputItem.UserText(EMPTY_REPLY)
+                        continue
+                    }
+                    throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
+                }
                 // The user wrote while this answer was being written: it goes on with the new instruction.
                 if (!steering.closeIfEmpty()) {
                     input += turn.reasoning
                     emit(AgentEvent.Log(text))
                     input += InputItem.AssistantText(text)
+                    continue
+                }
+                // The run already acted on the phone and now answered in text without finish: the task is not over.
+                if (acted && continues < MAX_CONTINUES) {
+                    continues++
+                    input += turn.reasoning
+                    emit(AgentEvent.Log(text))
+                    input += InputItem.AssistantText(text)
+                    input += InputItem.UserText(KEEP_GOING)
                     continue
                 }
                 emit(AgentEvent.Finished(text))
@@ -408,6 +441,7 @@ class AgentLoop(
                     deviceUsed = true
                 }
                 if (call.name in WORK_TOOLS) worked = true
+                if (call.name in ToolExecutor.DEVICE_TOOLS && call.name !in READ_ONLY_TOOLS) acted = true
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
@@ -447,10 +481,15 @@ class AgentLoop(
                 // The user wrote while the run was finishing: it goes on with the new instruction instead.
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
+                val previousPrint = shownScreen?.let { ScreenJournal.fingerprint(it) }
                 input += call
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
                 result.screenshot?.let {
-                    addImage(input, it)
+                    // The screen is the one the model is already looking at: another copy only costs time and tokens.
+                    // An explicit screenshot is always added: the model asked to look again (a video, a canvas).
+                    val unchanged = call.name != "screenshot" && result.screen != null && previousPrint != null &&
+                        ScreenJournal.fingerprint(result.screen) == previousPrint
+                    if (!unchanged) addImage(input, it)
                     // What the step saw, for the chat's step thumbnails (memory only, never stored).
                     emit(AgentEvent.Shot(it))
                 }
@@ -541,9 +580,12 @@ class AgentLoop(
     /** [item] with [screen]'s tree replaced by its one-line digest; the result line before it stays. */
     private fun elideScreen(item: InputItem, screen: CompressedScreen): InputItem {
         val text = screenText(item) ?: return item
+        // The step's Δ line at the end goes with the tree: it described that action, not this screen.
+        val at = text.lastIndexOf("\n\n" + ScreenJournal.DELTA_MARK)
+        val body = if (at >= 0) text.substring(0, at) else text
         val tree = screen.text
-        if (tree.isEmpty() || !text.endsWith(tree)) return item
-        val cut = text.dropLast(tree.length) + ScreenJournal.digest(screen)
+        if (tree.isEmpty() || !body.endsWith(tree)) return item
+        val cut = body.dropLast(tree.length) + ScreenJournal.digest(screen)
         return when (item) {
             is InputItem.FunctionOutput -> item.copy(output = cut)
             is InputItem.UserText -> item.copy(text = cut)
@@ -662,6 +704,10 @@ class AgentLoop(
         when {
             status == 401 || status == 403 -> throw Fail(e.message ?: tr("Authentication failed", "인증에 실패했어요"))
             ModelRetry.contextOverflow(e) -> throw Overflow(e)
+            // The connection or the stream broke: the same request can be sent again.
+            !ModelRetry.usageLimit(e) && (e.failure == com.phoneuse.model.ModelFailure.NETWORK ||
+                e.failure == com.phoneuse.model.ModelFailure.STREAM_ENDED) ->
+                throw Fail(ModelRetry.message(e), e.code, transient = true)
             else -> throw Fail(ModelRetry.message(e), e.code)
         }
     }
@@ -790,6 +836,28 @@ class AgentLoop(
         const val SCREEN_CHANGED = "# Screen changed while you were deciding (act on this one)\n"
 
         val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate")
+
+        /** Device tools that only look at the screen; the rest act on the phone. */
+        private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait")
+
+        /** A model call that broke off is sent again this many times before the step fails. */
+        private const val MAX_MODEL_RESUMES = 3
+        private const val RESUME_DELAY_MS = 1200L
+
+        /** Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. */
+        private const val MAX_EMPTY_REPLIES = 2
+        private const val MAX_CONTINUES = 4
+
+        /** Sent instead of stopping when the model's reply could not be read. */
+        const val EMPTY_REPLY =
+            "Your last reply came back empty, so nothing happened. Continue the task now: send the next step, or call " +
+                "finish with the result."
+
+        /** Sent when the model answered in text after acting without calling finish. */
+        const val KEEP_GOING =
+            "No finish was called, so the task is not done yet. Keep going on your own: take the next step now, " +
+                "recovering from anything that failed, and call finish only when the result is on the screen. Do not ask " +
+                "whether to continue."
 
         /** Actions that make up an app tip: the ones that change the screen. */
         val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")

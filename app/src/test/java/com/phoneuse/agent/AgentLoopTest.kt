@@ -550,7 +550,8 @@ class AgentLoopTest {
 
     @Test fun textDeltasForwarded() = runTest {
         val model = FakeModelClient(
-            listOf(turn(call("tap", """{"index":1}"""), text = "눌러요"), ModelTurn("끝났어요", emptyList(), null)),
+            // The run acts, then answers in text (the loop answers that with a nudge to carry on), then finishes.
+            listOf(turn(call("tap", """{"index":1}"""), text = "눌러요"), ModelTurn("끝났어요", emptyList(), null), finish()),
             deltas = mapOf(1 to listOf("눌러", "요"), 2 to listOf("끝", "났어요")),
         )
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
@@ -559,7 +560,7 @@ class AgentLoopTest {
         // Each turn's deltas arrive before that turn's actions and the final answer.
         assertTrue(events.indexOf(AgentEvent.TextDelta("요")) < events.indexOfFirst { it is AgentEvent.Acting })
         assertTrue(events.indexOfFirst { it is AgentEvent.Acting } < events.indexOf(AgentEvent.TextDelta("끝")))
-        assertEquals(AgentEvent.Finished("끝났어요"), events.last())
+        assertEquals(AgentEvent.Finished("완료"), events.last())
     }
 
     @Test fun cancellationStopsPromptly() = runTest {
@@ -1054,5 +1055,41 @@ class AgentLoopTest {
         r.loop.run(emptyList(), "로션 사줘", observeFirst = true).toList()
         assertEquals(1, gate.confirms.size)
         assertTrue(r.dev.calls.none { it.startsWith("tap") })
+    }
+
+    @Test fun anAnswerAfterActingSendsTheRunOnInsteadOfEnding() = runTest {
+        val model = FakeModelClient(listOf(tap(), ModelTurn("다 했어요", emptyList(), null), finish()))
+        val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
+        // The text-only turn did not end the run: it was answered with a nudge to carry on.
+        assertEquals(3, model.calls)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+        assertTrue(model.inputs[2].any { it is InputItem.UserText && it.text.contains("the task is not done yet") })
+    }
+
+    @Test fun anAnswerAboutTheScreenEndsWithoutActing() = runTest {
+        val model = FakeModelClient(listOf(turn(call("get_screen")), ModelTurn("A, B, C, D가 보여요", emptyList(), null)))
+        val events = rig(model).loop.run(emptyList(), "뭐가 보여?", observeFirst = true).toList()
+        // Only reading the screen is not acting: the answer stands on its own.
+        assertEquals(2, model.calls)
+        assertEquals(AgentEvent.Finished("A, B, C, D가 보여요"), events.last())
+    }
+
+    @Test fun anEmptyReplyIsAskedAgainBeforeFailing() = runTest {
+        val model = FakeModelClient(listOf(ModelTurn(null, emptyList(), null), finish()))
+        val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(2, model.calls)
+        assertTrue(model.inputs[1].any { it is InputItem.UserText && it.text.contains("came back empty") })
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    @Test fun carriesOnAfterAModelCallBreaks() = runTest {
+        val broken = ModelException(
+            null, "stream ended early",
+            failure = com.phoneuse.model.ModelFailure.STREAM_ENDED, retryable = false,
+        )
+        val model = FakeModelClient(listOf(broken, finish()))
+        val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(2, model.calls)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
     }
 }

@@ -6,6 +6,7 @@ import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
 import com.phoneuse.files.FileTools
 import com.phoneuse.model.InputItem
+import com.phoneuse.model.LenientJson
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.ContactAdder
 import com.phoneuse.phone.SmsTool
@@ -347,7 +348,10 @@ class ToolExecutor(
     private inner class CallContext(override val screen: CompressedScreen?) : ToolContext {
         override suspend fun settled(head: String, afterTool: String?, launched: String?): ToolResult {
             if (afterTool != null) launchedPackage = launched
-            return this@ToolExecutor.settled(head, afterTool)
+            val result = this@ToolExecutor.settled(head, afterTool)
+            // The same one-line verdict the screen tools get: did this step move the screen at all?
+            val delta = result.screen?.let { ScreenJournal.delta(screen, it) } ?: return result
+            return result.copy(output = result.output + "\n\n" + delta)
         }
     }
 
@@ -1070,14 +1074,17 @@ class ToolExecutor(
         return ScreenRead(tree, seenInterruptions).also { lastRead = it }.screen
     }
 
-    private suspend fun settled(head: String, afterTool: String? = null, baseline: CompressedScreen? = null): ToolResult =
-        screenResult(head, refresh(afterTool, baseline))
+    private suspend fun settled(head: String, afterTool: String? = null, baseline: CompressedScreen? = null): ToolResult {
+        val screen = refresh(afterTool, baseline)
+        return screenResult(head, screen, ScreenJournal.delta(baseline, screen))
+    }
 
-    private suspend fun screenResult(head: String, screen: CompressedScreen): ToolResult {
+    private suspend fun screenResult(head: String, screen: CompressedScreen, delta: String? = null): ToolResult {
         val prefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
+        val tail = if (delta == null) "" else "\n\n$delta"
         return try {
             val (visible, image) = checkedScreen(screen, if (screenshots) Capture.MARKED else Capture.PROBE)
-            ToolResult(prefix + visible.text, visible, image, null)
+            ToolResult(prefix + visible.text + tail, visible, image, null)
         } catch (e: WithheldScreen) {
             withheldResult(prefix, e.screen)
         }
@@ -1171,8 +1178,9 @@ class ToolExecutor(
 
     private fun parseArgs(json: String): JsonObject {
         if (json.isBlank()) return JsonObject(emptyMap())
+        val text = LenientJson.repair(json) ?: throw ArgException("bad JSON")
         val element = try {
-            Json.parseToJsonElement(json)
+            Json.parseToJsonElement(text)
         } catch (e: Exception) {
             throw ArgException("bad JSON")
         }

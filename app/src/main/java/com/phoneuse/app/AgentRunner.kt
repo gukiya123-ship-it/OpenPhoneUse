@@ -189,6 +189,13 @@ class AgentRunner(
 
     private val _currentTask = MutableStateFlow("")
 
+    /**
+     * The user paused the run (the dock's Pause, or their own touch on the blocked screen): the screen is theirs
+     * until Resume. Read by the floating button's panel too.
+     */
+    private val _paused = MutableStateFlow(false)
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
+
     /** The message of the current run, or of the last run once it ended (the home-screen task widget's title). */
     val currentTask: StateFlow<String> = _currentTask.asStateFlow()
 
@@ -297,6 +304,7 @@ class AgentRunner(
         val launched = runSlot.claim {
             finishing = false
             runSource = source
+            _paused.value = false
             _currentTask.value = text.trim()
             val o = OverlaySession(
                 onStop = { stop() },
@@ -321,6 +329,7 @@ class AgentRunner(
         launched.invokeOnCompletion {
             runSlot.release(launched) {
                 started.releaseNow()
+                _paused.value = false
                 rawStream = ""
                 _streamingText.value = ""
                 _liveSteps.value = emptyList()
@@ -344,6 +353,7 @@ class AgentRunner(
         val gate = runState()?.pauseGate ?: return
         if (gate.paused || job?.isActive != true) return
         gate.pause()
+        _paused.value = true
         session?.setPaused(true)
         session?.addLine(tr("Paused · use the phone, then press Resume", "일시정지 · 폰을 쓰고 나서 계속을 누르세요"))
     }
@@ -353,6 +363,7 @@ class AgentRunner(
         val gate = runState()?.pauseGate ?: return
         if (!gate.paused) return
         gate.resume()
+        _paused.value = false
         session?.setPaused(false)
         session?.addLine(tr("Resuming from the screen you left", "당신이 둔 화면에서 이어서 할게요"))
     }

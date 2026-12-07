@@ -29,6 +29,9 @@ class ScreenJournal {
     }
 
     companion object {
+        /** The first characters of a [delta] line, so the loop can drop it along with a screen it cuts down. */
+        const val DELTA_MARK = "Δ "
+
         private const val MAX_NAMED = 4
         private const val DIGEST_LABELS = 8
         private const val DIGEST_LABEL_CHARS = 24
@@ -40,6 +43,22 @@ class ScreenJournal {
         fun withNote(output: String, note: String): String {
             val at = output.lastIndexOf(SCREEN_HEADER)
             return if (at < 0) "$output\n$note" else output.substring(0, at) + note + "\n\n" + output.substring(at)
+        }
+
+        /**
+         * One line saying what the action did to the screen, for a model that does not diff two long trees by itself:
+         * "unchanged" is the one that matters, because it means the step failed and must not be repeated as it is.
+         */
+        fun delta(before: CompressedScreen?, after: CompressedScreen): String? {
+            val from = before ?: return null
+            val sameApp = from.packageName == after.packageName
+            return when {
+                sameApp && fingerprint(from) == fingerprint(after) ->
+                    "Δ unchanged: the screen is exactly as it was before your last action, so that action did nothing. " +
+                        "Do not send it again — change the step (another element, a scroll, back) or take another route."
+                !sameApp -> "Δ screen changed: now in ${after.packageName}."
+                else -> "Δ screen changed: the same app shows a new screen."
+            }
         }
 
         private const val SCREEN_HEADER = "# Screen"

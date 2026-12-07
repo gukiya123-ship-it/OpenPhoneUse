@@ -14,6 +14,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.phoneuse.BuildConfig
 import com.phoneuse.overlay.AgentPhase
+import com.phoneuse.overlay.FloatingBubble
 import com.phoneuse.overlay.OverlayManager
 import com.phoneuse.overlay.OverlayUserGate
 import com.phoneuse.risk.RiskCategory
@@ -44,6 +45,13 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     var overlay: OverlayManager? = null
         private set
 
+    /** The floating button over other apps; null while it is switched off or the service is not connected. */
+    var bubble: FloatingBubble? = null
+        private set
+
+    /** Follows the "플로팅 버튼" setting for the life of this connection. */
+    private var bubbleJob: kotlinx.coroutines.Job? = null
+
     /** The controller shared by everything in the process; it routes gestures/screenshots through [overlay]. */
     val controller = AccessibilityDeviceController(this)
 
@@ -52,6 +60,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         instance = this
         _connected.value = true
         rebuildOverlay()
+        watchFloatingButton()
         debugReceiver?.let { runCatching { unregisterReceiver(it) } }
         debugReceiver = null
         if (BuildConfig.DEBUG) registerDebugReceiver()
@@ -68,9 +77,39 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     fun rebuildOverlay(): OverlayManager {
         overlay?.destroy()
         val manager = OverlayManager(this)
+        manager.onBubbleState = { busy, capturing -> bubble?.setAgentState(busy, capturing) }
         overlay = manager
         controller.overlay = manager
         return manager
+    }
+
+    /** Shows or hides the floating button as the setting changes (and once with the value it has now). */
+    private fun watchFloatingButton() {
+        bubbleJob?.cancel()
+        bubbleJob = scope.launch {
+            com.phoneuse.app.AppGraph.settings.floatingButton.collect { on ->
+                if (on) showBubble() else hideBubble()
+            }
+        }
+    }
+
+    private fun showBubble() {
+        if (bubble != null) return
+        val view = FloatingBubble(this)
+        bubble = view
+        try {
+            view.show()
+        } catch (e: RuntimeException) {
+            // A window can be refused while the connection is changing; the next connect tries again.
+            Log.w(TAG, "floating button could not be added", e)
+            view.hide()
+            bubble = null
+        }
+    }
+
+    private fun hideBubble() {
+        bubble?.hide()
+        bubble = null
     }
 
     /**
@@ -151,6 +190,9 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
+        bubbleJob?.cancel()
+        bubbleJob = null
+        hideBubble()
         overlay?.destroy()
         overlay = null
         controller.overlay = null

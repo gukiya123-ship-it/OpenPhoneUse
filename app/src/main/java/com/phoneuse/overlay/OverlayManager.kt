@@ -62,6 +62,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     override var onCardResult: (id: Long, result: String) -> Boolean = { _, _ -> false }
     override var onClosed: () -> Unit = {}
 
+    /**
+     * Tells the floating button (a window of its own, outside a run) whether the run is operating the phone and
+     * whether a screen is being captured, so it can step out of the agent's way and out of its screenshots.
+     */
+    var onBubbleState: (busy: Boolean, capturing: Boolean) -> Unit = { _, _ -> }
+
     @Volatile
     override var isClosed = false
         private set
@@ -228,6 +234,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         handoffWindows = HandoffWindows()
         handoffSize = null
         owner.pause()
+        // The floating button is usable again the moment no run owns the screen.
+        onBubbleState(false, false)
     }
 
     /** On a normal return to chat let the current phrase finish before taking its microphone away. */
@@ -530,7 +538,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     /** Recomputes flags and visibility of all windows from the current counters. Main thread only. */
     private fun applyState() {
-        if (!shown) return
+        if (!shown) {
+            onBubbleState(false, false)
+            return
+        }
         blocker?.let { v ->
             val p = blockerParams ?: return@let
             val touchable = blocking && passDepth == 0 && !listening
@@ -549,6 +560,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             v.alpha = if (captureDepth > 0 || dockHidden) 0f else 1f
             update(v, p)
         }
+        // Also while a gesture passes through: the button would otherwise take a tap aimed at the app.
+        onBubbleState(blocking || passDepth > 0, captureDepth > 0)
     }
 
     private fun update(v: View, p: WindowManager.LayoutParams) {
