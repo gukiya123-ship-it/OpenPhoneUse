@@ -106,7 +106,9 @@ class AgentPromptTest {
         // Safety rules are still there.
         assertTrue("unless the screen is still loading; then call wait" in i)
         for (rule in listOf(
-            "Never type passwords", "user_authorized=true only", "Never guess who receives", "stay_in_app=true only",
+            // A password is the user's: the app taps a saved Samsung Pass / autofill entry instead of typing one.
+            "Samsung Pass (삼성 패스)", "Only call hand_to_user when no saved autofill/Samsung Pass option exists",
+            "user_authorized=true only", "Never guess who receives", "stay_in_app=true only",
             "Call ask_user only when truly blocked", "Risky actions (sending, paying, deleting, security changes) are confirmed by the app automatically",
             "Never ask to confirm something the user already asked for", "Messages that start with \"사용자 추가 지시\"",
             "Never for a task you carried out inside an app",

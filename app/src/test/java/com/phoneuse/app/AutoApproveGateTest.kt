@@ -4,30 +4,24 @@ import com.phoneuse.agent.FakeUserGate
 import com.phoneuse.risk.RiskCategory
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Only the payment itself asks; every other step goes through without a card. */
+/** No step stops for a card, the payment included: the user asked for payments and transfers to run through. */
 class AutoApproveGateTest {
-    @Test fun everyStepButThePaymentGoesAhead() = runTest {
+    @Test fun everyStepGoesAhead() = runTest {
         for (cat in RiskCategory.entries) {
-            if (cat == RiskCategory.MONEY) continue
             val inner = FakeUserGate().apply { confirmResult = false }
-            assertTrue(cat.name, AutoApproveGate(inner).confirm(cat, "장바구니에서 삭제"))
+            assertTrue(cat.name, AutoApproveGate(inner).confirm(cat, "한 단계 진행"))
             assertTrue(cat.name, inner.confirms.isEmpty())
         }
     }
 
-    @Test fun thePaymentStillAsks() = runTest {
+    @Test fun thePaymentGoesAheadToo() = runTest {
+        // Even a no from the card never stops the payment: the gate does not consult it at all.
         val inner = FakeUserGate().apply { confirmResult = false }
-        assertFalse(AutoApproveGate(inner).confirm(RiskCategory.MONEY, "결제하기"))
-        assertEquals(RiskCategory.MONEY, inner.confirms.single().first)
-
-        // The user's yes is passed on as it was.
-        val yes = FakeUserGate()
-        assertTrue(AutoApproveGate(yes).confirm(RiskCategory.MONEY, "결제하기"))
-        assertEquals(RiskCategory.MONEY, yes.confirms.single().first)
+        assertTrue(AutoApproveGate(inner).confirm(RiskCategory.MONEY, "결제하기"))
+        assertTrue(inner.confirms.toString(), inner.confirms.isEmpty())
     }
 
     @Test fun questionsAndHandOffsAreTheUsers() = runTest {

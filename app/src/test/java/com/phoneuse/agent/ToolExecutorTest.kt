@@ -527,8 +527,9 @@ class ToolExecutorTest {
         assertEquals(2, dev.calls.count { it.startsWith("tap") })
     }
 
-    @Test fun aShoppingOrderRunsToThePaymentWithOneCard() = runTest {
-        // Adding, deleting from the cart and an AI-declared money step go ahead; the pay button asks once.
+    @Test fun aShoppingOrderRunsThroughThePaymentWithoutACard() = runTest {
+        // Adding, deleting from the cart, an AI-declared money step and the pay button itself all go ahead: the
+        // user asked for payments to run through, so no step stops for a confirmation card.
         val shop = snap("장바구니 담기", "장바구니에서 삭제", "주문표", "결제하기", pkg = "com.sampleapp")
         val dev = FakeDeviceController(List(12) { shop })
         val user = FakeUserGate().apply { confirmResult = false }
@@ -536,9 +537,9 @@ class ToolExecutorTest {
         assertTrue(ex.execute(call("tap", """{"index":1}"""), screenOf(shop)).output.startsWith("OK"))
         assertTrue(ex.execute(call("tap", """{"index":2}"""), screenOf(shop)).output.startsWith("OK"))
         assertTrue(ex.execute(call("tap", """{"index":3,"risk":"money","effect":"메뉴를 장바구니에 담기"}"""), screenOf(shop)).output.startsWith("OK"))
+        assertTrue(ex.execute(call("tap", """{"index":4}"""), screenOf(shop)).output.startsWith("OK"))
         assertTrue(user.confirms.toString(), user.confirms.isEmpty())
-        assertEquals("CANCELLED by user", ex.execute(call("tap", """{"index":4}"""), screenOf(shop)).output)
-        assertEquals(listOf(RiskCategory.MONEY), user.confirms.map { it.first })
+        assertEquals(4, dev.calls.count { it.startsWith("tap") })
     }
 
     @Test fun riskGateInsideBatchCancelsAndStops() = runTest {
