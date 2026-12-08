@@ -334,7 +334,7 @@ fun SettingsScreen(
                 // The wake word: a microphone foreground service that listens while the app is closed.
                 SwitchRow(
                     tr("Wake word \"Hi OpenPhone\"", "호출어 \"하이 오픈폰\""),
-                    tr("Say it in any app and OpenPhoneUse opens, ready for an order. The mic and a notification stay on", "다른 앱을 쓰다가 이 말을 하면 오픈폰이 열려 바로 시킬 수 있어요. 마이크와 알림은 계속 켜져요"),
+                    tr("Listens even with the screen off, then opens the app · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 앱이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
                     hotword,
                 ) { v ->
                     when {
@@ -468,14 +468,16 @@ fun SettingsScreen(
             text = {
                 Text(
                     tr(
-                        "Say it in any app and OpenPhoneUse opens with the cursor in the composer, so you can type the order right away.\n\n" +
-                            "It listens only while the screen is on, and gives the microphone back during a call, a recording or the app's own mic. " +
-                            "The microphone indicator and its notification stay up, and it uses a little more battery. " +
-                            "After a restart, open the app once to bring it back.",
-                        "다른 앱을 쓰다가 이 말을 하면 오픈폰이 열리고 입력창에 커서가 가 있어요. 바로 지시를 넣으면 돼요.\n\n" +
-                            "화면이 켜져 있을 때만 듣고, 통화·녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
-                            "마이크 표시와 알림이 계속 떠 있고 배터리를 조금 더 써요. " +
-                            "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요.",
+                        "Say it in any app, even with the screen off, and OpenPhoneUse opens with the cursor in the composer so you can type the order right away.\n\n" +
+                            "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
+                            "It gives the microphone back during a call, a recording or the app's own mic. " +
+                            "With the phone locked the screen lights up and the chat is there once you unlock it. " +
+                            "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
+                        "화면이 꺼져 있어도 이 말을 하면 오픈폰이 열리고 입력창에 커서가 가 있어요. 바로 지시를 넣으면 돼요.\n\n" +
+                            "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
+                            "통화·녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
+                            "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +
+                            "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요. 위의 배터리 최적화를 해제하면 절전 모드가 끊지 않아요.",
                     ),
                     fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
                 )

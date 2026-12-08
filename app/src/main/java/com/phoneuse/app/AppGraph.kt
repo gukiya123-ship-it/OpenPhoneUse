@@ -102,6 +102,24 @@ object AppGraph {
         return true
     }
 
+    /**
+     * Set just before the wake word starts the app: the app may be opening with the screen off, and only the
+     * activity that knows it is that launch turns the screen on for it.
+     */
+    @Volatile
+    private var hotwordWake = false
+
+    fun markHotwordWake() {
+        hotwordWake = true
+    }
+
+    /** True once for the activity the wake word started. */
+    fun takeHotwordWake(): Boolean {
+        val wake = hotwordWake
+        hotwordWake = false
+        return wake
+    }
+
     /** An app screen came to the front (called from its onStart). */
     fun screenStarted() {
         if (frontScreens.incrementAndGet() == 1) _appInFront.value = true

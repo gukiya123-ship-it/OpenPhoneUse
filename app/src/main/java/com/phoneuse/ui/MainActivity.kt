@@ -144,6 +144,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        turnScreenOnForWakeWord()
         if (savedInstanceState == null) openRequest = conversationOf(intent)
         if (savedInstanceState == null) nudgeRequest = nudgeOf(intent)
         if (savedInstanceState == null) screenRequest = screenOf(intent)
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        turnScreenOnForWakeWord()
         conversationOf(intent)?.let { openRequest = it }
         nudgeOf(intent)?.let { nudgeRequest = it }
         screenOf(intent)?.let { screenRequest = it }
@@ -214,6 +216,14 @@ class MainActivity : ComponentActivity() {
     }
 
     // MainActivity is exported (the launcher); extras count only with our own signature (LaunchToken).
+    /**
+     * The wake word can be heard with the screen off: that launch lights the screen up. It does not go over the
+     * lock screen — the chat stays behind the keyguard, so nothing private is readable until the phone is unlocked.
+     */
+    private fun turnScreenOnForWakeWord() {
+        if (AppGraph.takeHotwordWake()) setTurnScreenOn(true)
+    }
+
     private fun conversationOf(intent: Intent?): OpenRequest? {
         val id = intent?.getLongExtra(EXTRA_CONVERSATION, -1L)?.takeIf { it >= 0 } ?: return null
         if (!LaunchToken.of(this).verify(LaunchToken.conversation(id), intent.getStringExtra(LaunchToken.EXTRA))) return null

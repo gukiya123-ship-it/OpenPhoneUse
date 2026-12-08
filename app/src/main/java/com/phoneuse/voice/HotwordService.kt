@@ -56,8 +56,11 @@ import kotlinx.coroutines.launch
  * - another app recording (a call, a voice memo, the app's own mic) pauses it until that is over — the
  *   `AudioRecordingCallback` says when, and so does [VoiceBridge] for the app's own voice sheets;
  * - the app's screens are in front (the chat, the assistant sheet, the floating button's order sheet), or a reply
- *   is being read aloud: nothing to wake;
- * - the screen is off: it stops, so a phone in a pocket or on a table does not pay for a loop nobody can use.
+ *   is being read aloud: nothing to wake.
+ * It keeps listening with the screen off, which is what makes it work from a pocket, and holds a partial wake lock
+ * while it does (a sleeping CPU cannot run a recognizer loop). That is the real cost of the feature: listening
+ * through the screen-off hours is what the battery pays for, and the exemption in Settings › 폰 권한 is what keeps
+ * Doze from cutting it off.
  * It never holds audio focus in the meantime: a waiter that silenced the user's music would cost more than it gives.
  */
 class HotwordService : Service() {
@@ -94,7 +97,11 @@ class HotwordService : Service() {
     /** When our own microphone closed: its recording configuration can outlive the cancel by a moment. */
     private var micClosedAt = Long.MIN_VALUE
 
+    /** Held while listening with the screen off: without it the CPU sleeps and the loop stalls. */
+    private var wakeLock: PowerManager.WakeLock? = null
+
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
 
     private val recordings = object : AudioManager.AudioRecordingCallback() {
         /**
@@ -109,6 +116,8 @@ class HotwordService : Service() {
             val on = intent?.action == Intent.ACTION_SCREEN_ON
             if (on == screenOn) return
             screenOn = on
+            // Listening goes on either way; the wake lock is what changes with the screen.
+            updateWakeLock()
             sync()
         }
     }
@@ -131,7 +140,10 @@ class HotwordService : Service() {
         scope.launch { AppGraph.settings.hotword.collect { on ->
             settingOn = on
             // Switched off (in Settings or from the notification): the notification goes with it.
-            if (!on) stopSelf() else sync()
+            if (!on) stopSelf() else {
+                updateWakeLock()
+                sync()
+            }
         } }
         scope.launch { AppGraph.appInFront.collect { front -> appInFront = front; sync() } }
         scope.launch { ReadAloud.speaking.collect { now -> speaking = now; sync() } }
@@ -158,6 +170,8 @@ class HotwordService : Service() {
         scope.cancel()
         runCatching { unregisterReceiver(screens) }
         runCatching { audio?.unregisterAudioRecordingCallback(recordings) }
+        wakeLock?.let { lock -> if (lock.isHeld) runCatching { lock.release() } }
+        wakeLock = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -167,6 +181,8 @@ class HotwordService : Service() {
     /** Re-reads everything that decides the mic, and opens or closes it to match. Main thread. */
     private fun sync() {
         if (!running) return
+        // Every state change is also the moment to make sure the screen-off lock is what it should be.
+        updateWakeLock()
         if (!wantListen()) {
             quiet()
             // While another app records there is nobody to tell us it ended: the configurations are looked at again.
@@ -178,11 +194,11 @@ class HotwordService : Service() {
     }
 
     private fun wantListen(): Boolean =
-        settingOn && screenOn && !appInFront && !speaking && !bridging && hasMic() && micFree()
+        settingOn && !appInFront && !speaking && !bridging && hasMic() && micFree()
 
     /** Everything else is fine and only the microphone itself is taken, by a call or another app. */
     private fun heldByAnotherMic(): Boolean =
-        settingOn && screenOn && !appInFront && !speaking && !bridging && hasMic() && !micFree()
+        settingOn && !appInFront && !speaking && !bridging && hasMic() && !micFree()
 
     private fun hasMic(): Boolean = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -207,6 +223,23 @@ class HotwordService : Service() {
             delay(HOLD_POLL_MS)
             retry = null
             sync()
+        }
+    }
+
+    /**
+     * Keeps the CPU awake while the screen is off and we mean to be listening: a sleeping CPU runs no recognizer
+     * loop. Released the moment the screen comes back, so a lit phone pays nothing extra for it. A timeout, renewed
+     * on every sync, so a service that dies without cleaning up cannot pin the CPU forever.
+     */
+    private fun updateWakeLock() {
+        val wanted = running && settingOn && !screenOn
+        val lock = wakeLock ?: if (!wanted) return else (power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+            ?.apply { setReferenceCounted(false) }
+            ?.also { wakeLock = it } ?: return)
+        if (wanted) {
+            if (!lock.isHeld) runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        } else if (lock.isHeld) {
+            runCatching { lock.release() }
         }
     }
 
@@ -306,19 +339,22 @@ class HotwordService : Service() {
         null
     }
 
-    /** Heard the phrase: let the mic go first, then open the app for the order. */
+    /** Heard the phrase: let the mic go first, then open the app for the order, with the screen on if it was off. */
     private fun wake(heard: String) {
         Log.i(TAG, "wake word heard: ${heard.take(60)}")
         quiet()
+        lightUp()
         alert()
         // The chat's cursor: the app opens ready for the order, like any other chat.
         AppGraph.focusComposer()
+        // The activity is the one that turns the screen on (setTurnScreenOn); this only says it is that launch.
+        AppGraph.markHotwordWake()
         try {
             startActivity(MainActivity.screenIntent(this, AppScreen.HOME))
         } catch (e: RuntimeException) {
             Log.w(TAG, "the app could not be brought forward", e)
         }
-        // If the app does not come to the front (a refusal, a locked screen), the loop picks itself up again.
+        // If the screen stays off (a refusal), the loop picks itself up again.
         retry = scope.launch {
             delay(WAKE_PAUSE_MS)
             retry = null
@@ -330,6 +366,24 @@ class HotwordService : Service() {
     private fun alert() {
         val vibrator = getSystemService(Vibrator::class.java) ?: return
         runCatching { vibrator.vibrate(VibrationEffect.createOneShot(28, 120)) }
+    }
+
+    /**
+     * Lights the screen for the few seconds it takes the app to arrive. The activity asks for this too
+     * (`setTurnScreenOn`), but a launch with the phone locked stays behind the keyguard and may not be shown at all,
+     * and the phrase is meant to bring the phone up in the user's hand either way. It releases itself.
+     */
+    private fun lightUp() {
+        val pm = power ?: return
+        runCatching {
+            @Suppress("DEPRECATION") // SCREEN_BRIGHT_WAKE_LOCK is the only screen lock an app may still take
+            val lock = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                "$WAKE_LOCK_TAG:screen",
+            )
+            lock.setReferenceCounted(false)
+            lock.acquire(SCREEN_KICK_MS)
+        }.onFailure { Log.w(TAG, "could not light the screen", it) }
     }
 
     private inner class Listener(private val id: Int) : RecognitionListener {
@@ -451,6 +505,13 @@ class HotwordService : Service() {
 
         /** How long our own recording configuration may still be listed after the session closed. */
         private const val OWN_MIC_LINGER_MS = 1_500L
+
+        /** The screen-off listening lock; renewed on every sync so a stale one still expires. */
+        private const val WAKE_LOCK_TAG = "PhoneUse:hotword"
+        private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
+
+        /** How long the screen stays lit after the phrase, long enough for the app to come up. */
+        private const val SCREEN_KICK_MS = 8_000L
 
         /** The mic stays shut for a moment after waking, so the app opening is not heard as another word. */
         private const val WAKE_PAUSE_MS = 2_500L
