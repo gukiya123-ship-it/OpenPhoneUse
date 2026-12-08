@@ -514,7 +514,7 @@ fun SettingsScreen(
     if (deleteAllDialog) {
         DeleteDialog(
             title = tr("Delete all chats and memory?", "모든 대화와 기억을 지울까요?"),
-            body = tr("Saved chats and messages, memories, app tips, 'About me', notification history, routines and usage will all be deleted. ", "저장된 대화와 메시지, 기억, 앱 조작 요령, '나에 대해', 알림 기록, 루틴과 사용량이 전부 지워져요. ") +
+            body = tr("Saved chats and messages, memories, app tips, saved routes, 'About me', notification history, routines and usage will all be deleted. ", "저장된 대화와 메시지, 기억, 앱 조작 요령, 저장된 경로, '나에 대해', 알림 기록, 루틴과 사용량이 전부 지워져요. ") +
                 tr("This can't be undone. Sign-ins for connected services stay (you can disconnect them on the Connections screen).", "되돌릴 수 없어요. 연결한 서비스의 로그인은 남아요(연결 화면에서 끊을 수 있어요)."),
             confirm = tr("Delete all", "모두 삭제"),
             onConfirm = {

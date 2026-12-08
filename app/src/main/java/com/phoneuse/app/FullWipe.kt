@@ -52,6 +52,8 @@ object FullWipe {
                 tr("Memories", "기억") to {
                     AppGraph.memories.deleteAll()
                     AppGraph.memories.deleteAllTips()
+                    // Saved routes are the user's own flows too, some with what they searched for.
+                    AppGraph.memories.deleteAllRoutes()
                 },
                 tr("About me", "나에 대해") to {
                     val p = AppGraph.settings.personalization.first()

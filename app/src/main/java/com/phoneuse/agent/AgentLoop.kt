@@ -492,6 +492,8 @@ class AgentLoop(
                         addOutput(InputItem.FunctionOutput(call.callId, HELPER_DOWN), null)
                         continue
                     }
+                    // The helper's own steps are not in this run's record: a run that used it teaches no route.
+                    routeRecorder?.step(call, screenBefore, "OK")
                     val r = runHelper(helper, call, step)
                     addOutput(InputItem.FunctionOutput(call.callId, annotate(Helper.output(r), step, description, r.screen)), r.screen)
                     r.screen?.let { current = it }
@@ -524,7 +526,8 @@ class AgentLoop(
                 if (trouble(output) || annotated != output) troubled = true
                 // A run that keeps coming back to the same screen wanders: its detours are not a route.
                 if (annotated != output) routeRecorder?.loopSeen()
-                routeRecorder?.step(call, screenBefore, output)
+                // A replay records the part that ran itself (see [RouteReplay]); anything else is this run's route.
+                if (call.name != RouteReplay.TOOL) routeRecorder?.step(call, screenBefore, output)
                 addOutput(InputItem.FunctionOutput(call.callId, annotated), result.screen)
                 result.screenshot?.let {
                     // The screen is the one the model is already looking at: another copy only costs time and tokens.
