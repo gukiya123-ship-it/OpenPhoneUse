@@ -57,6 +57,25 @@ data class SettlePolicy(
             ms(animatedCapMs, scale), ms(sampleFromMs, scale),
         )
     }
+
+    /**
+     * [this] with a floor on the two waits that decide whether anything happened at all. The fastest preset
+     * (TURBO 0.55) would otherwise give a quick settle 275 ms, less than an app needs to show its new screen, so
+     * the loop reads the old screen, decides on it and has the call cancelled and sent again: a model call lost to
+     * save a fraction of a second.
+     */
+    fun floored(): SettlePolicy = copy(
+        firstEventMs = maxOf(firstEventMs, MIN_FIRST_EVENT_MS),
+        capMs = maxOf(capMs, MIN_CAP_MS),
+    )
+
+    companion object {
+        /** A quick settle waits at least this long for the screen to change. */
+        const val MIN_FIRST_EVENT_MS = 200L
+
+        /** And gives up after at least this long, whatever the speed setting. */
+        const val MIN_CAP_MS = 400L
+    }
 }
 
 /** Settings "조작 속도", kept in step with the setting by AppGraph; read on every settle. */

@@ -616,7 +616,8 @@ class AccessibilityDeviceController(
         val start = SystemClock.uptimeMillis()
         val (quick, full) = policies(kind, quick = true)
         val scale = SettleSpeed.scale
-        val how = settle(quick.scaled(scale), baseline) + awaitAppWindow()
+        // The fastest preset must not read a screen before an app can have shown its new one (see SettlePolicy.floored).
+        val how = settle(quick.scaled(scale).floored(), baseline) + awaitAppWindow()
         val remaining = full.scaled(scale).capMs - (SystemClock.uptimeMillis() - start)
         return QuickSettle(how, remaining.coerceAtLeast(0))
     }
