@@ -23,6 +23,8 @@ import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
 import com.phoneuse.memory.AppTipStore
 import com.phoneuse.memory.AppTips
+import com.phoneuse.memory.AgentMemoryStore
+import com.phoneuse.memory.MemoryManager
 import com.phoneuse.memory.MemoryRanker
 import com.phoneuse.memory.MemoryStore
 import com.phoneuse.cards.CardSpec
@@ -147,6 +149,8 @@ class AgentRunner(
     private val conversationSearch: ConversationSearch,
     /** Connected MCP servers and Google; their tools are added to each run. */
     private val connectors: Connectors? = null,
+    /** Task memories (global preferences and per-app ways that worked); null = not injected or learned. */
+    private val taskMemory: AgentMemoryStore? = null,
 ) {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
@@ -508,6 +512,23 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
+            // What earlier runs learned that applies everywhere (the app's own memories come with its first screen).
+            val taskMemoryNote = if (policy.appTips) {
+                try {
+                    val store = taskMemory
+                    val picked = store?.let { pick -> MemoryManager.rank(null, text, pick.allAgent()) }.orEmpty()
+                    if (picked.isNotEmpty()) store?.touchedAgent(picked.map { it.id })
+                    MemoryManager.note(picked)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "reading task memories failed: ${e.javaClass.simpleName}")
+                    null
+                }
+            } else {
+                null
+            }
+            val runNote = listOfNotNull(memoryNote, taskMemoryNote).joinToString("\n\n").ifBlank { null }
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -632,7 +653,19 @@ class AgentRunner(
                 // A saved route is offered before the first step, like a tip: one call instead of the same taps.
                 routeNote = routeNote,
                 appTips = if (policy.appTips) {
-                    { pkg -> AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))?.takeIf { it.isNotBlank() } }
+                    { pkg ->
+                        val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))?.takeIf { it.isNotBlank() }
+                        val learned = try {
+                            val picked = taskMemory?.let { pick -> MemoryManager.rank(pkg, text, pick.allAgent()) }.orEmpty()
+                            if (picked.isNotEmpty()) taskMemory?.touchedAgent(picked.map { it.id })
+                            MemoryManager.note(picked)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
+                        listOfNotNull(tip, learned).joinToString("\n\n").ifBlank { null }
+                    }
                 } else {
                     null
                 },
@@ -651,7 +684,7 @@ class AgentRunner(
             )
             steps = st.runSteps
             steering = queue
-            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = memoryNote).collect { event ->
+            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = runNote).collect { event ->
                 when (event) {
                     AgentEvent.Thinking -> {
                         st.modelCalls.incrementAndGet()
@@ -907,6 +940,8 @@ class AgentRunner(
             val task = AppTips.task(tip.summary)
             if (e.tipsOn && answer != null && !e.cancelled && task != null && tip.actions.isNotEmpty()) {
                 guarded("app tip") { tips.add(tip.packageName, task, AppTips.steps(tip.actions)) }
+                // The same finish leaves a readable line for the app; a failure here never touches the reply.
+                guarded("task memory") { taskMemory?.let { MemoryManager.learn(it, tip.packageName, tip.summary, tip.actions) } }
             }
         }
         val calls = e.modelCalls
@@ -1022,7 +1057,7 @@ class AgentRunner(
         mainHandler.post { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
 
-    private fun routineTitle(routine: RoutineRun?): String? = routine?.let { tr("Routine · ${it.title}", "루틴 · ${it.title}") }
+    private fun routineTitle(routine: RoutineRun?): String? = routine?.let { it.titleLabel ?: tr("Routine · ${it.title}", "루틴 · ${it.title}") }
 
     /** make_routine: place names from memories or a geocode; Play services decides whether places work at all. */
     private fun routineAccess(): RoutineAccess {

@@ -54,6 +54,12 @@ object FullWipe {
                     AppGraph.memories.deleteAllTips()
                     // Saved routes are the user's own flows too, some with what they searched for.
                     AppGraph.memories.deleteAllRoutes()
+                    // Task memories are learned from runs as well; the vault holds the device PIN and saved secrets.
+                    AppGraph.memories.deleteAllAgent()
+                    AppGraph.vault.clearAll()
+                },
+                tr("Scheduled tasks", "예약 작업") to {
+                    com.phoneuse.schedule.ScheduledTaskSystem.get(app).clearAll()
                 },
                 tr("About me", "나에 대해") to {
                     val p = AppGraph.settings.personalization.first()

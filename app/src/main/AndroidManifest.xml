@@ -14,8 +14,8 @@
     <!-- Asked for only when get_location is first used. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- remind_at: exact alarms. USE_EXACT_ALARM is granted at install on 13+ (personal build, not on Play);
-         SCHEDULE_EXACT_ALARM covers 12 and 12L. -->
+    <!-- remind_at and scheduled tasks: exact alarms. USE_EXACT_ALARM is granted at install on 13+ (personal build, not
+         on Play); SCHEDULE_EXACT_ALARM covers 12 and 12L. Scheduled tasks also fall back to an inexact alarm. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
@@ -173,6 +173,28 @@
         <receiver
             android:name=".notify.NotifyActionReceiver"
             android:exported="false" />
+        <!-- Scheduled tasks: each task's exact alarm, and re-arming them after a reboot, an update or a clock change. -->
+        <receiver
+            android:name=".schedule.ScheduledTaskReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".schedule.ScheduledTaskBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- "잠금 해제 후 실행": a scheduled task whose phone was locked runs once the user unlocks and taps. -->
+        <activity
+            android:name=".schedule.ScheduledTaskRunActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- "알아서 챙기기": the 15-minute check and a nudge swiped away or put off. -->
         <receiver
             android:name=".proactive.ProactiveReceiver"
