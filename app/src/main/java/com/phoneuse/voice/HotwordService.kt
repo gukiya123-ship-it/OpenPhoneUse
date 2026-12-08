@@ -109,6 +109,9 @@ class HotwordService : Service() {
     /** Until when the microphone is left alone: a session that could not record (ERROR_AUDIO) sets this. */
     private var micBlockedUntil = 0L
 
+    /** Taken-microphone errors in a row: the cool-down grows, so a long recording is not fought every few seconds. */
+    private var micBusyStreak = 0
+
     /** When the recognizer last said anything: a session that goes quiet on its own is replaced. */
     private var lastCallbackAt = 0L
 
@@ -560,7 +563,9 @@ class HotwordService : Service() {
                 }
                 // The microphone is someone else's for a moment; the engine is fine and stays.
                 retry.micBusy -> {
-                    micBlockedUntil = SystemClock.elapsedRealtime() + retry.delayMs
+                    micBusyStreak++
+                    val quietFor = minOf(retry.delayMs * micBusyStreak, MAX_MIC_BUSY_MS)
+                    micBlockedUntil = SystemClock.elapsedRealtime() + quietFor
                     report(HotwordStatus.Kind.MIC_BUSY)
                 }
                 silence -> Unit
@@ -588,6 +593,7 @@ class HotwordService : Service() {
         private fun worked() {
             quietEndings = 0
             engineErrors = 0
+            micBusyStreak = 0
         }
 
         private fun text(bundle: Bundle?): String? =
@@ -689,6 +695,9 @@ class HotwordService : Service() {
 
         /** While the microphone is held elsewhere: how often to see whether it is free again. */
         private const val HOLD_POLL_MS = 2_000L
+
+        /** The longest a taken-microphone cool-down grows to, so a long recording is not fought. */
+        private const val MAX_MIC_BUSY_MS = 30_000L
 
         /** How long a refused launch keeps its line in Settings before the ordinary state is shown again. */
         private const val CANNOT_OPEN_SHOWN_MS = 8_000L
