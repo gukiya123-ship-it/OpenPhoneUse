@@ -154,6 +154,18 @@ class AgentLoop(
     private val effort: String = StepEffort.MEDIUM,
     /** Request longer than this: the first step is worth a plan, so it keeps the full effort. */
     private val complexChars: Int = COMPLEX_CHARS,
+    /**
+     * Saved routes that match this message (see [com.phoneuse.memory.AppRoutes.note]), sent as app context just
+     * before the user's message; null when none match.
+     */
+    private val routeNote: String? = null,
+    /**
+     * Learns this run's steps as a route a later run can replay (see [RouteRecorder]); null = not learning. It only
+     * keeps a run of plain screen actions, so a task that paid, sent or deleted anything teaches nothing.
+     */
+    private val routeRecorder: RouteRecorder? = null,
+    /** Stores a route the run learned, with finish's summary as its task; null = routes are not kept. */
+    private val onRoute: (suspend (task: String, route: RouteRecorder.Recorded) -> Unit)? = null,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
@@ -225,6 +237,7 @@ class AgentLoop(
     ) {
         val input = ArrayList<InputItem>(history)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
+        routeNote?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
         input += InputItem.UserText(message, images)
         // Where the newest full screen tree is in the input and that screen; older ones are cut to a one-line digest.
         // Only results that carry a screen (ToolResult.screen) count, never text that merely looks like one.
@@ -509,6 +522,9 @@ class AgentLoop(
                 val annotated = annotate(output, step, description, result.screen)
                 // A step that failed, changed nothing or came back to a screen already seen: the next one recovers.
                 if (trouble(output) || annotated != output) troubled = true
+                // A run that keeps coming back to the same screen wanders: its detours are not a route.
+                if (annotated != output) routeRecorder?.loopSeen()
+                routeRecorder?.step(call, screenBefore, output)
                 addOutput(InputItem.FunctionOutput(call.callId, annotated), result.screen)
                 result.screenshot?.let {
                     // The screen is the one the model is already looking at: another copy only costs time and tokens.
@@ -546,6 +562,7 @@ class AgentLoop(
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
                     // not something the user stays to watch, so after working in an app only live media or a call keeps it.
                     val stayHonoured = result.stayInApp && (!worked || executor.playingOrInCall())
+                    if (result.finishedOk) keepRoute(result.finishedSummary)
                     emit(AgentEvent.Finished(result.finishedSummary, stayHonoured))
                     return
                 }
@@ -752,6 +769,23 @@ class AgentLoop(
     private fun trouble(output: String): Boolean =
         output.startsWith("STOPPED") || output.startsWith("ERROR") || output.startsWith("CANCELLED") ||
             output.contains(ScreenJournal.DELTA_UNCHANGED) || output.contains(HELPER_INCOMPLETE)
+
+    /**
+     * Keeps the route this run learned, if it learned one: two or more plain screen steps that ended in a finish the
+     * model called successful. Storing it can fail without touching the reply the user gets.
+     */
+    private suspend fun FlowCollector<AgentEvent>.keepRoute(summary: String) {
+        val sink = onRoute ?: return
+        val recorded = routeRecorder?.route() ?: return
+        if (summary.isBlank()) return
+        try {
+            sink(summary, recorded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A route is a shortcut for next time; losing it never fails this run.
+        }
+    }
 
     /** Adds the tip note for [screen]'s app the first time the run sees that app. */
     private suspend fun addTips(input: MutableList<InputItem>, screen: CompressedScreen?, tipped: MutableSet<String>) {

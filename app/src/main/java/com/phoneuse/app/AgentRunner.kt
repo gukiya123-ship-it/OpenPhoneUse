@@ -57,7 +57,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import com.phoneuse.agent.FastPath
+import com.phoneuse.agent.RouteRecorder
+import com.phoneuse.memory.AppRoutes
 import com.phoneuse.agent.PauseGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -140,6 +141,8 @@ class AgentRunner(
     private val usage: UsageStore,
     private val memories: MemoryStore,
     private val tips: AppTipStore,
+    /** Saved routes (flows that worked, replayed in one step); null = not offered or kept. */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
     private val conversationSearch: ConversationSearch,
     /** Connected MCP servers and Google; their tools are added to each run. */
     private val connectors: Connectors? = null,
@@ -150,8 +153,6 @@ class AgentRunner(
     )
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** Routes that already worked in an app, on this phone (see [FastPath]); offered to a later task in that app. */
-    private val fastPaths = FastPathStore(context)
     private val runSlot = RunSlot()
     val running: StateFlow<Boolean> = runSlot.running
 
@@ -556,6 +557,21 @@ class AgentRunner(
                     true
                 },
             )
+            // A route from this run is learned by the executor's run_route replay as well as by the loop.
+            val routeRecorder = RouteRecorder()
+            // Saved routes that match this message, offered before the first step; null when none match.
+            val routeNote = if (policy.appTips) {
+                try {
+                    routes?.topRoutes(text)?.let { AppRoutes.note(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "reading saved routes failed: ${e.javaClass.simpleName}")
+                    null
+                }
+            } else {
+                null
+            }
             val gate = PauseGate().also { st.pauseGate = it }
             val loop = AgentLoop(
                 model,
@@ -593,6 +609,9 @@ class AgentRunner(
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    // Saved routes: offered to the model as a note, replayed by run_route, learned at the end.
+                    routes = if (policy.appTips) routes else null,
+                    routeRecorder = if (policy.appTips) routeRecorder else null,
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
@@ -606,11 +625,21 @@ class AgentRunner(
                 effort = settings.reasoningEffort.first().name.lowercase(),
                 onTimings = { Log.i(TAG, "timing ${it.format()}") },
                 helperModel = helperModel,
+                // A saved route is offered before the first step, like a tip: one call instead of the same taps.
+                routeNote = routeNote,
                 appTips = if (policy.appTips) {
-                    { pkg ->
-                        val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))
-                        val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
-                        listOfNotNull(tip, fast).joinToString("\n\n").takeIf { it.isNotEmpty() }
+                    { pkg -> AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))?.takeIf { it.isNotBlank() } }
+                } else {
+                    null
+                },
+                routeRecorder = routeRecorder,
+                onRoute = if (policy.appTips) {
+                    { summary, route ->
+                        val store = routes
+                        val task = AppTips.task(summary)
+                        if (store != null && task != null) {
+                            store.addRoute(task, route.actions.toString(), route.slots, route.outline)
+                        }
                     }
                 } else {
                     null
@@ -874,10 +903,6 @@ class AgentRunner(
             val task = AppTips.task(tip.summary)
             if (e.tipsOn && answer != null && !e.cancelled && task != null && tip.actions.isNotEmpty()) {
                 guarded("app tip") { tips.add(tip.packageName, task, AppTips.steps(tip.actions)) }
-                // A successful, mechanical route becomes a fast path for the next task in this app.
-                if (!tip.actions.any { it.contains("결제") || it.contains("구매") }) {
-                    guarded("fast path") { fastPaths.remember(tip.packageName, tip.actions) }
-                }
             }
         }
         val calls = e.modelCalls

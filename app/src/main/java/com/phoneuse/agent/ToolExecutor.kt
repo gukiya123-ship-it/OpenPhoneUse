@@ -24,6 +24,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.hypot
 
 data class ToolResult(
@@ -93,6 +95,10 @@ class ToolExecutor(
     private val inlineRisk: Boolean = false,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
+    /** Saved routes this run may replay (see [RouteReplay]); null leaves run_route out of the tool list. */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
+    /** The run's route learner, told when a replay stops partway; null = not learning. */
+    private val routeRecorder: RouteRecorder? = null,
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -314,6 +320,11 @@ class ToolExecutor(
                 return screenResult("STOPPED: $UNSEEN Nothing was done.", refresh())
             }
             val screen = current ?: if (call.name in SCREEN_TOOLS) refresh() else null
+            // A saved route is carried out as a batch the model wrote would be: every check and card applies.
+            if (call.name == RouteReplay.TOOL) {
+                val store = routes ?: return error("run_route is not available")
+                return RouteReplay.run(call, screen, store, this, routeRecorder)
+            }
             // An app that hides its screen from capture is never operated (see PROTECTED); leaving it is still allowed.
             if (screen != null && call.name in SCREEN_TOOLS &&
                 (screen.captureBlocked || protectedApps[screen.packageName] == true)
@@ -363,7 +374,8 @@ class ToolExecutor(
      * interruption count, the element a step acted on, the app last launched and the settle after each step.
      */
     private inner class ScreenModule : ToolModule {
-        override val specs: List<ToolSpec> get() = ScreenToolSpecs.all
+        override val specs: List<ToolSpec>
+            get() = if (routes != null) ScreenToolSpecs.all + RouteReplay.SPEC else ScreenToolSpecs.all
 
         override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
             val current = context.screen
@@ -1192,6 +1204,17 @@ class ToolExecutor(
     /** Nothing done: the screen the model aimed at may be gone; it gets the fresh screen to retry on. */
     private suspend fun interrupted(): ToolResult = screenResult("STOPPED: $INTERRUPTED Nothing more was done; use the screen below.", refresh())
 
+    /**
+     * Carries out [actions] (a saved route's steps) as one batch, through the same path a batch the model wrote
+     * takes, so every label wait, risk check and confirmation card applies. [current] is the screen the model saw;
+     * the route usually opens its own app first.
+     */
+    internal suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?): ToolResult =
+        executeInner(
+            InputItem.FunctionCall("route", "batch", buildJsonObject { put("actions", actions) }.toString()),
+            current,
+        )
+
     // ---- argument helpers ---------------------------------------------------------------------
 
     private fun parseArgs(json: String): JsonObject {
@@ -1335,7 +1358,7 @@ class ToolExecutor(
         /** Tools that act on or read the phone screen; their results carry deviceTool=true. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "open_route",
+            "get_screen", "screenshot", "wait", "open_route", "run_route",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L

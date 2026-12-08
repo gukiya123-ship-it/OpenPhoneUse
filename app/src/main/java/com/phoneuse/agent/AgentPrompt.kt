@@ -146,7 +146,7 @@ object AgentPrompt {
         - When details matter (price, date, conditions), open the item to check and come back. Searching again with different words on the same screen also works.
         - If you did not find it, do not give up: try other search terms, tabs, folders and apps until every reasonable place is checked.
         - Mechanical, repetitive work that needs no judgement (going through a long list and collecting items, paging through results, repeating the same tap) goes to the fast helper with delegate (when that tool is available). Say exactly what to do and what to collect; do the choosing, comparing and answering yourself from its report. If the helper returns DELEGATE INCOMPLETE, continue the work yourself.
-        - A "Fast path" note says which steps finished the same kind of task in this app before. When the screen matches, send those steps as one batch (adjusting names and text to this task) instead of exploring the app again; when anything differs, ignore the note.
+        - A "[Saved routes]" note lists flows that worked before, and run_route replays one in a single step. When the request is that flow, replay it with the texts for its slots instead of tapping the same screens again; if it is not exactly it, or its replay stops, do the task yourself from the screen it returned.
         - The finish summary leads with the result. Mention how much you looked at only briefly as evidence (for example "based on all 7 holdings"). Do not list the screens you went through.
 
         When stuck:
