@@ -111,4 +111,28 @@ object Permissions {
         }
         Toast.makeText(context, tr("Couldn't open the settings screen", "설정 화면을 열 수 없어요"), Toast.LENGTH_SHORT).show()
     }
+
+    /**
+     * "다른 앱 위에 표시" (SYSTEM_ALERT_WINDOW): the one special access Android accepts as a reason to open an
+     * activity from the background, so the wake word's order sheet can come up by itself while the screen is off.
+     * Asked for only next to the wake word, never as part of the phone-permission checklist.
+     */
+    fun openOverlay(context: Context) {
+        val candidates = listOf(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")),
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent)
+                return
+            } catch (e: ActivityNotFoundException) {
+                continue
+            } catch (e: SecurityException) {
+                continue
+            }
+        }
+        Toast.makeText(context, tr("Couldn't open the settings screen", "설정 화면을 열 수 없어요"), Toast.LENGTH_SHORT).show()
+    }
 }

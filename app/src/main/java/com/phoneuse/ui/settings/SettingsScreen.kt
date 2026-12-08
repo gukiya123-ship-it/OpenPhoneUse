@@ -2,7 +2,9 @@ package com.phoneuse.ui.settings
 
 import com.phoneuse.understand.UnderstandScheduler
 import com.phoneuse.understand.UnderstandText
+import com.phoneuse.voice.Hotword
 import com.phoneuse.voice.HotwordService
+import com.phoneuse.voice.HotwordStatus
 import com.phoneuse.i18n.tr
 import android.Manifest
 import android.content.ActivityNotFoundException
@@ -45,9 +47,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import com.phoneuse.app.AssistAction
@@ -80,6 +84,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
@@ -333,7 +340,7 @@ fun SettingsScreen(
                 }
                 // The wake word: a microphone foreground service that listens while the app is closed.
                 SwitchRow(
-                    tr("Wake word \"Hey Wendy\"", "호출어 \"헤이 웬디\""),
+                    tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""),
                     tr("Listens even with the screen off, then opens the floating order sheet · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 플로팅 입력창이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
                     hotword,
                 ) { v ->
@@ -353,6 +360,40 @@ fun SettingsScreen(
                             }
                             hotwordGuide = true
                         }
+                    }
+                }
+                // What the service is doing, live. A wake word that is not heard and a phone where the microphone
+                // is held look the same from outside, so the state and the one thing blocking it are shown here
+                // (and in the notification) instead of being guessed at.
+                if (hotword) {
+                    val wake by HotwordService.state.collectAsState()
+                    var overlayOk by remember { mutableStateOf(HotwordService.overlayAllowed(context)) }
+                    val activity = LocalActivity.current as? LifecycleOwner
+                    DisposableEffect(activity) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) overlayOk = HotwordService.overlayAllowed(context)
+                        }
+                        activity?.lifecycle?.addObserver(observer)
+                        onDispose { activity?.lifecycle?.removeObserver(observer) }
+                    }
+                    StatusRow(
+                        tr("Wake word now", "지금 호출어"),
+                        wake.text(),
+                        dot = when (wake.kind) {
+                            HotwordStatus.Kind.LISTENING -> c.success
+                            HotwordStatus.Kind.ENGINE_ERROR, HotwordStatus.Kind.NO_ENGINE,
+                            HotwordStatus.Kind.NO_PERMISSION, HotwordStatus.Kind.CANNOT_OPEN -> c.accentText
+                            else -> c.textSub
+                        },
+                        // A service the system stopped (a battery cleaner, a long sleep) comes back with a tap.
+                        onClick = { HotwordService.start(context) },
+                    )
+                    if (!overlayOk) {
+                        SubRow(
+                            tr("Display over other apps", "다른 앱 위에 표시"),
+                            tr("Lets the sheet open by itself while the screen is off · tap to allow", "화면이 꺼져 있을 때 창이 스스로 열리게 해요 · 눌러서 허용"),
+                            onClick = { Permissions.openOverlay(context) },
+                        )
                     }
                 }
             }
@@ -464,21 +505,23 @@ fun SettingsScreen(
             onDismissRequest = { hotwordGuide = false },
             containerColor = c.surface,
             shape = RoundedCornerShape(22.dp),
-            title = { Text(tr("Listening for \"Hey Wendy\"", "\"헤이 웬디\"를 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            title = { Text(tr("Listening for \"${Hotword.SPOKEN_EN}\"", "\"${Hotword.SPOKEN}\"를 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
             text = {
                 Text(
                     tr(
-                        "Just say \"Hey Wendy\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
-                            "The wake word is a name of its own, so it does not collide with the phone's own assistant (\"Hi Bixby\").\n\n" +
+                        "Just say \"${Hotword.SPOKEN_EN}\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
+                            "The phrase is the name alone, so it does not collide with the phone's own assistant (\"Hi Bixby\").\n\n" +
                             "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
                             "It gives the microphone back during a call, a recording or the app's own mic. " +
                             "With the phone locked the screen lights up and the sheet is there once you unlock it. " +
+                            "Settings › Phone control shows what it is doing right now; if it cannot open by itself, allow \"Display over other apps\". " +
                             "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
-                        "화면이 꺼져 있어도 \"헤이 웬디\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
-                            "호출어가 따로 있는 이름이라 폰에 들어 있는 비서(\"하이 빅스비\")와 겹치지 않아요.\n\n" +
+                        "화면이 꺼져 있어도 \"${Hotword.SPOKEN}\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
+                            "호출어가 이름 하나라서 폰에 들어 있는 비서(\"하이 빅스비\")와 겹치지 않아요.\n\n" +
                             "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
-                            "통화·녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
+                            "통화 · 녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
                             "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +
+                            "설정 › 폰 조작에 지금 무엇을 하는지가 나오고, 창이 스스로 안 열리면 '다른 앱 위에 표시'를 허용해 주세요. " +
                             "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요. 위의 배터리 최적화를 해제하면 절전 모드가 끊지 않아요.",
                     ),
                     fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
@@ -631,6 +674,33 @@ fun styleSummary(p: Personalization): String =
         if (p.polite) tr("Formal", "존댓말") else tr("Casual", "반말"),
         p.length.label,
     ).joinToString(" · ")
+
+/**
+ * A line that only says what is happening (the wake word's state): no chevron, and the value is allowed a second
+ * line, because "음성 인식기 오류: Google · network" is the useful part and must not be cut off.
+ */
+@Composable
+private fun StatusRow(title: String, value: String, dot: Color?, onClick: () -> Unit) {
+    val c = pu
+    RowDivider(false)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = c.text)
+            Text(value, fontSize = 12.5.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 @Composable
 private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boolean = false) {

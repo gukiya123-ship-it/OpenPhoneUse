@@ -9,12 +9,16 @@
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- The wake word ("오픈폰") is a foreground service that listens while the app is closed: a microphone
+    <!-- The wake word ("웬디야") is a foreground service that listens while the app is closed: a microphone
          foreground service on Android 14+, and a short tick in the hand when it hears the phrase. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "다른 앱 위에 표시": the exemption Android's own background-activity rules accept, and the only way the
+         wake word's order sheet can open by itself while the screen is off and another app (or no app) is in front.
+         Settings asks for it next to the wake word switch and says what it is for. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Asked for only when get_location is first used. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -120,7 +124,7 @@
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
-        <!-- The wake word: keeps a recognizer listening for "오픈폰" while the app is closed. Started from
+        <!-- The wake word: keeps a recognizer listening for "웬디야" while the app is closed. Started from
              Settings (and again when a screen of the app comes up, which is how it returns after a reboot). -->
         <service
             android:name=".voice.HotwordService"

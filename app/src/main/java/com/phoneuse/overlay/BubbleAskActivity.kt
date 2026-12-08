@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.lifecycleScope
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.Source
@@ -13,6 +14,7 @@ import com.phoneuse.app.ThemeMode
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * The floating button's order sheet, in a window of the app's own.
@@ -54,6 +56,7 @@ class BubbleAskActivity : ComponentActivity() {
                     onResume = { AppGraph.runner.resume() },
                     onStop = { AppGraph.runner.stop() },
                     onClose = { finish() },
+                    onHideButton = ::hideButton,
                     voiceSignal = voice,
                 )
             }
@@ -63,6 +66,15 @@ class BubbleAskActivity : ComponentActivity() {
     /** The button was held while this sheet is up: listen where the sheet already is. */
     private fun listen() {
         voiceRequests.value += 1
+    }
+
+    /**
+     * The sheet's "버튼 끄기": the floating button goes away for good (Settings › 플로팅 버튼 turns it back on), and
+     * the sheet with it. Turning off the button from its own sheet is where someone who has had enough of it looks.
+     */
+    private fun hideButton() {
+        lifecycleScope.launch { AppGraph.settings.setFloatingButton(false) }
+        finish()
     }
 
     override fun onStart() {

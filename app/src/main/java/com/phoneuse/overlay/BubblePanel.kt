@@ -84,6 +84,8 @@ internal fun BubbleSheet(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onClose: () -> Unit,
+    /** Turns the floating button itself off, from the sheet that belongs to it. */
+    onHideButton: () -> Unit,
     /** Bumped when the sheet should start listening at once (the button's long press). */
     voiceSignal: Int = 0,
 ) {
@@ -192,14 +194,18 @@ internal fun BubbleSheet(
                     color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.weight(1f))
-                IconBtn(
-                    PuIcons.Close,
-                    tr("Close", "닫기"),
-                    onClick = onClose,
-                    tint = c.textSub,
-                    iconSize = 18.dp,
-                    modifier = Modifier.size(32.dp),
+                // The button itself, for someone who has had enough of it: a quiet line next to the one that
+                // just closes the sheet, so the two are never mistaken for each other.
+                Text(
+                    tr("Hide button", "버튼 끄기"),
+                    color = c.textSub, fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClick = onHideButton)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
+                Spacer(Modifier.width(6.dp))
+                ClosePill(onClick = onClose)
             }
 
             if (running) {
@@ -230,43 +236,48 @@ internal fun BubbleSheet(
                             runCatching { focus.requestFocus() }
                             keyboard?.show()
                         }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (text.isEmpty()) {
-                        Text(
-                            if (paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
-                            else if (running) tr("Add an instruction…", "지시 추가…")
-                            else tr("What should I do?", "무엇을 해 드릴까요?"),
-                            color = c.textSub, fontSize = 15.sp, maxLines = 1,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    if (paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
+                                    else if (running) tr("Add an instruction…", "지시 추가…")
+                                    else tr("What should I do?", "무엇을 해 드릴까요?"),
+                                    color = c.textSub, fontSize = 15.sp, maxLines = 1,
+                                )
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focus)
+                                    .semantics { contentDescription = tr("Order", "지시") },
+                                textStyle = TextStyle(color = c.text, fontSize = 15.sp),
+                                cursorBrush = SolidColor(c.accent),
+                                // A TextFieldValue, not a plain string: the open Korean syllable keeps its composition.
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { send() }),
+                            )
+                        }
+                        // Inside the field, at the end of the words: one tap wipes everything typed or spoken and the
+                        // keyboard stays up for the next take. Always drawn (faint when there is nothing to clear),
+                        // so it is where a clear button is looked for instead of appearing out of nowhere.
+                        ClearInputButton(
+                            enabled = text.isNotEmpty(),
+                            onClick = {
+                                draft = TextFieldValue("")
+                                runCatching { focus.requestFocus() }
+                                keyboard?.show()
+                            },
                         )
                     }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focus)
-                            .semantics { contentDescription = tr("Order", "지시") },
-                        textStyle = TextStyle(color = c.text, fontSize = 15.sp),
-                        cursorBrush = SolidColor(c.accent),
-                        // A TextFieldValue, not a plain string: the open Korean syllable keeps its composition.
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send() }),
-                    )
                 }
                 Spacer(Modifier.width(6.dp))
-                // One tap wipes the whole order, typed or spoken, without closing the keyboard.
-                if (text.isNotEmpty()) {
-                    IconBtn(
-                        PuIcons.Close,
-                        tr("Clear input", "입력한 내용 지우기"),
-                        onClick = { draft = TextFieldValue("") },
-                        tint = c.textSub,
-                        iconSize = 18.dp,
-                    )
-                }
                 IconBtn(
                     PuIcons.Mic,
                     tr("Voice input", "음성 입력"),
@@ -286,6 +297,54 @@ internal fun BubbleSheet(
                 color = if (refused) c.danger else c.textSub, fontSize = 11.5.sp, maxLines = 1,
             )
         }
+    }
+}
+
+/**
+ * The sheet's close button: an × and the word for it, in a pill of its own. A bare icon in the corner was where the
+ * user looked and found nothing, and the field's clear × sat a few centimetres below it looking the same.
+ */
+@Composable
+private fun ClosePill(onClick: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.chip)
+            .border(1.dp, c.line, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = tr("Close", "닫기") }
+            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Close, contentDescription = null, tint = c.text, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(tr("Close", "닫기"), color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * The × at the end of the input: clears the whole order (typed and spoken at once) and keeps the field and the
+ * keyboard where they are. Faint and inert while there is nothing to clear, so the row stays calm and the button is
+ * still in the same place every time.
+ */
+@Composable
+private fun ClearInputButton(enabled: Boolean, onClick: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = tr("Clear input", "입력한 내용 지우기") },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            PuIcons.Close,
+            contentDescription = null,
+            tint = c.textSub.copy(alpha = if (enabled) 0.9f else 0.25f),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
