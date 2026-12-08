@@ -968,6 +968,7 @@ class AgentLoop(
             "list_apps" to ("App list" to "앱 목록"), "screenshot" to ("Screenshot" to "스크린샷"), "wait" to ("Wait" to "대기"),
             "batch" to ("Action sequence" to "연속 동작"), "ask_user" to ("Question" to "질문"),
             "hand_to_user" to ("Hand over to you" to "사용자에게 넘김"), "finish" to ("Done" to "완료"),
+            "run_route" to ("Replay saved route" to "저장된 경로 실행"),
             "remember" to ("Remember" to "기억"), "forget" to ("Forget" to "기억 지우기"), "recall" to ("Recall" to "기억 찾기"),
             "search_conversations" to ("Search past chats" to "지난 대화 찾기"),
             "get_location" to ("Check my location" to "내 위치 확인"), "geocode" to ("Find place" to "장소 찾기"),
