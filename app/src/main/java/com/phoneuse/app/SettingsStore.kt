@@ -183,6 +183,16 @@ class SettingsStore internal constructor(
      */
     val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: DEFAULT_FLOATING_BUTTON }
 
+    /**
+     * Settings "호출어": the app listens for "하이 오픈폰" while it is closed and opens for the order
+     * (voice/HotwordService). Off by default: it keeps the microphone and a notification up while it runs.
+     */
+    val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: false }
+
+    suspend fun setHotword(v: Boolean) {
+        store.edit { it[HOTWORD] = v }
+    }
+
     /** Where the floating button was left, as fractions of the usable screen; null = its default edge spot. */
     val floatingButtonSpot: Flow<Pair<Float, Float>?> = store.data.map { prefs ->
         val x = prefs[FLOATING_X]
@@ -546,6 +556,7 @@ class SettingsStore internal constructor(
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
+        private val HOTWORD = booleanPreferencesKey("hotword")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
         private val FLOATING_Y = intPreferencesKey("floating_button_y")
 

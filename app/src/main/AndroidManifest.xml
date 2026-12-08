@@ -9,6 +9,11 @@
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The wake word ("하이 오픈폰") is a foreground service that listens while the app is closed: a microphone
+         foreground service on Android 14+, and a short tick in the hand when it hears the phrase. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Asked for only when get_location is first used. -->
@@ -114,6 +119,32 @@
             android:name=".assist.PhoneUseSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <!-- The wake word: keeps a recognizer listening for "하이 오픈폰" while the app is closed. Started from
+             Settings (and again when a screen of the app comes up, which is how it returns after a reboot). -->
+        <service
+            android:name=".voice.HotwordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <receiver
+            android:name=".voice.HotwordBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The floating button's order sheet: a dimmed screen of the app's own over the app in front, with the
+             keyboard up. Its own window, because typing in an overlay window does not behave like typing in an app. -->
+        <activity
+            android:name=".overlay.BubbleAskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
 
         <service
             android:name=".assist.StubRecognitionService"

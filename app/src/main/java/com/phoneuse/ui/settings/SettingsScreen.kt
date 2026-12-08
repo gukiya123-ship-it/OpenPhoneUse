@@ -2,9 +2,12 @@ package com.phoneuse.ui.settings
 
 import com.phoneuse.understand.UnderstandScheduler
 import com.phoneuse.understand.UnderstandText
+import com.phoneuse.voice.HotwordService
 import com.phoneuse.i18n.tr
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -42,6 +45,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
@@ -204,6 +209,19 @@ fun SettingsScreen(
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
+    val hotword by settings.hotword.collectAsState(false)
+    var hotwordGuide by remember { mutableStateOf(false) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            Toast.makeText(context, tr("The wake word needs the microphone", "호출어를 쓰려면 마이크 권한을 허용해 주세요"), Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            settings.setHotword(true)
+            HotwordService.start(context)
+        }
+        hotwordGuide = true
+    }
 
     if (permissionsOpen) {
         BackHandler { permissionsOpen = false }
@@ -313,6 +331,30 @@ fun SettingsScreen(
                     scope.launch { settings.setFloatingButton(v) }
                     if (v && !accessibilityOn) floatingGuide = true
                 }
+                // The wake word: a microphone foreground service that listens while the app is closed.
+                SwitchRow(
+                    tr("Wake word \"Hi OpenPhone\"", "호출어 \"하이 오픈폰\""),
+                    tr("Say it in any app and OpenPhoneUse opens, ready for an order. The mic and a notification stay on", "다른 앱을 쓰다가 이 말을 하면 오픈폰이 열려 바로 시킬 수 있어요. 마이크와 알림은 계속 켜져요"),
+                    hotword,
+                ) { v ->
+                    when {
+                        !v -> {
+                            scope.launch { settings.setHotword(false) }
+                            HotwordService.stop(context)
+                        }
+                        // The permission first: a service started without it would sit there doing nothing.
+                        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        else -> {
+                            // Write the setting before the service reads it, or it would start and stop itself.
+                            scope.launch {
+                                settings.setHotword(true)
+                                HotwordService.start(context)
+                            }
+                            hotwordGuide = true
+                        }
+                    }
+                }
             }
 
             Section(tr("Notifications and routines", "알림과 루틴"))
@@ -413,6 +455,39 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { floatingGuide = false }) { Text(tr("Close", "닫기"), color = c.text) }
+            },
+        )
+    }
+
+    if (hotwordGuide) {
+        AlertDialog(
+            onDismissRequest = { hotwordGuide = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text(tr("Listening for \"Hi OpenPhone\"", "\"하이 오픈폰\"을 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            text = {
+                Text(
+                    tr(
+                        "Say it in any app and OpenPhoneUse opens with the cursor in the composer, so you can type the order right away.\n\n" +
+                            "It listens only while the screen is on, and gives the microphone back during a call, a recording or the app's own mic. " +
+                            "The microphone indicator and its notification stay up, and it uses a little more battery. " +
+                            "After a restart, open the app once to bring it back.",
+                        "다른 앱을 쓰다가 이 말을 하면 오픈폰이 열리고 입력창에 커서가 가 있어요. 바로 지시를 넣으면 돼요.\n\n" +
+                            "화면이 켜져 있을 때만 듣고, 통화·녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
+                            "마이크 표시와 알림이 계속 떠 있고 배터리를 조금 더 써요. " +
+                            "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요.",
+                    ),
+                    fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { hotwordGuide = false }) { Text(tr("OK", "확인"), color = c.accentText) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    hotwordGuide = false
+                    Permissions.open(context, PermissionKey.BATTERY)
+                }) { Text(tr("Keep it alive", "배터리 최적화 해제"), color = c.text) }
             },
         )
     }

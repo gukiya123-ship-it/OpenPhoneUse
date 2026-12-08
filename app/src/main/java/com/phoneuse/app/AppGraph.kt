@@ -7,6 +7,8 @@ import com.phoneuse.service.SettleSpeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -67,6 +69,51 @@ object AppGraph {
 
     /** True while MainActivity is started; the runner only posts its result notification when false. */
     val uiVisible = MutableStateFlow(false)
+
+    /**
+     * How many of the app's own screens are in front — the chat, the assistant sheet, the floating button's order
+     * sheet. The wake word stays quiet while one is: there is nothing to wake, and its own mic gets the microphone.
+     */
+    private val frontScreens = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val _appInFront = MutableStateFlow(false)
+
+    /** True while any screen of the app is in front (see [screenStarted]). */
+    val appInFront: StateFlow<Boolean> = _appInFront.asStateFlow()
+
+    /**
+     * Bumped when something outside the chat should put the cursor in the composer with the keyboard up (the wake
+     * word opening the app). [takeComposerFocus] hands a bump to exactly one chat.
+     */
+    val composerFocus = MutableStateFlow(0)
+
+    @Volatile
+    private var composerFocusTaken = 0
+
+    fun focusComposer() {
+        composerFocus.value += 1
+    }
+
+    /** True once per bump: the chat that takes it puts the cursor in the composer (not every chat opened after). */
+    fun takeComposerFocus(): Boolean {
+        val wanted = composerFocus.value
+        if (wanted == composerFocusTaken) return false
+        composerFocusTaken = wanted
+        return true
+    }
+
+    /** An app screen came to the front (called from its onStart). */
+    fun screenStarted() {
+        if (frontScreens.incrementAndGet() == 1) _appInFront.value = true
+    }
+
+    /** An app screen left the front (called from its onStop); paired with [screenStarted]. */
+    fun screenStopped() {
+        if (frontScreens.decrementAndGet() <= 0) {
+            frontScreens.set(0)
+            _appInFront.value = false
+        }
+    }
 
     fun init(context: Context) {
         val app = context.applicationContext

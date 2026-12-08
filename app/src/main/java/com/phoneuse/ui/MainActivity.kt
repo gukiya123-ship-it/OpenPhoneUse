@@ -63,6 +63,7 @@ import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.voice.HotwordService
 import com.phoneuse.ui.chat.ChatPaneLayout
 import com.phoneuse.ui.chat.ChatPaneState
 import com.phoneuse.ui.cards.CardStateStore
@@ -194,6 +195,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppGraph.uiVisible.value = true
+        AppGraph.screenStarted()
+        // The wake word cannot start itself from the background on Android 14+ (a reboot, an update): it comes
+        // back here, the first time the app is in front after the setting says it should be listening.
+        HotwordService.arm(this)
     }
 
     override fun onResume() {
@@ -204,6 +209,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         AppGraph.uiVisible.value = false
+        AppGraph.screenStopped()
         super.onStop()
     }
 

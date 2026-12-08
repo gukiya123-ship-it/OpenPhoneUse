@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.withFrameNanos
 import com.phoneuse.chat.MessageRole
+import com.phoneuse.app.AppGraph
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
@@ -139,6 +142,17 @@ fun ChatScreen(
     var focusRequest by remember { mutableStateOf(0) }
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) runCatching { focus.requestFocus() }
+    }
+    // The wake word ("하이 오픈폰") opens the app for an order: the cursor goes in the composer with the keyboard up,
+    // so saying the phrase and then typing (or tapping the mic) is all it takes. Taken once, so a chat opened later
+    // does not pop the keyboard on its own.
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (!AppGraph.takeComposerFocus()) return@LaunchedEffect
+        // The activity's window takes focus a moment after it opens; the field follows it.
+        delay(180)
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
     }
 
     val home = current == null && messages.isEmpty()

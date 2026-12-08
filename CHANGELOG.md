@@ -2,6 +2,11 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.16] - 2026-12-08
+
+- **"하이 오픈폰"을 말하면 열려요.** 설정 › 폰 조작의 새 스위치를 켜면 앱을 닫아 둬도 그 말을 듣고 앱이 열리며, 입력창에 커서가 가 있어 바로 지시를 넣을 수 있어요. 상시 알림 하나와 마이크가 함께 켜지고, 화면이 켜져 있을 때만 들으며 통화·녹음·앱 자체 마이크·답 읽기 중에는 마이크를 양보해요. 휴대폰 안에서 알아듣는 인식기를 먼저 쓰고, 그게 없을 때만 설치된 음성 인식기를 써요. 끄기는 같은 스위치나 상시 알림의 "끄기"로 해요.
+- **플로팅 버튼의 입력이 채팅창처럼 바뀌었어요.** 예전에는 접근성 오버레이 창에서 입력을 받아 키보드와 입력칸이 포커스를 다투고 한글 조합이 중간에 끊겼는데, 이제 버튼을 누르면 앱 자신의 화면(아래에서 올라오는 시트)이 열려 커서·한글 조합·키보드가 채팅과 똑같이 동작해요. 뒤 앱은 어둡게 비치고, 보내면 그 앱에서 작업이 시작돼요.
+
 ## [0.0.12] - 2026-12-07
 
 - **A floating button over every app.** A small circle sits at the screen edge while OpenPhoneUse works in the background: tap it, type an order, send, and the task starts in the app in front without opening the chat. It is draggable (it snaps to the nearer edge and comes back to the same spot), dims and steps out of the way while the agent operates the phone or reads a screenshot, and it opens a panel that shows the current step and offers Pause, Resume and Stop. Settings › Phone control turns it on or off; it needs the accessibility service, and the app says so and opens that screen when it is not on.

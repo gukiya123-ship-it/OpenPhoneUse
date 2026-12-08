@@ -1,0 +1,100 @@
+package com.phoneuse.overlay
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.FontSize
+import com.phoneuse.app.Source
+import com.phoneuse.app.ThemeMode
+import com.phoneuse.ui.theme.PhoneUseTheme
+import com.phoneuse.ui.theme.isDark
+
+/**
+ * The floating button's order sheet, in a window of the app's own.
+ *
+ * The button used to open its panel as an overlay window added by the accessibility service. That window can take
+ * focus and show a keyboard, but it is not an app window, and typing in it did not behave like typing anywhere
+ * else: the field and the keyboard fought over focus, and a Korean syllable being composed could be cut in the
+ * middle. An activity starts with nothing to fight over — the keyboard, the IME's composition, the cursor and the
+ * scrim over the app behind are the platform's own — so the order box behaves exactly like the chat's.
+ *
+ * The app in front stays behind the dim, and the task starts in it: [send] starts the run while this window is
+ * still up, which is what "the app in front" means to the agent, and the sheet closes before the agent reads a
+ * screen (its first read comes after the first model call).
+ */
+class BubbleAskActivity : ComponentActivity() {
+
+    private var done = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        if (instance != null && instance !== this) finish()
+        instance = this
+        setContent {
+            val theme by AppGraph.themeMode.collectAsState()
+            val fontSize by AppGraph.fontSize.collectAsState()
+            PhoneUseTheme(isDark(theme ?: ThemeMode.SYSTEM), (fontSize ?: FontSize.DEFAULT).scale) {
+                BubbleSheet(
+                    onSend = ::send,
+                    onPause = { AppGraph.runner.pause() },
+                    onResume = { AppGraph.runner.resume() },
+                    onStop = { AppGraph.runner.stop() },
+                    onClose = { finish() },
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppGraph.screenStarted()
+    }
+
+    override fun onStop() {
+        AppGraph.screenStopped()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    /**
+     * Sends the sheet's text: it starts a task in the app in front when nothing runs, steers a running one, and
+     * carries on a paused one. False when nothing took it (the sheet keeps the text and says so).
+     */
+    private fun send(text: String): Boolean {
+        if (done) return false
+        val runner = AppGraph.runner
+        val typed = text.trim()
+        val taken = when (BubbleLogic.command(runner.running.value, runner.paused.value, typed)) {
+            BubbleCommand.NONE -> false
+            BubbleCommand.START -> runner.send(null, typed, Source.APP)
+            BubbleCommand.STEER -> runner.steer(typed)
+            BubbleCommand.STEER_AND_RESUME -> runner.steer(typed).also { if (it) runner.resume() }
+        }
+        if (taken) {
+            done = true
+            finish()
+        }
+        return taken
+    }
+
+    companion object {
+        /** The sheet that is up, if any: a run starting elsewhere puts it away (it would cover the run). */
+        @Volatile
+        private var instance: BubbleAskActivity? = null
+
+        fun isOpen(): Boolean = instance != null
+
+        fun closeIfOpen() {
+            instance?.finish()
+        }
+    }
+}

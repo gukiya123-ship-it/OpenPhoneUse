@@ -43,6 +43,9 @@ object Notifier {
         DAILY_SUMMARY("phoneuse_daily_summary", NotificationManager.IMPORTANCE_DEFAULT, "Today's summary", "오늘 요약"),
         NUDGES("phoneuse_nudges", NotificationManager.IMPORTANCE_DEFAULT, "Smart nudges", "알아서 챙기기"),
         REMINDERS("phoneuse_reminders", NotificationManager.IMPORTANCE_HIGH, "Reminders", "알림", quietable = false),
+
+        /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
+        LISTENING("phoneuse_listening", NotificationManager.IMPORTANCE_MIN, "Wake word", "호출어", quietable = false),
         ;
 
         val label: String get() = tr(en, ko)

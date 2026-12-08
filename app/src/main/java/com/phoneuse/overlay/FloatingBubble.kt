@@ -1,6 +1,7 @@
 package com.phoneuse.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -32,7 +33,6 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.phoneuse.app.AppGraph
-import com.phoneuse.app.Source
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.PhoneUseTheme
@@ -48,9 +48,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * The floating button (and its compact order panel) over every app, drawn by the accessibility service with the
- * same window type as the run overlay. It is the way to give an order without opening OpenPhoneUse: tap the
- * circle, type (or say) what to do, send, and the run starts in the app that is in front.
+ * The floating button over every app, drawn by the accessibility service with the same window type as the run
+ * overlay. It is the way to give an order without opening OpenPhoneUse: tap the circle and its order sheet opens
+ * (an activity of the app's own, [BubbleAskActivity] — typing in it behaves like the chat), then the run starts in
+ * the app that is in front.
  *
  * The run's own dock still owns the screen while the agent works: this button is dimmed and takes no touches
  * while the run is operating the phone (or while a screen is captured, so it never lands in the agent's view),
@@ -65,12 +66,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     private var dot: ComposeView? = null
     private var dotParams: WindowManager.LayoutParams? = null
-    private var panel: ComposeView? = null
-    private var panelParams: WindowManager.LayoutParams? = null
 
     private var busy = false
     private var capturing = false
-    private var panelOpen = false
 
     @Volatile
     private var closed = false
@@ -116,30 +114,26 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         }
     }
 
-    /** Removes the button and its panel; safe to call twice. */
+    /** Removes the button; safe to call twice. */
     fun hide() = onMain {
         if (closed) return@onMain
         closed = true
         dot?.let { v -> runCatching { wm.removeView(v) } }
-        panel?.let { v -> runCatching { wm.removeView(v) } }
         dot = null
         dotParams = null
-        panel = null
-        panelParams = null
-        panelOpen = false
         owner.pause()
         scope.cancel()
     }
 
     /**
      * The run is operating the phone (or a screen is being captured): the button fades, takes no touches and
-     * closes its panel, so it can neither steal the agent's tap nor appear in a screenshot. Main thread.
+     * closes its sheet, so it can neither steal the agent's tap nor appear in a screenshot. Main thread.
      */
     fun setAgentState(busy: Boolean, capturing: Boolean) = onMain {
         if (this.busy == busy && this.capturing == capturing) return@onMain
         this.busy = busy
         this.capturing = capturing
-        if (busy || capturing) closePanel()
+        if (busy || capturing) BubbleAskActivity.closeIfOpen()
         val v = dot ?: return@onMain
         v.alpha = when {
             capturing -> 0f
@@ -151,80 +145,25 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     private fun togglePanel() {
         if (busy || capturing) return
-        if (panelOpen) closePanel() else openPanel()
-    }
-
-    private fun openPanel() = onMain {
-        if (panelOpen || closed || busy || capturing) return@onMain
-        if (dot == null) return@onMain
-        panelOpen = true
-        owner.resume()
-        val area = area()
-        val width = (area.right - area.left - dp(PANEL_SIDE_DP) * 2).coerceAtLeast(dp(MIN_PANEL_DP))
-        val p = WindowManager.LayoutParams(
-            width,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = area.top + dp(PANEL_TOP_DP)
-            // The keyboard shortens the window instead of covering the field; the panel sits at the top.
-            @Suppress("DEPRECATION")
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "PhoneUse panel"
-        }
-        val view = composeView {
-            BubblePanel(
-                onSend = ::send,
-                onPause = { AppGraph.runner.pause() },
-                onResume = { AppGraph.runner.resume() },
-                onStop = { AppGraph.runner.stop() },
-                onClose = { closePanel() },
-            )
-        }.apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-        try {
-            wm.addView(view, p)
-            view.post { view.requestFocus() }
-        } catch (e: RuntimeException) {
-            // The connection can go while the panel is being added; the button stays usable.
-            Log.w(TAG, "panel refused", e)
-            panelOpen = false
-            return@onMain
-        }
-        panel = view
-        panelParams = p
-    }
-
-    private fun closePanel() = onMain {
-        if (!panelOpen) return@onMain
-        panelOpen = false
-        panel?.let { v -> runCatching { wm.removeView(v) } }
-        panel = null
-        panelParams = null
+        // Tapped again while its sheet is up: the same tap puts it away.
+        if (BubbleAskActivity.isOpen()) BubbleAskActivity.closeIfOpen() else openPanel()
     }
 
     /**
-     * Sends the panel's text: it starts a task when nothing runs, steers a running one, and carries on a paused
-     * one. False when nothing took it (the panel keeps the text and says so).
+     * The order sheet, as the app's own activity. An overlay window can show a keyboard but not let it behave like
+     * the chat's, so the field that has to feel like typing anywhere else lives in an activity.
      */
-    private fun send(text: String): Boolean {
-        val runner = AppGraph.runner
-        val typed = text.trim()
-        val taken = when (BubbleLogic.command(runner.running.value, runner.paused.value, typed)) {
-            BubbleCommand.NONE -> false
-            BubbleCommand.START -> runner.send(null, typed, Source.APP)
-            BubbleCommand.STEER -> runner.steer(typed)
-            BubbleCommand.STEER_AND_RESUME -> runner.steer(typed).also { if (it) runner.resume() }
+    private fun openPanel() = onMain {
+        if (closed || busy || capturing || dot == null) return@onMain
+        val intent = Intent(service, BubbleAskActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        try {
+            // An accessibility service is one of the few places that may open an activity from the background.
+            service.startActivity(intent)
+        } catch (e: RuntimeException) {
+            // The connection can go while the sheet is opening; the button stays usable.
+            Log.w(TAG, "order sheet refused", e)
         }
-        if (taken) closePanel()
-        return taken
     }
 
     /** Moves the button by a drag's delta, kept inside the usable area (raw screen pixels). */
@@ -320,9 +259,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         /** The window is a little larger than the circle so the shadow has room. */
         const val WINDOW_DP = 64
         const val EDGE_DP = 4
-        const val PANEL_SIDE_DP = 12
-        const val MIN_PANEL_DP = 220
-        const val PANEL_TOP_DP = 10
         const val DIM_ALPHA = 0.35f
 
         /** Right edge, a little below the middle: out of the way of what most apps keep at the bottom. */
