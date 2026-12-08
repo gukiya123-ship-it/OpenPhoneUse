@@ -31,6 +31,7 @@ import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.ScreenBusy
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.agent.SettleKind
+import com.phoneuse.app.ControlSpeed
 import com.phoneuse.i18n.tr
 import android.os.SystemClock
 import com.phoneuse.screen.UiNode
@@ -609,16 +610,23 @@ class AccessibilityDeviceController(
 
     override suspend fun settleAfterAction(baseline: String?, kind: SettleKind): String {
         val (policy, _) = policies(kind, quick = false)
-        return settle(policy.scaled(SettleSpeed.scale), baseline) + awaitAppWindow()
+        return settle(policy.scaled(settleScale(kind)), baseline) + awaitAppWindow()
     }
 
     override suspend fun settleQuick(baseline: String?, kind: SettleKind): QuickSettle {
         val start = SystemClock.uptimeMillis()
         val (quick, full) = policies(kind, quick = true)
-        val scale = SettleSpeed.scale
+        val scale = settleScale(kind)
         val how = settle(quick.scaled(scale), baseline) + awaitAppWindow()
-        val remaining = full.scaled(scale).capMs - (SystemClock.uptimeMillis() - start)
+        val watchScale = maxOf(scale, ControlSpeed.FAST.waitScale)
+        val remaining = full.scaled(watchScale).capMs - (SystemClock.uptimeMillis() - start)
         return QuickSettle(how, remaining.coerceAtLeast(0))
+    }
+
+    // App and link launches can show a quiet splash screen before the real controls appear.
+    private fun settleScale(kind: SettleKind): Double = when (kind) {
+        SettleKind.ACTION -> SettleSpeed.scale
+        SettleKind.APP, SettleKind.LINK -> maxOf(SettleSpeed.scale, ControlSpeed.FAST.waitScale)
     }
 
     /** The policy for [kind] (quick or full) and the full one. */

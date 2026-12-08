@@ -474,7 +474,7 @@ private fun AppRoot(
         val shown = value
         value = try {
             val listed = ModelProviders.listModels(mode, key, AppGraph.http, baseUrl)
-            // A newer model of the default's family becomes the default, unless one was picked.
+            // Refresh the automatic choice from the account's current catalog.
             settings.rememberListedModels(mode, listed)
             shown.copy(listed = listed, defaultModel = ModelProviders.upgrades(mode, listed).first ?: shown.defaultModel)
         } catch (e: kotlinx.coroutines.CancellationException) {

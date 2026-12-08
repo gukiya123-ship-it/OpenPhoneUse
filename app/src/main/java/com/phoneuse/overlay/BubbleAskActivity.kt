@@ -12,6 +12,7 @@ import com.phoneuse.app.Source
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * The floating button's order sheet, in a window of the app's own.
@@ -30,14 +31,20 @@ class BubbleAskActivity : ComponentActivity() {
 
     private var done = false
 
+    /** Counts the requests to listen: the button's long press, whether it opened the sheet or found it up. */
+    private val voiceRequests = MutableStateFlow(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (instance != null && instance !== this) finish()
         instance = this
+        // Opened by holding the button: listen straight away, without waiting for a tap in the field.
+        if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequests.value = 1
         setContent {
             val theme by AppGraph.themeMode.collectAsState()
             val fontSize by AppGraph.fontSize.collectAsState()
+            val voice by voiceRequests.collectAsState()
             PhoneUseTheme(isDark(theme ?: ThemeMode.SYSTEM), (fontSize ?: FontSize.DEFAULT).scale) {
                 BubbleSheet(
                     onSend = ::send,
@@ -45,9 +52,15 @@ class BubbleAskActivity : ComponentActivity() {
                     onResume = { AppGraph.runner.resume() },
                     onStop = { AppGraph.runner.stop() },
                     onClose = { finish() },
+                    voiceSignal = voice,
                 )
             }
         }
+    }
+
+    /** The button was held while this sheet is up: listen where the sheet already is. */
+    private fun listen() {
+        voiceRequests.value += 1
     }
 
     override fun onStart() {
@@ -92,6 +105,14 @@ class BubbleAskActivity : ComponentActivity() {
         private var instance: BubbleAskActivity? = null
 
         fun isOpen(): Boolean = instance != null
+
+        /** Listening asked for from outside (the floating button's long press): the open sheet starts it. */
+        fun startVoice() {
+            instance?.listen()
+        }
+
+        /** The sheet opens listening when the button that opened it was held instead of tapped. */
+        const val EXTRA_VOICE = "voice"
 
         fun closeIfOpen() {
             instance?.finish()

@@ -19,6 +19,7 @@ object ModelProviders {
 
     const val XAI_BASE_URL = "https://api.x.ai/v1/"
     const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    private const val ASTRA = "gpt-6-astra"
 
     /** The Chat Completions backend of Grok and Gemini; null for the others. */
     fun endpoint(mode: AuthMode): ChatCompletionsClient.Endpoint? = when (mode) {
@@ -74,11 +75,17 @@ object ModelProviders {
     fun lightModel(prefs: Preferences, mode: AuthMode): String? =
         lightModel(mode)?.let { prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: it }
 
-    /** The newest default and light model [listed] holds for [mode]; null where nothing is newer than the built-in. */
-    fun upgrades(mode: AuthMode, listed: List<String>): Pair<String?, String?> =
+    /** Preferred automatic and light models, selected from [mode]'s own catalog. */
+    fun upgrades(mode: AuthMode, listed: List<String>): Pair<String?, String?> {
         // A server listing a single model (a local Ollama or LM Studio with one loaded) needs no picking.
-        if (mode == AuthMode.COMPATIBLE) listed.singleOrNull() to null
-        else ModelUpgrade.newest(defaultModel(mode), listed) to lightModel(mode)?.let { ModelUpgrade.newest(it, listed) }
+        if (mode == AuthMode.COMPATIBLE) return listed.singleOrNull() to null
+        val astra = when (mode) {
+            AuthMode.CHATGPT, AuthMode.API_KEY -> ModelUpgrade.newest(ASTRA, listed) ?: ASTRA.takeIf { it in listed }
+            else -> null
+        }
+        val preferred = astra ?: ModelUpgrade.newest(defaultModel(mode), listed)
+        return preferred to lightModel(mode)?.let { ModelUpgrade.newest(it, listed) }
+    }
 
     /** Ids offered before (and beside) the provider's own list. */
     fun presets(mode: AuthMode): List<String> = when (mode) {

@@ -34,8 +34,14 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** Settings "측면 버튼 길게 누르기": suggestions for the screen underneath, or only the input. */
 enum class AssistAction { SUGGEST, TYPE }
 
-/** Settings "조작 속도": every settle wait of the agent is multiplied by [waitScale]. */
-enum class ControlSpeed(val waitScale: Double) { TURBO(0.55), FAST(0.7), NORMAL(1.0), SLOW(1.4) }
+/** Settings "조작 속도": [waitScale] adjusts how long the agent waits for screen changes. */
+enum class ControlSpeed(val waitScale: Double) {
+    TURBO(0.55), FAST(0.7), NORMAL(1.0), SLOW(1.4);
+
+    companion object {
+        val DEFAULT = TURBO
+    }
+}
 
 /** Settings "글자 크기": multiplies the system font scale inside the app. */
 enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f) }
@@ -175,7 +181,7 @@ class SettingsStore internal constructor(
     val understandNotifications: Flow<Boolean> = store.data.map { it[UNDERSTAND_NOTIFICATIONS] ?: true }
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], AssistAction.SUGGEST) }
-    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.FAST) }
+    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.DEFAULT) }
 
     /**
      * Settings "플로팅 버튼": a button over every app that opens the order panel (on by default). It rides on the
@@ -334,7 +340,7 @@ class SettingsStore internal constructor(
         }
     }
 
-    /** "자동": no model is kept, so the newest of the default's family is used (see [ModelUpgrade]). */
+    /** "자동": no fixed model is kept, so the account's available models determine the default. */
     suspend fun setModelAuto() {
         store.edit { prefs -> prefs.remove(ModelProviders.modelPref(modeOf(prefs))) }
     }

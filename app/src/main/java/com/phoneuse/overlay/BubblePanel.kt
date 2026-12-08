@@ -1,5 +1,9 @@
 package com.phoneuse.overlay
 
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,6 +44,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,6 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.app.AppGraph
+import com.phoneuse.assist.AssistVoiceActivity
+import com.phoneuse.assist.VoiceBridge
+import com.phoneuse.ui.chat.appendSpeech
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.SendCircle
@@ -74,6 +84,8 @@ internal fun BubbleSheet(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onClose: () -> Unit,
+    /** Bumped when the sheet should start listening at once (the button's long press). */
+    voiceSignal: Int = 0,
 ) {
     val c = pu
     val runner = AppGraph.runner
@@ -81,25 +93,66 @@ internal fun BubbleSheet(
     val paused by runner.paused.collectAsState()
     val steps by runner.liveSteps.collectAsState()
     var draft by remember { mutableStateOf(TextFieldValue("")) }
-    var refused by remember { mutableStateOf(false) }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
     val text = draft.text
+    // A refusal belongs to the words that were refused: new words (typed or spoken) clear it.
+    var refused by remember(text) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val main = remember { Handler(Looper.getMainLooper()) }
+    var voiceRequest by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) {
+        // Straight to listening: the keyboard would only be in the way of the voice sheet.
+        if (voiceSignal > 0) return@LaunchedEffect
         // The activity's own window is already focusable, so the field takes the keyboard right away (an overlay
         // window had to wait for the window manager to hand it focus first).
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
 
+    /** Listens with the app's own voice sheet and puts what it heard into the field. */
+    fun startVoice() {
+        if (voiceRequest != null) return
+        // The voice sheet is a screen of its own: hand it the screen and the microphone cleanly.
+        focusManager.clearFocus()
+        keyboard?.hide()
+        val id = VoiceBridge.request { spoken ->
+            main.post {
+                voiceRequest = null
+                // The listener keeps its own latest words when the sheet takes them back; text lands where the
+                // cursor would have put typed text.
+                if (!spoken.isNullOrBlank()) draft = draft.appendSpeech(spoken)
+            }
+        }
+        voiceRequest = id
+        try {
+            context.startActivity(
+                Intent(context, AssistVoiceActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(AssistVoiceActivity.EXTRA_BRIDGE_SESSION, id),
+            )
+        } catch (e: RuntimeException) {
+            voiceRequest = null
+            VoiceBridge.deliver(id, null)
+            Toast.makeText(context, tr("Could not open voice input", "음성 입력을 열 수 없어요"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(voiceSignal) {
+        if (voiceSignal > 0) startVoice()
+    }
+
+    // The sheet can go away while the listener is still open (an instruction sent from elsewhere, the run
+    // taking the screen): the session must not stay waiting for a sheet that is gone.
+    DisposableEffect(Unit) {
+        onDispose { voiceRequest?.let { VoiceBridge.deliver(it, null) } }
+    }
+
     fun send() {
         if (text.isBlank()) return
-        if (onSend(text)) {
-            refused = false
-        } else {
-            refused = true
-        }
+        refused = !onSend(text)
     }
 
     val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
@@ -190,10 +243,7 @@ internal fun BubbleSheet(
                     }
                     BasicTextField(
                         value = draft,
-                        onValueChange = {
-                            draft = it
-                            if (refused) refused = false
-                        },
+                        onValueChange = { draft = it },
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focus)
@@ -207,6 +257,13 @@ internal fun BubbleSheet(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
+                IconBtn(
+                    PuIcons.Mic,
+                    tr("Voice input", "음성 입력"),
+                    onClick = { startVoice() },
+                    tint = c.textSub,
+                    iconSize = 20.dp,
+                )
                 SendCircle(onClick = { send() }, enabled = text.isNotBlank(), size = 44.dp)
             }
 

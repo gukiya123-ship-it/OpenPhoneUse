@@ -11,8 +11,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,12 +28,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.i18n.tr
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.PuIcons
@@ -94,7 +96,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val start = BubbleLogic.fromFractions(DEFAULT_X, DEFAULT_Y, size, area.left, area.top, area.right, area.bottom)
         p.x = start.x
         p.y = start.y
-        val view = composeView { BubbleDot(onTap = ::togglePanel, onDrag = ::drag, onDragEnd = ::drop) }
+        val view = composeView {
+            BubbleDot(onTap = ::togglePanel, onVoice = ::openVoice, onDrag = ::drag, onDragEnd = ::drop)
+        }
         owner.resume()
         wm.addView(view, p)
         dot = view
@@ -150,13 +154,23 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     }
 
     /**
+     * Held rather than tapped: the sheet opens with the microphone already listening, so an order can be spoken
+     * without a single tap inside it. With the sheet up already, it starts listening where it is.
+     */
+    private fun openVoice() {
+        if (busy || capturing) return
+        if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true)
+    }
+
+    /**
      * The order sheet, as the app's own activity. An overlay window can show a keyboard but not let it behave like
      * the chat's, so the field that has to feel like typing anywhere else lives in an activity.
      */
-    private fun openPanel() = onMain {
+    private fun openPanel(voice: Boolean = false) = onMain {
         if (closed || busy || capturing || dot == null) return@onMain
         val intent = Intent(service, BubbleAskActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(BubbleAskActivity.EXTRA_VOICE, voice)
         try {
             // An accessibility service is one of the few places that may open an activity from the background.
             service.startActivity(intent)
@@ -269,13 +283,24 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
 /** The button itself: brand circle with the app's phone mark; a dot says a task is going. */
 @Composable
-private fun BubbleDot(onTap: () -> Unit, onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit) {
+private fun BubbleDot(
+    onTap: () -> Unit,
+    onVoice: () -> Unit,
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
     val c = pu
     val running by AppGraph.runner.running.collectAsState()
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = tr("Toggle instruction panel", "지시 패널 열기 또는 닫기"),
+                onLongClickLabel = tr("Voice input", "음성 입력"),
+                onClick = onTap,
+                onLongClick = onVoice,
+            )
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = onDragEnd,

@@ -1331,7 +1331,7 @@ class ToolExecutor(
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
-        const val TARGET_POLL_MS = 150L
+        const val TARGET_POLL_MS = 100L
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that
