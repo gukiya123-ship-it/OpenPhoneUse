@@ -332,7 +332,7 @@ class ToolExecutor(
                 throw WithheldScreen(screen)
             }
             if (screen != null && call.name in REPEAT_WATCHED) {
-                repeatNote(call.name, call.argumentsJson, screen)?.let { return screenResult(it, screen) }
+                repeatNote(call.name, args, screen)?.let { return screenResult(it, screen) }
             }
             dispatch(call, args, screen)
         } catch (e: ScreenInterruptedException) {
@@ -403,25 +403,42 @@ class ToolExecutor(
      */
     private var actedOn: CompressedScreen? = null
 
-    /** The last step that changed the screen (tool + arguments) and the screen it was aimed at. */
+    /** The last step that changed the screen (the control it aimed at) and the screen it was aimed at. */
     private var lastTriedStep: String? = null
     private var lastTriedScreen: Int? = null
 
-    /** How many times in a row that same step was tried on that same, unchanged screen. */
+    /** How many times in a row that same control was tried on that same, unchanged screen. */
     private var sameTried = 0
 
     /**
-     * Stops a step that keeps being sent to a screen that does not move: the same tool with the same arguments,
-     * on the same screen three times. A fourth try cannot work, so the model is told to leave instead (back,
-     * scroll, another route) and the step is not run. Null while the step may run.
+     * Stops a step that keeps being sent to a screen that does not move: the same control, on the same screen, three
+     * times. The control is recognised by its label, not by the arguments, so sending it again by another number, by
+     * its coordinates or with different typed text counts as the same try. A fourth try cannot work, so the model is
+     * told to leave instead (back, scroll, another route) and the step is not run. Null while the step may run.
      */
-    private fun repeatNote(name: String, argsJson: String, screen: CompressedScreen): String? {
-        val signature = name + '\u0000' + argsJson
+    private fun repeatNote(name: String, args: JsonObject, screen: CompressedScreen): String? {
+        val signature = targetKey(name, args, screen)
         val hash = screen.text.hashCode()
         sameTried = if (signature == lastTriedStep && hash == lastTriedScreen) sameTried + 1 else 1
         lastTriedStep = signature
         lastTriedScreen = hash
         return if (sameTried >= REPEAT_LIMIT) REPEAT_STOPPED else null
+    }
+
+    /**
+     * What the step aimed at, so the same control is recognised across the ways of naming it: the app and the
+     * element's own label (a field by its hint). A point, or an element with no label at all, is only itself.
+     */
+    private fun targetKey(name: String, args: JsonObject, screen: CompressedScreen): String {
+        val index = args.int("index")
+        val label = when {
+            index != null -> screen.elements[index]
+                ?.let { n -> n.hint?.takeIf { it.isNotBlank() } ?: screen.fullLabels[index] }
+            else -> args.str("target")
+        }?.trim()
+        // A point, or an unlabelled icon, can only be compared by what was sent.
+        if (label.isNullOrBlank()) return name + '\u0000' + args.toString()
+        return name + '\u0000' + (screen.packageName ?: "") + '\u0000' + label.take(40)
     }
 
     /** The live screen: [live] when the caller just read it (batch steps after the first), else read now. */
@@ -1390,7 +1407,7 @@ class ToolExecutor(
 
         /** Told to the model instead of running the step that keeps failing to move the screen. */
         private const val REPEAT_STOPPED =
-            "STOPPED: this exact step was already tried twice on this same screen and nothing changed. Nothing was done. " +
+            "STOPPED: this same control was already tried twice on this same screen and nothing changed. Nothing was done. " +
                 "Do not send it again: escape with press_key back, scroll the screen somewhere else, or take another route " +
                 "(the app's own search, another tab, a deep link)."
 
