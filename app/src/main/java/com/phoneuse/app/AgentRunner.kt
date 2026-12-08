@@ -58,6 +58,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import com.phoneuse.agent.RouteRecorder
+import com.phoneuse.agent.ToolDiet
 import com.phoneuse.memory.AppRoutes
 import com.phoneuse.agent.PauseGate
 import kotlinx.coroutines.Dispatchers
@@ -612,6 +613,9 @@ class AgentRunner(
                     // Saved routes: offered to the model as a note, replayed by run_route, learned at the end.
                     routes = if (policy.appTips) routes else null,
                     routeRecorder = if (policy.appTips) routeRecorder else null,
+                    // Only the tool families this request can need (see ToolDiet): a screen task does not pay for
+                    // file, phone and messaging schemas on every step.
+                    toolGroups = ToolDiet.groups(text),
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).

@@ -32,6 +32,7 @@ import com.phoneuse.screen.ScreenSnapshot
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
 import java.security.MessageDigest
@@ -55,7 +56,7 @@ class ToolSpecsPinTest {
     }
 
     /** Every optional part present: the longest tool list a run can have. */
-    private fun full() = ToolExecutor(
+    private fun full(groups: Set<ToolDiet.Group> = ToolDiet.Group.entries.toSet()) = ToolExecutor(
         device(), FakeUserGate(),
         memory = MemoryAccess(InMemoryMemoryStore(), ConversationSearch { _, _, _ -> emptyList() }),
         phone = PhoneAccess(
@@ -72,6 +73,7 @@ class ToolSpecsPinTest {
         connectors = connector,
         messaging = MessagingAccess(NotificationTool(stub<NotificationSource>()), SmsTool(stub<SmsSource>())),
         routines = RoutineAccess(null, null),
+        toolGroups = groups,
     )
 
     private fun hash(specs: List<ToolSpec>): String {
@@ -83,6 +85,22 @@ class ToolSpecsPinTest {
         val specs = full().specs
         assertEquals(FULL_NAMES, specs.map { it.name })
         assertEquals(FULL_HASH, hash(specs))
+    }
+
+    @Test fun aScreenTaskIsOfferedFewerToolsAndSomeSchemasFewer() {
+        fun text(spec: ToolSpec) = spec.name + spec.description + spec.parameters.toString()
+        val all = full().specs
+        val diet = full(ToolDiet.groups("쿠팡에서 무선 이어폰 최저가 찾아서 장바구니에 담아줘")).specs
+        // File, call, message and switch families say nothing about a shopping task.
+        assertFalse(diet.any { it.name in ToolDiet.FILES })
+        assertFalse(diet.any { it.name in ToolDiet.MESSAGING })
+        // What the task can need is still there.
+        for (name in listOf("tap", "batch", "get_screen", "finish", "update_plan", "remember", "get_location", "set_alarm")) {
+            assertTrue(name, diet.any { it.name == name })
+        }
+        val saved = all.sumOf { text(it).length } - diet.sumOf { text(it).length }
+        assertTrue("saved $saved chars", saved > 3_000)
+        println("tool diet: ${all.size} -> ${diet.size} tools, $saved chars of schema less")
     }
 
     @Test fun noToolTellsTheModelToWriteKorean() {

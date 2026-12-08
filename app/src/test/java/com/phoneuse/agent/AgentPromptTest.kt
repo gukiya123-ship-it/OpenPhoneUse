@@ -117,6 +117,15 @@ class AgentPromptTest {
         }
     }
 
+    @Test fun theInstructionsStayLean() {
+        // Every character here is sent with every step; the rules must not grow back into a manual.
+        val i = AgentPrompt.INSTRUCTIONS
+        assertTrue("${i.length} chars", i.length < 23_000)
+        // And nothing says the same thing twice: the ask/act rules are one bullet each.
+        assertEquals(1, Regex("Call ask_user only when truly blocked").findAll(i).count())
+        assertEquals(1, Regex("Risky actions \\(sending, paying, deleting, security changes\\)").findAll(i).count())
+    }
+
     @Test fun answerLengthMapsToVerbosityAndPromptLine() {
         assertEquals("low", AnswerLength.SHORT.verbosity)
         assertEquals("medium", AnswerLength.NORMAL.verbosity)

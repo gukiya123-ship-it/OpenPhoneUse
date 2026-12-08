@@ -99,6 +99,11 @@ class ToolExecutor(
     private val routes: com.phoneuse.memory.AppRouteStore? = null,
     /** The run's route learner, told when a replay stops partway; null = not learning. */
     private val routeRecorder: RouteRecorder? = null,
+    /**
+     * The families of tools this request needs (see [ToolDiet]); every family when not given. The runner picks them
+     * from the message, so a run of screen work does not carry file, phone and messaging tools it cannot use.
+     */
+    private val toolGroups: Set<ToolDiet.Group> = ToolDiet.Group.entries.toSet(),
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -238,8 +243,13 @@ class ToolExecutor(
     /** Tools whose output is the user's own words or data (see [ToolModule.userText]). */
     private val userText: Set<String> = modules.flatMapTo(HashSet()) { it.userText }
 
-    /** Every module's offered tools, in registry order (the model prompt; see ToolSpecsPinTest). */
-    val specs: List<ToolSpec> = modules.flatMap { m -> m.offered.let { offered -> m.specs.filter { it.name in offered } } }
+    /**
+     * Every module's offered tools, in registry order (the model prompt; see ToolSpecsPinTest), less the families
+     * this request does not need (see [toolGroups]).
+     */
+    val specs: List<ToolSpec> = modules.flatMap { m ->
+        m.offered.let { offered -> m.specs.filter { it.name in offered && ToolDiet.allows(it.name, toolGroups) } }
+    }
 
     /** [DeviceController.interruptions] when the screen was last read; a newer count makes indices stale. */
     private var seenInterruptions: Int? = null
