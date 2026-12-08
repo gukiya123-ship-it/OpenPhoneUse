@@ -257,6 +257,16 @@ internal fun BubbleSheet(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
+                // One tap wipes the whole order, typed or spoken, without closing the keyboard.
+                if (text.isNotEmpty()) {
+                    IconBtn(
+                        PuIcons.Close,
+                        tr("Clear input", "입력한 내용 지우기"),
+                        onClick = { draft = TextFieldValue("") },
+                        tint = c.textSub,
+                        iconSize = 18.dp,
+                    )
+                }
                 IconBtn(
                     PuIcons.Mic,
                     tr("Voice input", "음성 입력"),

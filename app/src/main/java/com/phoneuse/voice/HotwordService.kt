@@ -34,6 +34,7 @@ import com.phoneuse.assist.VoiceBridge
 import com.phoneuse.i18n.tr
 import com.phoneuse.notify.AppScreen
 import com.phoneuse.notify.Notifier
+import com.phoneuse.overlay.BubbleAskActivity
 import com.phoneuse.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +46,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * The wake word: a foreground service that keeps a speech recognizer listening for "하이 오픈폰" and brings the app
- * forward when it hears it, so a task starts without looking for the app first.
+ * The wake word: a foreground service that keeps a speech recognizer listening for "헤이 웬디" and raises the
+ * floating button's order sheet when it hears it, so a task starts without looking for the app first.
+ * The phrase is a name of its own ("헤이 웬디"): a greeting in front of the app's name collided with the
+ * phone's own assistant ("하이 빅스비"), which then answered instead.
  *
  * It runs a loop of Android's own `SpeechRecognizer` (the on-device one when the phone has Korean for it), because
  * a hotword that costs nothing per use needs no paid SDK. That loop is why the service says what it costs: the mic
@@ -93,6 +96,9 @@ class HotwordService : Service() {
 
     /** Speech that ended without a result counts up, to back off on a phone that keeps failing. */
     private var failures = 0
+
+    /** Errors that are the engine's own fault in a row: after a few the listening changes engines. */
+    private var engineFailures = 0
 
     /** When our own microphone closed: its recording configuration can outlive the cancel by a moment. */
     private var micClosedAt = Long.MIN_VALUE
@@ -246,7 +252,10 @@ class HotwordService : Service() {
     /** One recognition session: the same recognizer again, or a new one for a new engine. */
     private fun listen() {
         val engine = engine() ?: run {
-            Log.w(TAG, "no recognizer for the wake word")
+            // No usable engine right now (one is being installed or the phone is out of the mic): try again
+            // slowly instead of letting the wake word die quietly.
+            Log.w(TAG, "no recognizer for the wake word; retrying")
+            retryListen(SLOW_MS)
             return
         }
         if (recognizer != null && engineInUse != engine) release()
@@ -254,7 +263,9 @@ class HotwordService : Service() {
             recognizer = it
             engineInUse = engine
         } ?: run {
-            Log.w(TAG, "recognizer unavailable: $engine")
+            Log.w(TAG, "recognizer unavailable: $engine; retrying")
+            onDeviceFailed = onDeviceFailed || engine == VoiceEngine.OnDevice
+            retryListen(SLOW_MS)
             return
         }
         val id = ++session
@@ -275,6 +286,16 @@ class HotwordService : Service() {
         }
         // A provider that never calls back (a lost connection, a busy engine) would leave the mic open silently.
         main.postDelayed({ if (id == session) restart(0, recreate = true) }, WATCHDOG_MS)
+    }
+
+    /** A fresh attempt after a failure that never opened a session (no recognizer to cancel). */
+    private fun retryListen(delayMs: Long) {
+        if (retry?.isActive == true) return
+        retry = scope.launch {
+            delay(delayMs)
+            retry = null
+            sync()
+        }
     }
 
     /** Ends the session (if any), waits [delayMs] and starts another one. */
@@ -339,13 +360,40 @@ class HotwordService : Service() {
         null
     }
 
-    /** Heard the phrase: let the mic go first, then open the app for the order, with the screen on if it was off. */
+    /**
+     * Heard the phrase: let the mic go first, then raise the floating button's order sheet over the app in front,
+     * already listening — the same thing holding the floating button does, so the order lands in the app the user
+     * was using instead of in this app's own chat.
+     */
     private fun wake(heard: String) {
         Log.i(TAG, "wake word heard: ${heard.take(60)}")
         quiet()
         lightUp()
         alert()
-        // The chat's cursor: the app opens ready for the order, like any other chat.
+        if (!openSheet()) openChat()
+        // If the screen stays off (a refusal), the loop picks itself up again.
+        retry = scope.launch {
+            delay(WAKE_PAUSE_MS)
+            retry = null
+            sync()
+        }
+    }
+
+    /** The floating button's sheet, listening at once. False when the system refused the activity. */
+    private fun openSheet(): Boolean = try {
+        startActivity(
+            Intent(this, BubbleAskActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(BubbleAskActivity.EXTRA_VOICE, true),
+        )
+        true
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "the order sheet could not be opened", e)
+        false
+    }
+
+    /** No sheet (an activity start the system refused): the chat opens ready for the order instead. */
+    private fun openChat() {
         AppGraph.focusComposer()
         // The activity is the one that turns the screen on (setTurnScreenOn); this only says it is that launch.
         AppGraph.markHotwordWake()
@@ -353,12 +401,6 @@ class HotwordService : Service() {
             startActivity(MainActivity.screenIntent(this, AppScreen.HOME))
         } catch (e: RuntimeException) {
             Log.w(TAG, "the app could not be brought forward", e)
-        }
-        // If the screen stays off (a refusal), the loop picks itself up again.
-        retry = scope.launch {
-            delay(WAKE_PAUSE_MS)
-            retry = null
-            sync()
         }
     }
 
@@ -389,7 +431,10 @@ class HotwordService : Service() {
     private inner class Listener(private val id: Int) : RecognitionListener {
         /** Only a session that reached this point counts as started: errors before it back off. */
         override fun onReadyForSpeech(params: Bundle?) {
-            if (id == session) failures = 0
+            if (id == session) {
+                failures = 0
+                engineFailures = 0
+            }
         }
 
         override fun onBeginningOfSpeech() = Unit
@@ -415,19 +460,46 @@ class HotwordService : Service() {
             if (id != session) return
             failures++
             when (error) {
-                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
-                    // No Korean on the device recognizer: the installed one takes over for the rest of this run.
-                    if (engineInUse == VoiceEngine.OnDevice) onDeviceFailed = true
-                    restart(RESTART_MS, recreate = true)
-                }
+                // Silence is not a fault: whatever the engine reports for an empty session, the next one is
+                // ordinary and the same engine keeps listening.
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                    restart(if (failures > FAILURES_BEFORE_SLOW) SLOW_MS else RESTART_MS)
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     Log.w(TAG, "microphone permission lost; the wake word stops")
                     stopSelf()
                 }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
-                SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO,
-                -> restart(BUSY_MS, recreate = true)
-                else -> restart(if (failures > FAILURES_BEFORE_SLOW) SLOW_MS else RESTART_MS)
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> {
+                    // No Korean on this engine: the other one takes over for the rest of this run; with both
+                    // out of Korean, keep trying slowly rather than going quiet for good.
+                    engineFailures++
+                    if (engineInUse == VoiceEngine.OnDevice && !onDeviceFailed) {
+                        onDeviceFailed = true
+                        engineFailures = 0
+                        restart(RESTART_MS, recreate = true)
+                    } else {
+                        restart(SLOW_MS, recreate = true)
+                    }
+                }
+                // The engine is busy or rate-limited: a longer breath, a new session, the same engine.
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS ->
+                    restart(BUSY_MS, recreate = true)
+                // Anything else is the engine itself failing (network, audio, server, client): give it a couple
+                // of sessions, then hand the listening to another engine so it cannot fail here unnoticed.
+                else -> {
+                    engineFailures++
+                    Log.w(TAG, "recognizer error $error (engine=$engineInUse, $engineFailures in a row)")
+                    if (engineFailures >= FAILURES_BEFORE_FALLBACK) {
+                        engineFailures = 0
+                        if (engineInUse == VoiceEngine.OnDevice && !onDeviceFailed) {
+                            onDeviceFailed = true
+                            restart(RESTART_MS, recreate = true)
+                        } else {
+                            restart(SLOW_MS, recreate = true)
+                        }
+                    } else {
+                        restart(if (failures > FAILURES_BEFORE_SLOW) SLOW_MS else RESTART_MS, recreate = true)
+                    }
+                }
             }
         }
 
@@ -450,7 +522,7 @@ class HotwordService : Service() {
         )
         val builder = Notifier.builder(this, Notifier.Channel.LISTENING)
             .setContentTitle(tr("Wake word ready", "호출어 대기 중"))
-            .setContentText(tr("\"Hi OpenPhone\" opens the app", "\"하이 오픈폰\"이라고 말하면 열려요"))
+            .setContentText(tr("Say \"Hey Wendy\" to open the order sheet", "\"헤이 웬디\"라고 말하면 입력창이 열려요"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
@@ -496,6 +568,9 @@ class HotwordService : Service() {
         /** After repeated failures: a phone that keeps failing should not run the mic in a tight loop. */
         private const val FAILURES_BEFORE_SLOW = 3
         private const val SLOW_MS = 4_000L
+
+        /** Engine errors in a row before the other recognizer is tried (on-device → installed). */
+        private const val FAILURES_BEFORE_FALLBACK = 2
 
         /** The longest a session may stay silent before it is replaced. */
         private const val WATCHDOG_MS = 15_000L
@@ -587,7 +662,7 @@ class HotwordBootReceiver : BroadcastReceiver() {
         )
         val notification = Notifier.builder(context, Notifier.Channel.LISTENING)
             .setContentTitle(tr("Wake word is off until you open the app", "호출어가 앱을 열 때까지 꺼져 있어요"))
-            .setContentText(tr("Tap to start listening for \"Hi OpenPhone\" again", "눌러서 \"하이 오픈폰\"을 다시 듣게 하기"))
+            .setContentText(tr("Tap to start listening for \"Hey Wendy\" again", "눌러서 \"헤이 웬디\"를 다시 듣게 하기"))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

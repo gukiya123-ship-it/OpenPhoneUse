@@ -19,7 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Runs Android's SpeechRecognizer without the system dialog and exposes what the mic UI draws as [state].
- * The recognised text goes to [onText] once per session. Main thread only; call [destroy] when the UI goes.
+ *
+ * Dictation is continuous: the recognizer ends a segment whenever the speaker pauses, and every segment is
+ * kept ([VoiceState.committed]) while a new one starts at once, so thinking mid-sentence does not end the
+ * session. Only the user's own [stop] (the same button that started it) finishes and hands the whole text to
+ * [onText] once. Main thread only; call [destroy] when the UI goes.
  */
 class VoiceRecognizer(
     private val context: Context,
@@ -35,8 +39,23 @@ class VoiceRecognizer(
     private var recognizer: SpeechRecognizer? = null
     private var recognizerEngine: VoiceEngine? = null
 
-    /** Bumped by every start and cancel, so callbacks from an older session are ignored. */
+    /** Bumped by every start, segment restart and cancel, so callbacks from an older segment are ignored. */
     private var session = 0
+
+    /** The request a segment is started with; null before the first start and after a cancel. */
+    private var listenIntent: Intent? = null
+
+    /** True while `startListening` is running for the current segment. */
+    private var segmentOpen = false
+
+    /** The user tapped stop: the next terminal callback ends the session with everything heard. */
+    private var stopping = false
+
+    /** When words were last heard, so a long quiet spell cannot listen to the room forever. */
+    private var lastSpeechAt = 0L
+    private var busyRetries = 0
+    private var networkRetries = 0
+    private var audioRetries = 0
 
     /** Which recognizer this device offers; [VoiceEngine.Dialog] means the caller shows the system dialog. */
     val engine: VoiceEngine by lazy { detectEngine(context) }
@@ -47,34 +66,42 @@ class VoiceRecognizer(
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
-        val id = ++session
         main.removeCallbacksAndMessages(null)
         val r = recognizerFor(engine) ?: run {
             emit(VoiceEvent.Start)
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
-        emit(VoiceEvent.Start)
-        r.setRecognitionListener(Listener(id))
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-        try {
-            r.startListening(intent)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "speech recognition could not start", e)
-            emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
-        }
+        stopping = false
+        segmentOpen = false
+        busyRetries = 0
+        networkRetries = 0
+        audioRetries = 0
+        lastSpeechAt = SystemClock.elapsedRealtime()
+        emit(VoiceEvent.Start)
+        val id = ++session
+        r.setRecognitionListener(Listener(id))
+        startSegment(r, id)
     }
 
-    /** Done: stop listening and keep what was said (the final text follows shortly). */
+    /** Done: stop listening and keep everything heard across the segments (the final text follows shortly). */
     fun stop() {
         if (!_state.value.listening) return
+        stopping = true
         emit(VoiceEvent.EndOfSpeech)
+        // Between segments nothing is being recorded, so every word is already in.
+        if (!segmentOpen) {
+            finish(emptyList())
+            return
+        }
+        main.removeCallbacksAndMessages(null)
         awaitFinal()
         runCatching { recognizer?.stopListening() }
     }
@@ -82,9 +109,8 @@ class VoiceRecognizer(
     /** Some engines never return a final. Recover their last words if they stop responding. */
     private fun awaitFinal() {
         val id = session
-        main.removeCallbacksAndMessages(null)
         main.postDelayed({
-            if (id == session && _state.value.phase == VoicePhase.PROCESSING) {
+            if (id == session && stopping && _state.value.phase == VoicePhase.PROCESSING) {
                 finish(emptyList(), timedOut = true)
             }
         }, FINAL_WAIT_MS)
@@ -93,14 +119,31 @@ class VoiceRecognizer(
     /** Cancel: drop what was heard. */
     fun cancel() {
         session++
+        stopping = false
+        segmentOpen = false
+        listenIntent = null
         main.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         emit(VoiceEvent.Reset)
     }
 
+    /**
+     * Forget every word heard so far but keep listening, so a misrecognised dictation can be spoken again
+     * from the start. The engine holds the words of the segment in progress, so that segment is restarted too.
+     */
+    fun clearSpoken() {
+        if (!_state.value.listening) return
+        emit(VoiceEvent.ClearSpoken)
+        lastSpeechAt = SystemClock.elapsedRealtime()
+        busyRetries = 0
+        networkRetries = 0
+        audioRetries = 0
+        restartSegment(rewind = true)
+    }
+
     /** An external UI change ends recording but keeps any words already shown. */
     fun interrupt() {
-        val heard = _state.value.partial
+        val heard = _state.value.spoken
         cancel()
         if (heard.isNotBlank()) onInterrupted(heard)
     }
@@ -126,26 +169,62 @@ class VoiceRecognizer(
         recognizer = null
     }
 
-    private fun recognizerFor(engine: VoiceEngine): SpeechRecognizer? {
-        recognizer?.let { if (recognizerEngine == engine) return it }
-        releaseRecognizer()
-        recognizer = try {
-            when (engine) {
-                is VoiceEngine.Service -> SpeechRecognizer.createSpeechRecognizer(context, ComponentName(engine.packageName, engine.className))
-                VoiceEngine.OnDevice -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null
-                VoiceEngine.Dialog -> null
+    /** A new segment on the same recognizer, under a new [session] so leftovers of the last one are dropped. */
+    private fun restartSegment(delayMs: Long = RESTART_DELAY_MS, rewind: Boolean = false) {
+        val r = recognizer ?: return
+        if (listenIntent == null) return
+        if (rewind) runCatching { r.cancel() }
+        val id = ++session
+        segmentOpen = false
+        r.setRecognitionListener(Listener(id))
+        startSegment(r, id, delayMs)
+    }
+
+    private fun startSegment(r: SpeechRecognizer, id: Int, delayMs: Long = 0L) {
+        val intent = listenIntent ?: return
+        val begin = Runnable {
+            if (id != session) return@Runnable
+            segmentOpen = true
+            try {
+                r.startListening(intent)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "speech recognition could not start", e)
+                endWith(VoiceError.UNAVAILABLE)
             }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "speech recognizer could not be created", e)
-            null
         }
-        recognizerEngine = engine
-        return recognizer
+        if (delayMs > 0) main.postDelayed(begin, delayMs) else begin.run()
+    }
+
+    /** One segment has ended with [text] (blank when nothing was heard in it). Keep listening. */
+    private fun segmentEnded(text: String) {
+        segmentOpen = false
+        if (stopping) {
+            // The last segment's own final is the best text for it; keep it with the earlier segments.
+            finish(if (text.isBlank()) emptyList() else listOf(text))
+            return
+        }
+        main.removeCallbacksAndMessages(null)
+        val words = text.ifBlank { _state.value.partial }.trim()
+        if (words.isNotBlank()) {
+            lastSpeechAt = SystemClock.elapsedRealtime()
+            emit(VoiceEvent.Segment(words))
+            busyRetries = 0
+            networkRetries = 0
+            audioRetries = 0
+            restartSegment()
+            return
+        }
+        // Nothing in this segment: keep the mic open for the next thing said, unless it has been quiet long
+        // enough that the user has plainly walked away.
+        if (SystemClock.elapsedRealtime() - lastSpeechAt >= SILENCE_LIMIT_MS) finish(emptyList()) else restartSegment()
     }
 
     private fun finish(results: List<String>, timedOut: Boolean = false) {
         val text = finalText(_state.value, results)
         session++
+        stopping = false
+        segmentOpen = false
+        listenIntent = null
         main.removeCallbacksAndMessages(null)
         // A provider that never sent a terminal callback may still own the mic. Give a retry a new listener and service session.
         if (timedOut) releaseRecognizer()
@@ -178,6 +257,7 @@ class VoiceRecognizer(
 
         override fun onReadyForSpeech(params: Bundle?) = current { emit(VoiceEvent.Ready) }
         override fun onBeginningOfSpeech() = current {
+            lastSpeechAt = SystemClock.elapsedRealtime()
             emit(VoiceEvent.Ready)
             reportAudioActivity()
         }
@@ -186,11 +266,10 @@ class VoiceRecognizer(
             if (_state.value.listening && rmsdB >= 2f) reportAudioActivity()
         }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
+
         override fun onEndOfSpeech() = current {
-            if (_state.value.listening) {
-                emit(VoiceEvent.EndOfSpeech)
-                awaitFinal()
-            }
+            // The pause only ends this segment; give the engine a moment for its final, then move on.
+            if (_state.value.listening && !stopping) main.postDelayed({ current { segmentEnded("") } }, SEGMENT_WAIT_MS)
         }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
@@ -198,21 +277,43 @@ class VoiceRecognizer(
             val previous = _state.value.partial
             texts(partialResults).firstOrNull()?.let { emit(VoiceEvent.Partial(it)) }
             val heard = _state.value.partial
-            if (heard != previous && heard.isNotBlank()) onPartial(heard)
+            if (heard != previous && heard.isNotBlank()) {
+                lastSpeechAt = SystemClock.elapsedRealtime()
+                onPartial(_state.value.spoken)
+            }
         }
 
-        override fun onResults(results: Bundle?) = current { finish(texts(results)) }
+        override fun onResults(results: Bundle?) = current { segmentEnded(texts(results).firstOrNull { it.isNotBlank() } ?: "") }
 
         override fun onError(error: Int) = current {
-            // A manual stop that ends in "no match" still has whatever was heard.
-            if (_state.value.partial.isNotBlank() && voiceErrorOf(error) == VoiceError.NO_MATCH) {
+            main.removeCallbacksAndMessages(null)
+            segmentOpen = false
+            val kind = voiceErrorOf(error)
+            // A manual stop that ends in "no match" still has everything heard.
+            if (stopping) {
                 finish(emptyList())
-            } else {
-                val heard = _state.value.partial
-                session++
-                main.removeCallbacksAndMessages(null)
-                emit(VoiceEvent.Failed(voiceErrorOf(error)))
-                if (heard.isNotBlank()) onInterrupted(heard)
+                return@current
+            }
+            when (kind) {
+                VoiceError.NO_MATCH -> segmentEnded("")
+                // A busy or unreachable recognizer is worth another segment after a breath, not an error message.
+                VoiceError.BUSY -> {
+                    if (++busyRetries > MAX_BUSY_RETRIES) {
+                        endWith(kind)
+                    } else {
+                        emit(VoiceEvent.Ready)
+                        restartSegment(BUSY_BACKOFF_MS * busyRetries)
+                    }
+                }
+                VoiceError.NETWORK -> {
+                    if (++networkRetries > MAX_NETWORK_RETRIES) endWith(kind) else restartSegment(NETWORK_RETRY_MS)
+                }
+                // The microphone was still closing (the wake word handing it over, another app's short sound):
+                // a moment later it is free.
+                VoiceError.AUDIO -> {
+                    if (++audioRetries > MAX_AUDIO_RETRIES) endWith(kind) else restartSegment(AUDIO_RETRY_MS * audioRetries)
+                }
+                else -> endWith(kind)
             }
         }
 
@@ -220,12 +321,58 @@ class VoiceRecognizer(
             bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
     }
 
+    /** Ends the session with [error], handing whatever was heard to the caller so no words are lost. */
+    private fun endWith(error: VoiceError) {
+        val heard = _state.value.spoken
+        session++
+        stopping = false
+        segmentOpen = false
+        listenIntent = null
+        main.removeCallbacksAndMessages(null)
+        emit(VoiceEvent.Failed(error))
+        if (heard.isNotBlank()) onInterrupted(heard)
+        runCatching { recognizer?.cancel() }
+    }
+
+    private fun recognizerFor(engine: VoiceEngine): SpeechRecognizer? {
+        recognizer?.let { if (recognizerEngine == engine) return it }
+        releaseRecognizer()
+        recognizer = try {
+            when (engine) {
+                is VoiceEngine.Service -> SpeechRecognizer.createSpeechRecognizer(context, ComponentName(engine.packageName, engine.className))
+                VoiceEngine.OnDevice -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else null
+                VoiceEngine.Dialog -> null
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "speech recognizer could not be created", e)
+            null
+        }
+        recognizerEngine = engine
+        return recognizer
+    }
+
     companion object {
         private const val TAG = "VoiceRecognizer"
         private const val AUDIO_REPORT_INTERVAL_MS = 10_000L
 
-        /** How long to wait after speech ends before using the latest partial. */
+        /** How long to wait after the user's stop for the last segment's final text. */
         const val FINAL_WAIT_MS = 4_000L
+
+        /** How long the engine gets to send a segment's final after speech ended before the last partial is kept. */
+        private const val SEGMENT_WAIT_MS = 1_500L
+
+        /** A breath between segments, so the recognizer is not asked to start while it is still settling. */
+        private const val RESTART_DELAY_MS = 120L
+
+        /** How long the mic stays open through silence before the dictation ends on its own. */
+        private const val SILENCE_LIMIT_MS = 90_000L
+
+        private const val BUSY_BACKOFF_MS = 400L
+        private const val MAX_BUSY_RETRIES = 5
+        private const val NETWORK_RETRY_MS = 600L
+        private const val MAX_NETWORK_RETRIES = 2
+        private const val AUDIO_RETRY_MS = 500L
+        private const val MAX_AUDIO_RETRIES = 2
 
         fun detectEngine(context: Context): VoiceEngine {
             val services = runCatching {

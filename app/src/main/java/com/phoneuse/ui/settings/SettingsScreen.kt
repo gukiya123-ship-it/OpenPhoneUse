@@ -333,8 +333,8 @@ fun SettingsScreen(
                 }
                 // The wake word: a microphone foreground service that listens while the app is closed.
                 SwitchRow(
-                    tr("Wake word \"Hi OpenPhone\"", "호출어 \"하이 오픈폰\""),
-                    tr("Listens even with the screen off, then opens the app · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 앱이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
+                    tr("Wake word \"Hey Wendy\"", "호출어 \"헤이 웬디\""),
+                    tr("Listens even with the screen off, then opens the floating order sheet · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 플로팅 입력창이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
                     hotword,
                 ) { v ->
                     when {
@@ -464,16 +464,18 @@ fun SettingsScreen(
             onDismissRequest = { hotwordGuide = false },
             containerColor = c.surface,
             shape = RoundedCornerShape(22.dp),
-            title = { Text(tr("Listening for \"Hi OpenPhone\"", "\"하이 오픈폰\"을 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            title = { Text(tr("Listening for \"Hey Wendy\"", "\"헤이 웬디\"를 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
             text = {
                 Text(
                     tr(
-                        "Say it in any app, even with the screen off, and OpenPhoneUse opens with the cursor in the composer so you can type the order right away.\n\n" +
+                        "Just say \"Hey Wendy\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
+                            "The wake word is a name of its own, so it does not collide with the phone's own assistant (\"Hi Bixby\").\n\n" +
                             "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
                             "It gives the microphone back during a call, a recording or the app's own mic. " +
-                            "With the phone locked the screen lights up and the chat is there once you unlock it. " +
+                            "With the phone locked the screen lights up and the sheet is there once you unlock it. " +
                             "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
-                        "화면이 꺼져 있어도 이 말을 하면 오픈폰이 열리고 입력창에 커서가 가 있어요. 바로 지시를 넣으면 돼요.\n\n" +
+                        "화면이 꺼져 있어도 \"헤이 웬디\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
+                            "호출어가 따로 있는 이름이라 폰에 들어 있는 비서(\"하이 빅스비\")와 겹치지 않아요.\n\n" +
                             "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
                             "통화·녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
                             "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +

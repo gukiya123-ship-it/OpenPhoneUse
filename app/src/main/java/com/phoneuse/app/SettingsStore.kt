@@ -190,7 +190,7 @@ class SettingsStore internal constructor(
     val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: DEFAULT_FLOATING_BUTTON }
 
     /**
-     * Settings "호출어": the app listens for "하이 오픈폰" while it is closed and opens for the order
+     * Settings "호출어": the app listens for "오픈폰" while it is closed and opens for the order
      * (voice/HotwordService). Off by default: it keeps the microphone and a notification up while it runs.
      */
     val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: false }

@@ -37,6 +37,8 @@ class BubbleAskActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Said as the wake word with the screen off: light it so the sheet is there, as the chat does.
+        setTurnScreenOn(true)
         if (instance != null && instance !== this) finish()
         instance = this
         // Opened by holding the button: listen straight away, without waiting for a tap in the field.

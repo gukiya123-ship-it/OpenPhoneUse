@@ -19,7 +19,7 @@ enum class VoicePhase {
     STARTING,
     LISTENING,
 
-    /** Speech ended (or the user tapped done); waiting for the final text. */
+    /** The user tapped stop; waiting for the last words of the segment in progress. */
     PROCESSING,
 
     /** A short inline message ([VoiceState.error]); the UI clears it after a moment. */
@@ -45,15 +45,21 @@ enum class VoiceError {
 
 data class VoiceState(
     val phase: VoicePhase = VoicePhase.IDLE,
-    /** What has been heard so far (partial results), shown live. */
+    /** What the current segment has heard so far (partial results), shown live. */
     val partial: String = "",
     /** Input loudness, 0..1, for the waveform. */
     val level: Float = 0f,
     val error: VoiceError? = null,
+    /** Words finalised by segments before the one in progress: the dictation goes on across pauses. */
+    val committed: String = "",
 ) {
     /** True while the mic UI replaces the normal input (listening, finishing, or showing an error). */
     val active: Boolean get() = phase != VoicePhase.IDLE
     val listening: Boolean get() = phase == VoicePhase.STARTING || phase == VoicePhase.LISTENING
+
+    /** Everything heard so far, earlier segments included: what the mic UI shows and ends with. */
+    val spoken: String get() = joinSpoken(committed, partial)
+    val hasSpoken: Boolean get() = spoken.isNotBlank()
 }
 
 sealed interface VoiceEvent {
@@ -62,7 +68,13 @@ sealed interface VoiceEvent {
     data class Rms(val db: Float) : VoiceEvent
     data class Partial(val text: String) : VoiceEvent
 
-    /** Silence after speech, or the user tapped done. */
+    /** A segment's final words; the dictation carries on, so they are kept and showing continues. */
+    data class Segment(val text: String) : VoiceEvent
+
+    /** Drop every word heard so far but keep listening (the clear button while dictating). */
+    data object ClearSpoken : VoiceEvent
+
+    /** The user tapped stop: speech is over, only the last segment's final text is still to come. */
     data object EndOfSpeech : VoiceEvent
 
     /** The recognizer's final candidates, best first. */
@@ -83,6 +95,14 @@ fun VoiceState.reduce(event: VoiceEvent): VoiceState = when (event) {
     } else {
         this
     }
+    is VoiceEvent.Segment -> if (listening) {
+        // The pause was the engine finishing one segment, not the end of the dictation.
+        val words = joinSpoken(committed, event.text)
+        if (words == committed) copy(partial = "") else copy(committed = words, partial = "")
+    } else {
+        this
+    }
+    VoiceEvent.ClearSpoken -> if (active && phase != VoicePhase.ERROR) copy(committed = "", partial = "") else this
     VoiceEvent.EndOfSpeech -> if (listening) copy(phase = VoicePhase.PROCESSING, level = 0f) else this
     is VoiceEvent.Final -> VoiceState()
     is VoiceEvent.Failed -> if (active) VoiceState(phase = VoicePhase.ERROR, error = event.error) else this
@@ -90,11 +110,32 @@ fun VoiceState.reduce(event: VoiceEvent): VoiceState = when (event) {
 }
 
 /**
- * The text a session ends with: the best final candidate, or what was last heard when the engine returns
- * nothing (some do after a manual stop). Null when there is nothing to use.
+ * The text a session ends with: the last segment's final candidate (or what was last heard when the engine
+ * returns nothing after a manual stop) joined onto the segments already finalised. Null when nothing was said.
  */
-fun finalText(state: VoiceState, results: List<String>): String? =
-    results.firstOrNull { it.isNotBlank() }?.trim() ?: state.partial.takeIf { it.isNotBlank() }
+fun finalText(state: VoiceState, results: List<String>): String? {
+    val last = results.firstOrNull { it.isNotBlank() }?.trim() ?: state.partial
+    return joinSpoken(state.committed, last).takeIf { it.isNotBlank() }
+}
+
+/**
+ * Joins [words] onto [heard] with one space, without doubling words an engine sends again: a segment that
+ * repeats what is already there, or re-sends the whole dictation from its start, adds nothing new.
+ */
+fun joinSpoken(heard: String, words: String): String {
+    val a = heard.trim()
+    val b = words.trim()
+    return when {
+        a.isEmpty() -> b
+        b.isEmpty() -> a
+        b == a -> a
+        // The engine repeated the tail of what it already gave as a new segment.
+        a.endsWith(b) && a[a.length - b.length - 1].isWhitespace() -> a
+        // The engine re-sent everything from the start of the dictation.
+        b.length > a.length && b.startsWith(a) -> b
+        else -> "$a $b"
+    }
+}
 
 /** SpeechRecognizer's onRmsChanged gives roughly -2..10 dB; mapped to 0..1 for drawing. */
 fun rmsLevel(db: Float): Float = ((db + 2f) / 12f).coerceIn(0f, 1f)

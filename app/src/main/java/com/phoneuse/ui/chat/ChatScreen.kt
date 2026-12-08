@@ -143,7 +143,7 @@ fun ChatScreen(
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) runCatching { focus.requestFocus() }
     }
-    // The wake word ("하이 오픈폰") opens the app for an order: the cursor goes in the composer with the keyboard up,
+    // The wake word ("오픈폰") opens the app for an order: the cursor goes in the composer with the keyboard up,
     // so saying the phrase and then typing (or tapping the mic) is all it takes. Taken once, so a chat opened later
     // does not pop the keyboard on its own.
     val keyboard = LocalSoftwareKeyboardController.current
