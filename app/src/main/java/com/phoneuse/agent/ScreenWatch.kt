@@ -22,8 +22,13 @@ object Speculation {
     @Volatile
     var enabled: Boolean = true
 
-    /** Live screen checks while the model thinks, at most this often. */
-    const val POLL_MS = 80L
+    /**
+     * Live screen checks while the model thinks, at most this often. Each check walks the accessibility tree of
+     * the app in front (up to a 300 ms read), so 80 ms meant 12 binder-heavy reads a second, which made the phone
+     * itself lag and cancelled calls it did not need to. A quarter of a second still catches a screen that changes
+     * while the model decides, at a fraction of the cost.
+     */
+    const val POLL_MS = 260L
 
     /** Restarts per step; after that the step waits like before. */
     const val MAX_RESTARTS = 2

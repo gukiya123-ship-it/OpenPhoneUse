@@ -69,6 +69,20 @@ class ClaudeClient(
         onTextDelta: (String) -> Unit,
     ): ModelTurn = next(instructions, input, tools, onTextDelta) {}
 
+    /** A copy with another effort or ceiling; the SDK client and its connection pool are shared. */
+    override fun tuned(effort: String?, maxOutputTokens: Int?): ModelClient =
+        if ((effort ?: options.effort) == options.effort &&
+            (maxOutputTokens ?: options.maxOutputTokens) == options.maxOutputTokens
+        ) {
+            this
+        } else {
+            ClaudeClient(
+                client,
+                options.copy(effort = effort ?: options.effort, maxOutputTokens = maxOutputTokens ?: options.maxOutputTokens),
+                unauthorizedMessage,
+            )
+        }
+
     override suspend fun next(
         instructions: String,
         input: List<InputItem>,
@@ -205,7 +219,7 @@ class ClaudeClient(
         val cache = CacheControlEphemeral.builder().build()
         val builder = MessageCreateParams.builder()
             .model(options.model)
-            .maxTokens(MAX_TOKENS)
+            .maxTokens((options.maxOutputTokens ?: MAX_TOKENS).toLong())
             .systemOfTextBlockParams(listOf(TextBlockParam.builder().text(instructions).cacheControl(cache).build()))
             .messages(messages.map { mapper.readValue(it.toString(), MessageParam::class.java) })
             .cacheControl(cache)
@@ -422,7 +436,11 @@ class ClaudeClient(
         val MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1")
 
         /** Thinking counts toward it; Opus 5.5 thinks on every request. */
-        private const val MAX_TOKENS = 32_000L
+        /**
+         * Output ceiling of one call, thinking included. A screen step needs a few hundred tokens; the old 32k let
+         * one step stream for tens of seconds, so it is a small multiple of the answer, not the model's maximum.
+         */
+        const val MAX_TOKENS = 8_192
         private const val MAX_CONTINUATIONS = 3
         private const val ERROR_BODY_LIMIT = 500
 

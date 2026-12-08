@@ -257,6 +257,9 @@ class ToolExecutor(
 
     private var lastRead: ScreenRead? = null
 
+    /** Closes an interruption by itself where waiting for the model would only repeat the same tap (see [PopupAutoClose]). */
+    private val popupAutoClose = PopupAutoClose()
+
     /** The pending [ScreenWatch] of the last screen read, if that read ended early; clears it. */
     fun takeWatch(): ScreenWatch? = watch.also { watch = null }
 
@@ -1037,14 +1040,19 @@ class ToolExecutor(
         var cleared = 0
         while (cleared < 2) {
             val popup = screen.popup ?: break
+            // Only an unambiguous interruption, and rarely: see [PopupAutoClose].
+            if (!popupAutoClose.allows(popup, System.currentTimeMillis())) break
             if (!device.click(popup.close, false)) break
             cleared++
+            popupAutoClose.closed(System.currentTimeMillis())
+            clock.autoClosed()
             lastRead = null
-            device.settleAfterAction(screen.text, SettleKind.ACTION)
+            // A quick settle: the popup goes away at once, and the full wait here cost a step a second or two.
+            device.settleQuick(screen.text, SettleKind.ACTION)
             seenInterruptions = device.interruptions()
             screen = readTree()
         }
-        clock.read(sinceMs(readStart), screen.text.length)
+        clock.read(sinceMs(readStart), screen.text.length, screen.truncated)
         if (remaining > 0) watch = ScreenWatch(screen.text.hashCode(), remaining, ScreenJournal.fingerprint(screen))
         return screen
     }
@@ -1070,7 +1078,7 @@ class ToolExecutor(
         seenInterruptions = device.interruptions()
         val readStart = System.nanoTime()
         val screen = readTree()
-        clock.read(sinceMs(readStart), screen.text.length)
+        clock.read(sinceMs(readStart), screen.text.length, screen.truncated)
         return screen
     }
 

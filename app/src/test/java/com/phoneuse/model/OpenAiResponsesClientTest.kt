@@ -115,6 +115,35 @@ class OpenAiResponsesClientTest {
         assertEquals("false", t["strict"]!!.jsonPrimitive.content)
     }
 
+    @Test fun sendsAnOutputCeiling() = runBlocking {
+        server.enqueue(ok())
+        client().next("i", listOf(InputItem.UserText("go")), emptyList())
+        assertEquals(
+            OpenAiResponsesClient.MAX_OUTPUT_TOKENS.toString(),
+            bodyOf(server.takeRequest())["max_output_tokens"]!!.jsonPrimitive.content,
+        )
+    }
+
+    @Test fun aTunedClientSendsItsOwnEffortAndCeiling() = runBlocking {
+        server.enqueue(ok())
+        // The loop asks for the cheap effort on an ordinary step; the request itself must say so.
+        client().tuned("high", 1_024).next("i", listOf(InputItem.UserText("go")), emptyList())
+        val body = bodyOf(server.takeRequest())
+        assertEquals("high", body["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertEquals("1024", body["max_output_tokens"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun theCeilingIsDroppedWhenTheBackendRefusesIt() = runBlocking {
+        server.enqueue(
+            MockResponse().setResponseCode(400)
+                .setBody("""{"error":{"message":"Unsupported parameter: 'max_output_tokens'","param":"max_output_tokens","code":"unsupported_parameter"}}"""),
+        )
+        server.enqueue(ok())
+        assertEquals("", client().next("i", listOf(InputItem.UserText("go")), emptyList()).text.orEmpty())
+        assertTrue(bodyOf(server.takeRequest()).containsKey("max_output_tokens"))
+        assertFalse(bodyOf(server.takeRequest()).containsKey("max_output_tokens"))
+    }
+
     @Test fun serializesInputImage() = runBlocking {
         server.enqueue(ok())
         client().next(

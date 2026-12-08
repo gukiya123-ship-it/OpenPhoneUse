@@ -32,6 +32,9 @@ class ScreenJournal {
         /** The first characters of a [delta] line, so the loop can drop it along with a screen it cuts down. */
         const val DELTA_MARK = "Δ "
 
+        /** A [delta] that starts this way says the action changed nothing: the step has to be changed, not repeated. */
+        const val DELTA_UNCHANGED = "Δ unchanged"
+
         private const val MAX_NAMED = 4
         private const val DIGEST_LABELS = 8
         private const val DIGEST_LABEL_CHARS = 24
@@ -54,7 +57,7 @@ class ScreenJournal {
             val sameApp = from.packageName == after.packageName
             return when {
                 sameApp && fingerprint(from) == fingerprint(after) ->
-                    "Δ unchanged: the screen is exactly as it was before your last action, so that action did nothing. " +
+                    DELTA_UNCHANGED + ": the screen is exactly as it was before your last action, so that action did nothing. " +
                         "Do not send it again — change the step (another element, a scroll, back) or take another route."
                 !sameApp -> "Δ screen changed: now in ${after.packageName}."
                 else -> "Δ screen changed: the same app shows a new screen."

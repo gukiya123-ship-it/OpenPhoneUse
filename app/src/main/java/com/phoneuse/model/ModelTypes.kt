@@ -83,6 +83,7 @@ class ModelException(
  * [effort] is "low", "medium" or "high". [fast] adds the priority service tier. [webSearch] adds the
  * model-hosted web search tool. [promptCacheKey] (one per conversation) routes the steps of a conversation to the
  * same prompt cache. [verbosity] ("low", "medium", "high") is sent as text.verbosity when the backend takes it.
+ * [maxOutputTokens] is the ceiling one call may generate (thinking included); null uses the client's own default.
  */
 data class ModelOptions(
     val model: String,
@@ -91,6 +92,7 @@ data class ModelOptions(
     val webSearch: Boolean = false,
     val promptCacheKey: String? = null,
     val verbosity: String? = null,
+    val maxOutputTokens: Int? = null,
 )
 
 interface ModelAuth {

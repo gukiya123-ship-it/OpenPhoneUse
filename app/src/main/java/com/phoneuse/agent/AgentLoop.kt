@@ -147,8 +147,24 @@ class AgentLoop(
      * null = no pause. It only ever holds between steps.
      */
     private val pause: PauseGate? = null,
+    /**
+     * The reasoning effort the user chose for this model (settings "추론 강도"); each step gets LOW or this
+     * budget by what it has to do (see [StepEffort]).
+     */
+    private val effort: String = StepEffort.MEDIUM,
+    /** Request longer than this: the first step is worth a plan, so it keeps the full effort. */
+    private val complexChars: Int = COMPLEX_CHARS,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
+
+    /** The client for one effort, made once per run (a step must not build a new HTTP client). */
+    private val clients = HashMap<String, ModelClient>()
+
+    private fun clientFor(effort: String): ModelClient = if (effort == this.effort) {
+        model
+    } else {
+        clients.getOrPut(effort) { model.tuned(effort, null) }
+    }
 
     /**
      * The tools offered to the main model: delegate whenever there is a helper. It stays listed after the helper
@@ -307,6 +323,9 @@ class AgentLoop(
         // The screen of the last step may still change (see Speculation); the next model call watches it.
         var watch: ScreenWatch? = null
         var overflowRetried = false
+        // The last step did not go as planned (failed, changed nothing, was stopped, came back to a seen screen):
+        // the next one gets the fuller effort, since it has to recover.
+        var troubled = false
         while (true) {
             // The user took the phone: hold here, then go on from whatever screen they left behind.
             if (pause?.await() == true) {
@@ -327,10 +346,14 @@ class AgentLoop(
             val started = System.nanoTime()
             var restarts = 0
             var resumes = 0
+            val stepEffort = StepEffort.of(
+                effort, planning = step == 1, recovering = troubled || restarts > 0 || resumes > 0,
+                complex = message.length >= complexChars,
+            )
             var turn: ModelTurn
             while (true) {
                 val next = try {
-                    streamTurn(input, watch.takeIf { restarts < Speculation.MAX_RESTARTS })
+                    streamTurn(input, watch.takeIf { restarts < Speculation.MAX_RESTARTS }, stepEffort)
                 } catch (e: Overflow) {
                     // Too long for the model after all: cut down to the last couple of steps and try once more.
                     if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error))
@@ -364,7 +387,7 @@ class AgentLoop(
             turn.usage?.let { emit(AgentEvent.Usage(step, it.inputTokens, it.outputTokens, millis, it.cachedTokens)) }
             val timing = StepTimings(
                 step, millis, turn.firstByteMs, turn.firstOutputMs, turn.usage?.inputTokens,
-                instructions.length + textSize(input), restarts = restarts,
+                instructions.length + textSize(input), restarts = restarts, effort = stepEffort,
             )
             executor.clock.reset()
             val toolsStarted = System.nanoTime()
@@ -376,7 +399,7 @@ class AgentLoop(
                     timing.copy(
                         tools = toolNames, toolMs = (System.nanoTime() - toolsStarted) / 1_000_000,
                         settleMs = c.settleMs, settle = c.settle, readMs = c.readMs, shotMs = c.shotMs,
-                        screenChars = c.screenChars,
+                        screenChars = c.screenChars, truncated = c.screenTruncated, autoClosed = c.autoClosed,
                     ),
                 )
             }
@@ -483,7 +506,10 @@ class AgentLoop(
                 val output = if (overridden) NOT_FINISHED else result.output
                 val previousPrint = shownScreen?.let { ScreenJournal.fingerprint(it) }
                 input += call
-                addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
+                val annotated = annotate(output, step, description, result.screen)
+                // A step that failed, changed nothing or came back to a screen already seen: the next one recovers.
+                if (trouble(output) || annotated != output) troubled = true
+                addOutput(InputItem.FunctionOutput(call.callId, annotated), result.screen)
                 result.screenshot?.let {
                     // The screen is the one the model is already looking at: another copy only costs time and tokens.
                     // An explicit screenshot is always added: the model asked to look again (a video, a canvas).
@@ -617,7 +643,11 @@ class AgentLoop(
      * one the model was sent for [ScreenWatch.windowMs]; if it changes within that time, the call is cancelled and this
      * returns null (the caller shows the new screen and asks again).
      */
-    private suspend fun FlowCollector<AgentEvent>.streamTurn(input: List<InputItem>, watch: ScreenWatch?): ModelTurn? = coroutineScope {
+    private suspend fun FlowCollector<AgentEvent>.streamTurn(
+        input: List<InputItem>,
+        watch: ScreenWatch?,
+        effort: String,
+    ): ModelTurn? = coroutineScope {
         val events = Channel<AgentEvent>(Channel.UNLIMITED)
         val streamed = AtomicBoolean(false)
         val changed = AtomicBoolean(false)
@@ -626,6 +656,7 @@ class AgentLoop(
             try {
                 callModel(
                     input,
+                    effort = effort,
                     onTextDelta = {
                         streamed.set(true)
                         events.trySend(AgentEvent.TextDelta(it))
@@ -694,11 +725,13 @@ class AgentLoop(
 
     private suspend fun callModel(
         input: List<InputItem>,
+        effort: String,
         onTextDelta: (String) -> Unit,
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) { model.next(instructions, input, tools, onTextDelta, onSearch) }
+        val client = clientFor(effort)
+        ModelRetry.call(onRetry, random) { client.next(instructions, input, tools, onTextDelta, onSearch) }
     } catch (e: ModelException) {
         val status = e.status
         when {
@@ -714,6 +747,11 @@ class AgentLoop(
 
     /** The input no longer fits the model's window; the loop compacts it and tries once more. */
     private class Overflow(val error: ModelException) : Exception(error.message)
+
+    /** A result that says the step did not do what was intended (see the run's [StepEffort] recovery). */
+    private fun trouble(output: String): Boolean =
+        output.startsWith("STOPPED") || output.startsWith("ERROR") || output.startsWith("CANCELLED") ||
+            output.contains(ScreenJournal.DELTA_UNCHANGED) || output.contains(HELPER_INCOMPLETE)
 
     /** Adds the tip note for [screen]'s app the first time the run sees that app. */
     private suspend fun addTips(input: MutableList<InputItem>, screen: CompressedScreen?, tipped: MutableSet<String>) {
@@ -817,6 +855,12 @@ class AgentLoop(
 
         /** Default [inputBudgetChars]. */
         const val INPUT_BUDGET_CHARS = 300_000
+
+        /** A request this long is worth a plan, so its first step keeps the full effort ([complexChars]). */
+        const val COMPLEX_CHARS = 240
+
+        /** The helper's report when it ran out of steps: the run carries on itself. */
+        const val HELPER_INCOMPLETE = "DELEGATE INCOMPLETE"
 
         /** A trim goes down to this share of the budget, so the next one is many steps away. */
         const val TRIM_TARGET = 0.6

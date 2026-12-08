@@ -91,6 +91,28 @@ class AgentLoopTest {
         return Rig(dev, steering, AgentLoop(model, ToolExecutor(dev, gate), steering, maxSteps, helperModel = helper))
     }
 
+    @Test fun anOrdinaryStepRunsAtTheCheapEffortAndTheFirstOneAtTheSetting() = runTest {
+        // Every tap lands on an app that then shows a new page, so no step has anything to recover from.
+        val dev = FakeDeviceController(listOf(snap))
+        dev.snapshotHook = { s ->
+            val taps = dev.calls.count { it.startsWith("tap(") }
+            // Different letters, not digits: a screen that differs only in numbers counts as unchanged.
+            val page = listOf("Home", "Search", "Cart", "Done")[minOf(taps, 3)]
+            if (taps == 0) s else ScreenSnapshot("com.app", 1080, 2400, listOf(button(page, 100)))
+        }
+        val model = EffortRecorder(FakeModelClient(listOf(tap(), tap(), finish())))
+        rig(model, dev = dev).loop.run(emptyList(), "t", observeFirst = true).toList()
+        // Step 1 plans at the setting, the steps after a screen that changed act at the cheap effort.
+        assertEquals(listOf(StepEffort.MEDIUM, StepEffort.LOW, StepEffort.LOW), model.efforts)
+    }
+
+    @Test fun aStepAfterOneThatChangedNothingKeepsTheFullerEffort() = runTest {
+        val model = EffortRecorder(FakeModelClient(listOf(tap(), tap(), finish())))
+        // One screen only: the tap changes nothing, so the next step has to recover.
+        rig(model).loop.run(emptyList(), "t", observeFirst = false).toList()
+        assertEquals(listOf(StepEffort.MEDIUM, StepEffort.MEDIUM, StepEffort.MEDIUM), model.efforts)
+    }
+
     @Test fun modelCallRestartsWhenScreenChangesWhileItThinks() = runTest {
         val changed = ScreenSnapshot("com.app", 1080, 2400, listOf(button("New page", 100)))
         var polled = false
@@ -1092,4 +1114,36 @@ class AgentLoopTest {
         assertEquals(2, model.calls)
         assertEquals(AgentEvent.Finished("완료"), events.last())
     }
+}
+
+/**
+ * The model the loop talks to, noting the effort the loop asked for each call (the loop swaps in a client per
+ * effort through [tuned] and caches it, so this test client does the same).
+ */
+private class EffortRecorder(
+    private val inner: FakeModelClient,
+    private var effort: String = StepEffort.MEDIUM,
+    /** Shared by every copy [tuned] makes, so the test sees the whole run. */
+    val efforts: MutableList<String> = mutableListOf(),
+) : ModelClient {
+
+    override suspend fun next(
+        instructions: String,
+        input: List<InputItem>,
+        tools: List<ToolSpec>,
+        onTextDelta: (String) -> Unit,
+    ): ModelTurn = next(instructions, input, tools, onTextDelta) {}
+
+    override suspend fun next(
+        instructions: String,
+        input: List<InputItem>,
+        tools: List<ToolSpec>,
+        onTextDelta: (String) -> Unit,
+        onSearch: (com.phoneuse.model.WebSearchCall) -> Unit,
+    ): ModelTurn {
+        efforts += effort
+        return inner.next(instructions, input, tools, onTextDelta, onSearch)
+    }
+
+    override fun tuned(effort: String?, maxOutputTokens: Int?): ModelClient = EffortRecorder(inner, effort!!, efforts)
 }

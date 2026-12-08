@@ -602,6 +602,8 @@ class AgentRunner(
                 queue,
                 instructions = instructions,
                 pause = gate,
+                // The effort the user chose; each step gets that budget or the cheap one (see StepEffort).
+                effort = settings.reasoningEffort.first().name.lowercase(),
                 onTimings = { Log.i(TAG, "timing ${it.format()}") },
                 helperModel = helperModel,
                 appTips = if (policy.appTips) {
