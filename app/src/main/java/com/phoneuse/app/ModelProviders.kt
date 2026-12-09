@@ -87,11 +87,15 @@ object ModelProviders {
         return preferred to lightModel(mode)?.let { ModelUpgrade.newest(it, listed) }
     }
 
-    /** Ids offered before (and beside) the provider's own list. */
-    fun presets(mode: AuthMode): List<String> = when (mode) {
+    /**
+     * Ids offered before (and beside) the provider's own list. For an OpenAI-compatible server, [baseUrl] decides:
+     * a known host (CheaperInference) offers its two models as chips, anything else offers none.
+     */
+    fun presets(mode: AuthMode, baseUrl: String = ""): List<String> = when (mode) {
         AuthMode.CHATGPT, AuthMode.API_KEY -> MODEL_PRESETS
         AuthMode.CLAUDE -> ClaudeClient.MODELS
-        AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> emptyList()
+        AuthMode.COMPATIBLE -> CompatibleEndpoints.modelPresets(baseUrl)
+        AuthMode.GROK, AuthMode.GEMINI -> emptyList()
     }
 
     /** Fast mode is OpenAI's priority tier: the ChatGPT plan and an API key can ask for it, other providers have none. */

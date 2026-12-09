@@ -171,10 +171,17 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
         val backend = ShellAccess.backend()
         val id = BackgroundDisplay.displayId
         val lines = mutableListOf<String>()
-        lines += tr(
-            "shell user: ${if (backend == com.phoneuse.virtual.ShellBackend.SHIZUKU) "Shizuku" else "the app's own user (background display needs Shizuku)"}",
-            "셸 권한: ${if (backend == com.phoneuse.virtual.ShellBackend.SHIZUKU) "Shizuku" else "앱 자체 권한 (백그라운드 화면에는 Shizuku 필요)"}",
-        )
+        val who = when (backend) {
+            com.phoneuse.virtual.ShellBackend.SHIZUKU -> "Shizuku"
+            com.phoneuse.virtual.ShellBackend.ADB -> "the app's own adb (wireless debugging pairing)"
+            com.phoneuse.virtual.ShellBackend.APP -> "the app's own user (background display needs a wireless debugging pairing)"
+        }
+        val whoKo = when (backend) {
+            com.phoneuse.virtual.ShellBackend.SHIZUKU -> "Shizuku"
+            com.phoneuse.virtual.ShellBackend.ADB -> "앱 자체 ADB (무선 디버깅 페어링)"
+            com.phoneuse.virtual.ShellBackend.APP -> "앱 자체 권한 (백그라운드 화면에는 무선 디버깅 연결 필요)"
+        }
+        lines += tr("shell user: $who", "셸 권한: $whoKo")
         lines += if (id != null) {
             tr("background display: on, id $id", "백그라운드 화면: 켜짐, ${id}번")
         } else {

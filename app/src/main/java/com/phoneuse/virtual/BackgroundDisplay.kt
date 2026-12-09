@@ -15,8 +15,9 @@ import kotlinx.coroutines.withContext
  * Nothing here is drawn over the user's screen and nothing steals focus: the app on the background display runs on
  * its own displayId, so the phone in their hand keeps showing what they were doing.
  *
- * It needs the shell user (Shizuku, see [ShellAccess]); the app's own uid cannot create an overlay display or inject
- * input into it. Without it the calls say so and change nothing.
+ * It needs the shell user (see [ShellAccess]): either the app's own adb connection, paired once over wireless debugging
+ * and needing no other app at all, or Shizuku when that is installed. The app's own uid cannot create an overlay display
+ * or inject input into it; without either the calls say so and change nothing.
  */
 object BackgroundDisplay {
     private const val PREFS = "background_display"
@@ -40,17 +41,17 @@ object BackgroundDisplay {
      * could not.
      */
     suspend fun enable(context: Context, width: Int = 1080, height: Int = 2400, dpi: Int = 420): Result<Int> {
-        if (!ShellAccess.isShellUser()) {
+        if (!ShellAccess.ensureShellUser()) {
             return Result.failure(IllegalStateException(noShellMessage()))
         }
         val size = "${width}x$height/$dpi"
         val created = ShellAccess.exec("settings put global overlay_display_devices '$size'", 20_000)
         if (!created.ok) return Result.failure(IllegalStateException(created.output.ifBlank { "display creation failed" }))
-        // The system takes a moment to bring the new display up.
+        // The system takes a moment to bring the new display up; poll quickly so the first picture is not late.
         var id: Int? = null
-        repeat(10) {
+        repeat(13) {
             if (id == null) {
-                delay(400)
+                delay(200)
                 id = discover()
             }
         }
@@ -160,8 +161,9 @@ object BackgroundDisplay {
     }
 
     fun noShellMessage(): String = tr(
-        "This needs the shell user: install and start Shizuku, allow PhoneUse in it, then turn background mode on again.",
-        "셸 권한이 필요해요. Shizuku를 설치·실행하고 폰유즈를 허용한 뒤 백그라운드 모드를 다시 켜 주세요.",
+        "This needs the shell user: connect this phone's wireless debugging once with its six-digit code (Settings > " +
+            "Connect wireless debugging), then turn background mode on again.",
+        "셸 권한이 필요해요. 설정 > 무선 디버깅 연결에서 6자리 코드로 한 번만 연결한 뒤 백그라운드 모드를 다시 켜 주세요.",
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

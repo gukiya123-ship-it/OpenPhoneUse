@@ -447,8 +447,10 @@ private fun AppRoot(
     // The chosen provider's presets and, with its key, the models its own endpoint lists.
     val modelChoices by produceState(ModelChoices(), authMode, accountVersion) {
         val mode = authMode ?: return@produceState
+        // An OpenAI-compatible server's model chips depend on which server it is (CheaperInference offers two).
+        val compatibleBase = if (mode == com.phoneuse.app.AuthMode.COMPATIBLE) settings.compatibleBaseUrl.first() else ""
         val base = ModelChoices(
-            presets = ModelProviders.presets(mode), defaultModel = ModelProviders.defaultModel(mode),
+            presets = ModelProviders.presets(mode, compatibleBase), defaultModel = ModelProviders.defaultModel(mode),
             fastSupported = ModelProviders.supportsFast(mode),
             autoSupported = mode != com.phoneuse.app.AuthMode.COMPATIBLE,
         )

@@ -1,0 +1,98 @@
+/*
+ * Ported from Mika (github.com/wangzan101/Mika), core/device/adb/Spake2.kt, Apache-2.0.
+ * See licenses/THIRD_PARTY_NOTICES.md for the notice.
+ */
+package com.phoneuse.virtual.adb
+
+import java.math.BigInteger
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/**
+ * The SPAKE2 variant adb's wireless pairing uses (edwards25519 + SHA-512). It has to match the device byte for byte:
+ * - private key = (64 random bytes mod L) × 8, i.e. multiplied by the cofactor;
+ * - password scalar = SHA-512(password) mod L, then L, 2L and 4L added according to the low three bits so that it is
+ *   a multiple of 8 (matching the device's historical correction);
+ * - message P* = private·B + password·(M for the client, N for the server);
+ * - shared key = SHA-512 over 8-byte little-endian length-prefixed segments: client name, server name, client
+ *   message, server message, private·(Q* − password·otherSideConstant), SHA-512(password)).
+ * M and N are derived from the public seed strings [SEED_M]/[SEED_N].
+ */
+class Spake2(
+    private val role: Role,
+    private val myName: ByteArray,
+    private val theirName: ByteArray,
+) {
+    enum class Role { ALICE, BOB }
+
+    private var privateKey: BigInteger? = null
+    private var passwordScalar: BigInteger? = null
+    private var passwordHash: ByteArray? = null
+    private var myMsg: ByteArray? = null
+    private var done = false
+
+    fun generateMessage(password: ByteArray, random: SecureRandom = SecureRandom()): ByteArray =
+        generateMessage(password, ByteArray(64).also { random.nextBytes(it) })
+
+    /** [seed] is the 64 random bytes; only tests pass a fixed one. */
+    internal fun generateMessage(password: ByteArray, seed: ByteArray): ByteArray {
+        check(myMsg == null) { "message already generated" }
+        require(seed.size == 64)
+        val priv = EdPoint.fromLe(seed).mod(EdPoint.L).shiftLeft(3)
+        val hash = MessageDigest.getInstance("SHA-512").digest(password)
+        var s = EdPoint.fromLe(hash).mod(EdPoint.L)
+        if (s.testBit(0)) s += EdPoint.L
+        if (s.testBit(1)) s += EdPoint.L.shiftLeft(1)
+        if (s.testBit(2)) s += EdPoint.L.shiftLeft(2)
+        val mask = (if (role == Role.ALICE) M else N).times(s)
+        val msg = (EdPoint.BASE.times(priv) + mask).encode()
+        privateKey = priv
+        passwordScalar = s
+        passwordHash = hash
+        myMsg = msg
+        return msg.copyOf()
+    }
+
+    /** The 64-byte shared key; [IllegalArgumentException] when the peer point is not on the curve. */
+    fun processMessage(theirMsg: ByteArray): ByteArray {
+        val msg = checkNotNull(myMsg) { "generateMessage first" }
+        check(!done) { "already processed" }
+        require(theirMsg.size == 32) { "peer message must be 32 bytes" }
+        val qStar = requireNotNull(EdPoint.decode(theirMsg)) { "peer point not on curve" }
+        val peerMask = (if (role == Role.ALICE) N else M).times(passwordScalar!!)
+        val shared = (qStar - peerMask).times(privateKey!!).encode()
+        val sha = MessageDigest.getInstance("SHA-512")
+        fun put(b: ByteArray) {
+            val len = ByteArray(8)
+            var l = b.size.toLong()
+            for (i in 0 until 8) { len[i] = (l and 0xff).toByte(); l = l ushr 8 }
+            sha.update(len)
+            sha.update(b)
+        }
+        if (role == Role.ALICE) {
+            put(myName); put(theirName); put(msg); put(theirMsg)
+        } else {
+            put(theirName); put(myName); put(theirMsg); put(msg)
+        }
+        put(shared)
+        put(passwordHash!!)
+        done = true
+        return sha.digest()
+    }
+
+    companion object {
+        const val SEED_M = "edwards25519 point generation seed (M)"
+        const val SEED_N = "edwards25519 point generation seed (N)"
+        internal val M = requireNotNull(EdPoint.decode(EdPoint.hex("5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e")))
+        internal val N = requireNotNull(EdPoint.decode(EdPoint.hex("10e3df0ae37d8e7a99b5fe74b44672103dbddcbd06af680d71329a11693bc778")))
+
+        /** Derives a constant point from a seed string: SHA-256(seed), re-hashed until it decodes to a point. */
+        internal fun derivePoint(seed: String): EdPoint {
+            var v = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.US_ASCII))
+            while (true) {
+                EdPoint.decode(v)?.let { return it }
+                v = MessageDigest.getInstance("SHA-256").digest(v)
+            }
+        }
+    }
+}

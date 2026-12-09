@@ -336,8 +336,8 @@ fun SettingsScreen(
                 SwitchRow(
                     tr("Background display", "백그라운드 화면"),
                     tr(
-                        "Runs apps on a second screen so the one in your hand keeps working · needs Shizuku (shell user)",
-                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · Shizuku(셸 권한) 필요",
+                        "Runs apps on a second screen so the one in your hand keeps working · one wireless debugging pairing, no Shizuku",
+                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · 무선 디버깅 페어링 한 번이면 돼요 (Shizuku 없이)",
                     ),
                     backgroundOn,
                 ) { v ->
@@ -359,7 +359,7 @@ fun SettingsScreen(
                 // The one-step wireless debugging setup the shell user (and so the background display) needs.
                 SubRow(
                     tr("Connect wireless debugging", "무선 디버깅 연결"),
-                    tr("Pair the phone with itself from Developer options, no cable", "개발자 옵션의 페어링 코드로 케이블 없이 연결"),
+                    tr("Pairs this phone with itself from Developer options, no cable, no other app", "개발자 옵션의 페어링 코드로 케이블·다른 앱 없이 연결"),
                     onClick = { pairingOpen = true },
                 )
                 // A button over other apps: the quickest way in, and it rides on the accessibility service.
@@ -1138,8 +1138,8 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
         Text(tr("OpenAI-compatible API", "OpenAI 호환 API"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
         Text(
             tr(
-                "Any server with an OpenAI-style API: OpenRouter, Groq, Ollama on this phone and more. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
-                "OpenRouter, Groq, 이 폰의 Ollama처럼 OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
+                "Any server with an OpenAI-style API: CheaperInference, OpenRouter, Groq, Ollama on this phone and more. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
+                "CheaperInference, OpenRouter, Groq, 이 폰의 Ollama처럼 OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
             ),
             fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
         )
@@ -1378,6 +1378,14 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                     com.phoneuse.virtual.PairingWizard.instructions(),
                     fontSize = 13.5.sp, color = c.text2, lineHeight = 20.sp,
                 )
+                Text(
+                    when {
+                        com.phoneuse.virtual.PairingWizard.connected() -> tr("Connected now — no Shizuku needed.", "지금 연결됨 · Shizuku 필요 없어요.")
+                        com.phoneuse.virtual.PairingWizard.paired() -> tr("Paired before. Press Connect.", "페어링 기록이 있어요. '연결'을 눌러 주세요.")
+                        else -> tr("Not connected yet.", "아직 연결되지 않았어요.")
+                    },
+                    fontSize = 13.sp, color = if (com.phoneuse.virtual.PairingWizard.connected()) c.success else c.textSub,
+                )
                 if (found.isEmpty()) {
                     Text(tr("Looking for the phone's pairing port…", "휴대폰의 페어링 포트를 찾는 중…"), fontSize = 13.sp, color = c.textSub)
                 } else {
@@ -1422,7 +1430,7 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                     scope.launch {
                         val paired = com.phoneuse.virtual.PairingWizard.pair(endpoint.host, endpoint.port, code)
                         status = paired.fold(
-                            { tr("Paired. Wireless debugging is connected.", "페어링했어요. 무선 디버깅이 연결됐어요.") },
+                            { ok -> ok },
                             { e -> e.message ?: tr("Pairing failed.", "페어링에 실패했어요.") },
                         )
                         working = false
@@ -1432,9 +1440,20 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
             ) { Text(tr("Pair", "페어링"), color = c.accentText) }
         },
         dismissButton = {
-            TextButton(onClick = { Permissions.open(context, PermissionKey.ACCESSIBILITY) }) {
-                Text(tr("Accessibility", "접근성"), color = c.text)
-            }
+            TextButton(
+                onClick = {
+                    working = true
+                    status = ""
+                    scope.launch {
+                        status = com.phoneuse.virtual.PairingWizard.connect().fold(
+                            { ok -> ok },
+                            { e -> e.message ?: tr("Could not connect.", "연결하지 못했어요.") },
+                        )
+                        working = false
+                    }
+                },
+                enabled = !working,
+            ) { Text(tr("Connect", "연결"), color = c.text) }
         },
     )
 }
