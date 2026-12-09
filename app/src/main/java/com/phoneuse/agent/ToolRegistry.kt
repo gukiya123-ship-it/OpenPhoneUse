@@ -45,6 +45,10 @@ internal object ToolRegistry {
             },
             // Web page as text, and a short local script: work that is not a tap on the screen.
             d.context?.let { WebModule(it) },
+            // The app's own background browser (WebView): pages read and driven without the user's screen.
+            d.context?.let { BrowserModule(it) },
+            // A second display the phone drives while the user keeps theirs (needs the shell user).
+            d.context?.let { BackgroundModule(it) },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

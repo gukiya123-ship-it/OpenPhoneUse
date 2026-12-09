@@ -328,6 +328,32 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                // A second screen the phone drives while the user keeps theirs: apps run there through the shell user.
+                var backgroundOn by remember { mutableStateOf(com.phoneuse.virtual.BackgroundDisplay.isOn(context)) }
+                var backgroundNote by remember { mutableStateOf<String?>(null) }
+                SwitchRow(
+                    tr("Background display", "백그라운드 화면"),
+                    tr(
+                        "Runs apps on a second screen so the one in your hand keeps working · needs Shizuku (shell user)",
+                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · Shizuku(셸 권한) 필요",
+                    ),
+                    backgroundOn,
+                ) { v ->
+                    scope.launch {
+                        if (v) {
+                            val result = com.phoneuse.virtual.BackgroundDisplay.enable(context)
+                            backgroundOn = result.isSuccess
+                            backgroundNote = result.exceptionOrNull()?.message
+                        } else {
+                            com.phoneuse.virtual.BackgroundDisplay.disable(context)
+                            backgroundOn = false
+                            backgroundNote = null
+                        }
+                    }
+                }
+                backgroundNote?.let { note ->
+                    SubRow(tr("Background display", "백그라운드 화면"), note, onClick = { backgroundNote = null })
+                }
                 // A button over other apps: the quickest way in, and it rides on the accessibility service.
                 val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
                 SwitchRow(

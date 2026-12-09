@@ -1,0 +1,168 @@
+package com.phoneuse.virtual
+
+import android.content.Context
+import com.phoneuse.i18n.tr
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * A second screen the phone renders while the user keeps their own: an Android overlay display (the same mechanism
+ * as Developer options' "Simulate secondary displays") that apps are started on, tapped on and captured from, all
+ * through the shell user.
+ *
+ * Nothing here is drawn over the user's screen and nothing steals focus: the app on the background display runs on
+ * its own displayId, so the phone in their hand keeps showing what they were doing.
+ *
+ * It needs the shell user (Shizuku, see [ShellAccess]); the app's own uid cannot create an overlay display or inject
+ * input into it. Without it the calls say so and change nothing.
+ */
+object BackgroundDisplay {
+    private const val PREFS = "background_display"
+    private const val KEY_ON = "on"
+    private const val KEY_ID = "display_id"
+    private const val KEY_SIZE = "size"
+
+    /** The display the background work runs on, or null when no display is up. */
+    @Volatile
+    var displayId: Int? = null
+        private set
+
+    /** Whether background mode is on (a display is up and its id is known). */
+    fun isOn(context: Context): Boolean = prefs(context).getBoolean(KEY_ON, false) && displayId != null
+
+    /** The display id remembered from the last run, for a status line before anything is created. */
+    fun lastDisplayId(context: Context): Int? = prefs(context).getInt(KEY_ID, -1).takeIf { it >= 0 }
+
+    /**
+     * Brings a background display up (or reuses the one already up) and returns its id, or a message saying why it
+     * could not.
+     */
+    suspend fun enable(context: Context, width: Int = 1080, height: Int = 2400, dpi: Int = 420): Result<Int> {
+        if (!ShellAccess.isShellUser()) {
+            return Result.failure(IllegalStateException(noShellMessage()))
+        }
+        val size = "${width}x$height/$dpi"
+        val created = ShellAccess.exec("settings put global overlay_display_devices '$size'", 20_000)
+        if (!created.ok) return Result.failure(IllegalStateException(created.output.ifBlank { "display creation failed" }))
+        // The system takes a moment to bring the new display up.
+        var id: Int? = null
+        repeat(10) {
+            if (id == null) {
+                delay(400)
+                id = discover()
+            }
+        }
+        val found = id ?: return Result.failure(
+            IllegalStateException(
+                tr(
+                    "The display was set but the system did not report it. Try again, or check that the phone allows secondary displays.",
+                    "디스플레이는 설정했지만 시스템이 알려주지 않았어요. 다시 시도하거나 보조 디스플레이 허용 여부를 확인하세요.",
+                ),
+            ),
+        )
+        displayId = found
+        prefs(context).edit().putBoolean(KEY_ON, true).putInt(KEY_ID, found).putString(KEY_SIZE, size).apply()
+        // A fresh overlay display starts as freeform on some builds; fullscreen keeps app coordinates equal to pixels.
+        ShellAccess.exec("wm set-display-windowing-mode -d $found 1", 8_000)
+        return Result.success(found)
+    }
+
+    /** Takes the background display down; apps on it are stopped by the system. */
+    suspend fun disable(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
+        val result = ShellAccess.exec("settings put global overlay_display_devices null", 15_000)
+        displayId = null
+        prefs(context).edit().putBoolean(KEY_ON, false).remove(KEY_ID).apply()
+        if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output))
+    }
+
+    /** Starts [packageName] on the background display, from its launcher activity. */
+    suspend fun openApp(packageName: String): Result<String> {
+        val id = displayId ?: return Result.failure(IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")))
+        val resolved = ShellAccess.exec(
+            "cmd package resolve-activity --brief $packageName | tail -n 1",
+            10_000,
+        )
+        val component = resolved.output.lineSequence().map { it.trim() }.lastOrNull { it.contains('/') }
+            ?: return Result.failure(IllegalStateException(resolved.output.ifBlank { "no launcher activity for $packageName" }))
+        val start = ShellAccess.exec(
+            "am start --display $id -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n $component",
+            20_000,
+        )
+        if (!start.ok || "Error" in start.output) return Result.failure(IllegalStateException(start.output.trim()))
+        return Result.success(component)
+    }
+
+    suspend fun tap(x: Int, y: Int): Result<Unit> = input("tap $x $y")
+
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Result<Unit> =
+        input("swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(50, 5000)}")
+
+    suspend fun longPress(x: Int, y: Int): Result<Unit> =
+        input("swipe $x $y $x $y 700")
+
+    /** Types [text] into whatever has focus on the background display. */
+    suspend fun text(value: String): Result<Unit> {
+        val escaped = value.replace("%", "%%").replace(" ", "%s").replace("'", "")
+        return input("text '$escaped'")
+    }
+
+    suspend fun key(code: Int): Result<Unit> = input("keyevent $code")
+
+    /**
+     * A PNG of the background display. The file goes through the app's own external files directory, which the shell
+     * user may write to and the app may read.
+     */
+    suspend fun screenshot(context: Context): Result<ByteArray> = withContext(Dispatchers.IO) {
+        val id = displayId ?: return@withContext Result.failure(
+            IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
+        )
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        if (!dir.isDirectory) dir.mkdirs()
+        val file = File(dir, "background-display.png")
+        if (file.exists()) file.delete()
+        val shot = ShellAccess.exec("screencap -d $id -p '${file.absolutePath}'", 20_000)
+        if (!shot.ok) return@withContext Result.failure(IllegalStateException(shot.output.trim().ifBlank { "screencap failed" }))
+        val bytes = if (file.isFile) file.readBytes() else ByteArray(0)
+        if (bytes.isEmpty()) return@withContext Result.failure(IllegalStateException("the display gave no picture"))
+        Result.success(bytes)
+    }
+
+    /** The displays the phone reports, one line each (for a status line). */
+    suspend fun listDisplays(): String {
+        val out = ShellAccess.exec("dumpsys display | grep -E 'mDisplayId=|overlay:' | head -n 40", 15_000)
+        return out.output.trim().ifEmpty { "no display information" }
+    }
+
+    /** Finds the overlay display the system created, from `dumpsys display`. */
+    private suspend fun discover(): Int? {
+        displayId?.let { return it }
+        val out = ShellAccess.exec("dumpsys display | grep -E 'Display [0-9]+:|mDisplayId=|uniqueId' | head -n 120", 15_000).output
+        val lines = out.lines()
+        for (i in lines.indices) {
+            if (!lines[i].contains("overlay", ignoreCase = true)) continue
+            // The id sits a few lines above or below the overlay's description in the dump.
+            for (j in maxOf(0, i - 12)..minOf(lines.size - 1, i + 12)) {
+                Regex("mDisplayId=(\\d+)").find(lines[j])?.let { return it.groupValues[1].toIntOrNull() }
+                Regex("Display (\\d+):").find(lines[j])?.let { return it.groupValues[1].toIntOrNull() }
+            }
+        }
+        return null
+    }
+
+    private suspend fun input(command: String): Result<Unit> {
+        val id = displayId ?: return Result.failure(
+            IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
+        )
+        val result = ShellAccess.exec("input -d $id $command", 15_000)
+        return if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output.trim()))
+    }
+
+    fun noShellMessage(): String = tr(
+        "This needs the shell user: install and start Shizuku, allow PhoneUse in it, then turn background mode on again.",
+        "셸 권한이 필요해요. Shizuku를 설치·실행하고 폰유즈를 허용한 뒤 백그라운드 모드를 다시 켜 주세요.",
+    )
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}

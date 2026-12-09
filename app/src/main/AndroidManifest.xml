@@ -3,6 +3,14 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- A phone build still installs on a tablet or a Chromebook: the hardware the permissions imply is optional. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <!-- This build is the owner's own personal build, not a store release: every permission the agent's tools can use
          is declared, so a tool never fails for a missing declaration. Galaxy phones warn about the combination of
          accessibility and the messaging/contacts permissions when sideloading; the install is still allowed after
