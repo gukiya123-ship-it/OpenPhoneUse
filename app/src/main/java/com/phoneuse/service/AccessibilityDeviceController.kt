@@ -207,6 +207,8 @@ class AccessibilityDeviceController(
 
     override suspend fun screenshot(): ByteArray? = markedScreenshot(emptyList())
 
+    override suspend fun griddedScreenshot(): ByteArray? = shot(grid = true)
+
     override suspend fun canCaptureScreen(): Boolean = capture(copyPixels = false) == ShotResult.Allowed
 
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? {
@@ -224,6 +226,29 @@ class AccessibilityDeviceController(
             bitmap
         }
         if (marks.isNotEmpty()) MarkPainter.paint(scaled, marks, scaled.width.toFloat() / bitmap.width)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+
+    /** The same shot with the pixel grid drawn on it (see [GridPainter]). */
+    private suspend fun shot(grid: Boolean): ByteArray? {
+        val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
+        val longest = maxOf(bitmap.width, bitmap.height)
+        val scaled = if (longest > MAX_EDGE) {
+            val f = MAX_EDGE.toFloat() / longest
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * f).toInt().coerceAtLeast(1),
+                (bitmap.height * f).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            bitmap
+        }
+        if (grid) GridPainter.paint(scaled, scaled.width.toFloat() / bitmap.width)
         val out = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
         if (scaled !== bitmap) scaled.recycle()
@@ -321,6 +346,29 @@ class AccessibilityDeviceController(
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
         return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
+    }
+
+    /**
+     * A press held in place, then the same finger carried to the end point: what a list reorder, a slider handle or a
+     * dragged icon waits for. Built as two strokes, because a single stroke moves from the first millisecond and an
+     * app that needs a long press never starts the drag.
+     */
+    override suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
+        val moveMs = durationMs.coerceIn(MIN_GESTURE_MS, MAX_GESTURE_MS)
+        val press = Path().apply { moveTo(x1.toFloat(), y1.toFloat()) }
+        val move = Path().apply {
+            moveTo(x1.toFloat(), y1.toFloat())
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val held = try {
+            GestureDescription.StrokeDescription(press, 0, DRAG_HOLD_MS)
+                .continueStroke(move, 0, moveMs, false)
+        } catch (e: Exception) {
+            return false
+        }
+        val gesture = GestureDescription.Builder().addStroke(held).build()
+        overlay?.showTouch(x1, y1, x2, y2)
+        return passThrough(x1, y1) { dispatch(gesture, DRAG_HOLD_MS + moveMs) }
     }
 
     override suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long): Boolean {
@@ -721,6 +769,9 @@ class AccessibilityDeviceController(
         const val MAX_EDGE = 1280
         const val MIN_GESTURE_MS = 1L
         const val MAX_GESTURE_MS = 10_000L
+
+        /** The press held in place before a drag starts moving, so an app that wants a long press follows. */
+        const val DRAG_HOLD_MS = 500L
         /** A swipe starting this close to an edge reads as 뒤로가기 / 알림창 / 홈 (Samsung's back strip can be wide). */
         const val EDGE_SIDE_DP = 40
         const val EDGE_TOP_DP = 48

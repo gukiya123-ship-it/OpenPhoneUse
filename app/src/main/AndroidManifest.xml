@@ -3,9 +3,36 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- No texts, calls, call log or contacts permissions: next to accessibility they make Galaxy phones block the
-         install as a suspected phishing app ("악성 앱으로 의심"). The agent uses the Phone, Messages and Contacts apps
-         through the screen instead, and phone.Declared leaves out the tools that would need them. -->
+    <!-- This build is the owner's own personal build, not a store release: every permission the agent's tools can use
+         is declared, so a tool never fails for a missing declaration. Galaxy phones warn about the combination of
+         accessibility and the messaging/contacts permissions when sideloading; the install is still allowed after
+         the warning. -->
+    <!-- Messages: sms_search / send_sms read and send directly instead of through the Messages app. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <!-- Calls and the call log: find_contact, call, recent_calls. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- Camera: a photo or a QR code the user points at. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- app_usage_stats: how long each app was in front (granted from Settings > Special access). -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- list_apps and open_app see every installed app, not only the ones a launcher intent reaches. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Background capture (VirtualDisplaySupport): a foreground service of this type may hold a MediaProjection. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -165,6 +192,40 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Quick Settings: the voice tile and the latest-code tile (usually added from the panel's edit list). -->
+        <service
+            android:name=".assist.VoiceTileService"
+            android:exported="true"
+            android:label="@string/tile_voice_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".assist.OtpTileService"
+            android:exported="true"
+            android:label="@string/tile_otp_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Background screen reading: the consent dialog, and the foreground service that keeps the projection. -->
+        <activity
+            android:name=".service.ProjectionPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".service.ProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <receiver
             android:name=".routine.ReminderReceiver"

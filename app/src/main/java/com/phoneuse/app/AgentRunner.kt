@@ -152,6 +152,9 @@ class AgentRunner(
 
     /** Routes that already worked in an app, on this phone (see [FastPath]); offered to a later task in that app. */
     private val fastPaths = FastPathStore(context)
+
+    /** The app guides saved on the phone (playbooks/): offered with the remembered tips when a run reaches an app. */
+    private val playbooks = com.phoneuse.playbook.PlaybookStore.of(context.filesDir)
     private val runSlot = RunSlot()
     val running: StateFlow<Boolean> = runSlot.running
 
@@ -608,7 +611,8 @@ class AgentRunner(
                     { pkg ->
                         val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))
                         val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
-                        listOfNotNull(tip, fast).joinToString("\n\n").takeIf { it.isNotEmpty() }
+                        val guide = runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
+                        listOfNotNull(tip, fast, guide).joinToString("\n\n").takeIf { it.isNotEmpty() }
                     }
                 } else {
                     null

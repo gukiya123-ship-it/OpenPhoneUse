@@ -46,6 +46,9 @@ object Notifier {
 
         /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
         LISTENING("phoneuse_listening", NotificationManager.IMPORTANCE_MIN, "Wake word", "호출어", quietable = false),
+
+        /** The "최근 인증번호" tile's card: the code, readable at a glance, with no model call behind it. */
+        OTP("phoneuse_otp", NotificationManager.IMPORTANCE_HIGH, "Verification codes", "인증번호"),
         ;
 
         val label: String get() = tr(en, ko)
@@ -53,6 +56,9 @@ object Notifier {
 
     const val TAG_RESULT = "result"
     const val TAG_ROUTINE_RESULT = "routine_result"
+
+    /** The card of the latest verification code (assist/OtpTileService). */
+    const val TAG_OTP = "otp"
     private const val TAG_NEEDS_OK = "needs_ok"
     private const val TAG_PROGRESS = "progress"
     private const val GROUP_RESULTS = "com.phoneuse.RESULTS"

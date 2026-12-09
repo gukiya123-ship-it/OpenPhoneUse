@@ -240,7 +240,7 @@ class IdleWaiter(private val clock: () -> Long) {
 
     companion object {
         private const val POLL_MS = 30L
-        private const val OWN_PACKAGE = "com.phoneuse"
+        private val OWN_PACKAGE: String get() = com.phoneuse.AppId.PACKAGE
 
         /** Our overlay's own window changes arrive this soon after it made them. */
         const val OWN_CHANGE_MS = 150L

@@ -271,7 +271,8 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         const val TAG = "PhoneUse"
 
         /** The window is a little larger than the circle so the shadow has room. */
-        const val WINDOW_DP = 64
+        /** The bubble's window: a small capsule-sized button, not a big disc (it must not cover the app). */
+        const val WINDOW_DP = 40
         const val EDGE_DP = 4
         const val DIM_ALPHA = 0.35f
 
@@ -314,21 +315,21 @@ private fun BubbleDot(
     ) {
         Box(
             Modifier
-                .padding(4.dp)
+                .padding(2.dp)
                 .fillMaxSize()
-                .shadow(8.dp, CircleShape)
+                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(c.primary)
                 .border(1.dp, c.onPrimary.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(24.dp))
+            Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
             if (running) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 8.dp)
-                        .size(9.dp)
+                        .padding(top = 5.dp, end = 5.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
                         .background(c.accent)
                         .border(1.5.dp, c.primary, CircleShape),
