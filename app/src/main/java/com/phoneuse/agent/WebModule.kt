@@ -48,10 +48,28 @@ internal class WebModule(private val context: Context) : ToolModule {
                 ),
             ),
         ),
+        ToolSpec(
+            "run_shell",
+            "The same local shell as run_script (sh, in the app's own files directory), under the name the phone " +
+                "tools use. Returns the exit code and what the command printed.",
+            schema(
+                required = listOf("command"),
+                props = mapOf(
+                    "command" to prop("string", "The command line, e.g. \"ls -la && du -sh .\""),
+                    "timeout_ms" to prop("integer", "Give up after this long (default 10000, at most 30000)."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            "sandbox_info",
+            "What the local Linux sandbox has: which interpreters and tools are installed (sh, python3, node, busybox, " +
+                "curl, unzip, git), and where its working directory is.",
+            schema(),
+        ),
     )
 
     /** The user's own page and their own script. */
-    override val userText: Set<String> = setOf("web_read", "run_script")
+    override val userText: Set<String> = setOf("web_read", "run_script", "run_shell", "sandbox_info")
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         "web_read" -> {
@@ -64,6 +82,12 @@ internal class WebModule(private val context: Context) : ToolModule {
             val timeout = (args.int("timeout_ms") ?: 10_000).coerceIn(500, 30_000)
             ToolResult(runScript(script, timeout.toLong()), null, null, null)
         }
+        "run_shell" -> {
+            val command = args.str("command") ?: throw ArgException("command required")
+            val timeout = (args.int("timeout_ms") ?: 10_000).coerceIn(500, 30_000)
+            ToolResult(runScript(command, timeout.toLong()), null, null, null)
+        }
+        "sandbox_info" -> ToolResult(sandboxInfo(), null, null, null)
         else -> ToolResult(tr("ERROR: unknown tool ", "ERROR: 알 수 없는 도구 ") + name, null, null, null)
     }
 
@@ -149,6 +173,17 @@ internal class WebModule(private val context: Context) : ToolModule {
     private fun unescape(text: String): String = text
         .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+
+    /** Which interpreters the phone's own userland offers, and where the sandbox keeps its files. */
+    private suspend fun sandboxInfo(): String = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "scripts").apply { mkdirs() }
+        val probe = runScript(
+            "for t in sh bash python3 python node busybox curl wget unzip git awk sed grep; do " +
+                "if command -v \$t >/dev/null 2>&1; then echo \"\$t \$(command -v \$t)\"; fi; done",
+            8_000,
+        )
+        "dir: ${dir.absolutePath}\n$probe"
+    }
 
     private suspend fun runScript(script: String, timeoutMs: Long): String = withContext(Dispatchers.IO) {
         if (script.length > MAX_SCRIPT) {

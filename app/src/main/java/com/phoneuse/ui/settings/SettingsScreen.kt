@@ -52,6 +52,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import com.phoneuse.app.AssistAction
@@ -198,6 +199,7 @@ fun SettingsScreen(
     var choice by rememberSaveable { mutableStateOf<Choice?>(null) }
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
+    var pairingOpen by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     // A shorter retention that would delete conversations at once: (days, how many) until confirmed.
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -354,6 +356,12 @@ fun SettingsScreen(
                 backgroundNote?.let { note ->
                     SubRow(tr("Background display", "백그라운드 화면"), note, onClick = { backgroundNote = null })
                 }
+                // The one-step wireless debugging setup the shell user (and so the background display) needs.
+                SubRow(
+                    tr("Connect wireless debugging", "무선 디버깅 연결"),
+                    tr("Pair the phone with itself from Developer options, no cable", "개발자 옵션의 페어링 코드로 케이블 없이 연결"),
+                    onClick = { pairingOpen = true },
+                )
                 // A button over other apps: the quickest way in, and it rides on the accessibility service.
                 val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
                 SwitchRow(
@@ -497,6 +505,10 @@ fun SettingsScreen(
                 SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
+    }
+
+    if (pairingOpen) {
+        WirelessPairingDialog(onDismiss = { pairingOpen = false })
     }
 
     if (floatingGuide) {
@@ -1327,6 +1339,106 @@ private fun backgroundUseNote(): String =
     tr("Routines can also run in the background and use your plan without you tapping anything.", "루틴은 백그라운드에서도 실행되어 직접 누르지 않아도 요금제를 사용할 수 있어요.")
 
 /** "폰 권한" (board Settings → 연결): each permission with what it is for and the way to grant it. */
+/**
+ * The one-step wireless debugging wizard: turn wireless debugging on, let the phone's own pairing service be found
+ * over mDNS, type the six-digit code, and pair. It writes nothing to the user's accounts; the connection is between
+ * this phone and its own ADB service, which is what the shell user (and the background display) need.
+ */
+@Composable
+private fun WirelessPairingDialog(onDismiss: () -> Unit) {
+    val c = pu
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val found = remember { mutableStateListOf<com.phoneuse.virtual.PairingWizard.Endpoint>() }
+    var code by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    DisposableEffect(Unit) {
+        val listeners = com.phoneuse.virtual.PairingWizard.discover(context) { endpoint ->
+            main.post {
+                if (found.none { it.address == endpoint.address }) found.add(endpoint)
+            }
+        }
+        onDispose {
+            val nsd = context.getSystemService(android.net.nsd.NsdManager::class.java)
+            listeners.forEach { runCatching { nsd?.stopServiceDiscovery(it) } }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("Wireless debugging", "무선 디버깅 연결"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    com.phoneuse.virtual.PairingWizard.instructions(),
+                    fontSize = 13.5.sp, color = c.text2, lineHeight = 20.sp,
+                )
+                if (found.isEmpty()) {
+                    Text(tr("Looking for the phone's pairing port…", "휴대폰의 페어링 포트를 찾는 중…"), fontSize = 13.sp, color = c.textSub)
+                } else {
+                    found.forEach { endpoint ->
+                        Text(
+                            "${endpoint.name} · ${endpoint.address}" + if (endpoint.pairing) tr(" (pairing)", " (페어링)") else tr(" (connect)", " (연결)"),
+                            fontSize = 13.sp, color = c.text,
+                        )
+                    }
+                }
+                BasicTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = c.text, letterSpacing = 4.sp),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(c.bg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            if (code.isEmpty()) Text(tr("Six-digit pairing code", "6자리 페어링 코드"), fontSize = 15.sp, color = c.textSub)
+                            inner()
+                        }
+                    },
+                )
+                if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = c.text2)
+                if (working) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val endpoint = found.firstOrNull { it.pairing } ?: found.firstOrNull()
+                    if (endpoint == null || code.length < 6) {
+                        status = tr("Wait for the port, then type the six-digit code.", "포트가 보이면 6자리 코드를 입력하세요.")
+                        return@TextButton
+                    }
+                    working = true
+                    status = ""
+                    scope.launch {
+                        val paired = com.phoneuse.virtual.PairingWizard.pair(endpoint.host, endpoint.port, code)
+                        status = paired.fold(
+                            { tr("Paired. Wireless debugging is connected.", "페어링했어요. 무선 디버깅이 연결됐어요.") },
+                            { e -> e.message ?: tr("Pairing failed.", "페어링에 실패했어요.") },
+                        )
+                        working = false
+                    }
+                },
+                enabled = !working,
+            ) { Text(tr("Pair", "페어링"), color = c.accentText) }
+        },
+        dismissButton = {
+            TextButton(onClick = { Permissions.open(context, PermissionKey.ACCESSIBILITY) }) {
+                Text(tr("Accessibility", "접근성"), color = c.text)
+            }
+        },
+    )
+}
+
 @Composable
 private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> Unit, modifier: Modifier) {
     val c = pu
