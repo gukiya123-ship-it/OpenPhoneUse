@@ -53,6 +53,7 @@ object PairingWizard {
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
 
             override fun onServiceFound(info: NsdServiceInfo) {
                 nsd.resolveService(
