@@ -85,7 +85,7 @@ import java.time.LocalDate
 /**
  * Board Scheduled tasks: what the app runs by itself at a set time. Each row shows the clock time, the repeat, the
  * last result and a switch; the menu runs it now, edits or deletes it. Adding asks for a title, the prompt, the time,
- * the repeat and whether it may unlock a locked phone with the vault PIN.
+ * the repeat and whether it may unlock a locked phone with the PIN or pattern saved in the vault.
  */
 @Composable
 fun ScheduledTasksScreen(onBack: () -> Unit, resumeTick: Int = 0, modifier: Modifier = Modifier) {
@@ -97,7 +97,7 @@ fun ScheduledTasksScreen(onBack: () -> Unit, resumeTick: Int = 0, modifier: Modi
     var editing by remember { mutableStateOf<ScheduledTask?>(null) }
     var adding by remember { mutableStateOf(false) }
     var exact by remember { mutableStateOf(system.exactAllowed()) }
-    var pin by remember { mutableStateOf(AppGraph.vault.hasPin()) }
+    var unlock by remember { mutableStateOf(AppGraph.vault.hasUnlock()) }
 
     fun act(block: suspend () -> Unit) {
         scope.launch {
@@ -153,13 +153,13 @@ fun ScheduledTasksScreen(onBack: () -> Unit, resumeTick: Int = 0, modifier: Modi
                     }
                 }
             }
-            if (tasks.any { it.unlockBeforeRun } && !pin) {
-                item(key = "pin") {
+            if (tasks.any { it.unlockBeforeRun } && !unlock) {
+                item(key = "unlock") {
                     Notice(
-                        title = tr("No device PIN in the vault", "볼트에 기기 PIN이 없어요"),
+                        title = tr("No device unlock in the vault", "볼트에 잠금 해제 정보가 없어요"),
                         body = tr(
-                            "A task that unlocks the screen needs the phone's lock PIN. Add it under Settings → Encrypted vault.",
-                            "화면 잠금을 푸는 작업에는 폰의 잠금 PIN이 필요해요. 설정 → 암호화 금고에서 등록하세요.",
+                            "A task that unlocks the screen needs the phone's lock PIN or pattern. Add it under Settings → Encrypted vault.",
+                            "화면 잠금을 푸는 작업에는 폰의 잠금 PIN이나 패턴이 필요해요. 설정 → 암호화 금고에서 등록하세요.",
                         ),
                         action = null,
                         onClick = null,
@@ -199,7 +199,7 @@ fun ScheduledTasksScreen(onBack: () -> Unit, resumeTick: Int = 0, modifier: Modi
         val target = editing
         TaskDialog(
             initial = target,
-            hasPin = pin,
+            hasUnlock = unlock,
             onSave = { task ->
                 act {
                     if (target == null) system.store.add(task) else system.store.update(task.copy(id = target.id))
@@ -220,7 +220,7 @@ fun ScheduledTasksScreen(onBack: () -> Unit, resumeTick: Int = 0, modifier: Modi
     // Coming back from the exact-alarm or vault settings (a resume), or after saving: read both again.
     androidx.compose.runtime.LaunchedEffect(tasks, resumeTick) {
         exact = system.exactAllowed()
-        pin = AppGraph.vault.hasPin()
+        unlock = AppGraph.vault.hasUnlock()
     }
 }
 
@@ -297,7 +297,7 @@ private fun lastRun(at: Long): String {
 }
 
 @Composable
-private fun TaskDialog(initial: ScheduledTask?, hasPin: Boolean, onSave: (ScheduledTask) -> Unit, onDismiss: () -> Unit) {
+private fun TaskDialog(initial: ScheduledTask?, hasUnlock: Boolean, onSave: (ScheduledTask) -> Unit, onDismiss: () -> Unit) {
     val c = pu
     var title by remember { mutableStateOf(initial?.title.orEmpty()) }
     var prompt by remember { mutableStateOf(initial?.prompt.orEmpty()) }
@@ -345,8 +345,8 @@ private fun TaskDialog(initial: ScheduledTask?, hasPin: Boolean, onSave: (Schedu
                     Column(Modifier.weight(1f)) {
                         Text(tr("Unlock the screen", "화면 잠금 풀기"), fontSize = 14.sp, color = c.text)
                         Text(
-                            if (hasPin) tr("Uses the device PIN saved in the vault. One try only.", "볼트에 저장한 기기 PIN으로 한 번만 시도해요.")
-                            else tr("Needs a device PIN in the vault (Settings → Encrypted vault)", "볼트에 기기 PIN이 필요해요 (설정 → 암호화 금고)"),
+                            if (hasUnlock) tr("Uses the device PIN or pattern saved in the vault. One try only.", "볼트에 저장한 기기 PIN이나 패턴으로 한 번만 시도해요.")
+                            else tr("Needs a device PIN or pattern in the vault (Settings → Encrypted vault)", "볼트에 기기 PIN이나 패턴이 필요해요 (설정 → 암호화 금고)"),
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
                             color = c.textSub,

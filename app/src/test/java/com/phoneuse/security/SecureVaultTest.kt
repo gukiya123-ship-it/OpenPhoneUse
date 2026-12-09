@@ -92,4 +92,61 @@ class SecureVaultTest {
         vault.clearAll()
         assertTrue(storage.values.isEmpty())
     }
+
+    @Test
+    fun patternIsStoredSealedAndChecked() {
+        val (storage, vault) = vault()
+        assertFalse(vault.hasPattern())
+        assertNull(vault.pattern())
+        assertEquals(UnlockMethod.NONE, vault.method())
+        vault.setPattern("0482")
+        assertEquals("0482", vault.pattern())
+        assertTrue(vault.hasPattern())
+        assertTrue(vault.verifyPattern("0482"))
+        assertFalse(vault.verifyPattern("0483"))
+        assertFalse(vault.verifyPattern("048"))
+        assertEquals(UnlockMethod.PATTERN, vault.method())
+        assertTrue(vault.hasUnlock())
+        // Never the plain pattern on disk, only the sealed value.
+        assertFalse(storage.values.any { (key, value) -> key != SecureVault.METHOD_KEY && "0482" in value })
+        assertEquals("2840", storage.values[SecureVault.PATTERN_KEY]?.removePrefix("v1:"))
+    }
+
+    @Test
+    fun onlyRealPatternsAreStored() {
+        val (_, vault) = vault()
+        for (bad in listOf("", "012", "0012", "0129", "0123456789", "0123a")) {
+            try {
+                vault.setPattern(bad)
+                throw AssertionError("accepted $bad")
+            } catch (e: IllegalArgumentException) {
+                // the vault refuses anything a 3×3 lock screen would refuse
+            }
+        }
+        vault.setPattern("012345678")
+        assertTrue(vault.verifyPattern("012345678"))
+    }
+
+    @Test
+    fun theChosenMethodDecidesWhatAnUnlockReads() {
+        val (storage, vault) = vault()
+        vault.setPin("1234")
+        assertEquals(UnlockMethod.PIN, vault.method())
+        // A pattern replaces the PIN as the method, and the PIN is kept for later.
+        vault.setPattern("0482")
+        assertEquals(UnlockMethod.PATTERN, vault.method())
+        assertTrue(vault.hasPin())
+        vault.setMethod(UnlockMethod.PIN)
+        assertEquals(UnlockMethod.PIN, vault.method())
+        // Removing the method in use falls back to the other credential if one is saved.
+        vault.clearPin()
+        assertEquals(UnlockMethod.PATTERN, vault.method())
+        vault.clearPattern()
+        assertEquals(UnlockMethod.NONE, vault.method())
+        assertFalse(vault.hasUnlock())
+        // A vault written before there was a choice needs no method to be read.
+        storage.put(SecureVault.PIN_KEY, "v1:4321")
+        assertEquals(UnlockMethod.PIN, vault.method())
+        assertTrue(vault.hasUnlock())
+    }
 }

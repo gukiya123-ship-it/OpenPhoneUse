@@ -53,7 +53,7 @@ object AppGraph {
     lateinit var memories: SqliteMemoryStore
         private set
 
-    /** The device PIN and the user's small secrets, sealed with an AndroidKeyStore key. */
+    /** The device PIN or pattern and the user's small secrets, sealed with an AndroidKeyStore key. */
     lateinit var vault: SecureVault
         private set
 

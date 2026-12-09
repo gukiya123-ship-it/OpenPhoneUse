@@ -175,7 +175,7 @@ fun SettingsScreen(
     countExpired: suspend (Int) -> Int = { 0 },
     /** Board ScheduledTasks: requests that run at a set time. */
     onOpenSchedule: () -> Unit = {},
-    /** Board Vault: the device PIN and small secrets. */
+    /** Board Vault: the device PIN or pattern for unlocking, and small secrets. */
     onOpenVault: () -> Unit = {},
     /** Board TaskMemory: what earlier runs learned, and the user's standing instructions. */
     onOpenTaskMemory: () -> Unit = {},
@@ -332,7 +332,7 @@ fun SettingsScreen(
             Section(tr("Automation and vault", "자동화와 보관함"))
             Group {
                 SubRow(tr("Scheduled tasks", "예약 작업"), tr("Run a request at a set time · once or every day", "정해진 시각에 요청 실행 · 한 번 또는 매일"), onClick = onOpenSchedule, first = true)
-                SubRow(tr("Encrypted vault", "암호화 금고"), tr("Device PIN for unlocking, saved secrets", "잠금 해제용 기기 PIN, 저장한 비밀 값"), onClick = onOpenVault)
+                SubRow(tr("Encrypted vault", "암호화 금고"), tr("Device PIN or pattern for unlocking, saved secrets", "잠금 해제용 기기 PIN·패턴, 저장한 비밀 값"), onClick = onOpenVault)
                 SubRow(tr("Task memory", "작업 기억"), tr("Ways that worked, kept for the next run", "다음 실행에 쓰는 방법 기억"), onClick = onOpenTaskMemory)
             }
 

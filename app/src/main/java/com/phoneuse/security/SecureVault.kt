@@ -35,14 +35,18 @@ class PrefsVaultStorage(context: Context) : VaultStorage {
     }
 }
 
+/** How the phone's own lock screen is opened by a scheduled task. [NONE] means nothing is saved. */
+enum class UnlockMethod { NONE, PIN, PATTERN }
+
 /**
- * The encrypted vault: the device's lock PIN and the small secrets the user chooses to keep here (a Wi-Fi password,
- * an account number, a locker code). Every value is sealed by [SecretBox] — AES-256-GCM with a non-exportable
- * AndroidKeyStore key, the same protection `EncryptedSharedPreferences` uses — and the PIN is only ever read back
- * to type it on the lock screen. Nothing in this class logs, and no plain value is written anywhere.
+ * The encrypted vault: how the phone's lock screen is unlocked (a PIN or a pattern) and the small secrets the user
+ * chooses to keep here (a Wi-Fi password, an account number, a locker code). Every value is sealed by [SecretBox] —
+ * AES-256-GCM with a non-exportable AndroidKeyStore key, the same protection `EncryptedSharedPreferences` uses —
+ * and the PIN or pattern is only ever read back to enter it on the lock screen. Nothing in this class logs, and no
+ * plain value is written anywhere.
  *
- * The device PIN is kept encrypted (not hashed) on purpose: unlocking needs the digits themselves to press them on
- * the keypad. It is compared in constant time, and it never leaves the phone.
+ * The PIN and the pattern are kept encrypted (not hashed) on purpose: unlocking needs the digits themselves to press
+ * them on the keypad, or the dots to draw them. Both are compared in constant time, and neither leaves the phone.
  */
 class SecureVault(private val storage: VaultStorage, private val crypto: SecretBox) {
     constructor(context: Context) : this(PrefsVaultStorage(context), KeystoreSecretBox(KEY_ALIAS))
@@ -52,10 +56,11 @@ class SecureVault(private val storage: VaultStorage, private val crypto: SecretB
     /** The stored device PIN, or null when none is set or the keystore can no longer open it. */
     fun pin(): String? = storage.get(PIN_KEY)?.let { crypto.open(it) }?.takeIf { validPin(it) }
 
-    /** Stores [pin]. Refuses anything but 4 to 8 digits: a lock screen PIN the app could actually type. */
+    /** Stores [pin] and makes a PIN the unlock method. Refuses anything but 4 to 8 digits: a PIN the app could type. */
     fun setPin(pin: String) {
         require(validPin(pin)) { "a device PIN is 4 to 8 digits" }
         storage.put(PIN_KEY, crypto.seal(pin))
+        setMethod(UnlockMethod.PIN)
     }
 
     fun verifyPin(pin: String): Boolean {
@@ -65,7 +70,55 @@ class SecureVault(private val storage: VaultStorage, private val crypto: SecretB
 
     fun clearPin() {
         storage.remove(PIN_KEY)
+        if (storedMethod() == UnlockMethod.PIN) storage.remove(METHOD_KEY)
     }
+
+    fun hasPattern(): Boolean = pattern() != null
+
+    /** The stored 3×3 pattern as 0-based points (see [PatternLock]), or null when none is set or unreadable. */
+    fun pattern(): String? = storage.get(PATTERN_KEY)?.let { crypto.open(it) }?.takeIf { PatternLock.valid(it) }
+
+    /** Stores [pattern] and makes a pattern the unlock method. Refuses anything the lock screen would not accept. */
+    fun setPattern(pattern: String) {
+        require(PatternLock.valid(pattern)) { "a pattern is 4 to 9 distinct dots on a 3 by 3 grid" }
+        storage.put(PATTERN_KEY, crypto.seal(pattern))
+        setMethod(UnlockMethod.PATTERN)
+    }
+
+    fun verifyPattern(pattern: String): Boolean {
+        val stored = pattern() ?: return false
+        return MessageDigest.isEqual(stored.toByteArray(Charsets.UTF_8), pattern.toByteArray(Charsets.UTF_8))
+    }
+
+    fun clearPattern() {
+        storage.remove(PATTERN_KEY)
+        if (storedMethod() == UnlockMethod.PATTERN) storage.remove(METHOD_KEY)
+    }
+
+    /**
+     * How the phone is unlocked: the method the user last chose, or — for a vault written before there was a choice
+     * — the one credential it holds. [UnlockMethod.NONE] means nothing is saved, so a secure lock is not tried.
+     */
+    fun method(): UnlockMethod = storedMethod() ?: when {
+        pattern() != null -> UnlockMethod.PATTERN
+        pin() != null -> UnlockMethod.PIN
+        else -> UnlockMethod.NONE
+    }
+
+    /** Chooses the unlock method among the credentials already saved; see [setPin] and [setPattern]. */
+    fun setMethod(method: UnlockMethod) {
+        storage.put(METHOD_KEY, crypto.seal(method.name))
+    }
+
+    /** Whether a secure lock could be opened at all: a PIN or a pattern is saved and chosen. */
+    fun hasUnlock(): Boolean = when (method()) {
+        UnlockMethod.PIN -> pin() != null
+        UnlockMethod.PATTERN -> pattern() != null
+        UnlockMethod.NONE -> false
+    }
+
+    private fun storedMethod(): UnlockMethod? = storage.get(METHOD_KEY)?.let { crypto.open(it) }
+        ?.let { name -> UnlockMethod.entries.firstOrNull { it.name == name } }
 
     /** Adds or replaces an item. [value] is sealed; only its name is stored in the clear. */
     fun putItem(name: String, value: String) {
@@ -94,6 +147,8 @@ class SecureVault(private val storage: VaultStorage, private val crypto: SecretB
 
     companion object {
         const val PIN_KEY = "pin"
+        const val PATTERN_KEY = "pattern"
+        const val METHOD_KEY = "unlock_method"
         const val ITEM_PREFIX = "item:"
         const val MAX_NAME = 40
         const val MAX_VALUE = 500
