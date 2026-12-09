@@ -43,6 +43,8 @@ internal object ToolRegistry {
                     version = { pkg -> versionOf(it, pkg) },
                 )
             },
+            // Web page as text, and a short local script: work that is not a tap on the screen.
+            d.context?.let { WebModule(it) },
             ConnectorModule(d.connectors, d.confirming),
         )
     }
