@@ -34,21 +34,14 @@ class ScreenDiffTest {
 
     @Test
     fun repeatedTextLinesAreCountedAndActionsStay() {
+        val repeated = (1..6).map { i -> "[$i] TextView \"각 단계마다 반복되는 아주 긴 안내 문구가 여기에 있습니다 $i\" (540,${100 + i * 60})" }
         val before = screen(
             "app: com.app | screen 1080x2400",
-            listOf(
-                "[1] TextView \"안내 문구가 아주 길게 여기에 있습니다\" (540,100)",
-                "[2] TextView \"같은 설명 또 하나\" (540,160)",
-                "[3] Button \"확인\" clickable (540,300)",
-            ),
+            repeated + listOf("[7] Button \"확인\" clickable (540,500)"),
         )
         val after = screen(
             "app: com.app | screen 1080x2400",
-            listOf(
-                "[1] TextView \"안내 문구가 아주 길게 여기에 있습니다\" (540,100)",
-                "[2] TextView \"같은 설명 또 하나\" (540,160)",
-                "[3] Button \"다른 버튼\" clickable (540,340)",
-            ),
+            repeated + listOf("[7] Button \"다른 버튼\" clickable (540,540)"),
         )
         val diff = ScreenDiff.shorten(before, after)
         assertTrue(diff != null && diff.contains("unchanged text lines omitted"))

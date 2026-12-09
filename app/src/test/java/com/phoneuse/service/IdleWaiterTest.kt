@@ -191,7 +191,7 @@ class IdleWaiterTest {
         val w = waiter()
         val t = launch {
             while (true) {
-                w.onEvent("com.phoneuse")
+                w.onEvent(com.phoneuse.AppId.PACKAGE)
                 delay(50)
             }
         }

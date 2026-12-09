@@ -98,13 +98,13 @@ class ToolSpecsPinTest {
     private companion object {
         val BARE_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
-            "screenshot", "wait", "batch", "delegate", "get_screen",
+            "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
         )
         val FULL_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
-            "screenshot", "wait", "batch", "delegate", "get_screen",
+            "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user",
             "remember", "forget", "recall", "search_conversations",

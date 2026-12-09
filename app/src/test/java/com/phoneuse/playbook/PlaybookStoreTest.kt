@@ -77,7 +77,12 @@ class RoutineRecorderTest {
         val recorder = RoutineRecorder("com.phoneuse")
         recorder.tap("a.b", "someone@example.com", editable = false)
         recorder.tap("a.b", "01012345678", editable = false)
-        assertTrue(recorder.build({ "A" }, { "1" }).isFailure)
+        recorder.tap("a.b", "확인", editable = false)
+        val text = recorder.build({ "A" }, { "1" }).getOrThrow().text
+        // The personal labels are gone; only the tap the person made on 확인 is kept, plus one unlabeled tap.
+        assertTrue(!text.contains("someone@example.com"))
+        assertTrue(!text.contains("01012345678"))
+        assertTrue(text.contains("확인"))
     }
 
     @Test

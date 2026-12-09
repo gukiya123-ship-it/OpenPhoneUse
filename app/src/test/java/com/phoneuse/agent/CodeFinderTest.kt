@@ -34,7 +34,7 @@ class CodeFinderTest {
     fun triggerInOneFieldCoversThemAll() {
         assertEquals(
             "4829",
-            CodeFinder.findIn(listOf("로그인 인증", "토스", "Use 4829 within 5 min")),
+            CodeFinder.findIn(listOf("로그인 인증번호", "토스", "Use 4829 within 5 min")),
         )
     }
 
