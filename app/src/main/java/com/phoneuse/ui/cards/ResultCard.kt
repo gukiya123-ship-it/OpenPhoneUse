@@ -232,7 +232,7 @@ private fun start(context: Context, intent: Intent) {
     if (!tryStart(context, intent)) Toast.makeText(context, tr("No app can open this", "열 수 있는 앱이 없어요"), Toast.LENGTH_SHORT).show()
 }
 
-internal val CardShape = RoundedCornerShape(18.dp)
+internal val CardShape = RoundedCornerShape(20.dp)
 
 /** The boards' result card surface: white, 1dp line, 18dp corners. */
 @Composable

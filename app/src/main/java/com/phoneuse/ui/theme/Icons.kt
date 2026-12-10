@@ -97,6 +97,19 @@ object PuIcons {
             .build()
     }
 
+    /** The app's mark (a four-point spark): filled, for the brand badge. */
+    val Spark by lazy {
+        ImageVector.Builder("spark", 24.dp, 24.dp, 24f, 24f)
+            .addPath(
+                pathData = addPathNodes(
+                    "M11 2.5l1.7 5.3 5.3 1.7-5.3 1.7L11 16.5l-1.7-5.3L4 9.5l5.3-1.7z" +
+                        "M17.8 14.2l.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9z",
+                ),
+                fill = SolidColor(Color.Black),
+            )
+            .build()
+    }
+
     /** Filled "⋯" (more actions). */
     val More by lazy {
         ImageVector.Builder("more", 24.dp, 24.dp, 24f, 24f)

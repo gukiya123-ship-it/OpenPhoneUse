@@ -29,7 +29,7 @@ private val batchActions = buildJsonObject {
     put("type", "array")
     put(
         "description",
-        "Steps run in order. Allowed tools: tap, long_press, type_text, scroll, swipe, pinch, rotate, two_finger_swipe, press_key, " +
+        "Steps run in order. Allowed tools: tap, long_press, type_text, scroll, scroll_until, swipe, pinch, rotate, two_finger_swipe, press_key, " +
             "open_app, open_uri, wait. Use rotate or two_finger_swipe only as the first step, with coordinates and no args.target. " +
             "A step that names an element uses args.index (on the screen you saw) or " +
             "args.target, the element's visible label (button text, tab name, field hint). target works on screens " +
@@ -85,6 +85,23 @@ internal object ScreenToolSpecs {
             "scroll",
             "Scroll a scrollable element by index, or the screen center if no index is given.",
             schema(required = listOf("direction"), props = mapOf("index" to index, "direction" to direction)),
+        ),
+        ToolSpec(
+            "scroll_until",
+            "Scroll a long list by itself until the item you name appears, then stop on it. The phone swipes smoothly " +
+                "and reads the screen between swipes (no model round trip), so a marketplace feed, a shopping result " +
+                "list, a long menu or a chat list is searched in one step instead of one scroll per turn. Give the words " +
+                "of the item (keywords) or a regex. It returns the element number, text and position to use next, or " +
+                "NOT FOUND with the items it passed. Set direction=up when the item may be above the current screen.",
+            schema(
+                props = mapOf(
+                    "keywords" to arr(str("Words the item's label has (any of them). Case and spacing are ignored."), "For example [\"아이폰 15\", \"iPhone 15\"]."),
+                    "regex" to str("A regular expression to match the item's label, when the words are not enough."),
+                    "exclude_keywords" to arr(str("Labels to skip (an ad, a sold-out card, a different model)."), "For example [\"광고\", \"판매완료\"]."),
+                    "direction" to direction,
+                    "max_swipes" to prop("integer", "How many swipes the search may take (default 12, at most ${ScrollUntil.MAX_SWIPES})."),
+                ),
+            ),
         ),
         ToolSpec(
             "swipe",

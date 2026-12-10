@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -72,12 +73,13 @@ fun NudgeCards(nudges: List<SentNudge>, now: Long, onAction: (SentNudge, NudgeAc
 private fun NudgeCard(sent: SentNudge, now: Long, onAction: (SentNudge, NudgeAction) -> Unit, onClose: (SentNudge) -> Unit) {
     val c = pu
     val n = sent.nudge
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val marked = n.kind == NudgeKind.ANNIVERSARY
     Row(
         Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
+            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape),

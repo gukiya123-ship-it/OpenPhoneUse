@@ -491,6 +491,21 @@ class ToolExecutor(
                 }
                 if (!device.scroll(node, direction)) throw StepFail("$tool failed")
             }
+            // A long list searched on the phone: the swipes and the reads happen inside the controller, so the
+            // model pays one call for the whole descent and gets the element it asked for (see ScrollUntil).
+            "scroll_until" -> {
+                val query = ScrollUntil.queryOf(
+                    keywords = if (args["keywords"] == null) emptyList() else args.strings("keywords"),
+                    regex = args.str("regex"),
+                    exclude = if (args["exclude_keywords"] == null) emptyList() else args.strings("exclude_keywords"),
+                )
+                val direction = (args.str("direction") ?: "down").lowercase()
+                if (direction !in DIRECTIONS) throw ArgException("direction must be one of $DIRECTIONS")
+                val max = args.int("max_swipes") ?: ScrollUntil.DEFAULT_MAX_SWIPES
+                if (max !in 1..ScrollUntil.MAX_SWIPES) throw ArgException("max_swipes must be between 1 and ${ScrollUntil.MAX_SWIPES}")
+                // The controller reads the screen itself before the first swipe, so no read is made twice here.
+                return device.scrollUntil(query, direction, max).report()
+            }
             "swipe" -> {
                 need(screenOrNull)
                 val duration = (args.int("duration_ms") ?: DEFAULT_SWIPE_MS).toLong()
@@ -1442,10 +1457,10 @@ class ToolExecutor(
         private const val STALE = "the screen changed since you read it, so element numbers are stale; choose again on the screen below."
         private val TWO_FINGER_TOOLS = setOf("rotate", "two_finger_swipe")
         private val COORDINATE_GESTURES = setOf("swipe", "pinch", "drag") + TWO_FINGER_TOOLS
-        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "batch", "wait_for") + COORDINATE_GESTURES
+        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "scroll_until", "batch", "wait_for") + COORDINATE_GESTURES
         /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
-            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
             "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route",
         )
         /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
@@ -1488,7 +1503,7 @@ class ToolExecutor(
                 "(the app's own search, another tab, a deep link)."
 
         private val BATCH_TOOLS = setOf(
-            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
         )
     }
 }

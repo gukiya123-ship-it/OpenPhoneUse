@@ -25,6 +25,7 @@ import com.phoneuse.agent.GestureChain
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.agent.ScreenMark
 import com.phoneuse.agent.SmoothScroll
+import com.phoneuse.agent.ScrollUntil
 import com.phoneuse.agent.TwoFingerGesture
 import com.phoneuse.agent.ServiceUnavailableException
 import com.phoneuse.overlay.HandoffControls
@@ -625,6 +626,36 @@ class AccessibilityDeviceController(
         }
         val m = display
         return swipeInside(0, 0, m.width(), m.height(), direction)
+    }
+
+    /**
+     * A long list searched on the phone (see [ScrollUntil]): one scan-sized smooth swipe (25%-38% of the screen,
+     * 350-500 ms), a short wait for the list to stop gliding, then a local tree read — no model call in between. The
+     * moment the item is on screen the swipes stop and its element is returned, so the next step is a plain tap.
+     */
+    override suspend fun scrollUntil(
+        query: ScrollUntil.Query,
+        direction: String,
+        maxSwipes: Int,
+    ): ScrollUntil.Result {
+        val s = service()
+        val display = displayBounds(s)
+        val box = Bounds(0, 0, display.width(), display.height())
+        if (direction !in DIRECTIONS) {
+            return ScrollUntil.Result(ScrollUntil.End.CannotScroll, 0, emptyList(), TreeCompressor.compress(snapshot()))
+        }
+        return ScrollUntil.run(
+            query = query,
+            direction = direction,
+            maxSwipes = maxSwipes,
+            read = { TreeCompressor.compress(snapshot()) },
+            swipe = {
+                val stroke = SmoothScroll.scanStroke(box, direction)
+                val went = swipe(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.ms)
+                if (went) chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
+                went
+            },
+        )
     }
 
     /** The box a smooth scroll runs in: the element the model named, or the whole display when it has none. */

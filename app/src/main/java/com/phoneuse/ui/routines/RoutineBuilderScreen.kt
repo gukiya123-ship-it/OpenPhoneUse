@@ -214,7 +214,7 @@ fun RoutineBuilderScreen(
                     val lat = d.lat
                     val lng = d.lng
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(18.dp)),
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(20.dp)),
                     ) {
                         if (lat != null && lng != null) RadiusMap(lat, lng, d.radiusM, Modifier.fillMaxWidth().height(128.dp))
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

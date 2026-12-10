@@ -34,6 +34,16 @@ object SmoothScroll {
     /** Swipes one reveal may take before it gives the screen back to the model. */
     const val MAX_REVEAL_SWIPES = 3
 
+    /**
+     * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): a little shorter than a single scroll and quicker, so
+     * the list glides on between reads without the picture stuttering (25%-38% of the viewport, 350-500 ms).
+     */
+    const val SCAN_STEP_MIN = 0.25f
+    const val SCAN_STEP_MAX = 0.38f
+    const val SCAN_STEP = 0.32f
+    const val SCAN_MS_MIN = 350L
+    const val SCAN_MS_MAX = 500L
+
     /** A smooth swipe to dispatch: where the finger starts and ends, how long it takes, and how it was chosen. */
     data class Stroke(
         val x1: Int,
@@ -78,7 +88,17 @@ object SmoothScroll {
      */
     fun stroke(box: Bounds, direction: String, fraction: Float = STEP): Stroke {
         val f = fraction.coerceIn(STEP_MIN, STEP_MAX)
-        val ms = durationFor(f)
+        return strokeAt(box, direction, f, durationFor(f))
+    }
+
+    /** One swipe of a scan: 25%-38% of [box] over 350-500 ms, for scrolling on between local reads. */
+    fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
+        val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
+        val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
+        return strokeAt(box, direction, f, (SCAN_MS_MIN + share * (SCAN_MS_MAX - SCAN_MS_MIN)).toLong())
+    }
+
+    private fun strokeAt(box: Bounds, direction: String, f: Float, ms: Long): Stroke {
         val cx = box.centerX
         val cy = box.centerY
         val horizontal = direction == "left" || direction == "right"

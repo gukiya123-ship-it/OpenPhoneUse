@@ -305,3 +305,14 @@ object AppGraph {
 /** The dictation language right now: the loaded choice, else the saved one read, else the device language. */
 suspend fun AppGraph.voiceLanguageNow(): VoiceLanguage =
     com.phoneuse.voice.voiceLanguageNow(voiceLanguage.value, read = { settings.voiceLanguage.first() })
+
+/**
+ * Settings › AI 음성 인식 as the mic needs it (see [com.phoneuse.voice.VoiceRecognizer]): the toggle, the model and
+ * the key of the model server the app already talks to. A blank key means Android's own recognizer runs.
+ */
+suspend fun AppGraph.sttConfigNow(): com.phoneuse.voice.SttConfig = com.phoneuse.voice.SttConfig(
+    enabled = settings.sttEnabled.first(),
+    model = com.phoneuse.voice.SttModels.of(settings.sttModel.first()),
+    baseUrl = settings.compatibleBaseUrl.first(),
+    key = settings.providerKey(AuthMode.COMPATIBLE).first(),
+)

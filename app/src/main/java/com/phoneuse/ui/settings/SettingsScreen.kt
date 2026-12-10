@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -101,6 +102,7 @@ import com.phoneuse.ui.chat.effortLabel
 import com.phoneuse.ui.chat.FAST_MODE_LABEL
 import com.phoneuse.ui.chat.REASONING_EFFORT_LABEL
 import com.phoneuse.ui.chat.modelDisplayName
+import com.phoneuse.ui.theme.BrandMark
 import com.phoneuse.ui.theme.ButtonKind
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.MonoStyle
@@ -219,6 +221,10 @@ fun SettingsScreen(
     val fontSize by settings.fontSize.collectAsState(FontSize.DEFAULT)
     val unfolded by settings.unfoldedLayout.collectAsState(UnfoldedLayout.SIDE_BY_SIDE)
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
+    val sttOn by settings.sttEnabled.collectAsState(true)
+    val sttModel by settings.sttModel.collectAsState(com.phoneuse.voice.SttModels.DEFAULT)
+    // Server speech recognition needs the model server's key; without one Android's recognizer runs.
+    val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
     val readAloud by settings.readAloud.collectAsState(false)
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
@@ -491,6 +497,25 @@ fun SettingsScreen(
                 ValueRow(tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
                 ValueRow(tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
                 ValueRow(tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
+                SwitchRow(
+                    tr("AI speech recognition", "AI 음성 인식"),
+                    tr(
+                        "Sends the mic to CheaperInference (Whisper) so slurred words and app names come back right · needs the model server key",
+                        "마이크 소리를 치퍼 인퍼런스(Whisper)로 보내 받아 적어요 · 뭉개 말해도 앱 이름을 더 잘 알아들어요 · 모델 서버 키가 필요해요",
+                    ),
+                    sttOn,
+                ) { v -> scope.launch { settings.setSttEnabled(v) } }
+                ValueRow(
+                    tr("AI speech model", "AI 음성 인식 모델"),
+                    com.phoneuse.voice.SttModels.label(sttModel),
+                    onClick = { choice = Choice.STT_MODEL },
+                    sub = if (sttKey.isNotBlank()) {
+                        tr("Korean + names prompt on every take", "한국어와 이름 힌트를 함께 보내요")
+                    } else {
+                        tr("Add the model server key first · Android's recognizer runs for now", "모델 서버 키를 먼저 넣어 주세요 · 지금은 안드로이드 음성 인식을 써요")
+                    },
+                    dot = if (!sttOn) null else if (sttKey.isNotBlank()) c.success else c.accentText,
+                )
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 
@@ -683,6 +708,16 @@ fun SettingsScreen(
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
             Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
+            Choice.STT_MODEL -> ChoiceDialog(
+                tr("AI speech model", "AI 음성 인식 모델"),
+                STT_LABELS,
+                sttModel,
+                close,
+                note = tr(
+                    "The microphone's audio goes to the transcription endpoint with language=ko and the names you say.",
+                    "마이크 소리를 한국어(language=ko)와 이름 힌트와 함께 치퍼 인퍼런스로 보내 받아 적어요.",
+                ),
+            ) { v -> scope.launch { settings.setSttModel(v) } }
             Choice.SCREEN -> ChoiceDialog(
                 tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenContent, close,
                 note = tr("With ‘Text only’, no screenshots are sent, just the text and structure of the screen. Screens made only of images get harder to handle.", "‘글자만’이면 화면 캡처는 보내지 않고 화면의 글자와 구조만 보내요. 그림으로만 된 화면은 다루기 어려워져요."),
@@ -1046,17 +1081,31 @@ private fun AccountCard(
         )
     }
 
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
+            .shadow(8.dp, shape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.10f))
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // The agent introduces itself here: its mark and name above the account it is signed in with.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BrandMark(size = 32.dp)
+            Column(Modifier.weight(1f)) {
+                Text(tr("Phone Use", "폰유즈"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Text(
+                    tr("An agent that works your phone for you", "폰에서 일을 대신 해 주는 에이전트"),
+                    fontSize = 12.5.sp,
+                    color = c.textSub,
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
         val choose: (AuthMode) -> Unit = { mode ->
             scope.launch {
                 settings.setAuthMode(mode)
@@ -1384,18 +1433,25 @@ private fun UsageSummary(onOpenUsage: () -> Unit) {
 private fun Section(title: String) {
     Text(
         title,
-        Modifier.padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 6.dp),
-        fontSize = 12.5.sp,
+        Modifier.padding(start = 6.dp, end = 6.dp, top = 22.dp, bottom = 8.dp),
+        fontSize = 12.sp,
         fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp,
         color = pu.textSub,
     )
 }
 
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val c = pu
+    val shape = RoundedCornerShape(20.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape),
+        Modifier
+            .fillMaxWidth()
+            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.line, shape),
         content = content,
     )
 }

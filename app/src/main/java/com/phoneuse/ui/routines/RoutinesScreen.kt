@@ -241,7 +241,7 @@ private fun SentenceBox(value: String, onChange: (String) -> Unit, onMake: () ->
 @Composable
 private fun Suggestion(t: RoutineTemplate, onMake: () -> Unit, onDismiss: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.accentSoft).border(1.dp, c.accentBorder, shape).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -266,7 +266,7 @@ private fun RoutineRow(
 ) {
     val c = pu
     val context = LocalContext.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val unsupported = r.trigger is Trigger.Place && !placesOk
     Column(
         Modifier

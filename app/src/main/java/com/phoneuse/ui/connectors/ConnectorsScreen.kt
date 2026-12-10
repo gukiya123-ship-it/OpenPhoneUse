@@ -423,7 +423,7 @@ private fun SectionLabel(title: String, top: Int = 6) {
 
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape), content = content)
 }
 

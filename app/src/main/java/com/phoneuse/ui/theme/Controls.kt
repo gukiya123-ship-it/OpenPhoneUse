@@ -40,6 +40,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * The app's mark: the aqua squircle with the spark. Used where the agent introduces itself (the home hero, the
+ * model chip), so the brand is one shape everywhere instead of a logo file.
+ */
+@Composable
+fun BrandMark(size: Dp = 26.dp) {
+    val c = pu
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.34f))
+            .background(c.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PuIcons.Spark, null, tint = c.onPrimary, modifier = Modifier.size(size * 0.6f))
+    }
+}
+
 /** The boards' `.ib`: a 44dp round transparent icon button. */
 @Composable
 fun IconBtn(
@@ -63,23 +81,39 @@ fun IconBtn(
     }
 }
 
-/** Black (text-colour) filled circle, 44dp: send. */
+/**
+ * The aqua send button: a filled brand circle with a soft glow when there is something to send, and a quiet
+ * tinted circle while the field is empty (so the one button that ends a message never shouts).
+ */
 @Composable
 fun SendCircle(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier, size: Dp = 44.dp) {
+    val c = pu
     Box(
         modifier
             .size(size)
+            .then(
+                if (enabled) {
+                    Modifier.shadow(8.dp, CircleShape, ambientColor = c.accent.copy(alpha = 0.45f), spotColor = c.accent.copy(alpha = 0.35f))
+                } else {
+                    Modifier
+                },
+            )
             .clip(CircleShape)
-            .background(if (enabled) pu.primary else pu.primary.copy(alpha = 0.3f))
+            .background(if (enabled) c.primary else c.accentSoft)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = tr("Send", "보내기") },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(PuIcons.Send, null, tint = if (enabled) pu.onPrimary else pu.onPrimary.copy(alpha = 0.8f), modifier = Modifier.size(if (size < 44.dp) 18.dp else 20.dp))
+        Icon(
+            PuIcons.Send,
+            null,
+            tint = if (enabled) c.onPrimary else c.accentText.copy(alpha = 0.55f),
+            modifier = Modifier.size(if (size < 44.dp) 18.dp else 20.dp),
+        )
     }
 }
 
-/** Black filled circle with a white rounded square: stop. */
+/** The brand circle with an ink rounded square: stop. */
 @Composable
 fun StopCircle(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
@@ -107,6 +141,7 @@ fun PuSwitch(
     enabled: Boolean = true,
 ) {
     val knob = height - 6.dp
+    // Aqua on the way on, a quiet grey off: the switch state reads at a glance in both modes.
     val bg by animateColorAsState(if (checked) pu.primary else pu.switchOff, label = "switchBg")
     val x by animateDpAsState(if (checked) width - knob - 3.dp else 3.dp, label = "switchKnob")
     Box(
@@ -122,7 +157,7 @@ fun PuSwitch(
                 .offset(x = x, y = 3.dp)
                 .size(knob)
                 .clip(CircleShape)
-                .background(if (checked) pu.onPrimary else Color.White),
+                .background(Color.White),
         )
     }
 }
@@ -154,7 +189,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(10.dp)) else Modifier)
+                    .then(if (on) Modifier.shadow(2.dp, RoundedCornerShape(10.dp)).border(1.dp, pu.accentBorder, RoundedCornerShape(10.dp)) else Modifier)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (on) pu.segmentOn else Color.Transparent)
                     .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(value) }),
@@ -163,7 +198,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 Text(
                     label,
                     fontSize = 14.sp,
-                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (on) pu.text else pu.text2,
                 )
             }
@@ -212,6 +247,13 @@ fun PuButton(
     Box(
         modifier
             .then(if (maxLines == 1) Modifier.height(height) else Modifier.heightIn(min = height))
+            .then(
+                if (enabled && kind == ButtonKind.PRIMARY) {
+                    Modifier.shadow(6.dp, shape, ambientColor = pu.accent.copy(alpha = 0.35f), spotColor = pu.accent.copy(alpha = 0.25f))
+                } else {
+                    Modifier
+                },
+            )
             .clip(shape)
             .background(if (enabled) bg else bg.copy(alpha = 0.4f))
             .then(if (kind == ButtonKind.OUTLINE) Modifier.border(1.dp, pu.inputBorder, shape) else Modifier)
@@ -222,7 +264,7 @@ fun PuButton(
         if (loading) {
             CircularProgressIndicator(Modifier.size(20.dp), color = fg, strokeWidth = 2.dp)
         } else {
-            Text(text, fontSize = fontSize.sp, fontWeight = FontWeight.Medium, color = fg, textAlign = TextAlign.Center, maxLines = maxLines)
+            Text(text, fontSize = fontSize.sp, fontWeight = FontWeight.SemiBold, color = fg, textAlign = TextAlign.Center, maxLines = maxLines)
         }
     }
 }

@@ -22,10 +22,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.Role
@@ -81,6 +83,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     private var busy = false
     private var capturing = false
 
+    /** The run owns the screen: the button's body dims while its aqua edge keeps turning. Read by its composition. */
+    private val dimmed = mutableStateOf(false)
+
     @Volatile
     private var closed = false
 
@@ -106,7 +111,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         p.x = start.x
         p.y = start.y
         val view = composeView {
-            BubbleDot(onTap = ::togglePanel, onVoice = ::openVoice, onDrag = ::drag, onDragEnd = ::drop)
+            BubbleDot(dim = dimmed.value, onTap = ::togglePanel, onVoice = ::openVoice, onDrag = ::drag, onDragEnd = ::drop)
         }
         owner.resume()
         wm.addView(view, p)
@@ -161,11 +166,10 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             menu?.let { v -> menuParams?.let { p -> raise(v, p) } }
         }
         val v = dot ?: return@onMain
-        v.alpha = when {
-            capturing -> 0f
-            busy -> DIM_ALPHA
-            else -> 1f
-        }
+        // Only a capture takes the button away; while the run works, its body dims inside the composition and the
+        // aqua edge light stays at full strength, so a task in progress reads at a glance.
+        v.alpha = if (capturing) 0f else 1f
+        dimmed.value = busy
         applyTouchable()
     }
 
@@ -407,7 +411,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         const val MENU_W_DP = 178
         const val MENU_H_DP = 116
         const val MENU_GAP_DP = 6
-        const val DIM_ALPHA = 0.35f
 
         /** Right edge, a little below the middle: out of the way of what most apps keep at the bottom. */
         const val DEFAULT_X = 1f
@@ -415,9 +418,16 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     }
 }
 
-/** The button itself: brand circle with the app's phone mark; a dot says a task is going. */
+/** How far the button's body steps back while the run operates the phone (its edge light stays at full strength). */
+private const val BUBBLE_DIM_ALPHA = 0.35f
+
+/**
+ * The button itself: brand circle with the app's phone mark; a dot says a task is going. While a run works, an
+ * aqua sweep turns around its edge (see [BubbleEdgeGlow]) — a paused run holds a dim, still ring instead.
+ */
 @Composable
 private fun BubbleDot(
+    dim: Boolean,
     onTap: () -> Unit,
     onVoice: () -> Unit,
     onDrag: (Float, Float) -> Unit,
@@ -425,9 +435,11 @@ private fun BubbleDot(
 ) {
     val c = pu
     val running by AppGraph.runner.running.collectAsState()
+    val paused by AppGraph.runner.paused.collectAsState()
     val bgActive by BackgroundDisplay.active.collectAsState()
     val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
     val bgMode = bgActive && bgPrefer
+    val glow = BubbleGlow.mode(running, paused)
     Box(
         Modifier
             .fillMaxSize()
@@ -453,6 +465,8 @@ private fun BubbleDot(
             Modifier
                 .padding(2.dp)
                 .fillMaxSize()
+                // The body (not the edge light) is what steps back while the run operates the phone.
+                .then(if (dim) Modifier.graphicsLayer { alpha = BUBBLE_DIM_ALPHA } else Modifier)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(c.primary)
@@ -471,6 +485,10 @@ private fun BubbleDot(
                         .border(1.5.dp, c.primary, CircleShape),
                 )
             }
+        }
+        // Above the body, so the light reads even while the button itself is dimmed; nothing is drawn when idle.
+        Box(Modifier.padding(2.dp).fillMaxSize().clip(CircleShape)) {
+            BubbleEdgeGlow(glow, c.accent, c.onPrimary)
         }
     }
 }

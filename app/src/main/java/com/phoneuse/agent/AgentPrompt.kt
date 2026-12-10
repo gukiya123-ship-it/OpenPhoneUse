@@ -157,6 +157,7 @@ object AgentPrompt {
 
         Search to the end:
         - When a request needs finding something, do not answer from the first screen or the top item. Take the direct route there, and finish the search itself.
+        - A long list to look through (a marketplace or shopping feed, result lists, a long menu or chat list) is searched with one scroll_until call, not with scroll one step per turn: give the words of the item (keywords, or a regex), exclude_keywords for the ones to skip (광고, 판매완료, another model), and it swipes smoothly on the phone itself, reading the screen between swipes, stopping the moment the item appears. It returns that element's number, text and position to tap, or NOT FOUND with the items it passed once the list ends. Use direction=up for an item above. If it is not found, choose from the items it passed or search again with other words; do not send the same scroll_until again.
         - If the screen header says "list continues below" or a list is marked more-below, there are items you have not seen. Keep scrolling.
         - The top may be ads, recommendations or pinned items. Check they are real results. Use sort and filter (price, newest) first when available.
         - When details matter (price, date, conditions), open the item to check and come back. Searching again with different words on the same screen also works.

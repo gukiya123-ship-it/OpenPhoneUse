@@ -97,13 +97,13 @@ class ToolSpecsPinTest {
 
     private companion object {
         val BARE_NAMES = listOf(
-            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
             "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
         )
         val FULL_NAMES = listOf(
-            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
             "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user",
@@ -116,7 +116,7 @@ class ToolSpecsPinTest {
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "c06cd8558cc840a329f752dd337dc69c19c637482ca90f4bc04a841e9ef0540a"
-        const val FULL_HASH = "ca9cc9398e653842eec341851aaa0fd921afcbc810334fbc4e6ff167b881e5e9"
+        const val BARE_HASH = "05f762f1d7118fc806208bc5c51b20f0c671d964c0c943cda86fa0c8e02b8c43"
+        const val FULL_HASH = "9881788ea2cee5e580156be199577745fbad9ce4b37cb8b27f768837d133e85d"
     }
 }

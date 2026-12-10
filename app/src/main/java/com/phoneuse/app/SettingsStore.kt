@@ -13,6 +13,7 @@ import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
 import com.phoneuse.security.KeystoreSecretBox
 import com.phoneuse.security.SecretBox
+import com.phoneuse.voice.SttModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -284,6 +285,15 @@ class SettingsStore internal constructor(
     val unfoldedLayout: Flow<UnfoldedLayout> = store.data.map { prefs -> enumOf(prefs[UNFOLDED], UnfoldedLayout.SIDE_BY_SIDE) }
     val voiceLanguage: Flow<VoiceLanguage> = store.data.map { prefs -> enumOf(prefs[VOICE_LANG], DEFAULT_VOICE_LANGUAGE) }
 
+    /**
+     * Settings "AI 음성 인식": the mic sends its audio to CheaperInference's transcription models instead of
+     * Android's recognizer. On by default; it runs only while a key is saved for the model server.
+     */
+    val sttEnabled: Flow<Boolean> = store.data.map { it[STT_ON] ?: true }
+
+    /** Settings "AI 음성 인식 모델": the transcription model (default whisper-large-v3-turbo). */
+    val sttModel: Flow<String> = store.data.map { prefs -> SttModels.of(prefs[STT_MODEL]) }
+
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
     val screenContent: Flow<ScreenContent> = store.data.map { prefs -> enumOf(prefs[SCREEN_CONTENT], ScreenContent.ALL) }
@@ -525,6 +535,14 @@ class SettingsStore internal constructor(
         store.edit { it[VOICE_LANG] = v.name }
     }
 
+    suspend fun setSttEnabled(v: Boolean) {
+        store.edit { it[STT_ON] = v }
+    }
+
+    suspend fun setSttModel(v: String) {
+        store.edit { it[STT_MODEL] = SttModels.of(v) }
+    }
+
     suspend fun setReadAloud(v: Boolean) {
         store.edit { it[READ_ALOUD] = v }
     }
@@ -634,6 +652,8 @@ class SettingsStore internal constructor(
         private val FONT_SIZE = stringPreferencesKey("font_size")
         private val UNFOLDED = stringPreferencesKey("unfolded_layout")
         private val VOICE_LANG = stringPreferencesKey("voice_language")
+        private val STT_ON = booleanPreferencesKey("stt_enabled")
+        private val STT_MODEL = stringPreferencesKey("stt_model")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")

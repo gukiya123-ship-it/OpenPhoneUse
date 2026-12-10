@@ -1,7 +1,6 @@
 package com.phoneuse.overlay
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -25,16 +24,19 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ThemeMode
-import com.phoneuse.assist.AssistVoiceActivity
-import com.phoneuse.assist.VoiceBridge
+import com.phoneuse.app.voiceLanguageNow
 import com.phoneuse.screen.Bounds
 import com.phoneuse.service.OverlayHooks
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.chat.PanelDraft
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
+import com.phoneuse.voice.speechLanguageTag
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -45,7 +47,9 @@ import kotlin.math.roundToInt
 
 /**
  * Three accessibility-overlay windows, bottom to top: touch blocker, border glow, steering dock.
- * All window mutations happen on the main thread.
+ * The dock's own 🎤 panel (see [DockVoice]) is drawn inside the dock window, above its card, so the keyboard,
+ * the listening panel and the working card stay on screen together. All window mutations happen on the main
+ * thread.
  */
 class OverlayManager(private val service: PhoneUseAccessibilityService) : OverlayHooks, CardSink {
 
@@ -93,6 +97,22 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     /** The user's finger is in the dock's field (or was, until they sent or closed the keyboard). */
     private var inputTyping = false
+
+    /** The dock window's own dictation: its panel is drawn with the dock, so nothing has to disappear for it. */
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val dockVoice = DockVoice(
+        scope = voiceScope,
+        onSpeech = { words -> panelDraft?.appendSpeech(words) },
+        hasMic = {
+            service.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        },
+        language = { speechLanguageTag(AppGraph.voiceLanguageNow(), java.util.Locale.getDefault()) },
+        makeDictation = { onText, onPartial, onInterrupted, onAudioActivity ->
+            voiceDictation(service, onText, onPartial, onInterrupted, onAudioActivity)
+        },
+    )
+
     private var handoffId: Long? = null
     private var handoffAtBottom = false
     private var movedFrom: Bounds? = null
@@ -102,9 +122,6 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var dockHideDepth = 0
     private var captureDepth = 0
 
-    /** While the voice sheet is up for the dock's 🎤: the dock hides and touches pass to it. */
-    private var voiceRequest: Int? = null
-    private val listening: Boolean get() = voiceRequest != null
     private var closing = false
     private var panelDraft: PanelDraft? = null
 
@@ -187,6 +204,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val dockView = composeView {
             val s by state.collectAsState()
             val clears by focusClears.collectAsState()
+            val voice by dockVoice.state.collectAsState()
             val handoff = s.card as? DockCard.HandOff
             SideEffect { setHandoff(handoff?.id) }
             DockContent(
@@ -204,7 +222,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 },
                 onCardResult = { id, result -> onCardResult(id, result) },
                 onInputFocus = { setInputFocus(it) },
-                onVoice = { startVoice(draft::appendSpeech) },
+                onVoice = { toggleVoice() },
+                voice = voice.takeIf { it.active },
+                onVoiceDone = { dockVoice.toggle() },
+                onVoiceCancel = { dockVoice.cancel() },
+                onVoiceRetry = { dockVoice.start() },
+                onVoiceClear = { dockVoice.clear() },
                 onMoveHandoff = {
                     if (handoff != null && state.value.card == handoff) moveHandoff()
                 },
@@ -240,8 +263,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         inputTyping = false
         actions.value = null
         touches.value = emptyList()
-        voiceRequest?.let(VoiceBridge::interrupt)
-        voiceRequest = null
+        // Words heard but not yet finished go into the draft before it is handed to the conversation.
+        dockVoice.interrupt()
         panelDraft?.close()
         panelDraft = null
         handoffId = null
@@ -255,33 +278,16 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     /** On a normal return to chat let the current phrase finish before taking its microphone away. */
     suspend fun finishInput(runJob: Job) {
         closing = true
-        voiceRequest?.let { VoiceBridge.finishForRun(it, runJob) }
+        dockVoice.finishForRun(runJob)
     }
 
-    private fun startVoice(append: (String) -> Unit) = onMain {
-        if (!shown || closing || listening) return@onMain
-        dropInputFocus()
-        val id = VoiceBridge.request { text ->
-            onMain {
-                if (voiceRequest != VoiceBridge.activeSession.value) {
-                    voiceRequest = null
-                    applyState()
-                }
-                if (!text.isNullOrBlank()) append(text)
-            }
-        }
-        voiceRequest = id
-        applyState()
-        try {
-            service.startActivity(
-                Intent(service, AssistVoiceActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                    .putExtra(AssistVoiceActivity.EXTRA_BRIDGE_SESSION, id),
-            )
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "voice input could not start", e)
-            VoiceBridge.deliver(id, null)
-        }
+    /**
+     * The dock's 🎤: a dictation in the dock's own window, so its panel is drawn above the keyboard with the
+     * working card above it and nothing on screen has to disappear.
+     */
+    private fun toggleVoice() = onMain {
+        if (!shown || closing) return@onMain
+        dockVoice.toggle()
     }
 
     /** Final teardown: fails any open card request, hides the windows and ends the lifecycle for good. */
@@ -294,6 +300,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             hide()
             owner.destroy()
         }
+        voiceScope.cancel()
     }
 
 
@@ -563,7 +570,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         }
         blocker?.let { v ->
             val p = blockerParams ?: return@let
-            val touchable = blocking && passDepth == 0 && !listening
+            val touchable = DockLayers.blockerTouchable(blocking, passDepth)
             p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !touchable)
             update(v, p)
         }
@@ -573,10 +580,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         dock?.let { v ->
             val p = dockParams ?: return@let
             p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, !inputFocusable)
-            val dockHidden = dockHideDepth > 0 || listening
-            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, dockHidden)
+            val dockTouchable = DockLayers.dockTouchable(dockHideDepth)
+            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !dockTouchable)
             // Hidden by alpha, not visibility, like the border: it keeps drawing, so its frame commit comes promptly.
-            v.alpha = if (captureDepth > 0 || dockHidden) 0f else 1f
+            // A dictation is no reason to hide it: its panel is drawn in this same window, above its card.
+            v.alpha = if (DockLayers.dockOpaque(dockHideDepth, captureDepth)) 1f else 0f
             update(v, p)
         }
         // Also while a gesture passes through: the button would otherwise take a tap aimed at the app.

@@ -34,7 +34,7 @@ object PairingNotifier {
     private const val CHANNEL = "phoneuse_pairing"
     private const val ID_INPUT = 4401
     private const val ID_RESULT = 4402
-    private const val ACCENT = 0xFFE4572E.toInt()
+    private const val ACCENT = 0xFF00CEC8.toInt()
     private const val TAG = "PhoneUsePairing"
 
     /** Ten minutes: as long as a pairing window stays open before the code expires anyway. */

@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.chat.Conversation
+import com.phoneuse.ui.theme.BrandMark
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -80,21 +81,25 @@ fun DrawerContent(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("OpenPhoneUse", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, color = c.text)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                BrandMark(size = 24.dp)
+                Spacer(Modifier.width(9.dp))
+                Text("OpenPhoneUse", fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, color = c.text)
+            }
             val pill = RoundedCornerShape(20.dp)
             Row(
                 Modifier
                     .height(40.dp)
                     .clip(pill)
-                    .background(c.surface)
-                    .border(1.dp, c.line, pill)
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accentBorder, pill)
                     .clickable(role = Role.Button, onClick = onNewChat)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(PuIcons.Plus, null, tint = c.text, modifier = Modifier.size(16.dp))
+                Icon(PuIcons.Plus, null, tint = c.accentText, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
             }
         }
 
@@ -130,8 +135,9 @@ fun DrawerContent(
                         Text(
                             label,
                             Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.4.sp,
                             color = c.textSub,
                         )
                     }
@@ -193,8 +199,8 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
         Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) c.bubble else Color.Transparent)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) c.accentSoft else Color.Transparent)
             .combinedClickable(
                 onClick = onClick,
                 onLongClickLabel = tr("Delete chat", "대화 삭제"),
@@ -210,8 +216,8 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
             conv.title.ifBlank { tr("New chat", "새 대화") },
             Modifier.weight(1f),
             fontSize = 14.5.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = c.text,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) c.text else c.text2,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

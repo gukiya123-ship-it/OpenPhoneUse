@@ -43,7 +43,7 @@ data class ActionSpot(
     val verb: String?,
 )
 
-private val SpotEdge = Color(0xFFE4572E)
+private val SpotEdge = Color(0xFF00CEC8)
 private val SpotChip = Color(0xFF16181D)
 
 @Composable

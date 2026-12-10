@@ -2,6 +2,7 @@ package com.phoneuse.agent
 
 import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.ScreenSnapshot
+import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screen.UiNode
 
 enum class GlobalAction { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS }
@@ -68,6 +69,24 @@ interface DeviceController {
 
     /** direction: "up"|"down"|"left"|"right". A null node swipes across the screen center. */
     suspend fun scroll(node: UiNode?, direction: String): Boolean
+
+    /**
+     * Scrolls smoothly [direction] while reading the screen itself, until [query] matches something on it, the list
+     * stops moving, or [maxSwipes] is used (see [ScrollUntil]). No model call happens between swipes: the list is
+     * searched on the phone and the search stops on the item, so the model's next step can tap it. A controller
+     * with a faster read or a scan-sized swipe overrides this.
+     */
+    suspend fun scrollUntil(
+        query: ScrollUntil.Query,
+        direction: String = "down",
+        maxSwipes: Int = ScrollUntil.DEFAULT_MAX_SWIPES,
+    ): ScrollUntil.Result = ScrollUntil.run(
+        query = query,
+        direction = direction,
+        maxSwipes = maxSwipes,
+        read = { TreeCompressor.compress(snapshot()) },
+        swipe = { scroll(null, direction) },
+    )
 
     /**
      * How the last smooth scroll moved: the share of the viewport (22%-45%) and the duration (300-600 ms) it used,

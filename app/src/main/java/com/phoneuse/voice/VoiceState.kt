@@ -28,7 +28,10 @@ enum class VoicePhase {
 
 /** Why listening ended without text, grouped the way the inline message words it. */
 enum class VoiceError {
-    NO_MATCH, NETWORK, BUSY, PERMISSION, LANGUAGE, AUDIO, UNAVAILABLE;
+    NO_MATCH, NETWORK, BUSY, PERMISSION, LANGUAGE, AUDIO, UNAVAILABLE,
+
+    /** The server would not take the key: Settings › AI speech recognition needs a valid one. */
+    KEY;
 
     /** The one-line inline message. */
     val message: String
@@ -40,6 +43,7 @@ enum class VoiceError {
             LANGUAGE -> tr("This language isn't available for voice input", "이 언어는 음성 인식을 쓸 수 없어요")
             AUDIO -> tr("Couldn't use the microphone", "마이크를 쓸 수 없어요")
             UNAVAILABLE -> tr("Voice input isn't available on this device", "이 기기에서 음성 입력을 쓸 수 없어요")
+            KEY -> tr("Check the key for AI voice input", "AI 음성 인식 키를 확인해 주세요")
         }
 }
 
@@ -66,6 +70,9 @@ sealed interface VoiceEvent {
     data object Start : VoiceEvent
     data object Ready : VoiceEvent
     data class Rms(val db: Float) : VoiceEvent
+
+    /** The recorder's own loudness, 0..1, for the waveform while the server take runs. */
+    data class Amplitude(val level: Float) : VoiceEvent
     data class Partial(val text: String) : VoiceEvent
 
     /** A segment's final words; the dictation carries on, so they are kept and showing continues. */
@@ -89,6 +96,8 @@ fun VoiceState.reduce(event: VoiceEvent): VoiceState = when (event) {
     VoiceEvent.Start -> VoiceState(phase = VoicePhase.STARTING)
     VoiceEvent.Ready -> if (phase == VoicePhase.STARTING) copy(phase = VoicePhase.LISTENING) else this
     is VoiceEvent.Rms -> if (listening) copy(level = rmsLevel(event.db)) else this
+    // The server take reports loudness directly (0..1), with no recognizer dB scale in between.
+    is VoiceEvent.Amplitude -> if (listening) copy(level = event.level.coerceIn(0f, 1f)) else this
     is VoiceEvent.Partial -> if (listening || phase == VoicePhase.PROCESSING) {
         // Some engines send an empty partial between words; keep what was shown.
         if (event.text.isBlank()) this else copy(partial = event.text.trim())
@@ -140,8 +149,7 @@ fun joinSpoken(heard: String, words: String): String {
 /** SpeechRecognizer's onRmsChanged gives roughly -2..10 dB; mapped to 0..1 for drawing. */
 fun rmsLevel(db: Float): Float = ((db + 2f) / 12f).coerceIn(0f, 1f)
 
-/**
- * Maps SpeechRecognizer.ERROR_* codes (values as in the platform; kept literal so this stays plain JVM code).
+/** Maps SpeechRecognizer.ERROR_* codes (values as in the platform; kept literal so this stays plain JVM code).
  * Errors after the user's own cancel never get here: [VoiceRecognizer] drops them.
  */
 fun voiceErrorOf(code: Int): VoiceError = when (code) {
@@ -154,8 +162,15 @@ fun voiceErrorOf(code: Int): VoiceError = when (code) {
     else -> VoiceError.UNAVAILABLE // CLIENT, CANNOT_CHECK_SUPPORT, CANNOT_LISTEN_TO_DOWNLOAD_EVENTS, unknown
 }
 
-/**
- * The recognition language: Settings "음성으로 말하기" (the same choice the old system dialog used), or the
+/** Why a server take failed, as the inline message the mic shows before it hands over to Android's recognizer. */
+fun SttFailure.voiceError(): VoiceError = when (this) {
+    SttFailure.NO_KEY, SttFailure.AUTH -> VoiceError.KEY
+    SttFailure.NETWORK -> VoiceError.NETWORK
+    SttFailure.EMPTY -> VoiceError.NO_MATCH
+    SttFailure.REJECTED -> VoiceError.UNAVAILABLE
+}
+
+/** The recognition language: Settings "음성으로 말하기" (the same choice the old system dialog used), or the
  * device language when it is set to follow the device.
  */
 fun speechLanguageTag(setting: VoiceLanguage, device: Locale): String = setting.tag ?: device.toLanguageTag()

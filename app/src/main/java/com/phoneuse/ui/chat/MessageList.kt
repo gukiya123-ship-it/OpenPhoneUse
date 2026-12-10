@@ -125,8 +125,8 @@ fun MessageList(
         modifier = modifier,
         state = state,
         reverseLayout = true,
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.Bottom),
     ) {
         if (live) {
             item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches, liveShots) }
@@ -205,7 +205,7 @@ private fun AnswerText(text: String) {
     }
 }
 
-private val BubbleShape =RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 4.dp, bottomStart = 18.dp)
+private val BubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
 
 /** A user message: its photos and files (if any) above the text bubble. */
 @Composable
@@ -217,20 +217,23 @@ private fun UserMessage(m: ChatMessage) {
     }
 }
 
+/** The user's own words: a brand-tinted bubble on the right, ink on top (AA in both modes). */
 @Composable
 fun UserBubble(text: String) {
+    val c = pu
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         Text(
             text,
             modifier = Modifier
-                .widthIn(max = maxWidth * 0.78f)
+                .widthIn(max = maxWidth * 0.8f)
                 .clip(BubbleShape)
-                .background(pu.bubble)
+                .background(c.bubble)
+                .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.55f else 0.7f), BubbleShape)
                 .copyOnLongPress(text)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            fontSize = 15.sp,
-            lineHeight = 22.5.sp,
-            color = pu.text,
+                .padding(horizontal = 15.dp, vertical = 11.dp),
+            fontSize = 15.5.sp,
+            lineHeight = 23.sp,
+            color = c.text,
         )
     }
 }
@@ -458,7 +461,7 @@ private fun NoticeLine(text: String) {
 @Composable
 private fun StepsPanel(steps: List<StepLog>) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .fillMaxWidth()
@@ -539,7 +542,7 @@ private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int, s
 @Composable
 private fun LiveStepsRow(steps: List<StepLog>, shots: Map<Int, ImageBitmap> = emptyMap()) {
     var open by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .fillMaxWidth()

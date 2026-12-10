@@ -248,7 +248,7 @@ private fun Lead(text: String) {
 @Composable
 private fun AccessCard(onOpen: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -268,7 +268,7 @@ private fun Group(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape).semantics { contentDescription = label },
     ) {
@@ -365,7 +365,7 @@ private fun RestGroup(items: List<StoredNotification>, onClear: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .drawBehind {
                 val w = 1.dp.toPx()
                 drawRoundRect(

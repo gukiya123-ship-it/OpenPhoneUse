@@ -112,7 +112,7 @@ private fun FieldRow(key: String, value: String) {
 @Composable
 private fun ConflictBox(card: EventCard, start: LocalDateTime?, end: LocalDateTime?, onAction: (CardAction) -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val first = card.conflicts.first()
     Column(
         Modifier

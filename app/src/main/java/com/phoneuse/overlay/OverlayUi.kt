@@ -88,12 +88,15 @@ import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.SendCircle
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.ui.voice.VoiceBar
+import com.phoneuse.voice.VoicePhase
+import com.phoneuse.voice.VoiceState
 import kotlinx.coroutines.delay
 
 /** The agent-activity blue stays the same in light and dark (OverlayRunning board). */
 private val GlowEdge = Color(0xFF00CEC8)
 private val GlowSoft = Color(0xFF66E2DE)
-private val Halo = Color(0xFFE4572E)
+private val Halo = Color(0xFF00CEC8)
 
 private const val GLOW_STEPS = 24
 private const val CORNER_DP = 36f
@@ -165,6 +168,12 @@ fun DockContent(
     onCardResult: (id: Long, result: String) -> Unit,
     onInputFocus: (Boolean) -> Unit,
     onVoice: () -> Unit = {},
+    /** The dock's 🎤 panel: drawn above the card while a dictation is up, null when none is. */
+    voice: VoiceState? = null,
+    onVoiceDone: () -> Unit = {},
+    onVoiceCancel: () -> Unit = {},
+    onVoiceRetry: () -> Unit = {},
+    onVoiceClear: () -> Unit = {},
     onMoveHandoff: () -> Unit = {},
     handoffSize: IntSize? = null,
     onPause: () -> Unit = {},
@@ -235,131 +244,249 @@ fun DockContent(
     }
 
     // A paused run gets its own bar: the state, Resume, Stop, and an instruction field that resumes with it.
-    if (card == null && state.paused && !opened) {
-        PausedBar(
-            draft = draft,
-            onDraftChange = onDraftChange,
-            onSend = { send() },
-            onFocus = { focused ->
-                onInputFocus(focused)
-                if (focused) wantKeyboard = true
-            },
-            onResume = onResume,
-            onStop = onStop,
-            onOpen = { opened = true },
-            refused = sendRefused,
-            onVoice = onVoice,
-        )
-        return
-    }
-
-    if (card == null && state.compact && !opened) {
-        CompactBar(
-            state, onStop, onPause, onResume,
-            onOpen = { opened = true },
-            onInstruct = {
-                opened = true
-                focusOnOpen = true
-            },
-            onVoice = {
-                // The panel opens so the heard words land in its field, ready to send as a steer.
-                opened = true
-                onVoice()
-            },
-        )
-        return
-    }
+    val pausedBar = card == null && state.paused && !opened
+    // While the agent operates the phone the dock is a one-line bar; a tap opens the full panel.
+    val compactBar = card == null && state.compact && !opened
 
     val c = pu
     val border = when (card) {
         is DockCard.Confirm -> card.category.look(c).border
-        null -> if (c.dark) c.line else Color(0xFFF6DCD1)
+        null -> if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f)
         else -> c.line
     }
     val shape = RoundedCornerShape(26.dp)
 
-    Box(
+    // One card stack in the dock's window: the keyboard at the bottom of the screen, then the 🎤 panel, then the
+    // working card above it. Everything the run needs to show stays up while the user talks.
+    Column(
         Modifier
+            .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .shadow(16.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
-                .clip(shape)
-                .background(if (card == null) c.surface.copy(alpha = 0.96f) else c.surface)
-                .border(1.dp, border, shape)
-                .padding(
-                    start = if (card == null) 12.dp else 16.dp,
-                    end = if (card == null) 12.dp else 16.dp,
-                    top = if (card == null) 14.dp else 16.dp,
-                    bottom = if (card == null) 10.dp else 16.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(if (card == null) 10.dp else 12.dp),
+        if (voice != null) {
+            DockVoicePanel(
+                state = voice,
+                onDone = onVoiceDone,
+                onCancel = onVoiceCancel,
+                onRetry = onVoiceRetry,
+                onClear = onVoiceClear,
+            )
+        }
+        when {
+            pausedBar -> PausedBar(
+                draft = draft,
+                onDraftChange = onDraftChange,
+                onSend = { send() },
+                onFocus = { focused ->
+                    onInputFocus(focused)
+                    if (focused) wantKeyboard = true
+                },
+                onResume = onResume,
+                onStop = onStop,
+                onOpen = { opened = true },
+                refused = sendRefused,
+                onVoice = onVoice,
+            )
+            compactBar -> CompactBar(
+                state, onStop, onPause, onResume,
+                onOpen = { opened = true },
+                onInstruct = {
+                    opened = true
+                    focusOnOpen = true
+                },
+                onVoice = {
+                    // The panel opens so the heard words land in its field, ready to send as a steer.
+                    opened = true
+                    onVoice()
+                },
+            )
+            else -> WorkCard(
+                state = state,
+                card = card,
+                draft = draft,
+                onDraftChange = onDraftChange,
+                onStop = onStop,
+                onCardResult = onCardResult,
+                onInputFocus = onInputFocus,
+                onVoice = onVoice,
+                onSend = { send() },
+                sendRefused = sendRefused,
+                inputFocus = inputFocus,
+                onNeedKeyboard = { wantKeyboard = true },
+                onShrink = { opened = false },
+                onPause = onPause,
+                onResume = onResume,
+                border = border,
+                shape = shape,
+            )
+        }
+    }
+}
+
+/**
+ * The dock's 🎤 panel: it listens in the dock's own window, drawn just above the working card, so the keyboard,
+ * the panel and the card are on screen together and a dictation never takes the working card away. Tapping the
+ * ■ (or the 🎤 again) finishes and the words go into the instruction field.
+ */
+@Composable
+private fun DockVoicePanel(
+    state: VoiceState,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val c = pu
+    val shape = RoundedCornerShape(22.dp)
+    val listening = state.listening
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(16.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, if (listening) c.accentBorder else c.line, shape)
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            Modifier.padding(start = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val input: @Composable (String, Boolean) -> Unit = { placeholder, stopInPill ->
-                InputPill(
-                    draft = draft,
-                    onText = onDraftChange,
-                    placeholder = placeholder,
-                    stopInPill = stopInPill,
-                    onSend = { send() },
-                    onStop = onStop,
-                    onVoice = onVoice,
-                    focusRequester = if (card == null) inputFocus else null,
-                    onFocus = { focused ->
-                        onInputFocus(focused)
-                        if (focused) wantKeyboard = true
-                    },
+            Icon(
+                PuIcons.Mic,
+                null,
+                tint = if (state.phase == VoicePhase.ERROR) c.textSub else c.accentText,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (state.phase == VoicePhase.ERROR) tr("Voice input", "음성 입력") else tr("Speaking an instruction", "말로 지시하기"),
+                Modifier.weight(1f),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.accentText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                tr("Goes into the field", "다 말하면 입력창에 들어가요"),
+                fontSize = 11.5.sp,
+                color = c.textSub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        VoiceBar(
+            state = state,
+            onCancel = onCancel,
+            onDone = onDone,
+            onRetry = onRetry,
+            onClear = onClear,
+        )
+    }
+}
+
+/** The dock's working card: a question card, or the status, log lines and instruction field of a running one. */
+@Composable
+private fun WorkCard(
+    state: AgentUiState,
+    card: DockCard?,
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    onStop: () -> Unit,
+    onCardResult: (id: Long, result: String) -> Unit,
+    onInputFocus: (Boolean) -> Unit,
+    onVoice: () -> Unit,
+    onSend: () -> Unit,
+    sendRefused: Boolean,
+    inputFocus: FocusRequester,
+    onNeedKeyboard: () -> Unit,
+    onShrink: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    border: Color,
+    shape: RoundedCornerShape,
+) {
+    val c = pu
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(16.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .clip(shape)
+            .background(if (card == null) c.surface.copy(alpha = 0.96f) else c.surface)
+            .border(1.dp, border, shape)
+            .padding(
+                start = if (card == null) 12.dp else 16.dp,
+                end = if (card == null) 12.dp else 16.dp,
+                top = if (card == null) 14.dp else 16.dp,
+                bottom = if (card == null) 10.dp else 16.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (card == null) 10.dp else 12.dp),
+    ) {
+        val input: @Composable (String, Boolean) -> Unit = { placeholder, stopInPill ->
+            InputPill(
+                draft = draft,
+                onText = onDraftChange,
+                placeholder = placeholder,
+                stopInPill = stopInPill,
+                onSend = onSend,
+                onStop = onStop,
+                onVoice = onVoice,
+                focusRequester = if (card == null) inputFocus else null,
+                onFocus = { focused ->
+                    onInputFocus(focused)
+                    if (focused) onNeedKeyboard()
+                },
+            )
+        }
+        if (card == null) {
+            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusHeader(state.phase, state.paused, onStop, Modifier.weight(1f))
+                PauseChip(state.paused, onPause, onResume)
+                IconBtn(
+                    PuIcons.ChevronDown,
+                    tr("Shrink to one line", "한 줄로 접기"),
+                    onClick = onShrink,
+                    tint = c.textSub,
+                    modifier = Modifier.size(36.dp),
                 )
             }
-            if (card == null) {
-                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusHeader(state.phase, state.paused, onStop, Modifier.weight(1f))
-                    PauseChip(state.paused, onPause, onResume)
-                    IconBtn(
-                        PuIcons.ChevronDown,
-                        tr("Shrink to one line", "한 줄로 접기"),
-                        onClick = { opened = false },
-                        tint = c.textSub,
-                        modifier = Modifier.size(36.dp),
-                    )
-                }
-                LogLines(state)
-                input(
-                    if (state.paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
-                    else tr("Add instruction…", "지시 추가…"),
-                    false,
+            LogLines(state)
+            input(
+                if (state.paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
+                else tr("Add instruction…", "지시 추가…"),
+                false,
+            )
+            Row(
+                Modifier.align(Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (state.paused) PuIcons.Play else PuIcons.Send,
+                    null,
+                    tint = c.textSub,
+                    modifier = Modifier.size(12.dp),
                 )
-                Row(
-                    Modifier.align(Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        if (state.paused) PuIcons.Play else PuIcons.Send,
-                        null,
-                        tint = c.textSub,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (state.paused) tr("The screen is yours; sending carries on", "화면은 당신 거예요. 보내면 이어서 할게요")
-                        else tr("Type below to add an instruction while I work", "작업 중에도 아래 입력창에 바로 지시할 수 있어요"),
-                        fontSize = 11.5.sp, color = c.textSub,
-                    )
-                }
-            } else {
-                CardBody(card) { result -> onCardResult(card.id, result) }
-                input(if (card is DockCard.Ask) tr("You can type another answer", "다른 답을 써도 돼요") else tr("Tell me if you want it different", "다르게 하려면 말해 주세요"), true)
-            }
-            if (sendRefused) {
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    tr("Still here. Send again when the task finishes", "입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요"),
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    fontSize = 13.sp, color = c.textSub,
+                    if (state.paused) tr("The screen is yours; sending carries on", "화면은 당신 거예요. 보내면 이어서 할게요")
+                    else tr("Type below to add an instruction while I work", "작업 중에도 아래 입력창에 바로 지시할 수 있어요"),
+                    fontSize = 11.5.sp, color = c.textSub,
                 )
             }
+        } else {
+            CardBody(card) { result -> onCardResult(card.id, result) }
+            input(if (card is DockCard.Ask) tr("You can type another answer", "다른 답을 써도 돼요") else tr("Tell me if you want it different", "다르게 하려면 말해 주세요"), true)
+        }
+        if (sendRefused) {
+            Text(
+                tr("Still here. Send again when the task finishes", "입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요"),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                fontSize = 13.sp, color = c.textSub,
+            )
         }
     }
 }
@@ -382,7 +509,7 @@ private fun PauseChip(paused: Boolean, onPause: () -> Unit, onResume: () -> Unit
         Icon(
             if (paused) PuIcons.Play else PuIcons.Pause,
             null,
-            tint = if (paused) c.surface else c.text,
+            tint = if (paused) c.onPrimary else c.text,
             modifier = Modifier.size(14.dp),
         )
         Spacer(Modifier.width(5.dp))
@@ -390,7 +517,7 @@ private fun PauseChip(paused: Boolean, onPause: () -> Unit, onResume: () -> Unit
             if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"),
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
-            color = if (paused) c.surface else c.text,
+            color = if (paused) c.onPrimary else c.text,
         )
     }
 }
@@ -450,26 +577,21 @@ private fun CompactBar(
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
-    Box(
+    Row(
         Modifier
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+            .fillMaxWidth()
+            .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .clip(shape)
+            .background(c.surface.copy(alpha = 0.92f))
+            .border(1.dp, if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f), shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = tr("Open the working panel", "작업 패널 열기"),
+                onClick = onOpen,
+            )
+            .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
-                .clip(shape)
-                .background(c.surface.copy(alpha = 0.92f))
-                .border(1.dp, if (c.dark) c.line else Color(0xFFF6DCD1), shape)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = tr("Open the working panel", "작업 패널 열기"),
-                    onClick = onOpen,
-                )
-                .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             StatusDot(!state.paused && (state.phase == AgentPhase.THINKING || state.phase == AgentPhase.ACTING))
             Spacer(Modifier.width(8.dp))
             Text(
@@ -492,7 +614,6 @@ private fun CompactBar(
             InstructChip(onInstruct)
         }
     }
-}
 
 /** The compact bar's mic, beside 지시: the same soft chip, so a spoken correction is one tap away. */
 @Composable
@@ -552,19 +673,14 @@ private fun PausedBar(
 ) {
     val c = pu
     val shape = RoundedCornerShape(22.dp)
-    Box(
+    Column(
         Modifier
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
-                .clip(shape)
-                .background(c.surface.copy(alpha = 0.95f))
-                .border(1.dp, if (c.dark) c.line else Color(0xFFF6DCD1), shape)
-                .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+            .fillMaxWidth()
+            .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .clip(shape)
+            .background(c.surface.copy(alpha = 0.95f))
+            .border(1.dp, if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f), shape)
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -636,7 +752,6 @@ private fun PausedBar(
             }
         }
     }
-}
 
 @Composable
 private fun StopChip(onStop: () -> Unit) {

@@ -43,6 +43,8 @@ import com.phoneuse.proactive.NudgeLog
 import com.phoneuse.proactive.SentNudge
 import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.home.NudgeCards
+import androidx.compose.ui.draw.shadow
+import com.phoneuse.ui.theme.BrandMark
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -106,9 +108,18 @@ fun HomeContent(
                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 22.dp),
         ) {
-            Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(homeDateLine(now, zone), style = MonoStyle, fontSize = 12.5.sp, color = c.textSub)
-                Text(tr("Today", "오늘 챙길 것"), fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, color = c.text)
+            Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrandMark(size = 22.dp)
+                    Text(homeDateLine(now, zone), style = MonoStyle, fontSize = 12.5.sp, color = c.textSub)
+                }
+                Text(tr("Today", "오늘 챙길 것"), fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = c.text)
+                Text(
+                    tr("Tell me what to take care of — I'll do it on the phone", "무엇을 챙길지 말해 주세요. 폰에서 제가 할게요"),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    color = c.textSub,
+                )
             }
 
             val nudges = remember(nudgeLog, now) { NudgeLog.active(nudgeLog, now) }
@@ -124,7 +135,14 @@ fun HomeContent(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr("Try it now", "바로 해보기"), Modifier.padding(horizontal = 4.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSub)
+                    Text(
+                        tr("Try it now", "바로 해보기"),
+                        Modifier.padding(horizontal = 4.dp),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                        color = c.textSub,
+                    )
                     for (row in QUICK_ACTIONS.chunked(3)) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (qa in row) QuickTile(qa, Modifier.weight(1f).fillMaxHeight()) { onQuickAction(qa) }
@@ -134,12 +152,15 @@ fun HomeContent(
             }
 
             if (latest != null) {
-                Column {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+                val rowShape = RoundedCornerShape(16.dp)
+                Box {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 54.dp)
+                            .clip(rowShape)
+                            .background(c.surface)
+                            .border(1.dp, c.line, rowShape)
                             .clickable(role = Role.Button) { onContinue(latest.id) }
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -167,18 +188,39 @@ fun HomeContent(
 @Composable
 private fun QuickTile(qa: QuickAction, modifier: Modifier, label: String = qa.label, onClick: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier
-            .heightIn(min = 78.dp)
+            .heightIn(min = 84.dp)
+            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.10f))
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape)
             .clickable(role = Role.Button, onClickLabel = tr("Put an example in the input", "입력창에 예시 넣기"), onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(qa.icon(), null, tint = if (qa.accent) c.accent else c.text, modifier = Modifier.size(22.dp))
-        Text(label, Modifier.padding(top = 4.dp), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (qa.accent) c.accentSoft else c.sunken),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                qa.icon(),
+                null,
+                tint = if (qa.accent) c.accentText else c.text2,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            label,
+            Modifier.padding(top = 6.dp),
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = c.text,
+        )
     }
 }

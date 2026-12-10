@@ -85,19 +85,28 @@ fun Composer(
     // A confirmation hides the mic. Keep the words that were already visible.
     LaunchedEffect(voice, showMic) { if (!showMic) voice.interrupt() }
     val hasText = value.text.isNotBlank()
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(28.dp)
+    // The brand shows up where the user is about to commit something: a dictation, a running task, or words typed.
     val border by animateColorAsState(
         when {
             listening -> c.accentBorder
-            running -> c.line
+            running -> c.accentBorder.copy(alpha = 0.8f)
+            hasText -> c.accentBorder.copy(alpha = 0.75f)
             else -> c.inputBorder
         },
         label = "composerBorder",
     )
+    // A soft lift instead of a hard shadow: the composer floats over the conversation in both modes.
+    val lift = if (c.dark) 0.55f else 0.28f
     Box(
         modifier
             .fillMaxWidth()
-            .then(if (running) Modifier.shadow(3.dp, shape, ambientColor = c.text, spotColor = c.text) else Modifier)
+            .shadow(
+                10.dp,
+                shape,
+                ambientColor = c.text.copy(alpha = lift * 0.5f),
+                spotColor = c.text.copy(alpha = lift),
+            )
             .clip(shape)
             .background(c.surface)
             .border(1.dp, border, shape)
@@ -175,7 +184,7 @@ private fun AttachButton(open: Boolean, onClick: () -> Unit) {
         Modifier
             .size(44.dp)
             .clip(CircleShape)
-            .background(if (open) c.primary else c.bg)
+            .background(if (open) c.primary else c.sunken)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (open) tr("Close attachments", "첨부 닫기") else tr("Attach screen, photo or file", "화면, 사진, 파일 첨부") },
         contentAlignment = Alignment.Center,

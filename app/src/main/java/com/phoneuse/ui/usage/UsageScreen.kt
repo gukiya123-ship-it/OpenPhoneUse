@@ -151,7 +151,7 @@ fun UsageScreen(
 
 @Composable
 private fun CardColumn(label: String, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .fillMaxWidth()
@@ -277,7 +277,7 @@ private fun DayBars(days: List<DayUsage>) {
 
 @Composable
 private fun SwitchGroup(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape),
     ) { content() }

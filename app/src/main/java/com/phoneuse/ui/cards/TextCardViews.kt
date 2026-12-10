@@ -172,7 +172,7 @@ private fun DigestGroupBox(group: DigestGroup, onAction: (CardAction) -> Unit) {
         "muted" -> c.textSub
         else -> c.text
     }
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     val line = c.line
     Column(
         Modifier

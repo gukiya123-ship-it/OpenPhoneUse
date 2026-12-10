@@ -26,6 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -954,6 +955,7 @@ class AgentLoop(
         val target = args?.let { a ->
             (a["index"] as? JsonPrimitive)?.intOrNull?.let { current?.labels?.get(it) }
                 ?: TARGET_KEYS.firstNotNullOfOrNull { k -> (a[k] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } }
+                ?: (a["keywords"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.content }
         }
         if (call.name == "update_plan") return PlanModule.current(args)?.let { "$verb: $it" } ?: verb
         return if (target != null) "$verb: ${target.removePrefix("/storage/emulated/0/")}" else verb
@@ -1064,7 +1066,7 @@ class AgentLoop(
         val VERBS: Map<String, Pair<String, String>> = mapOf(
             "update_plan" to ("Plan" to "계획"),
             "tap" to ("Tap" to "탭"), "long_press" to ("Long press" to "길게 누르기"), "type_text" to ("Type" to "입력"),
-            "scroll" to ("Scroll" to "스크롤"), "swipe" to ("Swipe" to "스와이프"), "pinch" to ("Zoom" to "확대/축소"),
+            "scroll" to ("Scroll" to "스크롤"), "scroll_until" to ("Find while scrolling" to "찾을 때까지 스크롤"), "swipe" to ("Swipe" to "스와이프"), "pinch" to ("Zoom" to "확대/축소"),
             "rotate" to ("Rotate" to "회전"), "two_finger_swipe" to ("Two-finger swipe" to "두 손가락 스와이프"), "press_key" to ("Key" to "키"),
             "open_app" to ("Open app" to "앱 열기"), "open_uri" to ("Open link" to "링크 열기"),
             "list_apps" to ("App list" to "앱 목록"), "screenshot" to ("Screenshot" to "스크린샷"), "wait" to ("Wait" to "대기"),

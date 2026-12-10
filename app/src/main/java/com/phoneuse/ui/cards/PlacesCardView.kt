@@ -205,10 +205,15 @@ private val OPEN_WORDS = listOf("영업 중", "영업중", "24시간", "open", "
 @Composable
 private fun NumberBadge(n: Int, highlighted: Boolean) {
     Box(
-        Modifier.size(24.dp).clip(CircleShape).background(if (highlighted) pu.accent else pu.primary),
+        Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) pu.accent else pu.primary)
+            .then(if (highlighted) Modifier.border(2.dp, pu.surface, CircleShape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$n", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (highlighted) androidx.compose.ui.graphics.Color.White else pu.onPrimary)
+        // Ink on the aqua either way: white on #00CEC8 would not hold up in the light theme.
+        Text("$n", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = pu.onPrimary)
     }
 }
 

@@ -13,9 +13,17 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.sttConfigNow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Runs Android's SpeechRecognizer without the system dialog and exposes what the mic UI draws as [state].
@@ -31,11 +39,31 @@ class VoiceRecognizer(
     private val onPartial: (String) -> Unit,
     private val onInterrupted: (String) -> Unit,
     private val onAudioActivity: () -> Unit,
+    /**
+     * Settings › AI speech recognition, read each time the mic opens: with a saved key the take goes to
+     * [CheaperSttClient] (16 kHz AudioRecord → `/audio/transcriptions`), otherwise Android's recognizer runs.
+     */
+    private val stt: suspend () -> SttConfig = { AppGraph.sttConfigNow() },
 ) {
     private val _state = MutableStateFlow(VoiceState())
     val state: StateFlow<VoiceState> = _state.asStateFlow()
 
     private val main = Handler(Looper.getMainLooper())
+
+    /**
+     * The server takes' scope: main for the state it publishes, IO inside [SttRecorder] and [CheaperSttClient].
+     * A take is cancelled when the mic is closed, so no recording outlives its panel.
+     */
+    private val sttScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val recorder = SttRecorder()
+    private val sttClient by lazy { CheaperSttClient(AppGraph.http) }
+    private var sttTakeJob: Job? = null
+
+    /** True while this session's audio goes to the server instead of Android's recognizer. */
+    private var sttActive = false
+
+    /** Takes in a row with nothing said, so an open mic in a quiet room ends instead of recording for ever. */
+    private var silentTakes = 0
     private var recognizer: SpeechRecognizer? = null
     private var recognizerEngine: VoiceEngine? = null
 
@@ -61,14 +89,33 @@ class VoiceRecognizer(
     val engine: VoiceEngine by lazy { detectEngine(context) }
 
     fun start(languageTag: String) {
+        main.removeCallbacksAndMessages(null)
+        stopping = false
+        segmentOpen = false
+        busyRetries = 0
+        networkRetries = 0
+        audioRetries = 0
+        silentTakes = 0
+        lastSpeechAt = SystemClock.elapsedRealtime()
+        emit(VoiceEvent.Start)
+        val id = ++session
+        // The setting and the key are read once, before the mic opens: a saved key sends the take to the server.
+        sttScope.launch {
+            val config = runCatching { stt() }.getOrNull()
+            if (id != session) return@launch
+            if (config != null && config.usable) startServerTake(config, languageTag, id) else startAndroid(languageTag, id)
+        }
+    }
+
+    /** Android's recognizer for this session: continuous segments, the behavior before server speech recognition. */
+    private fun startAndroid(languageTag: String, id: Int) {
+        sttActive = false
         val engine = engine
         if (engine == VoiceEngine.Dialog) {
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
-        main.removeCallbacksAndMessages(null)
         val r = recognizerFor(engine) ?: run {
-            emit(VoiceEvent.Start)
             emit(VoiceEvent.Failed(VoiceError.UNAVAILABLE))
             return
         }
@@ -79,16 +126,71 @@ class VoiceRecognizer(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-        stopping = false
-        segmentOpen = false
-        busyRetries = 0
-        networkRetries = 0
-        audioRetries = 0
-        lastSpeechAt = SystemClock.elapsedRealtime()
-        emit(VoiceEvent.Start)
-        val id = ++session
         r.setRecognitionListener(Listener(id))
         startSegment(r, id)
+    }
+
+    /**
+     * One phrase through [CheaperSttClient]: the microphone records until a pause after speech (or the user's
+     * stop), the WAV goes to `/audio/transcriptions` with `language=ko` and the names prompt, and the words come
+     * back as a segment while the next take starts. A server that cannot be reached, or refuses the key, hands the
+     * rest of the session to Android's recognizer instead of ending it.
+     */
+    private fun startServerTake(config: SttConfig, languageTag: String, id: Int) {
+        sttActive = true
+        sttTakeJob?.cancel()
+        sttTakeJob = sttScope.launch {
+            if (id != session) return@launch
+            if (stopping) {
+                finish(emptyList())
+                return@launch
+            }
+            recorder.arm()
+            emit(VoiceEvent.Ready)
+            // Extends the overlay's wait for this take: a long dictation is not an abandoned one.
+            onAudioActivity()
+            val take = recorder.take { level -> if (id == session) emit(VoiceEvent.Amplitude(level)) }
+            if (id != session) return@launch
+            if (take is SttRecorder.Take.NoMic) {
+                // Another app holds the microphone: Android's recognizer asks again, and may still get it.
+                startAndroid(languageTag, id)
+                return@launch
+            }
+            take as SttRecorder.Take.Recorded
+            if (!take.heard) {
+                // Nothing said in this take: keep the mic open for the next words, unless the user stopped.
+                if (stopping) {
+                    finish(emptyList())
+                } else if (++silentTakes > MAX_SILENT_TAKES || SystemClock.elapsedRealtime() - lastSpeechAt >= SILENCE_LIMIT_MS) {
+                    finish(emptyList())
+                } else {
+                    startServerTake(config, languageTag, id)
+                }
+                return@launch
+            }
+            lastSpeechAt = SystemClock.elapsedRealtime()
+            if (stopping) emit(VoiceEvent.EndOfSpeech)
+            val outcome = runCatching { sttClient.transcribe(config, languageTag, take.wav) }.getOrNull()
+            if (id != session) return@launch
+            val text = (outcome as? SttOutcome.Text)?.text
+            if (text.isNullOrBlank()) {
+                val failure = (outcome as? SttOutcome.Failed)?.reason ?: SttFailure.NETWORK
+                // Nothing heard yet this session: Android's own recognizer carries on from here.
+                if (_state.value.committed.isBlank() && !stopping) {
+                    startAndroid(languageTag, id)
+                } else {
+                    endWith(failure.voiceError())
+                }
+                return@launch
+            }
+            silentTakes = 0
+            if (stopping) {
+                finish(listOf(text))
+            } else {
+                emit(VoiceEvent.Segment(text))
+                startServerTake(config, languageTag, id)
+            }
+        }
     }
 
     /** Done: stop listening and keep everything heard across the segments (the final text follows shortly). */
@@ -96,6 +198,11 @@ class VoiceRecognizer(
         if (!_state.value.listening) return
         stopping = true
         emit(VoiceEvent.EndOfSpeech)
+        if (sttActive) {
+            // The take in progress ends now; its words are transcribed and the session finishes with them.
+            if (recorder.recording) recorder.stop() else if (sttTakeJob?.isActive != true) finish(emptyList())
+            return
+        }
         // Between segments nothing is being recorded, so every word is already in.
         if (!segmentOpen) {
             finish(emptyList())
@@ -122,7 +229,12 @@ class VoiceRecognizer(
         stopping = false
         segmentOpen = false
         listenIntent = null
+        sttActive = false
         main.removeCallbacksAndMessages(null)
+        sttTakeJob?.cancel()
+        sttTakeJob = null
+        // Closing the recorder releases the microphone even while its read is in progress.
+        recorder.stop()
         runCatching { recognizer?.cancel() }
         emit(VoiceEvent.Reset)
     }
@@ -162,6 +274,7 @@ class VoiceRecognizer(
     fun destroy() {
         interrupt()
         releaseRecognizer()
+        sttScope.cancel()
     }
 
     private fun releaseRecognizer() {
@@ -225,7 +338,11 @@ class VoiceRecognizer(
         stopping = false
         segmentOpen = false
         listenIntent = null
+        sttActive = false
+        recorder.stop()
         main.removeCallbacksAndMessages(null)
+        sttTakeJob?.cancel()
+        sttTakeJob = null
         // A provider that never sent a terminal callback may still own the mic. Give a retry a new listener and service session.
         if (timedOut) releaseRecognizer()
         if (text == null) {
@@ -366,6 +483,9 @@ class VoiceRecognizer(
 
         /** How long the mic stays open through silence before the dictation ends on its own. */
         private const val SILENCE_LIMIT_MS = 90_000L
+
+        /** Takes in a row with nothing said before an open mic closes (see [startServerTake]). */
+        private const val MAX_SILENT_TAKES = 4
 
         private const val BUSY_BACKOFF_MS = 400L
         private const val MAX_BUSY_RETRIES = 5

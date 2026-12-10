@@ -57,6 +57,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.phoneuse.app.AppGraph
@@ -566,6 +568,15 @@ private fun AppRoot(
     }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    // The menu comes out over the composer: the composer gives up the caret and the soft keyboard goes down with
+    // it, whether the menu was tapped open or swiped in, so the keyboard never floats over the list.
+    val drawerFocus = LocalFocusManager.current
+    val drawerKeyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(drawerState.targetValue) {
+        if (!DrawerKeyboard.hides(drawerState.targetValue)) return@LaunchedEffect
+        drawerFocus.clearFocus()
+        drawerKeyboard?.hide()
+    }
     BackHandler(enabled = screen == Screen.SETTINGS) { screen = Screen.CHAT }
     BackHandler(enabled = screen == Screen.USAGE) { screen = Screen.SETTINGS }
     BackHandler(enabled = screen == Screen.MEMORY) { screen = memoryFrom }

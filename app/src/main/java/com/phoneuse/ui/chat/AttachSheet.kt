@@ -232,9 +232,9 @@ fun AttachSheet(actions: AttachActions, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(c.surface)
-            .border(1.dp, c.line, RoundedCornerShape(18.dp))
+            .border(1.dp, c.line, RoundedCornerShape(20.dp))
             .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
