@@ -139,6 +139,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             refreshIgnoredWindows()
         }
+        // The system's pairing window: read the code off it and pair by ourselves (Settings › 무선 디버깅 연결).
+        com.phoneuse.virtual.PairingWatch.onEvent(this, e)
         // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
         if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
         // IdleWaiter keeps only the event types that mean the app's screen changed.

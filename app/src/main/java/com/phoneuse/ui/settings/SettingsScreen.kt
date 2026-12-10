@@ -1351,19 +1351,41 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val found = remember { mutableStateListOf<com.phoneuse.virtual.PairingWizard.Endpoint>() }
     var code by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
     val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
 
-    DisposableEffect(Unit) {
-        val listeners = com.phoneuse.virtual.PairingWizard.discover(context) { endpoint ->
-            main.post {
-                if (found.none { it.address == endpoint.address }) found.add(endpoint)
-            }
-        }
-        onDispose {
-            val nsd = context.getSystemService(android.net.nsd.NsdManager::class.java)
-            listeners.forEach { runCatching { nsd?.stopServiceDiscovery(it) } }
+    // The pairing port wins over the connect port when both are advertised: it is the only one that takes a code.
+    val pairingEndpoint = found.firstOrNull { it.pairing && it.local } ?: found.firstOrNull { it.pairing }
+    val typedPort = manualPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+
+    val discovery = remember {
+        com.phoneuse.virtual.PairingWizard.discover(
+            context,
+            onFound = { endpoint ->
+                main.post {
+                    if (found.none { it.address == endpoint.address && it.pairing == endpoint.pairing }) found.add(endpoint)
+                }
+            },
+            // A closed pairing window takes its port with it: a stale port is what a pairing then fails on.
+            onLost = { endpoint ->
+                main.post { found.removeAll { it.address == endpoint.address && it.pairing == endpoint.pairing } }
+            },
+        )
+    }
+
+    DisposableEffect(discovery) {
+        onDispose { discovery.stop() }
+    }
+
+    // With accessibility off nothing can read the pairing window, so the reply field is put in the shade right away:
+    // the user opens "Pair device with pairing code" and types the digits there, leaving that window open.
+    LaunchedEffect(Unit) {
+        if (com.phoneuse.service.PhoneUseAccessibilityService.instance == null &&
+            !com.phoneuse.virtual.PairingWizard.connected()
+        ) {
+            com.phoneuse.virtual.PairingNotifier.showInput(context, null)
         }
     }
 
@@ -1391,10 +1413,25 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                 } else {
                     found.forEach { endpoint ->
                         Text(
-                            "${endpoint.name} · ${endpoint.address}" + if (endpoint.pairing) tr(" (pairing)", " (페어링)") else tr(" (connect)", " (연결)"),
-                            fontSize = 13.sp, color = c.text,
+                            "${endpoint.name} · ${endpoint.address}" +
+                                when {
+                                    !endpoint.pairing -> tr(" (connect)", " (연결)")
+                                    !endpoint.local -> tr(" (another device)", " (다른 기기)")
+                                    else -> tr(" (pairing)", " (페어링)")
+                                },
+                            fontSize = 13.sp,
+                            color = if (endpoint.pairing && endpoint.local) c.text else c.textSub,
                         )
                     }
+                }
+                if (com.phoneuse.service.PhoneUseAccessibilityService.instance != null) {
+                    Text(
+                        tr(
+                            "Accessibility is on: open \"Pair device with pairing code\" and the code is read and paired by itself.",
+                            "접근성이 켜져 있어요. \"페어링 코드로 기기 페어링\" 창을 열면 코드를 읽어 알아서 페어링해요.",
+                        ),
+                        fontSize = 12.5.sp, color = c.success, lineHeight = 18.sp,
+                    )
                 }
                 BasicTextField(
                     value = code,
@@ -1413,26 +1450,75 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                         }
                     },
                 )
-                if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = c.text2)
+                // The pairing window prints the port ("IP address & Port") even when mDNS does not show it.
+                BasicTextField(
+                    value = manualPort,
+                    onValueChange = { v -> manualPort = v.filter(Char::isDigit).take(5) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = c.text, letterSpacing = 2.sp),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(c.bg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            if (manualPort.isEmpty()) {
+                                Text(tr("Port, if the port was not found (optional)", "포트를 못 찾았으면 직접 입력 (선택)"), fontSize = 14.sp, color = c.textSub)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Text(com.phoneuse.virtual.PairingWizard.portHint(), fontSize = 12.sp, color = c.textSub, lineHeight = 17.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val port = typedPort ?: pairingEndpoint?.port
+                            val shown = com.phoneuse.virtual.PairingNotifier.showInput(context, port)
+                            status = if (shown) {
+                                tr("Notification sent. Type the six digits there — the pairing window stays open.", "알림을 보냈어요. 페어링 창을 닫지 않고 알림창에 6자리를 넣으세요.")
+                            } else {
+                                tr("Notifications are off for this app, so the notice cannot be shown.", "이 앱의 알림이 꺼져 있어서 알림을 보낼 수 없어요.")
+                            }
+                        },
+                    ) { Text(tr("Pair from notification", "알림으로 페어링"), color = c.accentText, fontSize = 13.sp) }
+                    TextButton(
+                        onClick = {
+                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                status = tr("Developer options could not be opened.", "개발자 옵션을 열지 못했어요.")
+                            }
+                        },
+                    ) { Text(tr("Open Developer options", "개발자 옵션 열기"), color = c.text, fontSize = 13.sp) }
+                }
+                if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = c.text2, lineHeight = 18.sp)
                 if (working) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    val endpoint = found.firstOrNull { it.pairing } ?: found.firstOrNull()
-                    if (endpoint == null || code.length < 6) {
-                        status = tr("Wait for the port, then type the six-digit code.", "포트가 보이면 6자리 코드를 입력하세요.")
+                    val port = typedPort ?: pairingEndpoint?.port
+                    if (port == null) {
+                        status = tr(
+                            "No pairing port yet. Open \"Pair device with pairing code\" and keep it open, or type the port above.",
+                            "페어링 포트를 아직 못 찾았어요. \"페어링 코드로 기기 페어링\" 창을 열어 두거나 위에 포트를 넣어 주세요.",
+                        )
+                        return@TextButton
+                    }
+                    if (code.length < 6) {
+                        status = tr("Type the six-digit code first.", "6자리 코드를 먼저 입력하세요.")
                         return@TextButton
                     }
                     working = true
                     status = ""
                     scope.launch {
-                        val paired = com.phoneuse.virtual.PairingWizard.pair(endpoint.host, endpoint.port, code)
-                        status = paired.fold(
-                            { ok -> ok },
-                            { e -> e.message ?: tr("Pairing failed.", "페어링에 실패했어요.") },
-                        )
+                        // The port typed or found first; mDNS ports are tried too when that one is stale.
+                        val result = com.phoneuse.virtual.AdbAutoPair.pairAndConnect(context, port, code)
+                        status = if (result.ok) result.message else listOfNotNull(result.message, result.detail).joinToString("\n")
                         working = false
                     }
                 },
@@ -1447,7 +1533,11 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                     scope.launch {
                         status = com.phoneuse.virtual.PairingWizard.connect().fold(
                             { ok -> ok },
-                            { e -> e.message ?: tr("Could not connect.", "연결하지 못했어요.") },
+                            { e ->
+                                listOfNotNull(e.message ?: tr("Could not connect.", "연결하지 못했어요."), com.phoneuse.virtual.PairingWizard.lastError())
+                                    .distinct()
+                                    .joinToString("\n")
+                            },
                         )
                         working = false
                     }

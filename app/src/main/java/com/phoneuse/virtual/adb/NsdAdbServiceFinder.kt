@@ -80,16 +80,21 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
         }
     }
 
-    private fun isLocal(host: InetAddress?): Boolean {
+    private fun isLocal(host: InetAddress?): Boolean = LocalHosts.isLocal(host)
+
+    private companion object {
+        const val SETTLE_MS = 400L
+    }
+}
+
+/** Whether an advertised address belongs to this phone: another phone on the Wi-Fi advertises the same services. */
+internal object LocalHosts {
+    fun isLocal(host: InetAddress?): Boolean {
         if (host == null) return false
         if (host.isLoopbackAddress) return true
         return runCatching {
             NetworkInterface.getNetworkInterfaces().asSequence().any { nic -> nic.inetAddresses.asSequence().any { it == host } }
         }.getOrDefault(false)
-    }
-
-    private companion object {
-        const val SETTLE_MS = 400L
     }
 }
 

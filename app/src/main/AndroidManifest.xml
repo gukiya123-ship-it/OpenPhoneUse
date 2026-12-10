@@ -277,6 +277,10 @@
         <receiver
             android:name=".notify.NotifyActionReceiver"
             android:exported="false" />
+        <!-- The wireless debugging pairing code typed into the notification's reply field (virtual/PairingCodeReceiver). -->
+        <receiver
+            android:name=".virtual.PairingCodeReceiver"
+            android:exported="false" />
         <!-- "알아서 챙기기": the 15-minute check and a nudge swiped away or put off. -->
         <receiver
             android:name=".proactive.ProactiveReceiver"
