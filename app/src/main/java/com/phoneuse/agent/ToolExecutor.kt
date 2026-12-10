@@ -1402,10 +1402,15 @@ class ToolExecutor(
         private val TWO_FINGER_TOOLS = setOf("rotate", "two_finger_swipe")
         private val COORDINATE_GESTURES = setOf("swipe", "pinch", "drag") + TWO_FINGER_TOOLS
         private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "batch", "wait_for") + COORDINATE_GESTURES
-        /** Tools that act on or read the phone screen; their results carry deviceTool=true. */
+        /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "background_screenshot",
+            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route",
+        )
+        /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
+        val BACKGROUND_TOOLS: Set<String> = setOf(
+            "background_mode", "background_open_app", "background_tap", "background_long_press",
+            "background_swipe", "background_text", "background_key", "background_screenshot",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L

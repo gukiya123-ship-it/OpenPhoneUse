@@ -41,6 +41,7 @@ import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.virtual.BackgroundDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -292,6 +293,9 @@ private fun BubbleDot(
 ) {
     val c = pu
     val running by AppGraph.runner.running.collectAsState()
+    val bgActive by BackgroundDisplay.active.collectAsState()
+    val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    val bgMode = bgActive && bgPrefer
     Box(
         Modifier
             .fillMaxSize()
@@ -324,14 +328,14 @@ private fun BubbleDot(
             contentAlignment = Alignment.Center,
         ) {
             Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
-            if (running) {
+            if (running || bgMode) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 5.dp, end = 5.dp)
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(c.accent)
+                        .background(if (bgMode) c.success else c.accent)
                         .border(1.5.dp, c.primary, CircleShape),
                 )
             }

@@ -345,6 +345,7 @@ fun SettingsScreen(
                         if (v) {
                             val result = com.phoneuse.virtual.BackgroundDisplay.enable(context)
                             backgroundOn = result.isSuccess
+                            if (result.isSuccess) com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
                             backgroundNote = result.exceptionOrNull()?.message
                         } else {
                             com.phoneuse.virtual.BackgroundDisplay.disable(context)

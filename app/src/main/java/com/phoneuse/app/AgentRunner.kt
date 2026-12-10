@@ -509,6 +509,21 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
+            val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
+                com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
+            } else {
+                null
+            }
+            val backgroundNote = if (bgId != null) {
+                "Background display mode is ON (displayId=$bgId). The user is actively using another app on their main screen. " +
+                    "Run any app actions ONLY on the background display with background_open_app, background_screenshot, " +
+                    "background_tap, background_long_press, background_swipe, background_text, and background_key. " +
+                    "Do NOT use foreground screen tools (open_app, get_screen, screenshot, tap, swipe, press_key) unless the user explicitly asks to act on the main screen. " +
+                    "Always end with finish(stay_in_app=true)."
+            } else {
+                null
+            }
+            val combinedNote = listOfNotNull(memoryNote, backgroundNote).joinToString("\n\n").ifBlank { null }
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -620,7 +635,7 @@ class AgentRunner(
             )
             steps = st.runSteps
             steering = queue
-            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = memoryNote).collect { event ->
+            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = combinedNote).collect { event ->
                 when (event) {
                     AgentEvent.Thinking -> {
                         st.modelCalls.incrementAndGet()

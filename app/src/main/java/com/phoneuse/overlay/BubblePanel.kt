@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,8 @@ import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.SendCircle
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.virtual.BackgroundDisplay
+import kotlinx.coroutines.launch
 
 /**
  * The floating button's order sheet: a dimmed screen with the order box at the bottom and the keyboard up. With
@@ -103,7 +106,20 @@ internal fun BubbleSheet(
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
+    val scope = rememberCoroutineScope()
     var voiceRequest by remember { mutableStateOf<Int?>(null) }
+    val bgActive by BackgroundDisplay.active.collectAsState()
+    val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    val bgApp by BackgroundDisplay.runningApp.collectAsState()
+    var bgBusy by remember { mutableStateOf(false) }
+    var bgError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        BackgroundDisplay.initState(context)
+        if (BackgroundDisplay.preferBackground(context) && BackgroundDisplay.displayId == null) {
+            BackgroundDisplay.syncIfNeeded(context)
+        }
+    }
 
     LaunchedEffect(Unit) {
         // Straight to listening: the keyboard would only be in the way of the voice sheet.
@@ -192,6 +208,30 @@ internal fun BubbleSheet(
                         tr("OpenPhoneUse", "오픈폰")
                     },
                     color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(8.dp))
+                BackgroundTogglePill(
+                    active = bgActive && bgPrefer,
+                    loading = bgBusy,
+                    onClick = {
+                        if (bgBusy) return@BackgroundTogglePill
+                        scope.launch {
+                            bgBusy = true
+                            bgError = null
+                            if (bgActive && bgPrefer) {
+                                BackgroundDisplay.setPreferBackground(context, false)
+                                BackgroundDisplay.disable(context)
+                            } else {
+                                val res = BackgroundDisplay.enable(context)
+                                if (res.isSuccess) {
+                                    BackgroundDisplay.setPreferBackground(context, true)
+                                } else {
+                                    bgError = res.exceptionOrNull()?.message
+                                }
+                            }
+                            bgBusy = false
+                        }
+                    },
                 )
                 Spacer(Modifier.weight(1f))
                 // The button itself, for someone who has had enough of it: a quiet line next to the one that
@@ -290,11 +330,23 @@ internal fun BubbleSheet(
 
             Text(
                 when {
+                    bgError != null -> bgError!!
                     refused -> tr("Nothing took it — a task may already be running.", "지금은 보낼 수 없어요. 이미 작업 중일 수 있어요.")
+                    bgActive && bgPrefer && running -> tr(
+                        "Running on background display${bgApp?.let { " ($it)" } ?: ""} · keep using other apps.",
+                        "백그라운드 화면에서 실행 중${bgApp?.let { " ($it)" } ?: ""} · 다른 앱을 계속 쓸 수 있어요.",
+                    )
+                    bgActive && bgPrefer -> tr(
+                        "Background mode ON · apps run on a second screen while you use other apps.",
+                        "백그라운드 모드 켜짐 · 다른 앱을 쓰는 동안 뒤에서 실행돼요.",
+                    )
                     running -> tr("Steering goes in with the screen in front of you.", "추가 지시는 지금 화면과 함께 전달돼요.")
                     else -> tr("Ask without opening OpenPhoneUse.", "오픈폰을 열지 않고 바로 시키기.")
                 },
-                color = if (refused) c.danger else c.textSub, fontSize = 11.5.sp, maxLines = 1,
+                color = if (refused || bgError != null) c.danger else if (bgActive && bgPrefer) c.accentText else c.textSub,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -365,5 +417,35 @@ private fun BubbleChip(icon: ImageVector, label: String, danger: Boolean = false
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(5.dp))
         Text(label, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** Toggles background-display multitasking directly from the floating sheet. */
+@Composable
+private fun BackgroundTogglePill(active: Boolean, loading: Boolean, onClick: () -> Unit) {
+    val c = pu
+    val tint = if (active) c.accentText else c.textSub
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) c.accentSoft else c.chip)
+            .border(1.dp, if (active) c.accentBorder else c.line, RoundedCornerShape(16.dp))
+            .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Screen, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            when {
+                loading -> tr("Starting…", "켜는 중…")
+                active -> tr("Background ON", "백그라운드 켜짐")
+                else -> tr("Background", "백그라운드")
+            },
+            color = tint,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }

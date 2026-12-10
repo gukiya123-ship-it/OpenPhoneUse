@@ -5,6 +5,9 @@ import com.phoneuse.i18n.tr
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
@@ -24,14 +27,65 @@ object BackgroundDisplay {
     private const val KEY_ON = "on"
     private const val KEY_ID = "display_id"
     private const val KEY_SIZE = "size"
+    private const val KEY_PREFER = "prefer_background"
 
     /** The display the background work runs on, or null when no display is up. */
     @Volatile
     var displayId: Int? = null
         private set
 
+    private val _active = MutableStateFlow(false)
+
+    /** Reactive state of whether the secondary background display is currently up. */
+    val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    private val _preferBackground = MutableStateFlow(false)
+
+    /** Reactive toggle for running floating-button / agent tasks on the background display by default. */
+    val preferBackgroundFlow: StateFlow<Boolean> = _preferBackground.asStateFlow()
+
+    private val _runningApp = MutableStateFlow<String?>(null)
+
+    /** Last package launched on the background display, or null when idle/off. */
+    val runningApp: StateFlow<String?> = _runningApp.asStateFlow()
+
+    /** Loads persisted preference flags into the in-memory StateFlows. */
+    fun initState(context: Context) {
+        val p = prefs(context)
+        _preferBackground.value = p.getBoolean(KEY_PREFER, false)
+        _active.value = p.getBoolean(KEY_ON, false) && displayId != null
+    }
+
     /** Whether background mode is on (a display is up and its id is known). */
     fun isOn(context: Context): Boolean = prefs(context).getBoolean(KEY_ON, false) && displayId != null
+
+    /** Whether tasks should default to the background display so the user can keep using other apps. */
+    fun preferBackground(context: Context): Boolean {
+        val v = prefs(context).getBoolean(KEY_PREFER, false)
+        if (_preferBackground.value != v) _preferBackground.value = v
+        return v
+    }
+
+    /** Persists and publishes the user's preference for running tasks on the background display. */
+    fun setPreferBackground(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PREFER, enabled).apply()
+        _preferBackground.value = enabled
+    }
+
+    /** Re-discovers an existing overlay display after app restart if background mode was left on. */
+    suspend fun syncIfNeeded(context: Context): Int? {
+        displayId?.let {
+            _active.value = true
+            return it
+        }
+        if (!prefs(context).getBoolean(KEY_ON, false)) return null
+        if (!ShellAccess.ensureShellUser()) return null
+        val found = discover() ?: return null
+        displayId = found
+        _active.value = true
+        prefs(context).edit().putInt(KEY_ID, found).apply()
+        return found
+    }
 
     /** The display id remembered from the last run, for a status line before anything is created. */
     fun lastDisplayId(context: Context): Int? = prefs(context).getInt(KEY_ID, -1).takeIf { it >= 0 }
@@ -64,6 +118,7 @@ object BackgroundDisplay {
             ),
         )
         displayId = found
+        _active.value = true
         prefs(context).edit().putBoolean(KEY_ON, true).putInt(KEY_ID, found).putString(KEY_SIZE, size).apply()
         // A fresh overlay display starts as freeform on some builds; fullscreen keeps app coordinates equal to pixels.
         ShellAccess.exec("wm set-display-windowing-mode -d $found 1", 8_000)
@@ -74,7 +129,10 @@ object BackgroundDisplay {
     suspend fun disable(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         val result = ShellAccess.exec("settings put global overlay_display_devices null", 15_000)
         displayId = null
-        prefs(context).edit().putBoolean(KEY_ON, false).remove(KEY_ID).apply()
+        _active.value = false
+        _runningApp.value = null
+        _preferBackground.value = false
+        prefs(context).edit().putBoolean(KEY_ON, false).putBoolean(KEY_PREFER, false).remove(KEY_ID).apply()
         if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output))
     }
 
@@ -92,6 +150,7 @@ object BackgroundDisplay {
             20_000,
         )
         if (!start.ok || "Error" in start.output) return Result.failure(IllegalStateException(start.output.trim()))
+        _runningApp.value = packageName
         return Result.success(component)
     }
 

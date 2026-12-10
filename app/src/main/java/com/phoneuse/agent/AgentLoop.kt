@@ -441,7 +441,7 @@ class AgentLoop(
                     deviceUsed = true
                 }
                 if (call.name in WORK_TOOLS) worked = true
-                if (call.name in ToolExecutor.DEVICE_TOOLS && call.name !in READ_ONLY_TOOLS) acted = true
+                if ((call.name in ToolExecutor.DEVICE_TOOLS || call.name in ToolExecutor.BACKGROUND_TOOLS) && call.name !in READ_ONLY_TOOLS) acted = true
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
@@ -838,7 +838,7 @@ class AgentLoop(
         val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate")
 
         /** Device tools that only look at the screen; the rest act on the phone. */
-        private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait")
+        private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait", "background_screenshot", "background_status", "background_displays")
 
         /** A model call that broke off is sent again this many times before the step fails. */
         private const val MAX_MODEL_RESUMES = 3
