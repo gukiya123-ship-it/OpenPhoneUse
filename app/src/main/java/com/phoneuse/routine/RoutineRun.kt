@@ -21,6 +21,8 @@ data class RoutineRun(
     val onDone: (String?) -> Unit = {},
     /** With [trustSend]: the only recipient and text that skip the card; every other send confirms. */
     val fixedSend: FixedSend? = null,
+    /** The name a result notification carries; null = "루틴 · title". Scheduled tasks pass their own ("예약 · title"). */
+    val titleLabel: String? = null,
 ) {
     companion object {
         /**

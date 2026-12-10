@@ -24,6 +24,8 @@ class CompressedScreen(
      * close control by index, and that element's line is tagged "popup-close".
      */
     val popup: PopupGuard.Popup? = null,
+    /** The read hit its node or time budget: the later part of the screen is missing (see [TREE_TRUNCATED]). */
+    val truncated: Boolean = false,
 ) {
     /** Where to touch element [index]: the centre of its bounds clipped to the display. */
     fun tapPoint(index: Int): Pair<Int, Int> {
@@ -42,6 +44,8 @@ object TreeCompressor {
     const val POPUP_INTERSTITIAL = "POPUP (full-screen ad): not part of the task — tap"
     /** In the header when the popup's close control is not in the list (beyond its limit). */
     const val POPUP_CLOSE_WITH_BACK = "close it first with press_key back"
+    /** In the header when the screen was cut short: what is below or outside the list is not missing from the app. */
+    const val TREE_TRUNCATED = "read cut short: part of this screen is not listed, so scroll or look again before deciding it is absent"
     private const val POPUP_FIRST = "first, then continue your task"
 
     private class Entry(val node: UiNode, val fullLabel: String) {
@@ -64,6 +68,7 @@ object TreeCompressor {
         sb.append("app: ").append(s.packageName).append(" | screen ")
             .append(s.displayWidth).append('x').append(s.displayHeight)
         if (s.keyboardVisible) sb.append(" | keyboard open")
+        if (s.truncated) sb.append(" | ").append(TREE_TRUNCATED)
         val continues = shown.any { it.node.scrollable && it.node.moreAfter && !it.node.horizontal }
         if (continues) sb.append(" | $LIST_CONTINUES")
         // One line of the header says what the screen is and what to do with it, so the model never spends a
@@ -89,7 +94,7 @@ object TreeCompressor {
         if (omitted > 0) sb.append("\n... ($omitted more elements omitted)")
         return CompressedScreen(
             sb.toString(), elements, labels, s.packageName, fullLabels, s.displayWidth, s.displayHeight, s.density,
-            continues, popup = popup,
+            continues, popup = popup, truncated = s.truncated,
         )
     }
 

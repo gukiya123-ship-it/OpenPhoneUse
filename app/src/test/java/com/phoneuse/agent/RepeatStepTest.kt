@@ -28,7 +28,7 @@ class RepeatStepTest {
         val screen = TreeCompressor.compress(stuck)
         repeat(2) { ex.execute(call("tap", """{"index":2}"""), screen) }
         val third = ex.execute(call("tap", """{"index":2}"""), screen)
-        assertTrue(third.output, third.output.startsWith("STOPPED: this exact step"))
+        assertTrue(third.output, third.output.startsWith("STOPPED: this same control"))
         assertTrue(third.output, third.output.contains("press_key back"))
         assertEquals(2, dev.calls.count { it.startsWith("tap(") })
     }
@@ -55,5 +55,26 @@ class RepeatStepTest {
         // The screen is a different one now, so the same step is a new step and runs.
         val r = ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(after))
         assertTrue(r.output, r.output.startsWith("OK"))
+    }
+
+    @Test fun theSameControlByAnotherWayOfNamingItCountsAsTheSameStep() = runTest {
+        val dev = FakeDeviceController(listOf(stuck))
+        val ex = ToolExecutor(dev, FakeUserGate())
+        val screen = TreeCompressor.compress(stuck)
+        ex.execute(call("tap", """{"index":2}"""), screen)
+        ex.execute(call("tap", """{"index":2}"""), screen)
+        // The third try names the same control by its label: it is the same control, and it does nothing again.
+        val third = ex.execute(call("tap", """{"target":"목록"}"""), screen)
+        assertTrue(third.output, third.output.startsWith("STOPPED: this same control"))
+        assertEquals(2, dev.calls.count { it.startsWith("tap(") })
+    }
+
+    @Test fun anotherControlOnTheSameScreenIsANewAttempt() = runTest {
+        val dev = FakeDeviceController(listOf(stuck))
+        val ex = ToolExecutor(dev, FakeUserGate())
+        repeat(2) { ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(stuck)) }
+        // "목록" is a different control on a screen that has not moved: it runs.
+        val other = ex.execute(call("tap", """{"index":2}"""), TreeCompressor.compress(stuck))
+        assertTrue(other.output, other.output.startsWith("OK"))
     }
 }

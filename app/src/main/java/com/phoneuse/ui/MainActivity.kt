@@ -104,6 +104,9 @@ import com.phoneuse.ui.fold.ResultPane
 import com.phoneuse.ui.fold.rememberMultiWindow
 import com.phoneuse.ui.fold.rememberPosture
 import com.phoneuse.ui.routines.RoutinesScreen
+import com.phoneuse.ui.schedule.ScheduledTasksScreen
+import com.phoneuse.ui.vault.VaultScreen
+import com.phoneuse.ui.memory.TaskMemoryScreen
 import com.phoneuse.proactive.ProactiveSystem
 import com.phoneuse.ui.home.runNudgeAction
 import com.phoneuse.ui.settings.NudgeSettingsScreen
@@ -118,7 +121,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES }
+private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES, SCHEDULE, VAULT, TASK_MEMORY }
 
 /** Width from which the conversation list stays on screen (unfolded Fold, tablets). */
 private val WIDE = FoldLayoutPolicy.WIDE_DP.dp
@@ -419,6 +422,7 @@ private fun AppRoot(
             }
             AppScreen.DIGEST -> openDigest(Screen.CHAT)
             AppScreen.ROUTINES -> screen = Screen.ROUTINES
+            AppScreen.SCHEDULE -> screen = Screen.SCHEDULE
         }
     }
     // A nudge notification: its body shows the home screen (where its card is), a button does what the card's would.
@@ -568,6 +572,9 @@ private fun AppRoot(
     BackHandler(enabled = screen == Screen.CONNECTORS) { screen = Screen.SETTINGS }
     BackHandler(enabled = screen == Screen.DIGEST) { screen = digestFrom }
     BackHandler(enabled = screen == Screen.ROUTINES) { screen = Screen.CHAT }
+    BackHandler(enabled = screen == Screen.SCHEDULE) { screen = Screen.SETTINGS }
+    BackHandler(enabled = screen == Screen.VAULT) { screen = Screen.SETTINGS }
+    BackHandler(enabled = screen == Screen.TASK_MEMORY) { screen = Screen.SETTINGS }
     BackHandler(enabled = screen == Screen.NUDGES) { screen = Screen.SETTINGS }
     val routineList by remember { com.phoneuse.routine.RoutineSystem.get(context).store.routines }.collectAsState()
 
@@ -720,6 +727,9 @@ private fun AppRoot(
             onOpenNudges = { screen = Screen.NUDGES },
             onExport = { com.phoneuse.chat.ChatExport.saveToDownloads(context, AppGraph.chats) },
             countExpired = { days -> AppGraph.expiredConversations(days) },
+            onOpenSchedule = { screen = Screen.SCHEDULE },
+            onOpenVault = { screen = Screen.VAULT },
+            onOpenTaskMemory = { screen = Screen.TASK_MEMORY },
         )
 
         when (screen) {
@@ -746,6 +756,15 @@ private fun AppRoot(
             }
             Screen.NUDGES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 NudgeSettingsScreen(onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+            }
+            Screen.SCHEDULE -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                ScheduledTasksScreen(onBack = { screen = Screen.SETTINGS }, resumeTick = resumeTick, modifier = Modifier.widthIn(max = 640.dp))
+            }
+            Screen.VAULT -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                VaultScreen(onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+            }
+            Screen.TASK_MEMORY -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                TaskMemoryScreen(onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
             }
             Screen.CONNECTORS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 ConnectorsScreen(

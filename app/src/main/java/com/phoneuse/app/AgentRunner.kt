@@ -23,6 +23,8 @@ import com.phoneuse.chat.ForgottenMemory
 import com.phoneuse.chat.MemoryRef
 import com.phoneuse.memory.AppTipStore
 import com.phoneuse.memory.AppTips
+import com.phoneuse.memory.AgentMemoryStore
+import com.phoneuse.memory.MemoryManager
 import com.phoneuse.memory.MemoryRanker
 import com.phoneuse.memory.MemoryStore
 import com.phoneuse.cards.CardSpec
@@ -57,7 +59,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import com.phoneuse.agent.FastPath
+import com.phoneuse.agent.RouteRecorder
+import com.phoneuse.agent.ToolDiet
+import com.phoneuse.memory.AppRoutes
 import com.phoneuse.agent.PauseGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -141,18 +145,19 @@ class AgentRunner(
     private val usage: UsageStore,
     private val memories: MemoryStore,
     private val tips: AppTipStore,
+    /** Saved routes (flows that worked, replayed in one step); null = not offered or kept. */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
     private val conversationSearch: ConversationSearch,
     /** Connected MCP servers and Google; their tools are added to each run. */
     private val connectors: Connectors? = null,
+    /** Task memories (global preferences and per-app ways that worked); null = not injected or learned. */
+    private val taskMemory: AgentMemoryStore? = null,
 ) {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "uncaught runner error", e) },
     )
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    /** Routes that already worked in an app, on this phone (see [FastPath]); offered to a later task in that app. */
-    private val fastPaths = FastPathStore(context)
 
     /** The app guides saved on the phone (playbooks/): offered with the remembered tips when a run reaches an app. */
     private val playbooks = com.phoneuse.playbook.PlaybookStore.of(context.filesDir)
@@ -522,6 +527,21 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
+            val taskMemoryNote = if (policy.appTips) {
+                try {
+                    val store = taskMemory
+                    val picked = store?.let { pick -> MemoryManager.rank(null, text, pick.allAgent()) }.orEmpty()
+                    if (picked.isNotEmpty()) store?.touchedAgent(picked.map { it.id })
+                    MemoryManager.note(picked)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "reading task memories failed: ${e.javaClass.simpleName}")
+                    null
+                }
+            } else {
+                null
+            }
             val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
                 com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
             } else {
@@ -536,7 +556,7 @@ class AgentRunner(
             } else {
                 null
             }
-            val combinedNote = listOfNotNull(memoryNote, backgroundNote).joinToString("\n\n").ifBlank { null }
+            val runNote = listOfNotNull(memoryNote, taskMemoryNote, backgroundNote).joinToString("\n\n").ifBlank { null }
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -588,6 +608,21 @@ class AgentRunner(
                     true
                 },
             )
+            // A route from this run is learned by the executor's run_route replay as well as by the loop.
+            val routeRecorder = RouteRecorder()
+            // Saved routes that match this message, offered before the first step; null when none match.
+            val routeNote = if (policy.appTips) {
+                try {
+                    routes?.topRoutes(text)?.let { AppRoutes.note(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "reading saved routes failed: ${e.javaClass.simpleName}")
+                    null
+                }
+            } else {
+                null
+            }
             val gate = PauseGate().also { st.pauseGate = it }
             val loop = AgentLoop(
                 model,
@@ -625,6 +660,12 @@ class AgentRunner(
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
+                    // Saved routes: offered to the model as a note, replayed by run_route, learned at the end.
+                    routes = if (policy.appTips) routes else null,
+                    routeRecorder = if (policy.appTips) routeRecorder else null,
+                    // Only the tool families this request can need (see ToolDiet): a screen task does not pay for
+                    // file, phone and messaging schemas on every step.
+                    toolGroups = ToolDiet.groups(text),
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
@@ -634,14 +675,38 @@ class AgentRunner(
                 queue,
                 instructions = instructions,
                 pause = gate,
+                // The effort the user chose; each step gets that budget or the cheap one (see StepEffort).
+                effort = settings.reasoningEffort.first().name.lowercase(),
                 onTimings = { Log.i(TAG, "timing ${it.format()}") },
                 helperModel = helperModel,
+                // A saved route is offered before the first step, like a tip: one call instead of the same taps.
+                routeNote = routeNote,
                 appTips = if (policy.appTips) {
                     { pkg ->
-                        val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))
-                        val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
+                        val tip = AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP))?.takeIf { it.isNotBlank() }
+                        val learned = try {
+                            val picked = taskMemory?.let { pick -> MemoryManager.rank(pkg, text, pick.allAgent()) }.orEmpty()
+                            if (picked.isNotEmpty()) taskMemory?.touchedAgent(picked.map { it.id })
+                            MemoryManager.note(picked)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            null
+                        }
                         val guide = runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
-                        listOfNotNull(tip, fast, guide).joinToString("\n\n").takeIf { it.isNotEmpty() }
+                        listOfNotNull(tip, learned, guide).joinToString("\n\n").ifBlank { null }
+                    }
+                } else {
+                    null
+                },
+                routeRecorder = routeRecorder,
+                onRoute = if (policy.appTips) {
+                    { summary, route ->
+                        val store = routes
+                        val task = AppTips.task(summary)
+                        if (store != null && task != null) {
+                            store.addRoute(task, route.actions.toString(), route.slots, route.outline)
+                        }
                     }
                 } else {
                     null
@@ -649,7 +714,7 @@ class AgentRunner(
             )
             steps = st.runSteps
             steering = queue
-            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = combinedNote).collect { event ->
+            loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = runNote).collect { event ->
                 when (event) {
                     AgentEvent.Thinking -> {
                         st.modelCalls.incrementAndGet()
@@ -905,10 +970,8 @@ class AgentRunner(
             val task = AppTips.task(tip.summary)
             if (e.tipsOn && answer != null && !e.cancelled && task != null && tip.actions.isNotEmpty()) {
                 guarded("app tip") { tips.add(tip.packageName, task, AppTips.steps(tip.actions)) }
-                // A successful, mechanical route becomes a fast path for the next task in this app.
-                if (!tip.actions.any { it.contains("결제") || it.contains("구매") }) {
-                    guarded("fast path") { fastPaths.remember(tip.packageName, tip.actions) }
-                }
+                // The same finish leaves a readable line for the app; a failure here never touches the reply.
+                guarded("task memory") { taskMemory?.let { MemoryManager.learn(it, tip.packageName, tip.summary, tip.actions) } }
             }
         }
         val calls = e.modelCalls
@@ -1024,7 +1087,7 @@ class AgentRunner(
         mainHandler.post { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
     }
 
-    private fun routineTitle(routine: RoutineRun?): String? = routine?.let { tr("Routine · ${it.title}", "루틴 · ${it.title}") }
+    private fun routineTitle(routine: RoutineRun?): String? = routine?.let { it.titleLabel ?: tr("Routine · ${it.title}", "루틴 · ${it.title}") }
 
     /** make_routine: place names from memories or a geocode; Play services decides whether places work at all. */
     private fun routineAccess(): RoutineAccess {

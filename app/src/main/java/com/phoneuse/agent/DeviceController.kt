@@ -49,7 +49,7 @@ interface DeviceController {
      * overlay that blocks the user's touches, so nothing has to be lifted. False when it cannot; tap instead.
      */
     suspend fun click(node: UiNode, long: Boolean = false): Boolean = false
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 300): Boolean
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 550): Boolean
 
     /**
      * Press at (x1, y1), hold, move to (x2, y2) and let go: a list item carried to a new position, a slider handle

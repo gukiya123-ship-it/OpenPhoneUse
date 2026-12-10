@@ -45,10 +45,10 @@ object MemorySql {
 }
 
 /**
- * [MemoryStore] and [AppTipStore] on chat.db. Memories are few and short; [observe] reads them all, while the
- * prompt path ([candidates]) only reads full-text matches plus the most recent ones.
+ * [MemoryStore], [AppTipStore], [AppRouteStore] and [AgentMemoryStore] on chat.db. Memories are few and short;
+ * [observe] reads them all, while the prompt path ([candidates]) only reads full-text matches plus the most recent ones.
  */
-class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore {
+class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore, AppRouteStore, AgentMemoryStore {
     constructor(context: Context) : this(ChatDb.get(context))
 
     private val version = MutableStateFlow(0L)
@@ -181,6 +181,170 @@ class SqliteMemoryStore(private val db: ChatDb) : MemoryStore, AppTipStore {
 
     override suspend fun deleteAllTips() {
         write { w -> w.delete("app_tips", null, null) }
+    }
+
+    // ---- app routes -------------------------------------------------------------------------------
+
+    override suspend fun addRoute(task: String, actions: String, slots: Int, outline: String): Long = write { w ->
+        val t = MemoryStore.clean(task).take(AppRouteStore.MAX_TASK)
+        w.delete("app_routes", "lower(task) = lower(?)", arrayOf(t))
+        val id = w.insertOrThrow("app_routes", null, ContentValues().apply {
+            put("task", t)
+            put("actions", actions)
+            put("slots", slots)
+            put("outline", outline.take(AppRouteStore.MAX_OUTLINE))
+            put("uses", 0)
+            put("fails", 0)
+            put("created_at", System.currentTimeMillis())
+        })
+        // The least recently saved or replayed go first, so the ones the user keeps meeting stay.
+        w.execSQL(
+            "DELETE FROM app_routes WHERE id NOT IN " +
+                "(SELECT id FROM app_routes ORDER BY created_at DESC, id DESC LIMIT ${AppRouteStore.MAX_ROUTES})",
+        )
+        id
+    }
+
+    override suspend fun topRoutes(query: String, n: Int): List<AppRoute> = withContext(Dispatchers.IO) {
+        AppRoutes.rank(query, routes("SELECT $ROUTE_COLUMNS FROM app_routes"), n)
+    }
+
+    override suspend fun route(id: Long): AppRoute? = withContext(Dispatchers.IO) {
+        routes("SELECT $ROUTE_COLUMNS FROM app_routes WHERE id = $id").firstOrNull()
+    }
+
+    override suspend fun routeResult(id: Long, ok: Boolean) {
+        if (ok) {
+            write { w ->
+                w.execSQL(
+                    "UPDATE app_routes SET uses = uses + 1, fails = 0, created_at = ? WHERE id = ?",
+                    arrayOf(System.currentTimeMillis(), id),
+                )
+            }
+            return
+        }
+        // Two replays in a row that stop mean the app moved on: the route would keep failing.
+        write { w ->
+            w.execSQL("UPDATE app_routes SET fails = fails + 1 WHERE id = ?", arrayOf(id))
+            w.execSQL("DELETE FROM app_routes WHERE id = ? AND fails >= ${AppRouteStore.MAX_FAILS}", arrayOf(id))
+        }
+    }
+
+    override suspend fun deleteAllRoutes() {
+        write { w -> w.delete("app_routes", null, null) }
+    }
+
+    override suspend fun countRoutes(): Int = withContext(Dispatchers.IO) {
+        db.readable.rawQuery("SELECT COUNT(*) FROM app_routes", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
+    private fun routes(sql: String): List<AppRoute> = db.readable.rawQuery(sql, null).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                AppRoute(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getString(4), c.getInt(5), c.getInt(6), c.getLong(7)),
+            )
+        }
+    }
+
+    // ---- task memories ----------------------------------------------------------------------------
+
+    override fun observeAgent(): Flow<List<AgentMemory>> = version.map { agentMemories() }.flowOn(Dispatchers.IO)
+
+    override suspend fun allAgent(): List<AgentMemory> = withContext(Dispatchers.IO) { agentMemories() }
+
+    override suspend fun addAgent(scope: MemoryScope, packageName: String?, content: String, source: MemorySource): Long {
+        val text = MemoryStore.clean(content).take(AgentMemoryStore.MAX_CONTENT)
+        require(text.isNotEmpty()) { "empty memory" }
+        MemorySecrets.check(text)
+        val pkg = if (scope == MemoryScope.APP) packageName?.takeIf { it.isNotBlank() } else null
+        require(scope == MemoryScope.GLOBAL || pkg != null) { "an app memory needs its app" }
+        return write { w ->
+            val now = System.currentTimeMillis()
+            val same = w.rawQuery(
+                "SELECT id FROM agent_memories WHERE scope = ? AND IFNULL(package, '') = ? AND lower(content) = lower(?) LIMIT 1",
+                arrayOf(scope.wire, pkg.orEmpty(), text),
+            ).use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            if (same != null) {
+                w.update(
+                    "agent_memories",
+                    ContentValues().apply {
+                        put("source", source.wire)
+                        put("updated_at", now)
+                    },
+                    "id = ?",
+                    arrayOf(same.toString()),
+                )
+                same
+            } else {
+                val id = w.insertOrThrow("agent_memories", null, ContentValues().apply {
+                    put("scope", scope.wire)
+                    put("package", pkg)
+                    put("content", text)
+                    put("source", source.wire)
+                    put("hit_count", 0)
+                    put("created_at", now)
+                    put("updated_at", now)
+                })
+                w.execSQL(
+                    "DELETE FROM agent_memories WHERE id NOT IN " +
+                        "(SELECT id FROM agent_memories ORDER BY updated_at DESC, id DESC LIMIT ${AgentMemoryStore.MAX_MEMORIES})",
+                )
+                id
+            }
+        }
+    }
+
+    override suspend fun updateAgent(id: Long, content: String): Boolean {
+        val text = MemoryStore.clean(content).take(AgentMemoryStore.MAX_CONTENT)
+        if (text.isEmpty()) return false
+        MemorySecrets.check(text)
+        return write { w ->
+            w.update(
+                "agent_memories",
+                ContentValues().apply {
+                    put("content", text)
+                    put("updated_at", System.currentTimeMillis())
+                },
+                "id = ?",
+                arrayOf(id.toString()),
+            ) > 0
+        }
+    }
+
+    override suspend fun deleteAgent(id: Long): Boolean = write { w ->
+        w.delete("agent_memories", "id = ?", arrayOf(id.toString())) > 0
+    }
+
+    override suspend fun deleteAllAgent() {
+        write { w -> w.delete("agent_memories", null, null) }
+    }
+
+    override suspend fun touchedAgent(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        write { w ->
+            for (id in ids) w.execSQL("UPDATE agent_memories SET hit_count = hit_count + 1 WHERE id = ?", arrayOf(id))
+        }
+    }
+
+    private fun agentMemories(): List<AgentMemory> = db.readable.rawQuery(AgentMemorySql.ALL, null).use { c ->
+        buildList {
+            while (c.moveToNext()) add(
+                AgentMemory(
+                    id = c.getLong(0),
+                    scope = MemoryScope.fromWire(c.getString(1)),
+                    packageName = c.getString(2),
+                    content = c.getString(3),
+                    source = MemorySource.fromWire(c.getString(4)),
+                    hitCount = c.getInt(5),
+                    createdAt = c.getLong(6),
+                    updatedAt = c.getLong(7),
+                ),
+            )
+        }
+    }
+
+    private companion object {
+        const val ROUTE_COLUMNS = "id, task, actions, slots, outline, uses, fails, created_at"
     }
 
     // ---- helpers ----------------------------------------------------------------------------------

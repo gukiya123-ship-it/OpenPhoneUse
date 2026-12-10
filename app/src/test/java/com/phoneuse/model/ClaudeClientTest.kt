@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -73,11 +74,23 @@ class ClaudeClientTest {
         assertEquals("claude-opus-5-5", body["model"]!!.jsonPrimitive.content)
         assertEquals("adaptive", body["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals("medium", body["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        // A step's answer is a few hundred tokens; the ceiling keeps one step from streaming for half a minute.
+        assertEquals(ClaudeClient.MAX_TOKENS.toString(), body["max_tokens"]!!.jsonPrimitive.content)
         assertTrue(body["system"]!!.jsonArray[0].jsonObject.containsKey("cache_control"))
         val tools = body["tools"]!!.jsonArray.map { it.jsonObject }
         assertFalse(tools[0].containsKey("cache_control"))
         assertTrue(tools[1].containsKey("cache_control"))
         assertNull(body["temperature"])
+    }
+
+    @Test fun aTunedClientSendsItsOwnEffortAndCeiling() {
+        val tuned = client.tuned("low", 2_048) as ClaudeClient
+        val params = tuned.params("be helpful", tuned.messages(listOf(InputItem.UserText("hi"))), listOf(tool))
+        val body = Json.parseToJsonElement(com.anthropic.core.jsonMapper().writeValueAsString(params._body())).jsonObject
+        assertEquals("low", body["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertEquals("2048", body["max_tokens"]!!.jsonPrimitive.content)
+        // Asking for what it already uses keeps the same client.
+        assertSame(client, client.tuned("medium", null))
     }
 
     @Test fun parsesTextCallsCitationsAndUsageCountingCachedInput() {

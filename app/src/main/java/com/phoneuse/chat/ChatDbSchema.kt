@@ -6,7 +6,7 @@ package com.phoneuse.chat
  * [create] (as v3 does), so a new and an upgraded database end up with the same schema.
  */
 object ChatDbSchema {
-    const val VERSION = 8
+    const val VERSION = 10
 
     /** Version 2 as created: conversations and messages, with cards_json. */
     private val v2: List<String> = listOf(
@@ -96,6 +96,36 @@ object ChatDbSchema {
         "CREATE TABLE understand_calls (day TEXT PRIMARY KEY, n INTEGER NOT NULL, last_at INTEGER NOT NULL)",
     )
 
+    /**
+     * v9: routes ([AppRouteStore]) — flows that worked, kept as `batch` templates to replay in one step. Typed text
+     * is a slot, and a run whose steps could cost or change something is never stored.
+     */
+    private val v9: List<String> = listOf(
+        "CREATE TABLE app_routes (id INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, actions TEXT NOT NULL, " +
+            "slots INTEGER NOT NULL, outline TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0, " +
+            "fails INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)",
+        "CREATE INDEX idx_routes_created ON app_routes(created_at)",
+    )
+
+    /**
+     * v10: scheduled tasks ([com.phoneuse.schedule.ScheduledTaskStore]) — a prompt run at a set hour and minute,
+     * once or repeating by day, with the run's last status; and task memories ([com.phoneuse.memory.AgentMemoryStore])
+     * — short tips and preferences learned from runs, global or for one app. The existing `memories` table keeps
+     * what the user told about themselves; these are about doing tasks.
+     */
+    private val v10: List<String> = listOf(
+        "CREATE TABLE scheduled_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, " +
+            "prompt TEXT NOT NULL, hour INTEGER NOT NULL, minute INTEGER NOT NULL, repeat_type TEXT NOT NULL, " +
+            "days_of_week INTEGER NOT NULL DEFAULT 0, date TEXT, enabled INTEGER NOT NULL DEFAULT 1, " +
+            "unlock_before_run INTEGER NOT NULL DEFAULT 0, last_run_at INTEGER, last_run_status TEXT, " +
+            "conversation_id INTEGER, created_at INTEGER NOT NULL)",
+        "CREATE INDEX idx_scheduled_enabled ON scheduled_tasks(enabled)",
+        "CREATE TABLE agent_memories (id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, " +
+            "package TEXT, content TEXT NOT NULL, source TEXT NOT NULL, hit_count INTEGER NOT NULL DEFAULT 0, " +
+            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)",
+        "CREATE INDEX idx_agent_memories_scope ON agent_memories(scope, package)",
+    )
+
     /** On upgrade only: notifications from the last 48 hours wait for analysis, older ones are skipped. */
     private val v8Seed: List<String> = listOf(
         "INSERT INTO notification_facts (key, posted_at, status, ready_at) SELECT key, posted_at, " +
@@ -104,7 +134,7 @@ object ChatDbSchema {
     )
 
     /** The current schema, for a fresh install: the same statements an upgrade runs, so both end up equal. */
-    val create: List<String> = v2 + v3 + v4 + v5 + v6 + v7 + v8
+    val create: List<String> = v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10
 
     /**
      * After deleting everything (Settings "모든 데이터 지우기"): merges the full-text segments so deleted text
@@ -126,6 +156,8 @@ object ChatDbSchema {
         6 to v6,
         7 to v7,
         8 to v8 + v8Seed,
+        9 to v9,
+        10 to v10,
     )
 
     /** The statements that take a database from [from] to [to], in order. */

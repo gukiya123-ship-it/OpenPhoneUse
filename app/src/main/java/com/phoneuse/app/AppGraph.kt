@@ -18,6 +18,7 @@ import com.phoneuse.connectors.ConnectorStore
 import com.phoneuse.connectors.Connectors
 import com.phoneuse.files.AttachmentStore
 import com.phoneuse.memory.SqliteMemoryStore
+import com.phoneuse.security.SecureVault
 import com.phoneuse.usage.UsageStore
 import com.phoneuse.ui.chat.ConversationDrafts
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,10 @@ object AppGraph {
 
     /** User memories and app tips, in chat.db. */
     lateinit var memories: SqliteMemoryStore
+        private set
+
+    /** The device PIN or pattern and the user's small secrets, sealed with an AndroidKeyStore key. */
+    lateinit var vault: SecureVault
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -193,12 +198,13 @@ object AppGraph {
         }
         usage = UsageStore(app)
         memories = SqliteMemoryStore(app)
+        vault = SecureVault(app)
         connectors = Connectors(
             http,
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),
             log = { android.util.Log.w("Connectors", it) },
         )
-        runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors)
+        runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, memories, SqliteConversationSearch(app), connectors, memories)
         // A run the previous process died in left its question unanswered: say so in that conversation.
         val startedAt = System.currentTimeMillis()
         scope.launch {
@@ -218,6 +224,8 @@ object AppGraph {
         }
         // Routines: alarms, geofences and deferred runs; needs the runner.
         com.phoneuse.routine.RoutineSystem.get(app)
+        // Scheduled tasks: the alarms are armed again on every start, after a reboot and on a clock change.
+        com.phoneuse.schedule.ScheduledTaskSystem.start(app)
         // Home-screen widgets follow the runner, routines, tiles and memories from here.
         com.phoneuse.widget.WidgetSync.start(app)
         // "알아서 챙기기": the 15-minute check starts here (and again after a reboot, which starts the process).

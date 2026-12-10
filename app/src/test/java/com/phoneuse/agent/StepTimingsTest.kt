@@ -25,6 +25,29 @@ class StepTimingsTest {
         assertEquals("step=2 model=1ms in=0ch | get_screen+finish 40ms settle=0ms read=30ms screen=10ch", t.format())
     }
 
+    @Test fun formatsTheEffortAndATruncatedScreen() {
+        val t = StepTimings(
+            step = 4, modelMs = 1200, inputChars = 9000, effort = "low",
+            tools = listOf("scroll"), toolMs = 300, readMs = 90, screenChars = 800, truncated = true, autoClosed = 1,
+        )
+        assertEquals(
+            "step=4 model=1200ms in=9000ch effort=low | scroll 300ms settle=0ms read=90ms screen=800ch TRUNCATED popups=1",
+            t.format(),
+        )
+    }
+
+    @Test fun toolClockCountsTruncatedReadsAndClosedPopups() {
+        val c = ToolClock()
+        c.read(30, 1200, truncated = true)
+        c.autoClosed()
+        c.autoClosed()
+        assertEquals(true, c.screenTruncated)
+        assertEquals(2, c.autoClosed)
+        c.reset()
+        assertEquals(false, c.screenTruncated)
+        assertEquals(0, c.autoClosed)
+    }
+
     @Test fun toolClockAccumulatesAndResets() {
         val c = ToolClock()
         c.settled(200, "no_change")

@@ -58,15 +58,22 @@ class ChatCompletionsClient(
         onTextDelta: (String) -> Unit,
     ): ModelTurn {
         var effort = options.effort.takeIf { effortKey() !in noEffort }
+        var maxTokens = (options.maxOutputTokens ?: MAX_OUTPUT_TOKENS).takeIf { effortKey() !in noMaxTokens }
         val names = tools.map { it.name }
         while (true) {
             try {
-                return send(body(instructions, input, tools, effort), names, onTextDelta)
+                return send(body(instructions, input, tools, effort, maxTokens), names, onTextDelta)
             } catch (e: ModelException) {
                 // Some models take no reasoning_effort: drop it for the rest of the session and try again.
                 if (e.status == 400 && effort != null && rejectsEffort(e.message)) {
                     noEffort += effortKey()
                     effort = null
+                    continue
+                }
+                // A server with its own idea of the output limit: ask without one rather than fail the run.
+                if (e.status == 400 && maxTokens != null && rejectsMaxTokens(e.message)) {
+                    noMaxTokens += effortKey()
+                    maxTokens = null
                     continue
                 }
                 // A plain OpenAI-compatible server may not know stream_options either; ask without it.
@@ -79,7 +86,21 @@ class ChatCompletionsClient(
         }
     }
 
-    internal fun body(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, effort: String?): String =
+    /** A copy with another effort or ceiling; the connection pool is shared. */
+    override fun tuned(effort: String?, maxOutputTokens: Int?): ModelClient =
+        if ((effort ?: options.effort) == options.effort &&
+            (maxOutputTokens ?: options.maxOutputTokens) == options.maxOutputTokens
+        ) {
+            this
+        } else {
+            ChatCompletionsClient(
+                endpoint, apiKey,
+                options.copy(effort = effort ?: options.effort, maxOutputTokens = maxOutputTokens ?: options.maxOutputTokens),
+                http,
+            )
+        }
+
+    internal fun body(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, effort: String?, maxTokens: Int?): String =
         buildJsonObject {
             put("model", options.model)
             put("messages", messages(instructions, input))
@@ -89,6 +110,8 @@ class ChatCompletionsClient(
                 put("stream_options", buildJsonObject { put("include_usage", true) })
             }
             effort?.let { put("reasoning_effort", it) }
+            // A step needs a few hundred tokens; without a ceiling a thinking model may stream for half a minute.
+            maxTokens?.let { put("max_tokens", it) }
         }.toString()
 
     private fun messages(instructions: String, input: List<InputItem>): JsonArray = buildJsonArray {
@@ -179,6 +202,13 @@ class ChatCompletionsClient(
     private fun rejectsStreamOptions(message: String?): Boolean =
         message != null && (message.contains("stream_options", ignoreCase = true) ||
             message.contains("include_usage", ignoreCase = true))
+
+    /** A server that refuses the output limit ([MAX_OUTPUT_TOKENS]) names it in the 400. */
+    private fun rejectsMaxTokens(message: String?): Boolean {
+        val m = message?.lowercase() ?: return false
+        return ("max_tokens" in m || "max_tokens_to_sample" in m) &&
+            listOf("unsupported", "unknown", "unrecog", "extra", "not permitted", "invalid").any { it in m }
+    }
 
     private suspend fun send(body: String, tools: List<String>, onTextDelta: (String) -> Unit): ModelTurn {
         val url = endpoint.baseUrl + "chat/completions"
@@ -362,6 +392,12 @@ class ChatCompletionsClient(
 
         /** baseUrl|model pairs that rejected stream_options; it is left out for them from then on. */
         private val noStreamOptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** baseUrl|model pairs that rejected max_tokens; no ceiling is asked for there. */
+        private val noMaxTokens: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Output ceiling of one call (thinking included) when the caller names none; see OpenAiResponsesClient. */
+        const val MAX_OUTPUT_TOKENS = 4_096
 
         /** The ids a [Endpoint] lists at `GET models`, "models/" prefix removed. Blocking. */
         fun listModels(endpoint: Endpoint, apiKey: String, http: OkHttpClient): List<String> {

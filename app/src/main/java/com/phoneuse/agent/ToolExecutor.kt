@@ -25,6 +25,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.hypot
 
 data class ToolResult(
@@ -94,6 +96,15 @@ class ToolExecutor(
     private val inlineRisk: Boolean = false,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
+    /** Saved routes this run may replay (see [RouteReplay]); null leaves run_route out of the tool list. */
+    private val routes: com.phoneuse.memory.AppRouteStore? = null,
+    /** The run's route learner, told when a replay stops partway; null = not learning. */
+    private val routeRecorder: RouteRecorder? = null,
+    /**
+     * The families of tools this request needs (see [ToolDiet]); every family when not given. The runner picks them
+     * from the message, so a run of screen work does not carry file, phone and messaging tools it cannot use.
+     */
+    private val toolGroups: Set<ToolDiet.Group> = ToolDiet.Group.entries.toSet(),
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -233,8 +244,13 @@ class ToolExecutor(
     /** Tools whose output is the user's own words or data (see [ToolModule.userText]). */
     private val userText: Set<String> = modules.flatMapTo(HashSet()) { it.userText }
 
-    /** Every module's offered tools, in registry order (the model prompt; see ToolSpecsPinTest). */
-    val specs: List<ToolSpec> = modules.flatMap { m -> m.offered.let { offered -> m.specs.filter { it.name in offered } } }
+    /**
+     * Every module's offered tools, in registry order (the model prompt; see ToolSpecsPinTest), less the families
+     * this request does not need (see [toolGroups]).
+     */
+    val specs: List<ToolSpec> = modules.flatMap { m ->
+        m.offered.let { offered -> m.specs.filter { it.name in offered && ToolDiet.allows(it.name, toolGroups) } }
+    }
 
     /** [DeviceController.interruptions] when the screen was last read; a newer count makes indices stale. */
     private var seenInterruptions: Int? = null
@@ -257,6 +273,9 @@ class ToolExecutor(
     }
 
     private var lastRead: ScreenRead? = null
+
+    /** Closes an interruption by itself where waiting for the model would only repeat the same tap (see [PopupAutoClose]). */
+    private val popupAutoClose = PopupAutoClose()
 
     /** The pending [ScreenWatch] of the last screen read, if that read ended early; clears it. */
     fun takeWatch(): ScreenWatch? = watch.also { watch = null }
@@ -312,6 +331,11 @@ class ToolExecutor(
                 return screenResult("STOPPED: $UNSEEN Nothing was done.", refresh())
             }
             val screen = current ?: if (call.name in SCREEN_TOOLS) refresh() else null
+            // A saved route is carried out as a batch the model wrote would be: every check and card applies.
+            if (call.name == RouteReplay.TOOL) {
+                val store = routes ?: return error("run_route is not available")
+                return RouteReplay.run(call, screen, store, this, routeRecorder)
+            }
             // An app that hides its screen from capture is never operated (see PROTECTED); leaving it is still allowed.
             if (screen != null && call.name in SCREEN_TOOLS &&
                 (screen.captureBlocked || protectedApps[screen.packageName] == true)
@@ -319,7 +343,7 @@ class ToolExecutor(
                 throw WithheldScreen(screen)
             }
             if (screen != null && call.name in REPEAT_WATCHED) {
-                repeatNote(call.name, call.argumentsJson, screen)?.let { return screenResult(it, screen) }
+                repeatNote(call.name, args, screen)?.let { return screenResult(it, screen) }
             }
             dispatch(call, args, screen)
         } catch (e: ScreenInterruptedException) {
@@ -361,7 +385,8 @@ class ToolExecutor(
      * interruption count, the element a step acted on, the app last launched and the settle after each step.
      */
     private inner class ScreenModule : ToolModule {
-        override val specs: List<ToolSpec> get() = ScreenToolSpecs.all
+        override val specs: List<ToolSpec>
+            get() = if (routes != null) ScreenToolSpecs.all + RouteReplay.SPEC else ScreenToolSpecs.all
 
         override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult {
             val current = context.screen
@@ -390,25 +415,42 @@ class ToolExecutor(
      */
     private var actedOn: CompressedScreen? = null
 
-    /** The last step that changed the screen (tool + arguments) and the screen it was aimed at. */
+    /** The last step that changed the screen (the control it aimed at) and the screen it was aimed at. */
     private var lastTriedStep: String? = null
     private var lastTriedScreen: Int? = null
 
-    /** How many times in a row that same step was tried on that same, unchanged screen. */
+    /** How many times in a row that same control was tried on that same, unchanged screen. */
     private var sameTried = 0
 
     /**
-     * Stops a step that keeps being sent to a screen that does not move: the same tool with the same arguments,
-     * on the same screen three times. A fourth try cannot work, so the model is told to leave instead (back,
-     * scroll, another route) and the step is not run. Null while the step may run.
+     * Stops a step that keeps being sent to a screen that does not move: the same control, on the same screen, three
+     * times. The control is recognised by its label, not by the arguments, so sending it again by another number, by
+     * its coordinates or with different typed text counts as the same try. A fourth try cannot work, so the model is
+     * told to leave instead (back, scroll, another route) and the step is not run. Null while the step may run.
      */
-    private fun repeatNote(name: String, argsJson: String, screen: CompressedScreen): String? {
-        val signature = name + '\u0000' + argsJson
+    private fun repeatNote(name: String, args: JsonObject, screen: CompressedScreen): String? {
+        val signature = targetKey(name, args, screen)
         val hash = screen.text.hashCode()
         sameTried = if (signature == lastTriedStep && hash == lastTriedScreen) sameTried + 1 else 1
         lastTriedStep = signature
         lastTriedScreen = hash
         return if (sameTried >= REPEAT_LIMIT) REPEAT_STOPPED else null
+    }
+
+    /**
+     * What the step aimed at, so the same control is recognised across the ways of naming it: the app and the
+     * element's own label (a field by its hint). A point, or an element with no label at all, is only itself.
+     */
+    private fun targetKey(name: String, args: JsonObject, screen: CompressedScreen): String {
+        val index = args.int("index")
+        val label = when {
+            index != null -> screen.elements[index]
+                ?.let { n -> n.hint?.takeIf { it.isNotBlank() } ?: screen.fullLabels[index] }
+            else -> args.str("target")
+        }?.trim()
+        // A point, or an unlabelled icon, can only be compared by what was sent.
+        if (label.isNullOrBlank()) return name + '\u0000' + args.toString()
+        return name + '\u0000' + (screen.packageName ?: "") + '\u0000' + label.take(40)
     }
 
     /** The live screen: [live] when the caller just read it (batch steps after the first), else read now. */
@@ -1083,14 +1125,19 @@ class ToolExecutor(
         var cleared = 0
         while (cleared < 2) {
             val popup = screen.popup ?: break
+            // Only an unambiguous interruption, and rarely: see [PopupAutoClose].
+            if (!popupAutoClose.allows(popup, System.currentTimeMillis())) break
             if (!device.click(popup.close, false)) break
             cleared++
+            popupAutoClose.closed(System.currentTimeMillis())
+            clock.autoClosed()
             lastRead = null
-            device.settleAfterAction(screen.text, SettleKind.ACTION)
+            // A quick settle: the popup goes away at once, and the full wait here cost a step a second or two.
+            device.settleQuick(screen.text, SettleKind.ACTION)
             seenInterruptions = device.interruptions()
             screen = readTree()
         }
-        clock.read(sinceMs(readStart), screen.text.length)
+        clock.read(sinceMs(readStart), screen.text.length, screen.truncated)
         if (remaining > 0) watch = ScreenWatch(screen.text.hashCode(), remaining, ScreenJournal.fingerprint(screen))
         return screen
     }
@@ -1116,7 +1163,7 @@ class ToolExecutor(
         seenInterruptions = device.interruptions()
         val readStart = System.nanoTime()
         val screen = readTree()
-        clock.read(sinceMs(readStart), screen.text.length)
+        clock.read(sinceMs(readStart), screen.text.length, screen.truncated)
         return screen
     }
 
@@ -1254,6 +1301,17 @@ class ToolExecutor(
     /** Nothing done: the screen the model aimed at may be gone; it gets the fresh screen to retry on. */
     private suspend fun interrupted(): ToolResult = screenResult("STOPPED: $INTERRUPTED Nothing more was done; use the screen below.", refresh())
 
+    /**
+     * Carries out [actions] (a saved route's steps) as one batch, through the same path a batch the model wrote
+     * takes, so every label wait, risk check and confirmation card applies. [current] is the screen the model saw;
+     * the route usually opens its own app first.
+     */
+    internal suspend fun replayRoute(actions: JsonArray, current: CompressedScreen?): ToolResult =
+        executeInner(
+            InputItem.FunctionCall("route", "batch", buildJsonObject { put("actions", actions) }.toString()),
+            current,
+        )
+
     // ---- argument helpers ---------------------------------------------------------------------
 
     private fun parseArgs(json: String): JsonObject {
@@ -1374,7 +1432,7 @@ class ToolExecutor(
         )
         private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
-        private const val DEFAULT_SWIPE_MS = 300
+        private const val DEFAULT_SWIPE_MS = 550
 
         /** long_press then move: the hold a reorder or a slider handle needs before it follows the finger. */
         private const val DEFAULT_DRAG_MS = 800
@@ -1405,7 +1463,7 @@ class ToolExecutor(
         /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route",
+            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "run_route",
         )
         /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
         val BACKGROUND_TOOLS: Set<String> = setOf(
@@ -1442,7 +1500,7 @@ class ToolExecutor(
 
         /** Told to the model instead of running the step that keeps failing to move the screen. */
         private const val REPEAT_STOPPED =
-            "STOPPED: this exact step was already tried twice on this same screen and nothing changed. Nothing was done. " +
+            "STOPPED: this same control was already tried twice on this same screen and nothing changed. Nothing was done. " +
                 "Do not send it again: escape with press_key back, scroll the screen somewhere else, or take another route " +
                 "(the app's own search, another tab, a deep link)."
 

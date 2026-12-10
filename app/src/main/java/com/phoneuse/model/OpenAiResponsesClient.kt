@@ -51,6 +51,20 @@ class OpenAiResponsesClient(
         onTextDelta: (String) -> Unit,
     ): ModelTurn = next(instructions, input, tools, onTextDelta) {}
 
+    /** A copy with another effort or ceiling; the connection pool is shared, so only the options change. */
+    override fun tuned(effort: String?, maxOutputTokens: Int?): ModelClient =
+        if ((effort == null && maxOutputTokens == null) || (effort ?: options.effort) == options.effort &&
+            (maxOutputTokens ?: options.maxOutputTokens) == options.maxOutputTokens
+        ) {
+            this
+        } else {
+            OpenAiResponsesClient(
+                auth,
+                options.copy(effort = effort ?: options.effort, maxOutputTokens = maxOutputTokens ?: options.maxOutputTokens),
+                http,
+            )
+        }
+
     override suspend fun next(
         instructions: String,
         input: List<InputItem>,
@@ -91,6 +105,10 @@ class OpenAiResponsesClient(
                     carry && rejectsReasoning(e.message) -> {
                         carry = false
                         droppedCarry = true
+                    }
+                    // A backend that knows no output ceiling: ask without it, as with every other droppable field.
+                    rejectsField(e.message, "max_output_tokens") -> {
+                        rejected += verbosityKey() + "|max_output_tokens"
                     }
                     else -> throw e
                 }
@@ -137,6 +155,8 @@ class OpenAiResponsesClient(
             // Lets update_plan and data lookups go along with an action; the agent loop runs at most one phone action per turn.
             if (!off("parallel_tool_calls")) put("parallel_tool_calls", true)
             if (!off("reasoning")) put("reasoning", buildJsonObject { put("effort", options.effort) })
+            // A step needs a few hundred tokens; without a ceiling a thinking model may stream for half a minute.
+            if (!off("max_output_tokens")) put("max_output_tokens", options.maxOutputTokens ?: MAX_OUTPUT_TOKENS)
             if (!off("prompt_cache_key")) options.promptCacheKey?.let { put("prompt_cache_key", it) }
             if (!off("text")) verbosity?.let { v -> put("text", buildJsonObject { put("verbosity", v) }) }
             if (options.fast && !off("service_tier")) put("service_tier", "priority")
@@ -156,6 +176,13 @@ class OpenAiResponsesClient(
 
     /** Only an error that names verbosity: other 400s that mention some "text" field are real errors. */
     private fun rejectsVerbosity(message: String?): Boolean = message?.contains("verbosity", ignoreCase = true) == true
+
+    /** An error that names [field] as unknown, unsupported or not allowed. */
+    private fun rejectsField(message: String?, field: String): Boolean {
+        val m = message?.lowercase() ?: return false
+        if (!m.contains(field)) return false
+        return listOf("unsupported", "unknown", "unrecognized", "not allowed", "invalid", "extra").any { it in m }
+    }
 
     /**
      * Only an error about the include parameter or encrypted reasoning itself: a 400 about reasoning.effort or an
@@ -485,8 +512,18 @@ class OpenAiResponsesClient(
         /** The namespace the tools go in when a backend takes no top-level function tools (the ChatGPT plan route). */
         const val NAMESPACE = "phone"
 
-        /** Request fields that may be left out when a backend rejects them. */
-        private val DROPPABLE = setOf("prompt_cache_key", "service_tier", "parallel_tool_calls", "include", "text", "tools", "reasoning")
+        /** Request fields that may be left out when a backend rejects them (see [DROPPABLE]). */
+        private val DROPPABLE = setOf(
+            "prompt_cache_key", "service_tier", "parallel_tool_calls", "include", "text", "tools", "reasoning",
+            "max_output_tokens",
+        )
+
+        /**
+         * Output ceiling of one call (thinking included) when the caller names none. A screen step needs a few
+         * hundred tokens; the ceiling only cuts the long tail that made single steps take tens of seconds, and
+         * an answer that does hit it still comes back with what was finished (see [incomplete]).
+         */
+        const val MAX_OUTPUT_TOKENS = 4_096
 
         /** baseUrl|model|field entries a backend rejected as unsupported; not sent to it again this session. */
         val rejected: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

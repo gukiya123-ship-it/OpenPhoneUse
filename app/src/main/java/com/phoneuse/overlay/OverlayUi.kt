@@ -91,8 +91,8 @@ import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.delay
 
 /** The agent-activity blue stays the same in light and dark (OverlayRunning board). */
-private val GlowEdge = Color(0xFFE4572E)
-private val GlowSoft = Color(0xFFF08A66)
+private val GlowEdge = Color(0xFF00CEC8)
+private val GlowSoft = Color(0xFF66E2DE)
 private val Halo = Color(0xFFE4572E)
 
 private const val GLOW_STEPS = 24
