@@ -136,7 +136,18 @@ class SttTest {
         assertEquals(SttModels.DEFAULT, SttModels.of(null))
         assertEquals("gpt-4o-transcribe", SttModels.of(" gpt-4o-transcribe "))
         assertTrue(SttModels.of("whisper-9-future").isNotEmpty())
-        assertTrue(SttModels.label(SttModels.DEFAULT).contains("Whisper"))
+        assertTrue(SttModels.label(SttModels.DEFAULT).contains("GPT-4o"))
+        assertEquals("gpt-4o-transcribe", SttModels.DEFAULT)
+    }
+
+    @Test fun theDefaultLeadsTheListAndTheRetiredModelIsGone() {
+        assertEquals(SttModels.DEFAULT, SttModels.ALL.first())
+        assertFalse(SttModels.ALL.contains("whisper-large-v3-turbo"))
+        // A phone that saved the old default lands on the model that transcribes there instead.
+        assertEquals(SttModels.DEFAULT, SttModels.of("whisper-large-v3-turbo"))
+        assertEquals(SttModels.DEFAULT, SttModels.of(" whisper-large-v3-turbo "))
+        // A model this build does not list keeps working, so a newer build's choice is not overwritten.
+        assertEquals("gemini-3.5-transcribe", SttModels.of("gemini-3.5-transcribe"))
     }
 
     @Test fun theAnswerIsReadFromEveryShapeServersUse() {

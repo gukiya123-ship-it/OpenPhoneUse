@@ -296,11 +296,6 @@ fun DockContent(
                     opened = true
                     focusOnOpen = true
                 },
-                onVoice = {
-                    // The panel opens so the heard words land in its field, ready to send as a steer.
-                    opened = true
-                    onVoice()
-                },
             )
             else -> WorkCard(
                 state = state,
@@ -562,7 +557,7 @@ private fun StatusHeader(phase: AgentPhase, paused: Boolean, onStop: () -> Unit,
 /**
  * The dock folded to one line while the agent operates the phone: the step it is on, a 지시 button that opens the
  * panel with the field ready to type, Stop, and a tap anywhere to open the panel. It keeps the app's own screen
- * (and the agent's touch on it) visible.
+ * (and the agent's touch on it) visible. The 🎤 lives in the chat input below, so the bar carries no second one.
  */
 @Composable
 private fun CompactBar(
@@ -572,8 +567,6 @@ private fun CompactBar(
     onResume: () -> Unit,
     onOpen: () -> Unit,
     onInstruct: () -> Unit,
-    /** Speaking a steer while the app is operated: the panel opens with the words in its field. */
-    onVoice: () -> Unit,
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
@@ -609,27 +602,9 @@ private fun CompactBar(
             )
             PauseChip(state.paused, onPause, onResume)
             StopChip(onStop)
-            // The mic stays beside 지시 while the agent works: say the correction instead of typing it.
-            MicChip(onVoice)
             InstructChip(onInstruct)
         }
     }
-
-/** The compact bar's mic, beside 지시: the same soft chip, so a spoken correction is one tap away. */
-@Composable
-private fun MicChip(onClick: () -> Unit) {
-    val c = pu
-    Box(
-        Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .background(c.accentSoft)
-            .clickable(role = Role.Button, onClickLabel = tr("Speak an instruction", "말로 지시"), onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(PuIcons.Mic, tr("Voice input", "음성 입력"), tint = c.accentText, modifier = Modifier.size(15.dp))
-    }
-}
 
 /**
  * The one tap that corrects a run mid-task: the panel opens with its field focused and the keyboard up, so the

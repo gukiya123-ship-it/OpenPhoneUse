@@ -30,25 +30,40 @@ object SttModels {
     /** A server that carries the same key the chat model uses. */
     const val DEFAULT_BASE = "https://api.cheaperinference.com/v1/"
 
-    /** CheaperInference's speech models; the default is fast and balanced in Korean. */
-    const val DEFAULT = "whisper-large-v3-turbo"
+    /**
+     * The model a fresh install and a retired choice land on. On the user's phone `gpt-4o-transcribe` heard Korean
+     * speech where `whisper-large-v3-turbo` came back empty, so it leads the list.
+     */
+    const val DEFAULT = "gpt-4o-transcribe"
 
     val ALL = listOf(
-        "whisper-large-v3-turbo",
         "gpt-4o-transcribe",
+        "gemini-3.5-transcribe",
         "grok-stt",
         "mai-transcribe-2",
-        "gemini-3.5-transcribe",
         "whisper-1",
     )
 
-    /** [id] when it is one of [ALL], else [DEFAULT]; a stored id from a newer build keeps working. */
-    fun of(id: String?): String = id?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT
+    /**
+     * Ids a previous build could have saved and this one no longer offers. `whisper-large-v3-turbo` still answers
+     * 200 on the endpoint here, but on the phone a take through it came back empty, so a stored choice of it is
+     * read as [DEFAULT] instead of leaving the user on a model that does not transcribe.
+     */
+    val RETIRED = mapOf("whisper-large-v3-turbo" to DEFAULT)
+
+    /**
+     * [id] when it still means something, else [DEFAULT]: a retired id is replaced, and an id from a newer build
+     * that this one does not know is kept, so the server decides instead of the app.
+     */
+    fun of(id: String?): String {
+        val stored = id?.trim()?.takeIf { it.isNotEmpty() } ?: return DEFAULT
+        return RETIRED[stored] ?: stored
+    }
 
     /** What Settings shows for a model id. */
     fun label(id: String): String = when (id) {
-        "whisper-large-v3-turbo" -> "Whisper Large v3 Turbo · 빠르고 한국어 균형"
-        "gpt-4o-transcribe" -> "GPT-4o Transcribe · 고유명사에 강함"
+        "gpt-4o-transcribe" -> "GPT-4o Transcribe · 고유명사에 강함 (기본)"
+        "whisper-large-v3-turbo" -> "Whisper Large v3 Turbo · 기기에서 인식이 비어 버려 더 이상 쓰지 않아요"
         "grok-stt" -> "Grok STT"
         "mai-transcribe-2" -> "MAI Transcribe 2"
         "gemini-3.5-transcribe" -> "Gemini 3.5 Transcribe"

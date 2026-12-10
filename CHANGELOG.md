@@ -2,6 +2,13 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.32] - 2026-12-11
+
+- **작업 중 막대에서 마이크를 뺐어요.** 폰을 조작하는 동안 아래에 뜨는 한 줄 막대(`앱 목록 · 일시정지 · 중단 · 지시`)에서 `중단` 옆 🎤를 없앴어요. 말로 지시하려면 바로 아래 채팅 입력칸의 🎤를 누르면 되고, 입력칸과 일시정지 창의 🎤는 그대로예요.
+- **AI 음성 인식 기본 모델이 `gpt-4o-transcribe`가 됐어요.** 실기기에서 `whisper-large-v3-turbo`로는 말이 받아 적히지 않고 `gpt-4o-transcribe`로는 잘 들려서, 새로 설치한 앱과 모델을 한 번도 고르지 않은 앱은 `gpt-4o-transcribe`로 시작해요.
+- **예전에 `whisper-large-v3-turbo`를 저장해 둔 기기도 그대로 잘 돼요.** 저장된 값이 남아 있어도 앱이 `gpt-4o-transcribe`로 읽어서, 설정을 다시 고르지 않아도 말이 받아 적혀요. 더 이상 목록에 없는 그 모델은 선택지에서도 빠졌어요(모델 목록: `gpt-4o-transcribe`, `gemini-3.5-transcribe`, `grok-stt`, `mai-transcribe-2`, `whisper-1`).
+- v0.0.31의 치퍼 AI 음성 인식·`scroll_until`·오버레이 음성 창·아쿠아 테마·플로팅 빛·드로어 키보드는 그대로예요.
+
 ## [0.0.31] - 2026-12-10
 
 - **말이 뭉개져도 더 잘 알아들어요.** 마이크(채팅 하단 🎤, 플로팅 오버레이의 🎤, 작업 중 지시)로 말하면 안드로이드 음성 인식 대신 치퍼 인퍼런스의 음성 인식(기본 `whisper-large-v3-turbo`)이 받아 적어요. 16kHz 모노로 녹음해 WAV로 만들어 `/v1/audio/transcriptions`로 보내고, `language=ko`와 함께 폰유즈·카카오톡·당근마켓·쿠팡·중앙대·eClass·토스 같은 자주 쓰는 이름을 `prompt`로 같이 보내서 고유명사와 뭉개진 발음이 제대로 잡혀요. 서버가 `prompt`를 모르면 `prompt` 없이 한 번 더 보내고, 키가 없거나 연결·키 오류면 안드로이드 음성 인식으로 자동 폴백해요.

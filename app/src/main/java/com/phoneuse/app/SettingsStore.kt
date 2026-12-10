@@ -291,7 +291,7 @@ class SettingsStore internal constructor(
      */
     val sttEnabled: Flow<Boolean> = store.data.map { it[STT_ON] ?: true }
 
-    /** Settings "AI 음성 인식 모델": the transcription model (default whisper-large-v3-turbo). */
+    /** Settings "AI 음성 인식 모델": the transcription model (default gpt-4o-transcribe; a retired id is replaced). */
     val sttModel: Flow<String> = store.data.map { prefs -> SttModels.of(prefs[STT_MODEL]) }
 
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
