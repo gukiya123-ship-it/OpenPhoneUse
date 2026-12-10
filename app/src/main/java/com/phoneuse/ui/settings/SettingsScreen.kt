@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
 import com.phoneuse.app.AuthMode
@@ -541,13 +540,9 @@ fun SettingsScreen(
 
             Section(tr("About", "정보"))
             Group {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(tr("Version", "버전"), Modifier.weight(1f), fontSize = 15.sp, color = c.text)
-                    Text(BuildConfig.VERSION_NAME, style = MonoStyle, fontSize = 13.5.sp, color = c.textSub)
-                }
+                // The version, the update button and what it is doing, as one block; the update card carries the
+                // version number, so there is no separate "버전" row above it any more.
+                UpdateCard(http = http, scope = scope, resumeTick = resumeTick, first = true)
                 SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }

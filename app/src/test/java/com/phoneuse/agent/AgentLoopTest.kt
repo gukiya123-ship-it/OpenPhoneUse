@@ -322,7 +322,7 @@ class AgentLoopTest {
         assertEquals(5, model.calls)
         // 1 s, 2 s, 4 s, 8 s plus jitter.
         assertTrue(currentTime.toString(), currentTime in 15_000..22_500)
-        assertEquals(AgentEvent.Failed("모델 호출 실패: boom"), events.last())
+        assertEquals(AgentEvent.Failed("모델 호출 실패: boom", reason = StopReason.MODEL_ERROR), events.last())
     }
 
     @Test fun rateLimitWaitsWhatTheServerAsksForUpToThirtySeconds() = runTest {
@@ -350,7 +350,7 @@ class AgentLoopTest {
             val model = FakeModelClient(listOf(ModelException(429, text, code = ModelException.PLAN_USAGE_LIMIT, retryable = false)))
             val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
             assertEquals(1, model.calls)
-            assertEquals(AgentEvent.Failed(text, ModelException.PLAN_USAGE_LIMIT), events.last())
+            assertEquals(AgentEvent.Failed(text, ModelException.PLAN_USAGE_LIMIT, StopReason.MODEL_ERROR), events.last())
         }
     }
 
@@ -382,7 +382,7 @@ class AgentLoopTest {
         val model = FakeModelClient(listOf(ModelException(400, "bad request")))
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
         assertEquals(1, model.calls)
-        assertEquals(AgentEvent.Failed("모델 호출 실패: bad request"), events.last())
+        assertEquals(AgentEvent.Failed("모델 호출 실패: bad request", reason = StopReason.MODEL_ERROR), events.last())
     }
 
     @Test fun serviceLossFailsWithMessage() = runTest {
@@ -397,7 +397,7 @@ class AgentLoopTest {
         val model = FakeModelClient(List(10) { tap() })
         val events = rig(model, maxSteps = 3).loop.run(emptyList(), "t", observeFirst = true).toList()
         assertEquals(3, model.calls)
-        assertEquals(AgentEvent.Failed("단계 한도 초과"), events.last())
+        assertEquals(AgentEvent.Failed("단계 한도 초과", reason = StopReason.STEP_LIMIT), events.last())
     }
 
     @Test fun observeFirstReportsDeviceUseBeforeObserving() = runTest {

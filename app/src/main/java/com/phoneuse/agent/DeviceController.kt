@@ -68,6 +68,22 @@ interface DeviceController {
 
     /** direction: "up"|"down"|"left"|"right". A null node swipes across the screen center. */
     suspend fun scroll(node: UiNode?, direction: String): Boolean
+
+    /**
+     * How the last smooth scroll moved: the share of the viewport (22%-45%) and the duration (300-600 ms) it used,
+     * so a recorded route repeats it instead of guessing. Null when no smooth scroll ran.
+     */
+    fun lastScroll(): SmoothScroll.Move? = null
+
+    /**
+     * Brings [node] into the safe middle of the screen with smooth swipes before it is tapped or typed into, so no
+     * tap lands on a guessed point of an element that is off-screen. True when it is there now (or when this
+     * controller cannot scroll, so the caller goes ahead anyway).
+     */
+    suspend fun reveal(node: UiNode): Boolean = true
+
+    /** The gesture chain of this run so far (taps, smooth scrolls, field focus), for a route note or a replay. */
+    fun gestureChain(): GestureChain? = null
     suspend fun globalAction(action: GlobalAction): Boolean
     /** [fresh] starts the app over at its start screen instead of resuming wherever it was last left. */
     suspend fun launchApp(packageName: String, fresh: Boolean = false): Boolean

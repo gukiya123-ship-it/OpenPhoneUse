@@ -88,8 +88,17 @@ sealed interface AgentEvent {
     data class Usage(val step: Int, val inputTokens: Int, val outputTokens: Int, val millis: Long, val cachedTokens: Int = 0) : AgentEvent
     /** [stayInApp]: the model's finish said the result is the other app on screen (see ReturnPolicy). */
     data class Finished(val summary: String, val stayInApp: Boolean = false) : AgentEvent
-    /** [code]: the model error's code, when a model call is what failed. */
-    data class Failed(val message: String, val code: String? = null) : AgentEvent
+    /**
+     * [code]: the model error's code, when a model call is what failed. [reason]: why the run ended short, for the
+     * report the user reads instead of the bare [message].
+     */
+    data class Failed(val message: String, val code: String? = null, val reason: StopReason? = null) : AgentEvent
+
+    /**
+     * A progress note for the user while the run works: a milestone of a long task, a sign-in wall it met. It is not
+     * part of the answer: the chat shows it as one more step line.
+     */
+    data class Note(val text: String) : AgentEvent
     data object Cancelled : AgentEvent
 }
 
@@ -150,6 +159,11 @@ class AgentLoop(
     /** The step failures of this run, kept for its end (see com.phoneuse.memory.PostRunReflector); null = not kept. */
     private val learn: RunLearnings? = null,
     /**
+     * What the run did, kept for its end: when it ends without finish, the runner reports how far it got from this
+     * instead of a bare "stopped". Null = not tracked.
+     */
+    private val progress: RunProgress? = null,
+    /**
      * Asked when the run fails twice in a row in an app: what earlier runs learned there (a pitfall and how it was
      * got past, related memories), as a note for the next step. Null = no such note.
      */
@@ -209,7 +223,7 @@ class AgentLoop(
         } catch (e: ServiceUnavailableException) {
             AgentEvent.Failed(tr("Accessibility service was turned off", "접근성 서비스가 꺼졌어요"))
         } catch (e: Fail) {
-            AgentEvent.Failed(e.message, e.code)
+            AgentEvent.Failed(e.message, e.code, e.reason)
         } catch (e: Exception) {
             AgentEvent.Failed(tr("Error: ${e.message}", "오류: ${e.message}"))
         } finally {
@@ -218,7 +232,12 @@ class AgentLoop(
         emit(failure)
     }
 
-    private class Fail(override val message: String, val code: String? = null, val transient: Boolean = false) : Exception(message)
+    private class Fail(
+        override val message: String,
+        val code: String? = null,
+        val transient: Boolean = false,
+        val reason: StopReason? = null,
+    ) : Exception(message)
 
     private suspend fun FlowCollector<AgentEvent>.loop(
         history: List<InputItem>,
@@ -268,15 +287,36 @@ class AgentLoop(
         var escalated = false
         var finishAsked = false
         val stuckNoted = HashSet<String>()
+        // Sign-in walls: noted once per screen to the model (how to get past) and to the user (what the run does about
+        // it); two steps later on the same wall it is asked to change the approach or hand over instead of tapping on.
+        val wallsNoted = HashSet<Int>()
+        var stepsOnWall = 0
+        suspend fun noteWall(screen: CompressedScreen?) {
+            val wall = LoginWall.detect(screen)
+            progress?.screen(wall)
+            if (screen == null || wall == null) {
+                stepsOnWall = 0
+                return
+            }
+            val key = ScreenJournal.fingerprint(screen)
+            if (wallsNoted.add(key)) {
+                input += InputItem.UserText(LoginWall.note(wall))
+                emit(AgentEvent.Note(LoginWall.line(wall)))
+                stepsOnWall = 0
+            } else if (++stepsOnWall >= STUCK_ON_WALL_STEPS && wallsNoted.add(key * 31 + 7)) {
+                input += InputItem.UserText(LoginWall.stuckNote(wall))
+            }
+        }
         if (observeFirst) {
             emit(AgentEvent.DeviceUse)
             deviceUsed = true
             val observed = executor.observe()
-            current = observed.screen ?: throw Fail(tr("Error: couldn't read the screen", "오류: 화면을 읽지 못했어요"))
+            current = observed.screen ?: throw Fail(tr("Error: couldn't read the screen", "오류: 화면을 읽지 못했어요"), reason = StopReason.ERROR)
             journal.revisit(0, "start", observed.screen)
             addOutput(InputItem.UserText(observed.output), observed.screen)
             observed.screenshot?.let { addImage(input, it) }
             addTips(input, observed.screen, tipped)
+            noteWall(current)
         }
 
         // Where each step's items start in the input (for compaction: the last few steps are kept whole).
@@ -346,8 +386,9 @@ class AgentLoop(
                 }
             }
             addSteering(input)
-            if (step >= maxSteps) throw Fail(tr("Step limit exceeded", "단계 한도 초과"))
+            if (step >= maxSteps) throw Fail(tr("Step limit exceeded", "단계 한도 초과"), reason = StopReason.STEP_LIMIT)
             step++
+            progress?.step(step)
             emit(AgentEvent.Thinking)
             trimToBudget()
 
@@ -360,7 +401,7 @@ class AgentLoop(
                     streamTurn(input, watch.takeIf { restarts < Speculation.MAX_RESTARTS })
                 } catch (e: Overflow) {
                     // Too long for the model after all: cut down to the last couple of steps and try once more.
-                    if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error))
+                    if (overflowRetried || !compact(MIN_KEEP_STEPS)) throw Fail(ModelRetry.message(e.error), reason = StopReason.MODEL_ERROR)
                     overflowRetried = true
                     continue
                 } catch (e: Fail) {
@@ -424,7 +465,7 @@ class AgentLoop(
                         input += InputItem.UserText(EMPTY_REPLY)
                         continue
                     }
-                    throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"))
+                    throw Fail(tr("Error: the model's reply was empty. Please try again", "오류: 모델 답이 비어 있어요. 다시 시도해 주세요"), reason = StopReason.MODEL_ERROR)
                 }
                 // The user wrote while this answer was being written: it goes on with the new instruction.
                 if (!steering.closeIfEmpty()) {
@@ -442,7 +483,7 @@ class AgentLoop(
                     input += InputItem.UserText(KEEP_GOING)
                     continue
                 }
-                emit(AgentEvent.Finished(text))
+                emit(AgentEvent.Finished(if (text.isBlank()) progress?.summary() ?: text else text))
                 return
             }
             // The model's own reasoning goes back in, so the next step remembers its plan and what it tried.
@@ -521,6 +562,15 @@ class AgentLoop(
                     emit(AgentEvent.Shot(it))
                 }
                 result.screen?.let { current = it }
+                // A scroll that moved the screen far more than a smooth step (a list that reset, a form redrawn): the
+                // model is told to check the choice it just made, and the run's report keeps it.
+                if (result.screen != null && call.name in SCROLL_TOOLS &&
+                    SmoothScroll.jumpDetected(screenBefore, result.screen)
+                ) {
+                    progress?.jumped()
+                    emit(AgentEvent.Note(tr("The screen jumped in one go · checking the earlier choice is still there", "화면이 한 번에 크게 넘어갔어요 · 아까 고른 값이 그대로인지 확인할게요")))
+                    input += InputItem.UserText(JUMP_NOTE)
+                }
                 result.card?.let { emit(AgentEvent.Card(it)) }
                 result.remembered?.let { emit(AgentEvent.Remembered(it)) }
                 result.forgotten?.let { emit(AgentEvent.Forgot(it)) }
@@ -528,6 +578,19 @@ class AgentLoop(
                 // pitfall note the next time the same app fails twice in a row.
                 val stepPackage = result.screen?.packageName ?: current?.packageName ?: before
                 val failedStep = result.output.startsWith("ERROR") || result.output.startsWith("CANCELLED")
+                progress?.let { p ->
+                    p.action(description, stepPackage)
+                    if (failedStep) p.failed(result.output)
+                    if (call.name == PlanModule.NAME) {
+                        val args = try {
+                            Json.parseToJsonElement(call.argumentsJson) as? JsonObject
+                        } catch (e: Exception) {
+                            null
+                        }
+                        PlanModule.progress(args)?.let { (done, total) -> p.plan(done, total, PlanModule.current(args)) }
+                    }
+                }
+                if (result.screen != null) noteWall(result.screen)
                 if (learn != null) {
                     if (failedStep) learn.fail(stepPackage, description, result.output) else learn.pass(stepPackage, description)
                 }
@@ -602,12 +665,21 @@ class AgentLoop(
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
                     // not something the user stays to watch, so after working in an app only live media or a call keeps it.
                     val stayHonoured = result.stayInApp && (!worked || executor.playingOrInCall())
-                    emit(AgentEvent.Finished(result.finishedSummary, stayHonoured))
+                    emit(
+                        AgentEvent.Finished(
+                            if (result.finishedSummary.isBlank()) progress?.summary() ?: result.finishedSummary else result.finishedSummary,
+                            stayHonoured,
+                        ),
+                    )
                     return
                 }
             }
             watch = executor.takeWatch()
             reportTimings()
+            // A long task tells the user where it is, in one line, every so often.
+            if (progress != null && step % PROGRESS_EVERY_STEPS == 0 && progress.actionCount > 0) {
+                emit(AgentEvent.Note(progress.milestone()))
+            }
         }
     }
 
@@ -615,6 +687,7 @@ class AgentLoop(
     private fun addSteering(input: MutableList<InputItem>) {
         for (text in steering.drain()) {
             executor.userSaid(text)
+            progress?.steering(text)
             input += InputItem.UserText(STEERING_PREFIX + text)
         }
     }
@@ -784,13 +857,13 @@ class AgentLoop(
     } catch (e: ModelException) {
         val status = e.status
         when {
-            status == 401 || status == 403 -> throw Fail(e.message ?: tr("Authentication failed", "인증에 실패했어요"))
+            status == 401 || status == 403 -> throw Fail(e.message ?: tr("Authentication failed", "인증에 실패했어요"), e.code, reason = StopReason.MODEL_ERROR)
             ModelRetry.contextOverflow(e) -> throw Overflow(e)
             // The connection or the stream broke: the same request can be sent again.
             !ModelRetry.usageLimit(e) && (e.failure == com.phoneuse.model.ModelFailure.NETWORK ||
                 e.failure == com.phoneuse.model.ModelFailure.STREAM_ENDED) ->
                 throw Fail(ModelRetry.message(e), e.code, transient = true)
-            else -> throw Fail(ModelRetry.message(e), e.code)
+            else -> throw Fail(ModelRetry.message(e), e.code, reason = StopReason.MODEL_ERROR)
         }
     }
 
@@ -855,6 +928,16 @@ class AgentLoop(
                 val head = Regex("^[A-Za-z][A-Za-z0-9+.-]*:(//[^/?#]*)?").find(uri)?.value
                 if (head != null) "링크 열기: $head" else "링크 열기"
             }
+            // The numbers a route was replayed with: the same distance and speed next time (see GestureChain).
+            "scroll" -> executor.lastScroll()?.let { move ->
+                val word = when (move.direction) {
+                    "down" -> "아래"
+                    "up" -> "위"
+                    "right" -> "오른쪽"
+                    else -> "왼쪽"
+                }
+                "스크롤 $word ${(move.fraction * 100).toInt()}% · ${move.ms}ms"
+            } ?: description
             // A batch may type; keep only that it was one.
             "batch" -> VERBS["batch"]?.second
             else -> description
@@ -922,6 +1005,15 @@ class AgentLoop(
         /** Device tools that only look at the screen; the rest act on the phone. */
         private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait", "background_screenshot", "background_status", "background_displays")
 
+        /** Tools whose result is a scrolled screen: a much bigger move than asked for is a jump worth a note. */
+        private val SCROLL_TOOLS = setOf("scroll", "swipe")
+
+        /** Sent to the model when a scroll jumped far more than it asked for. */
+        const val JUMP_NOTE =
+            "The screen moved far more than one scroll step (a list reset or the form was redrawn). Check that the " +
+                "option or time you picked before is still selected; if it is not, pick it again and scroll more gently " +
+                "(shorter swipes, or scroll on a part of the screen away from the selected control)."
+
         /** A model call that broke off is sent again this many times before the step fails. */
         private const val MAX_MODEL_RESUMES = 3
         private const val RESUME_DELAY_MS = 1200L
@@ -929,6 +1021,12 @@ class AgentLoop(
         /** Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. */
         private const val MAX_EMPTY_REPLIES = 2
         private const val MAX_CONTINUES = 4
+
+        /** Steps spent on the same sign-in screen before the model is told to change the approach or hand over. */
+        private const val STUCK_ON_WALL_STEPS = 2
+
+        /** A long task's progress line is sent to the user every this many steps. */
+        private const val PROGRESS_EVERY_STEPS = 8
 
         /** Sent instead of stopping when the model's reply could not be read. */
         const val EMPTY_REPLY =

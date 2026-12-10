@@ -21,8 +21,10 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import com.phoneuse.agent.QuickSettle
 import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.DeviceController
+import com.phoneuse.agent.GestureChain
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.agent.ScreenMark
+import com.phoneuse.agent.SmoothScroll
 import com.phoneuse.agent.TwoFingerGesture
 import com.phoneuse.agent.ServiceUnavailableException
 import com.phoneuse.overlay.HandoffControls
@@ -63,6 +65,13 @@ class AccessibilityDeviceController(
     @Volatile
     var overlay: OverlayHooks? = null
 
+    /** The taps, smooth scrolls and field focus of this run, with the numbers they used (see [GestureChain]). */
+    private val chain = GestureChain()
+
+    override fun lastScroll(): SmoothScroll.Move? = chain.lastScroll()
+
+    override fun gestureChain(): GestureChain = chain
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private fun service(): PhoneUseAccessibilityService =
@@ -73,6 +82,9 @@ class AccessibilityDeviceController(
 
     private suspend fun <T> passThrough(starts: List<Pair<Int, Int>>, block: suspend () -> T): T =
         overlay.let { o -> if (o != null) o.passThrough(starts, block) else block() }
+
+    private fun displayBox(s: PhoneUseAccessibilityService): Bounds =
+        displayBounds(s).let { Bounds(it.left, it.top, it.right, it.bottom) }
 
     private fun displayBounds(s: PhoneUseAccessibilityService): Rect =
         (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
@@ -314,16 +326,46 @@ class AccessibilityDeviceController(
 
     override suspend fun tap(x: Int, y: Int): Boolean {
         overlay?.showTouch(x, y)
+        chain.tap(x, y)
         return passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
     }
 
     override suspend fun longPress(x: Int, y: Int): Boolean {
         overlay?.showTouch(x, y, long = true)
+        chain.tap(x, y, long = true)
         return passThrough(x, y) { dispatch(point(x, y, LONG_PRESS_MS), LONG_PRESS_MS) }
     }
 
+    /**
+     * Brings [node] into the middle of the screen with smooth swipes (22%-45% of the screen, 300-600 ms each) and
+     * says whether it is there now. Nothing jumps: the model sees the list move, and a form's earlier choice stays
+     * where it was.
+     */
+    override suspend fun reveal(node: UiNode): Boolean {
+        val s = service()
+        val display = displayBox(s)
+        repeat(SmoothScroll.MAX_REVEAL_SWIPES) {
+            val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+            val stroke = SmoothScroll.revealStroke(boundsOf(live), display) ?: return true
+            if (!swipe(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.ms)) return false
+            chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
+        }
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
+        return SmoothScroll.isInside(SmoothScroll.safeArea(display), boundsOf(live))
+    }
+
+    /** A live node's bounds on the display. */
+    private fun boundsOf(n: AccessibilityNodeInfo): Bounds {
+        val r = Rect()
+        n.getBoundsInScreen(r)
+        return Bounds(r.left, r.top, r.right, r.bottom)
+    }
+
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
-        val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
+        val s = service()
+        // An element below the fold is scrolled to smoothly before it is clicked, never tapped at a guessed point.
+        if (!SmoothScroll.isInside(SmoothScroll.safeArea(displayBox(s)), node.bounds) && !reveal(node)) return false
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var cur: AccessibilityNodeInfo? = live
         for (depth in 0..CLICK_PARENT_DEPTH) {
@@ -335,6 +377,7 @@ class AccessibilityDeviceController(
                     node.bounds, label, tr(if (long) "long press" else "tap", if (long) "길게 누름" else "탭"),
                 )
                 overlay?.showTouch(node.bounds.centerX, node.bounds.centerY, long = long)
+                chain.tap(node.bounds.centerX, node.bounds.centerY, long)
                 return n.performAction(action)
             }
             cur = n.parent
@@ -517,11 +560,14 @@ class AccessibilityDeviceController(
 
     override suspend fun setText(node: UiNode, text: String): Boolean {
         val s = service()
+        // A field below the fold is brought up smoothly first; typing into an off-screen field lands nowhere.
+        if (!SmoothScroll.isInside(SmoothScroll.safeArea(displayBox(s)), node.bounds) && !reveal(node)) return false
         val reader = AccessibilityTreeReader(s)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         overlay?.showAction(node.bounds, node.text ?: node.hint ?: node.contentDescription, tr("type", "입력"))
+        chain.focus(node.bounds.centerX, node.bounds.centerY)
         val live = reader.resolve(node)
         if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
         // Fallback: tap the field and type into whatever took input focus, if it is safe to.
@@ -548,38 +594,47 @@ class AccessibilityDeviceController(
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
         val s = service()
         if (direction !in DIRECTIONS) return false
-        if (node != null) {
-            val live = AccessibilityTreeReader(s).resolve(node)
-            if (live != null) {
-                val directional = when (direction) {
-                    "up" -> AccessibilityAction.ACTION_SCROLL_UP
-                    "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
-                    "left" -> AccessibilityAction.ACTION_SCROLL_LEFT
-                    else -> AccessibilityAction.ACTION_SCROLL_RIGHT
-                }
-                val done = if (live.actionList.contains(directional)) {
-                    live.performAction(directional.id)
-                } else {
-                    val generic = if (direction == "down" || direction == "right") {
-                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                    } else {
-                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    }
-                    live.performAction(generic)
-                }
-                if (done) return true
-            }
-            val b = node.bounds
-            val d = displayBounds(s)
-            val l = maxOf(b.left, 0)
-            val t = maxOf(b.top, 0)
-            val r = minOf(b.right, d.width())
-            val bt = minOf(b.bottom, d.height())
-            if (r <= l || bt <= t) return false
-            return swipeInside(l, t, r, bt, direction)
+        val display = displayBounds(s)
+        // Like a finger: 22%-45% of the box per swipe, ease-out over 300-600 ms, so the list visibly moves and a
+        // form's earlier choice stays put. (The controller draws it as three stroke segments; see line().)
+        val stroke = SmoothScroll.stroke(scrollBox(node, display, s), direction)
+        if (swipe(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.ms)) {
+            chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
+            return true
         }
-        val m = displayBounds(s)
+        // A view that will not take a gesture (it swallows touches): the accessibility action, as before.
+        val live = node?.let { AccessibilityTreeReader(s).resolve(it) } ?: s.rootInActiveWindow
+        if (live != null) {
+            val directional = when (direction) {
+                "up" -> AccessibilityAction.ACTION_SCROLL_UP
+                "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
+                "left" -> AccessibilityAction.ACTION_SCROLL_LEFT
+                else -> AccessibilityAction.ACTION_SCROLL_RIGHT
+            }
+            val done = if (live.actionList.contains(directional)) {
+                live.performAction(directional.id)
+            } else {
+                val generic = if (direction == "down" || direction == "right") {
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                } else {
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                live.performAction(generic)
+            }
+            if (done) return true
+        }
+        val m = display
         return swipeInside(0, 0, m.width(), m.height(), direction)
+    }
+
+    /** The box a smooth scroll runs in: the element the model named, or the whole display when it has none. */
+    private fun scrollBox(node: UiNode?, display: Rect, s: PhoneUseAccessibilityService): Bounds {
+        val whole = Bounds(0, 0, display.width(), display.height())
+        if (node == null) return whole
+        val live = AccessibilityTreeReader(s).resolve(node)
+        val b = if (live != null) boundsOf(live) else node.bounds
+        val clipped = Bounds(maxOf(b.left, 0), maxOf(b.top, 0), minOf(b.right, display.width()), minOf(b.bottom, display.height()))
+        return if (clipped.right - clipped.left > 40 && clipped.bottom - clipped.top > 40) clipped else whole
     }
 
     /** "down" reveals content further down, so the finger moves up. Uses the middle 44% of the box smoothly. */

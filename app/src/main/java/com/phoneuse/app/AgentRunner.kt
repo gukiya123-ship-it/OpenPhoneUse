@@ -10,7 +10,9 @@ import android.util.Log
 import android.widget.Toast
 import com.phoneuse.agent.AgentEvent
 import com.phoneuse.agent.AgentLoop
+import com.phoneuse.agent.RunProgress
 import com.phoneuse.agent.SteeringQueue
+import com.phoneuse.agent.StopReason
 import com.phoneuse.agent.ToolExecutor
 import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AgentPrompt
@@ -284,6 +286,21 @@ class AgentRunner(
     @Volatile private var steering: SteeringQueue? = null
     @Volatile private var session: OverlaySession? = null
 
+    /**
+     * A message that arrived while a stopped (or finishing) run still held the slot: it starts the moment the slot is
+     * free, so a Stop followed at once by a new task never loses the new text.
+     */
+    @Volatile private var pendingSend: PendingSend? = null
+
+    private data class PendingSend(
+        val conversationId: Long?,
+        val text: String,
+        val source: Source,
+        val attachments: List<Attachment>,
+        val routine: RoutineRun?,
+        val suggested: Boolean,
+    )
+
     /** The state of the run in progress (null between runs); its [RunState.pauseGate] is what Pause/Resume reach. */
     @Volatile private var currentRun: RunState? = null
     @Volatile private var steps: MutableList<StepLog>? = null
@@ -336,6 +353,14 @@ class AgentRunner(
                 .also { job = it }
         }
         if (launched == null) {
+            // A run that was just stopped (or is writing its last reply) still holds the slot for a moment, and its
+            // report is being written: a message the user sent in that moment waits for it instead of being lost.
+            val current = job
+            if (current != null && (!current.isActive || finishing) &&
+                queueAfterRun(conversationId, text, source, files, routine, suggested)
+            ) {
+                return true
+            }
             if (!quiet) toast(tr("Already running", "이미 실행 중이에요"))
             return false
         }
@@ -362,6 +387,29 @@ class AgentRunner(
 
     fun stop() {
         job?.cancel()
+    }
+
+    /** Starts [text] as a run as soon as the run that holds the slot now has ended (and written its report). */
+    private fun queueAfterRun(
+        conversationId: Long?,
+        text: String,
+        source: Source,
+        attachments: List<Attachment>,
+        routine: RoutineRun?,
+        suggested: Boolean,
+    ): Boolean {
+        if (pendingSend != null) return false
+        val wait = job
+        pendingSend = PendingSend(conversationId, text, source, attachments, routine, suggested)
+        scope.launch {
+            wait?.join()
+            val next = pendingSend ?: return@launch
+            pendingSend = null
+            if (!send(next.conversationId, next.text, next.source, next.attachments, next.routine, next.suggested, quiet = true)) {
+                toast(tr("Already running", "이미 실행 중이에요"))
+            }
+        }
+        return true
     }
 
     /**
@@ -403,6 +451,7 @@ class AgentRunner(
         // second is kept and read at the first step rather than reported as undeliverable.
         val queue = steering ?: return false
         if (!queue.post(said)) return false
+        currentRun?.runProgress?.steering(said)
         steps?.let { publishStep(it, tr("Me: $said", "나: $said")) }
         session?.addLine(tr("Me: $said", "나: $said"))
         return true
@@ -455,6 +504,14 @@ class AgentRunner(
     ) {
         st.runJob = currentCoroutineContext()[Job]
         st.learnings = RunLearnings()
+        // What this run does, kept as it goes: if it ends without finish, the reply says how far it got.
+        st.runProgress = RunProgress { pkg ->
+            try {
+                com.phoneuse.agent.appLabelOf(context, pkg).takeIf { it != pkg }
+            } catch (e: Exception) {
+                null
+            }
+        }
         // Read once: getters in this very large method trip a D8 register bug (VerifyError on device).
         val msg = RunMessages()
 
@@ -700,6 +757,7 @@ class AgentRunner(
                     if (raised == options.effort) null else backend.client(options.copy(effort = raised), http)
                 },
                 learn = st.learnings,
+                progress = st.runProgress,
             )
             steps = st.runSteps
             steering = queue
@@ -730,6 +788,7 @@ class AgentRunner(
                     is AgentEvent.Acting -> publishStep(st.runSteps, event.description)
                     // This text was also streamed as deltas; it is kept once, as a step.
                     is AgentEvent.Log -> publishStep(st.runSteps, event.text)
+                    is AgentEvent.Note -> publishStep(st.runSteps, event.text)
                     is AgentEvent.Card -> st.runCards += event.card
                     is AgentEvent.Remembered -> st.remembered += event.memory
                     is AgentEvent.Forgot -> st.forgotten += event.memory
@@ -752,7 +811,7 @@ class AgentRunner(
                     }
                     is AgentEvent.Failed -> {
                         finishing = true
-                        st.reply = event.message
+                        st.reply = reportReply(st, event.reason, event.message)
                         st.failureCode = event.code
                     }
                     AgentEvent.Cancelled -> Unit
@@ -762,21 +821,36 @@ class AgentRunner(
             }
         } catch (e: NoServiceException) {
             finishing = true
-            st.reply = msg.noService
+            st.reply = reportReply(st, StopReason.NO_SERVICE, msg.noService)
         } catch (e: CancellationException) {
             st.cancelled = true
             finishing = true
             val lost = st.serviceLost.get()
-            st.reply = if (lost) msg.serviceLost else msg.cancelled
+            st.reply = reportReply(
+                st,
+                if (lost) StopReason.SERVICE_LOST else StopReason.STOPPED_BY_USER,
+                if (lost) msg.serviceLost else msg.cancelled,
+            )
             st.outcome = if (lost) RunOutcome.SERVICE_LOST else RunOutcome.CANCELLED
             overlay.update(if (lost) AgentEvent.Failed(msg.serviceLost) else AgentEvent.Cancelled)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "agent run failed", e)
             finishing = true
-            st.reply = msg.error
+            st.reply = reportReply(st, StopReason.ERROR, msg.error)
             overlay.update(AgentEvent.Failed(msg.error))
         }
+    }
+
+    /**
+     * The reply of a run that ended without finish: how far it got, what it collected, what blocked it and what the
+     * user can do next, built from the run's [RunProgress]. [fallback] stands when the run did nothing worth
+     * reporting (it never reached the phone).
+     */
+    private fun reportReply(st: RunState, reason: StopReason?, fallback: String): String {
+        val progress = st.runProgress ?: return fallback
+        if (!progress.hasWork) return fallback
+        return progress.report(reason ?: StopReason.ERROR)
     }
 
     /**
@@ -955,6 +1029,8 @@ class AgentRunner(
         @Volatile var pauseGate: PauseGate? = null
         // This run's executor: whether it read third-party text decides the conversation's flag.
         @Volatile var runExecutor: ToolExecutor? = null
+        /** What the run did, for the reply of a run that ends without finish (see RunProgress). */
+        @Volatile var runProgress: RunProgress? = null
         val flaggedThirdParty = AtomicBoolean(false)
         @Volatile var tipsOn = false
     }

@@ -62,8 +62,7 @@ private class WithheldScreen(val screen: CompressedScreen) : Exception("screen c
  */
 class ToolExecutor(
     private val device: DeviceController,
-    private val gate: UserGate,
-    files: FileTools? = null,
+    private val gate: UserGate,    files: FileTools? = null,
     private val trustUserAuthorized: Boolean = true,
     memory: MemoryAccess? = null,
     phone: PhoneAccess? = null,
@@ -126,6 +125,12 @@ class ToolExecutor(
     fun markThirdParty() {
         runThirdParty = true
     }
+
+    /** How the last smooth scroll moved (22%-45% of the viewport, 300-600 ms), for a saved route's numbers. */
+    fun lastScroll(): SmoothScroll.Move? = device.lastScroll()
+
+    /** Brings [node] into view smoothly before it is acted on (see [DeviceController.reveal]). */
+    suspend fun reveal(node: UiNode): Boolean = device.reveal(node)
 
     /** What the user wrote in this run (the message and any instruction sent while it works), normalized. */
     private val userWords = StringBuilder()

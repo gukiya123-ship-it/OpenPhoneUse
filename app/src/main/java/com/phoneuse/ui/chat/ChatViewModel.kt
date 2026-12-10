@@ -295,15 +295,17 @@ class ChatViewModel(
             // to that run, so it is delivered there and the screen follows it: typing a correction never means
             // opening the right conversation first. Only a question card waiting elsewhere keeps it in the composer.
             runner.running.value -> {
-                if (open != null && !open.belongsTo(_current.value)) false
-                else if (isHere(true, runner.activeConversation.value, _current.value, following.value)) runner.steer(t)
-                else {
+                if (open != null && !open.belongsTo(_current.value)) {
+                    false
+                } else {
                     val target = runner.activeConversation.value
                     if (runner.steer(t)) {
-                        if (target != null) select(target)
+                        if (!isHere(true, target, _current.value, following.value) && target != null) select(target)
                         true
                     } else {
-                        false
+                        // The run is already finishing (or was just stopped): the text becomes its next message instead
+                        // of being dropped, and the runner starts it the moment the run has ended.
+                        runner.send(target, t).also { next -> if (next && target != null) select(target) }
                     }
                 }
             }

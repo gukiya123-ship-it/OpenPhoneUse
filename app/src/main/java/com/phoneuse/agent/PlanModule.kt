@@ -59,5 +59,13 @@ internal class PlanModule : ToolModule {
             ?.mapNotNull { it as? JsonObject }
             ?.firstOrNull { (it["status"] as? JsonPrimitive)?.content == "in_progress" }
             ?.let { (it["text"] as? JsonPrimitive)?.content?.takeIf(String::isNotBlank) }
+
+        /** Done steps to all steps in [args], or null when there is no plan in it; for the run's progress report. */
+        fun progress(args: JsonObject?): Pair<Int, Int>? {
+            val steps = (args?.get("steps") as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return null
+            if (steps.isEmpty()) return null
+            val done = steps.count { (it["status"] as? JsonPrimitive)?.content == "done" }
+            return done to steps.size
+        }
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The APK the update button downloaded, before the system installer reads it (res: FileProvider). One file, and
+     only this folder: nothing else of the app is reachable through this URI. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>
