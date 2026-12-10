@@ -676,7 +676,6 @@ private fun PausedBar(
             .clip(shape)
             .background(c.surface.copy(alpha = 0.95f))
             .border(1.dp, if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f), shape)
-            .dockTyping(fieldFocus) { onFocus(true) }
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -708,6 +707,7 @@ private fun PausedBar(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(c.sunken)
+                    .dockTyping(fieldFocus) { onFocus(true) }
                     .padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
