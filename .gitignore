@@ -22,3 +22,5 @@ keystore.properties
 !app/openphoneuse-signing/openphoneuse-fixed.jks
 .env
 galaxy-test/
+hs_err_pid*.log
+replay_pid*.log
