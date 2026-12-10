@@ -2,6 +2,12 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.35] - 2026-12-11
+
+- **채팅 입력창이 화면 끝까지 넓어졌어요.** 입력창 좌우 여백을 12dp에서 6dp로, 입력창 자체 테두리 여백을 5dp에서 3dp로, 버튼 사이 간격을 4dp에서 2dp로 줄이고 `+`(첨부)·`×`(지우기)·🎤 버튼을 44dp에서 40dp로 다듬었어요. 360dp 폭 폰 기준으로 글자를 치는 칸이 174dp에서 204dp로 30dp(약 17%) 넓어졌고, 글자를 치기 시작해 `×`가 뜨거나 작업 중에 `지시 보내기` 화살표가 뜰 때도 그만큼 넓게 유지돼요. 전송·중단 동그라미만은 44dp 그대로 두어 손가락으로 누르기 편한 크기를 지켰어요.
+- **작업 중에 쓰는 입력창도 같이 넓혔어요.** 화면 아래 도크의 작업 카드·일시정지 바 입력칸(바깥 여백 10→8dp, 버튼 간격 6→4dp, 🎤 48→40dp)과 플로팅 버튼 시트의 입력칸(좌우 16→12dp, 안쪽 여백 16→12dp, 🎤 40dp)도 같은 기준으로 다듬어서 어느 화면에서 말을 걸어도 입력칸이 좁아 보이지 않아요.
+- v0.0.34의 데이지 UI·하단 3탭·`transcribe-2-pro`·작업 중 입력/전송 수정과 그 이전 기능(고급 기억/회고, `scroll_until`, `FloatingPreview`, `KeepAliveService`, `BubbleGlow`, `DrawerKeyboard`, `DockVoice`, 자동 업데이트)은 그대로예요.
+
 ## [0.0.34] - 2026-12-11
 
 - **앱 이름이 데이지(Daisy)가 됐어요.** 런처 이름·접근성 서비스 이름·알림·플로팅 버튼·기본 인사말이 모두 "데이지"로 바뀌었어요. 패키지(`com.phoneuse`, `com.phoneuse.kr`), 접근성 서비스 연결, 저장된 설정과 권한은 그대로라서 업데이트해도 아무것도 다시 설정하지 않아요.

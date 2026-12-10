@@ -282,7 +282,7 @@ fun DockContent(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+            .padding(start = 8.dp, end = 8.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (voice != null) {
@@ -826,11 +826,11 @@ private fun InputPill(
             .clip(RoundedCornerShape(22.dp))
             .background(c.sunken)
             .dockTyping(fieldFocus) { onFocus(true) }
-            .padding(3.dp),
+            .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)) {
+        Box(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 9.dp)) {
             if (text.isEmpty()) Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1)
             BasicTextField(
                 value = draft,
@@ -848,7 +848,7 @@ private fun InputPill(
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
             )
         }
-        IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, modifier = Modifier.size(48.dp))
+        IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, iconSize = 20.dp, size = 40.dp)
         if (stopInPill && text.isBlank()) {
             Box(
                 Modifier

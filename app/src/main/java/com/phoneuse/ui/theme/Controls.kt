@@ -58,7 +58,7 @@ fun BrandMark(size: Dp = 26.dp) {
     }
 }
 
-/** The boards' `.ib`: a 44dp round transparent icon button. */
+/** The boards' `.ib`: a 44dp round transparent icon button. [size] shrinks it where a row needs the room. */
 @Composable
 fun IconBtn(
     icon: ImageVector,
@@ -67,11 +67,12 @@ fun IconBtn(
     modifier: Modifier = Modifier,
     tint: Color = pu.text,
     iconSize: Dp = 22.dp,
+    size: Dp = 44.dp,
     enabled: Boolean = true,
 ) {
     Box(
         modifier
-            .size(44.dp)
+            .size(size)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },

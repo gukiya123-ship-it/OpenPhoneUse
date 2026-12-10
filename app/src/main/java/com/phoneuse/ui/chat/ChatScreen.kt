@@ -281,7 +281,7 @@ fun ChatScreen(
                         WindowInsets.ime.only(WindowInsetsSides.Bottom)
                     },
                 )
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+                .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AnimatedVisibility(

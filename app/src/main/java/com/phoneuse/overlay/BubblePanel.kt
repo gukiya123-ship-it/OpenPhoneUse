@@ -205,7 +205,7 @@ internal fun BubbleSheet(
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -291,7 +291,7 @@ internal fun BubbleSheet(
                             runCatching { focus.requestFocus() }
                             keyboard?.show()
                         }
-                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -332,13 +332,14 @@ internal fun BubbleSheet(
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 IconBtn(
                     PuIcons.Mic,
                     tr("Voice input", "음성 입력"),
                     onClick = { startVoice() },
                     tint = c.textSub,
                     iconSize = 20.dp,
+                    size = 40.dp,
                 )
                 SendCircle(onClick = { send() }, enabled = text.isNotBlank(), size = 44.dp)
             }

@@ -110,7 +110,7 @@ fun Composer(
             .clip(shape)
             .background(c.surface)
             .border(1.dp, border, shape)
-            .padding(5.dp),
+            .padding(ComposerMetrics.Frame),
     ) {
         AnimatedContent(
             targetState = listening,
@@ -131,14 +131,19 @@ fun Composer(
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ComposerMetrics.Gap),
                 ) {
                     if (onAttach != null) AttachButton(attachOpen, onAttach)
                     Box(
                         Modifier
                             .weight(1f)
                             .heightIn(min = 44.dp)
-                            .padding(start = if (onAttach != null) 4.dp else 12.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
+                            .padding(
+                                start = if (onAttach != null) ComposerMetrics.FieldStart else ComposerMetrics.FieldStartAlone,
+                                end = ComposerMetrics.FieldEnd,
+                                top = 11.dp,
+                                bottom = 11.dp,
+                            ),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (value.text.isEmpty()) {
@@ -164,11 +169,23 @@ fun Composer(
                             tr("Clear input", "입력한 내용 지우기"),
                             onClick = { onValueChange(TextFieldValue("")) },
                             tint = c.textSub,
-                            iconSize = 18.dp,
+                            iconSize = 16.dp,
+                            size = ComposerMetrics.IconButton,
                         )
                     }
-                    if (showMic) IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = voice::toggle, tint = c.textSub)
-                    if (running && hasText) IconBtn(PuIcons.Send, tr("Send instruction", "지시 보내기"), onSend, tint = c.text, iconSize = 20.dp)
+                    if (showMic) {
+                        IconBtn(
+                            PuIcons.Mic,
+                            tr("Voice input", "음성 입력"),
+                            onClick = voice::toggle,
+                            tint = c.textSub,
+                            iconSize = 20.dp,
+                            size = ComposerMetrics.IconButton,
+                        )
+                    }
+                    if (running && hasText) {
+                        IconBtn(PuIcons.Send, tr("Send instruction", "지시 보내기"), onSend, tint = c.text, iconSize = 18.dp, size = ComposerMetrics.SendArrow)
+                    }
                     if (running) StopCircle(onStop) else SendCircle(onSend, enabled = hasText || hasAttachments)
                 }
             }
@@ -176,13 +193,13 @@ fun Composer(
     }
 }
 
-/** 44dp circle: + on the soft fill (화면, 사진, 파일 첨부), or a filled × while the sheet is open (ChatPhoto). */
+/** 40dp circle: + on the soft fill (화면, 사진, 파일 첨부), or a filled × while the sheet is open (ChatPhoto). */
 @Composable
 private fun AttachButton(open: Boolean, onClick: () -> Unit) {
     val c = pu
     Box(
         Modifier
-            .size(44.dp)
+            .size(ComposerMetrics.AttachButton)
             .clip(CircleShape)
             .background(if (open) c.primary else c.sunken)
             .clickable(role = Role.Button, onClick = onClick)
