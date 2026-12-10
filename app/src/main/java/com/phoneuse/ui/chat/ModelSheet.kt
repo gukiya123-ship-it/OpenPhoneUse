@@ -220,7 +220,12 @@ fun ModelSettingsContent(
     // The newest generation of each family; the search box reaches everything else the provider still serves.
     val all = ModelCatalog.latest(everyId, keep = model)
     var query by remember { mutableStateOf("") }
-    val known = if (query.isBlank()) all else all.filter { it.contains(query.trim(), ignoreCase = true) }
+    // What is typed searches every id the provider serves, not only the newest ones shown: an older generation is
+    // still pickable by name (see ModelCatalog).
+    val typed = query.trim()
+    val known = if (typed.isBlank()) all else everyId.filter {
+        it.contains(typed, ignoreCase = true) || modelDisplayName(it).contains(typed, ignoreCase = true)
+    }
     var custom by remember { mutableStateOf(false) }
     var customText by remember { mutableStateOf(if (model in everyId) "" else model) }
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
