@@ -199,6 +199,16 @@ class SettingsStore internal constructor(
         store.edit { it[HOTWORD] = v }
     }
 
+    /**
+     * Settings "백그라운드 실행": the app keeps its process up (media session, silent loop, wake lock) between tasks
+     * too, so Android does not freeze or close it while it waits. Off by default: it costs battery by design.
+     */
+    val backgroundKeepAlive: Flow<Boolean> = store.data.map { it[BACKGROUND_KEEP_ALIVE] ?: false }
+
+    suspend fun setBackgroundKeepAlive(v: Boolean) {
+        store.edit { it[BACKGROUND_KEEP_ALIVE] = v }
+    }
+
     /** Where the floating button was left, as fractions of the usable screen; null = its default edge spot. */
     val floatingButtonSpot: Flow<Pair<Float, Float>?> = store.data.map { prefs ->
         val x = prefs[FLOATING_X]
@@ -563,6 +573,7 @@ class SettingsStore internal constructor(
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
         private val HOTWORD = booleanPreferencesKey("hotword")
+        private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
         private val FLOATING_Y = intPreferencesKey("floating_button_y")
 

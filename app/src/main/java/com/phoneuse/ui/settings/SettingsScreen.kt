@@ -363,6 +363,19 @@ fun SettingsScreen(
                     tr("Pairs this phone with itself from Developer options, no cable, no other app", "개발자 옵션의 페어링 코드로 케이블·다른 앱 없이 연결"),
                     onClick = { pairingOpen = true },
                 )
+                // The user's own switch: keeps the process up between tasks, not only while one works.
+                val keepAliveOn by settings.backgroundKeepAlive.collectAsState(false)
+                SwitchRow(
+                    tr("Background execution", "백그라운드 실행"),
+                    tr("When enabled, the app won't close automatically.", "켜져 있으면 앱이 자동으로 꺼지지 않습니다."),
+                    keepAliveOn,
+                ) { v ->
+                    scope.launch {
+                        settings.setBackgroundKeepAlive(v)
+                        if (v) com.phoneuse.service.KeepAlive.acquire(context, com.phoneuse.service.KeepAlive.SETTING_REASON)
+                        else com.phoneuse.service.KeepAlive.release(context, com.phoneuse.service.KeepAlive.SETTING_REASON)
+                    }
+                }
                 // A button over other apps: the quickest way in, and it rides on the accessibility service.
                 val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
                 SwitchRow(

@@ -1,9 +1,11 @@
 package com.phoneuse.overlay
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
@@ -50,6 +52,16 @@ class BubbleAskActivity : ComponentActivity() {
         autoSend = intent.getBooleanExtra(EXTRA_AUTO_SEND, false)
         if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequests.value = 1
         setContent {
+            // Settings "백그라운드 실행": the order sheet is a screen of the app's own, so the display never sleeps
+            // while it is up either.
+            val keepAwake by AppGraph.settings.backgroundKeepAlive.collectAsState(false)
+            LaunchedEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val theme by AppGraph.themeMode.collectAsState()
             val fontSize by AppGraph.fontSize.collectAsState()
             val voice by voiceRequests.collectAsState()

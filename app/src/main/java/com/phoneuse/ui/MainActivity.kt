@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -162,6 +163,16 @@ class MainActivity : ComponentActivity() {
             },
         )
         setContent {
+            // Settings "백그라운드 실행": while it is on, this screen never lets the display sleep (and the
+            // toggle takes effect at once, without a restart).
+            val keepAwake by AppGraph.settings.backgroundKeepAlive.collectAsState(false)
+            LaunchedEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val loaded by AppGraph.themeMode.collectAsState()
             val theme = loaded ?: return@setContent
             val dark = isDark(theme)

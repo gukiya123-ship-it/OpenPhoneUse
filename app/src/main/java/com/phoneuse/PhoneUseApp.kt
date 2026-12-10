@@ -3,10 +3,18 @@ package com.phoneuse
 import android.app.Application
 import com.phoneuse.app.AppGraph
 import com.phoneuse.i18n.Lang
+import com.phoneuse.service.KeepAlive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
 import java.io.File
 
 class PhoneUseApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         updateLanguage(resources.configuration)
@@ -17,6 +25,11 @@ class PhoneUseApp : Application() {
             osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }
         AppGraph.init(this)
+        // Settings "백그라운드 실행": with it on the process is kept up from launch, before any task asks for it.
+        appScope.launch {
+            val standing = runCatching { AppGraph.settings.backgroundKeepAlive.first() }.getOrDefault(false)
+            if (standing) KeepAlive.acquire(this@PhoneUseApp, KeepAlive.SETTING_REASON)
+        }
         // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
         com.phoneuse.virtual.ShellAccess.init(this)
         com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)

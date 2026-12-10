@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -218,24 +217,28 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             dp(MENU_W_DP), dp(MENU_H_DP), dp(MENU_GAP_DP),
             area.left, area.top, area.right, area.bottom,
         )
+        // As big as the usable screen: a tap anywhere else, on the button itself included, folds the two buttons
+        // away. It stays above the system navigation bar, which is the user's even while a run works.
         val params = WindowManager.LayoutParams(
-            box.width,
-            box.height,
+            (area.right - area.left).coerceAtLeast(1),
+            (area.bottom - area.top).coerceAtLeast(1),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            x = box.x
-            y = box.y
+            x = area.left
+            y = area.top
             title = "PhoneUse menu"
         }
+        val at = OverlayBox(box.x - area.left, box.y - area.top, box.width, box.height)
         val view = composeView {
             BubbleMenu(
+                at = at,
+                onDismiss = { removeMenu() },
                 onViewScreen = {
                     removeMenu()
                     preview.toggle()
@@ -249,15 +252,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                     openPanel(voice = true, autoSend = true)
                 },
             )
-        }
-        // A tap anywhere else puts the two buttons away, as a tap outside any other popup does.
-        view.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-                removeMenu()
-                true
-            } else {
-                false
-            }
         }
         menuOwner.resume()
         val wasBusy = busy

@@ -2,7 +2,9 @@ package com.phoneuse.overlay
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,14 +21,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.i18n.tr
@@ -35,45 +42,60 @@ import com.phoneuse.ui.theme.pu
  * The two buttons the floating button opens on a tap: watch the screen the task works on, and give an order in the
  * chat. Tapping the chat row opens the order sheet; holding it opens the same sheet already listening, and what is
  * said is sent by itself when the words end, without a second tap.
+ *
+ * The window behind it is as big as the usable screen so that a tap anywhere else — on the button itself included —
+ * folds the two buttons away, the way a tap outside any other popup does. [at] is where they sit in it, in pixels.
  */
 @Composable
 internal fun BubbleMenu(
+    at: OverlayBox,
+    onDismiss: () -> Unit,
     onViewScreen: () -> Unit,
     onChat: () -> Unit,
     onSpeak: () -> Unit,
 ) {
     val c = pu
     val shape = RoundedCornerShape(18.dp)
-    Column(
+    val density = LocalDensity.current
+    Box(
         Modifier
             .fillMaxSize()
-            .padding(3.dp)
-            .shadow(8.dp, shape)
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape)
-            .padding(horizontal = 4.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
     ) {
-        MenuRow(
-            PuIcons.Screen,
-            tr("Watch the working screen", "작업 중인 화면 보기"),
-            onClick = onViewScreen,
-        )
-        MenuRow(
-            PuIcons.Lines,
-            tr("Give an order in chat", "채팅으로 명령하기"),
-            onClick = onChat,
-            onLongClick = onSpeak,
-        )
-        Text(
-            tr("Hold to speak, then let go", "꾹 누르면 말해서 바로 보내요"),
-            color = c.textSub,
-            fontSize = 9.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp, bottom = 1.dp),
-        )
+        Column(
+            Modifier
+                .offset { IntOffset(at.x, at.y) }
+                .width(with(density) { at.width.toDp() })
+                .height(with(density) { at.height.toDp() })
+                .shadow(8.dp, shape)
+                .clip(shape)
+                .background(c.surface)
+                .border(1.dp, c.line, shape)
+                // A tap on the panel itself is not a tap outside it.
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .padding(horizontal = 4.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            MenuRow(
+                PuIcons.Screen,
+                tr("Watch the working screen", "작업 중인 화면 보기"),
+                onClick = onViewScreen,
+            )
+            MenuRow(
+                PuIcons.Lines,
+                tr("Give an order in chat", "채팅으로 명령하기"),
+                onClick = onChat,
+                onLongClick = onSpeak,
+            )
+            Text(
+                tr("Hold to speak, then let go", "꾹 누르면 말해서 바로 보내요"),
+                color = c.textSub,
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp, bottom = 1.dp),
+            )
+        }
     }
 }
 

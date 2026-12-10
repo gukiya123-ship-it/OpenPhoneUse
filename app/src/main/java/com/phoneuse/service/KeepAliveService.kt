@@ -54,9 +54,17 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // The notification of a foreground service, in the app's own look; the channel is silent and icon-less.
+        // With the user's own "백그라운드 실행" switch the service outlives every task, and says so.
+        val standing = KeepAlive.holds(KeepAlive.SETTING_REASON)
         val notification = Notifier.builder(this, Notifier.Channel.RUNNING)
-            .setContentTitle(tr("Keeping the task running", "작업이 멈추지 않게 유지 중"))
-            .setContentText(tr("It ends by itself when the task does.", "작업이 끝나면 저절로 꺼져요."))
+            .setContentTitle(
+                if (standing) tr("Background execution on", "백그라운드 실행 켜짐")
+                else tr("Keeping the task running", "작업이 멈추지 않게 유지 중"),
+            )
+            .setContentText(
+                if (standing) tr("The app stays open until you turn it off in Settings.", "설정에서 끌 때까지 앱이 꺼지지 않아요.")
+                else tr("It ends by itself when the task does.", "작업이 끝나면 저절로 꺼져요."),
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(Notifier.open(this, Tap.Screen(AppScreen.HOME)))
@@ -185,19 +193,27 @@ class KeepAliveService : Service() {
 
 /**
  * Who needs the process kept awake, from anywhere in the app: a run while it goes, the background display while the
- * user works on the main screen with it. The service comes up with the first [acquire] and goes with the last
- * [release], so nothing of it (session, silence, wake lock, notification) outlives the work it was for.
+ * user works on the main screen with it, and the user's own "백그라운드 실행" switch, which keeps it up between tasks.
+ * The service comes up with the first [acquire] and goes with the last [release], so nothing of it (session,
+ * silence, wake lock, notification) outlives the work it was for.
  */
 object KeepAlive {
-    private val reasons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    /** The reason the user's own "백그라운드 실행" switch holds: it does not go with any task. */
+    const val SETTING_REASON = "setting"
+
+    /** Who is asking for it right now, apart from Android, so the rule can be checked without a device. */
+    private val held = KeepAliveReasons()
 
     /** The app's own inaudible loop is playing. Other parts of the app must not take it for another app's music. */
     @Volatile
     var playing = false
         internal set
 
-    /** Reasons currently asking for it (a run, the background display). */
-    fun needed(): Boolean = reasons.isNotEmpty()
+    /** Reasons currently asking for it (a run, the background display, the user's switch). */
+    fun needed(): Boolean = held.needed()
+
+    /** Whether [reason] is one of the reasons right now. */
+    fun holds(reason: String): Boolean = held.holds(reason)
 
     /**
      * Whether another app is playing music right now. The app's own inaudible keep-alive loop is an active media
@@ -209,7 +225,7 @@ object KeepAlive {
     /** Keeps the process awake for [reason] until the same reason is released. */
     fun acquire(context: Context, reason: String) {
         val app = context.applicationContext ?: context
-        reasons.add(reason)
+        held.add(reason)
         if (KeepAliveService.up) return
         try {
             app.startForegroundService(Intent(app, KeepAliveService::class.java))
@@ -221,9 +237,31 @@ object KeepAlive {
 
     /** Drops [reason]; the service goes when nothing else asks for it. */
     fun release(context: Context, reason: String) {
-        reasons.remove(reason)
-        if (reasons.isNotEmpty()) return
+        if (held.remove(reason)) return
         val app = context.applicationContext ?: context
         runCatching { app.stopService(Intent(app, KeepAliveService::class.java)) }
     }
+}
+
+/**
+ * The set of reasons that keep the process awake, without the Android side: [KeepAlive.acquire] adds one and
+ * [KeepAlive.release] drops it, and the service lives exactly as long as the set is not empty. Apart from the
+ * service so the rule (a task ending does not stop it while the user's switch is on) can be checked without a device.
+ */
+class KeepAliveReasons {
+    private val reasons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    fun add(reason: String) {
+        reasons.add(reason)
+    }
+
+    /** Drops [reason]; true when something else still asks for the process. */
+    fun remove(reason: String): Boolean {
+        reasons.remove(reason)
+        return needed()
+    }
+
+    fun needed(): Boolean = reasons.isNotEmpty()
+
+    fun holds(reason: String): Boolean = reason in reasons
 }
