@@ -68,7 +68,32 @@ object WebSearch {
 
     private val MARK = Regex("\uE200[^\uE200\uE201]*(?:\uE201|$)|[\uE200-\uE2FF]")
 
-    private fun host(url: String): String = runCatching { URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
+    /**
+     * The site a link is on, for a log line: "naver.com" for "https://www.naver.com/x". Null when [url] has no
+     * host to name (a bare string, a tel: or intent: link).
+     */
+    fun site(url: String): String? = runCatching { URI(url.trim()).host }.getOrNull()
+        ?.removePrefix("www.")?.takeIf { it.isNotBlank() }
+
+    /**
+     * A link as one short label for the work log: its site and a little of the path ("map.naver.com/p/search"),
+     * or a non-web link without its fragment ("tel:010-1234-5678"). Long ends are cut so one line stays one line.
+     */
+    fun linkLabel(uri: String): String {
+        val text = uri.trim()
+        if (text.isEmpty()) return ""
+        val scheme = runCatching { URI(text).scheme?.lowercase() }.getOrNull()
+        if (scheme == "http" || scheme == "https") {
+            val site = site(text) ?: return text.take(LABEL_CHARS)
+            val path = runCatching { URI(text).path }.getOrNull()?.trimEnd('/').orEmpty()
+            return (site + path).take(LABEL_CHARS)
+        }
+        return text.substringBefore('#').substringBefore(';').ifBlank { text }.take(LABEL_CHARS)
+    }
+
+    private const val LABEL_CHARS = 60
+
+    private fun host(url: String): String = site(url) ?: url
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }

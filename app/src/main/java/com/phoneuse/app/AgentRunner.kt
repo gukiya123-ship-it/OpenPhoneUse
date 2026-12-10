@@ -797,9 +797,15 @@ class AgentRunner(
                     is AgentEvent.Searching -> {
                         st.turnSearches += event.id ?: "#${st.turnSearches.size}"
                         _liveSearches.value = st.searchCount()
+                        // The work log says which words were searched, not only that a search happened.
+                        publishSearchStep(st.runSteps, searchLine(event.queries))
                     }
-                    is AgentEvent.Sources -> synchronized(st.sources) {
-                        for (s in event.sources) st.sources.putIfAbsent(s.url, SourceLink(s.title, s.url))
+                    is AgentEvent.Sources -> {
+                        synchronized(st.sources) {
+                            for (s in event.sources) st.sources.putIfAbsent(s.url, SourceLink(s.title, s.url))
+                        }
+                        // And where the answer came from: how many sources, on which sites.
+                        sourcesLine(event.sources)?.let { publishSearchStep(st.runSteps, it) }
                     }
                     is AgentEvent.Usage ->
                         Log.i(TAG, "step=${event.step} in=${event.inputTokens} cached=${event.cachedTokens} out=${event.outputTokens} ms=${event.millis}")
@@ -940,6 +946,17 @@ class AgentRunner(
             list += StepLog(line)
             _liveSteps.value = list.toList()
         }
+    }
+
+    /**
+     * Adds a step line for a web search, unless the step just before it says the same: a model call that is
+     * retried runs its search again, and the log should not repeat the line.
+     */
+    private fun publishSearchStep(list: MutableList<StepLog>, line: String) {
+        synchronized(list) {
+            if (list.lastOrNull()?.text == line) return
+        }
+        publishStep(list, line)
     }
 
     /**

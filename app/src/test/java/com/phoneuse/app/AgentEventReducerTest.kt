@@ -1,9 +1,11 @@
 package com.phoneuse.app
 
 import com.phoneuse.agent.AgentEvent
+import com.phoneuse.model.Citation
 import com.phoneuse.overlay.AgentPhase
 import com.phoneuse.overlay.AgentUiState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AgentEventReducerTest {
@@ -52,5 +54,40 @@ class AgentEventReducerTest {
         val s = reduce(start.copy(phase = AgentPhase.ACTING), AgentEvent.Cancelled)
         assertEquals(AgentPhase.IDLE, s.phase)
         assertEquals("중단됨", s.lines.last())
+    }
+
+    @Test fun aSearchKeepsEveryQueryItRan() {
+        val s = reduce(start, AgentEvent.Searching(listOf("주말 전시", "국립현대미술관 예약"), "ws_1"))
+        assertEquals("웹 검색: \"주말 전시\", \"국립현대미술관 예약\"", s.lines.last())
+    }
+
+    @Test fun aSearchWhoseQueriesAreNotInYetSaysItStarted() {
+        val s = reduce(start, AgentEvent.Searching(emptyList(), "ws_1"))
+        assertEquals("웹 검색 중…", s.lines.last())
+    }
+
+    @Test fun blankQueriesCountAsNoQuery() {
+        assertEquals("웹 검색 중…", searchLine(listOf(" ", "")))
+    }
+
+    @Test fun theSourcesLineNamesTheSitesItFound() {
+        val sources = listOf(
+            Citation("네이버 지도", "https://map.naver.com/p/search/x"),
+            Citation("중앙대", "https://www.cau.ac.kr/index.do"),
+            Citation("같은 사이트", "https://map.naver.com/p/entry"),
+        )
+        assertEquals("웹 검색 완료 · 출처 3건 (map.naver.com, cau.ac.kr)", sourcesLine(sources))
+        val s = reduce(start, AgentEvent.Sources(sources))
+        assertEquals("웹 검색 완료 · 출처 3건 (map.naver.com, cau.ac.kr)", s.lines.last())
+    }
+
+    @Test fun aLongSourceListNamesTheFirstFourSitesAndTheFullCount() {
+        val sources = (1..6).map { Citation("site $it", "https://site$it.example/page") }
+        assertEquals("웹 검색 완료 · 출처 6건 (site1.example, site2.example, site3.example, site4.example)", sourcesLine(sources))
+    }
+
+    @Test fun noSourcesLeaveTheStateAlone() {
+        assertEquals(start, reduce(start, AgentEvent.Sources(emptyList())))
+        assertNull(sourcesLine(emptyList()))
     }
 }

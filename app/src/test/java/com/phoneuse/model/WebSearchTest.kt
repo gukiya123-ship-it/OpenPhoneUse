@@ -39,12 +39,28 @@ class WebSearchTest {
         )
     }
 
-    @Test fun stripsInlineCitationMarks() {
-        val raw = "분산해도 손실을 막을 수는 없습니다.\n\uE200cite\uE202turn853051search1\uE202turn853051search4\uE201\n\n토스에서 확인했어요."
+    @Test fun stripsInlineCitationMarks() {        val raw = "분산해도 손실을 막을 수는 없습니다.\n\uE200cite\uE202turn853051search1\uE202turn853051search4\uE201\n\n토스에서 확인했어요."
         assertEquals("분산해도 손실을 막을 수는 없습니다.\n\n토스에서 확인했어요.", WebSearch.stripMarks(raw))
         assertEquals("맑아요 12도.", WebSearch.stripMarks("맑아요 12도. \uE200cite\uE202turn0search0\uE201"))
         // Mid-stream, a mark not yet closed is hidden.
         assertEquals("맑아요", WebSearch.stripMarks("맑아요 \uE200cite\uE202tur"))
         assertEquals("그대로 둬요 (cite)", WebSearch.stripMarks("그대로 둬요 (cite)"))
+    }
+
+    @Test fun namesTheSiteOfALink() {
+        assertEquals("naver.com", WebSearch.site("https://www.naver.com/path?q=1"))
+        assertEquals("cau.ac.kr", WebSearch.site("  https://cau.ac.kr  "))
+        assertNull(WebSearch.site("tel:010-1234-5678"))
+        assertNull(WebSearch.site("not a url"))
+    }
+
+    @Test fun aLinkIsLoggedByItsSiteAndPath() {
+        assertEquals("map.naver.com/p/search/가", WebSearch.linkLabel("https://map.naver.com/p/search/%EA%B0%80?x=1"))
+        assertEquals("naver.com", WebSearch.linkLabel("https://www.naver.com/"))
+        // A deep link keeps its scheme and drops the fragment (an intent: link can be hundreds of chars).
+        assertEquals("intent:maps", WebSearch.linkLabel("intent:maps#Intent;scheme=geo;end"))
+        assertEquals("tel:010-1234-5678", WebSearch.linkLabel("tel:010-1234-5678"))
+        assertEquals("", WebSearch.linkLabel("  "))
+        org.junit.Assert.assertTrue(WebSearch.linkLabel("https://example.com/" + "a".repeat(200)).length <= 60)
     }
 }

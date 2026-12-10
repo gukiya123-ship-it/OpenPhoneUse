@@ -12,6 +12,7 @@ import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelClient
 import com.phoneuse.model.ModelException
 import com.phoneuse.model.ModelTurn
+import com.phoneuse.model.WebSearch
 import com.phoneuse.model.WebSearchCall
 import com.phoneuse.screen.CompressedScreen
 import kotlinx.coroutines.CancellationException
@@ -958,6 +959,11 @@ class AgentLoop(
                 ?: (a["keywords"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.content }
         }
         if (call.name == "update_plan") return PlanModule.current(args)?.let { "$verb: $it" } ?: verb
+        // A link is logged by the site it opens, not by its whole address (a deep link can be hundreds of chars).
+        if (call.name == "open_uri") {
+            val uri = (args?.get("uri") as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            return uri?.let { "$verb: ${WebSearch.linkLabel(it)}" } ?: verb
+        }
         return if (target != null) "$verb: ${target.removePrefix("/storage/emulated/0/")}" else verb
     }
 

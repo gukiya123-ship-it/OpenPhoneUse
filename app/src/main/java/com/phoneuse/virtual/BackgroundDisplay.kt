@@ -202,24 +202,24 @@ object BackgroundDisplay {
 
     /** The displays the phone reports, one line each (for a status line). */
     suspend fun listDisplays(): String {
-        val out = ShellAccess.exec("dumpsys display | grep -E 'mDisplayId=|overlay:' | head -n 40", 15_000)
+        val out = ShellAccess.exec("dumpsys display | grep -E 'Display [0-9]+:|mDisplayId=|overlay:' | head -n 40", 15_000)
         return out.output.trim().ifEmpty { "no display information" }
     }
 
-    /** Finds the overlay display the system created, from `dumpsys display`. */
+    /**
+     * Finds the overlay display the system created, from `dumpsys display`.
+     *
+     * Only the lines that carry a display's header, id and name are read, and the whole dump is searched: One UI
+     * lists enough displays that the overlay can sit far below the first screenful, and cutting the dump to a line
+     * count (as this did before) made the app miss it and stay "off" while the system's own second screen was up.
+     */
     private suspend fun discover(): Int? {
         displayId?.let { return it }
-        val out = ShellAccess.exec("dumpsys display | grep -E 'Display [0-9]+:|mDisplayId=|uniqueId' | head -n 120", 15_000).output
-        val lines = out.lines()
-        for (i in lines.indices) {
-            if (!lines[i].contains("overlay", ignoreCase = true)) continue
-            // The id sits a few lines above or below the overlay's description in the dump.
-            for (j in maxOf(0, i - 12)..minOf(lines.size - 1, i + 12)) {
-                Regex("mDisplayId=(\\d+)").find(lines[j])?.let { return it.groupValues[1].toIntOrNull() }
-                Regex("Display (\\d+):").find(lines[j])?.let { return it.groupValues[1].toIntOrNull() }
-            }
-        }
-        return null
+        val out = ShellAccess.exec(
+            "dumpsys display | grep -E 'Display [0-9]+:|mDisplayId=|DisplayInfo' | cut -c1-600",
+            20_000,
+        ).output
+        return DisplayDump.overlayDisplayId(out)
     }
 
     private suspend fun input(command: String): Result<Unit> {

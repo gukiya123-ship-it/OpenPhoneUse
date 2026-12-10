@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
@@ -108,6 +109,22 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
     /** The second screen is not up: the empty state offers to turn it on. */
     private var off by mutableStateOf(false)
 
+    /**
+     * Why the second screen could not be turned on (the shell, wireless debugging), kept on screen until a try
+     * works. The capture loop must not replace it with the plain "off" notice.
+     */
+    private var failure by mutableStateOf<String?>(null)
+
+    /** The empty state's button is working: the screen is being turned on right now. */
+    private var enabling = false
+
+    /**
+     * With no second screen up but a task running, the agent's own last picture of the screen stands in, and
+     * [agentLine] says what step it is on. The user still sees the work moving instead of only "it is off".
+     */
+    private var agentShot by mutableStateOf<ImageBitmap?>(null)
+    private var agentLine by mutableStateOf<String?>(null)
+
     private var busy = false
     private var capturing = false
     private var closed = false
@@ -161,6 +178,8 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
                 notice = notice,
                 off = off,
                 busy = busy,
+                agentShot = agentShot,
+                status = agentLine,
                 onDrag = ::drag,
                 onResize = ::resize,
                 onZoom = ::zoom,
@@ -192,6 +211,8 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
         params = null
         shot = null
         notice = null
+        agentShot = null
+        agentLine = null
         owner.pause()
     }
 
@@ -283,16 +304,25 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
 
     /** The empty state's button: brings the second screen up, where the work can run unseen. */
     private fun enableBackground() {
-        if (notice == null && BackgroundDisplay.active.value) return
+        if (enabling) return
+        if (failure == null && notice == null && BackgroundDisplay.active.value) return
+        enabling = true
+        failure = null
+        off = true
         notice = tr("Turning the second screen on…", "보조 화면을 켜는 중…")
         scope.launch {
             val result = BackgroundDisplay.enable(service)
+            enabling = false
             if (result.isSuccess) {
                 BackgroundDisplay.setPreferBackground(service, true)
                 notice = null
+                failure = null
                 off = false
             } else {
-                notice = result.exceptionOrNull()?.message ?: tr("Could not turn it on.", "켜지 못했어요.")
+                // The reason stays until the next try succeeds: the capture loop leaves a failure alone.
+                val reason = result.exceptionOrNull()?.message ?: tr("Could not turn it on.", "켜지 못했어요.")
+                failure = reason
+                notice = reason
             }
         }
     }
@@ -309,16 +339,35 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
                     continue
                 }
                 if (!BackgroundDisplay.active.value) {
-                    shot = null
                     off = true
-                    notice = tr(
+                    shot = null
+                    agentShot = null
+                    agentLine = null
+                    if (enabling) {
+                        // A message of its own ("turning it on…") is being shown; leave it be.
+                        delay(SLOW_MS)
+                        continue
+                    }
+                    // A task still runs: the agent's own latest picture and step stand in, so the window shows
+                    // the work moving instead of only saying the second screen is off. A failure keeps the screen
+                    // for its reason, which is what the user needs to read.
+                    if (busy && failure == null) {
+                        val live = liveFrame()
+                        agentShot = live.first
+                        agentLine = live.second
+                    }
+                    // A failure keeps its reason (wireless debugging, shell access) until a try works.
+                    notice = failure ?: tr(
                         "Background mode is off. Turn it on to watch the app running behind your screen.",
                         "백그라운드 화면이 꺼져 있어요. 켜면 뒤에서 돌아가는 앱 화면이 여기에 보여요.",
                     )
-                    delay(SLOW_MS)
+                    delay(if (busy) FRAME_MS else SLOW_MS)
                     continue
                 }
                 off = false
+                failure = null
+                agentShot = null
+                agentLine = null
                 val bytes = BackgroundDisplay.screenshot(service, PREVIEW_FILE).getOrNull()
                 val decoded = bytes?.let {
                     withContext(Dispatchers.Default) {
@@ -337,6 +386,15 @@ class FloatingPreview(private val service: PhoneUseAccessibilityService) {
                 delay(FRAME_MS)
             }
         }
+    }
+
+    /** The running agent's newest picture of the screen and the step it is on, for the no-second-screen case. */
+    private fun liveFrame(): Pair<ImageBitmap?, String?> {
+        val runner = AppGraph.runner
+        val shots = runCatching { runner.liveShots.value }.getOrNull()
+        val steps = runCatching { runner.liveSteps.value }.getOrNull()
+        val newest = shots?.let { map -> map[map.keys.maxOrNull() ?: -1] }
+        return newest to steps?.lastOrNull()?.text
     }
 
     private fun raise(v: View, p: WindowManager.LayoutParams?) {
@@ -446,6 +504,8 @@ private fun PreviewContent(
     notice: String?,
     off: Boolean,
     busy: Boolean,
+    agentShot: ImageBitmap?,
+    status: String?,
     onDrag: (Float, Float) -> Unit,
     onResize: (Float, Float) -> Unit,
     onZoom: (Int) -> Unit,
@@ -541,10 +601,11 @@ private fun PreviewContent(
                         }
                     },
             ) {
-                val picture = shot
+                // The second screen's own picture, or, with it off while a task runs, the agent's last one.
+                val picture = shot?.asImageBitmap() ?: agentShot
                 if (picture != null) {
                     Image(
-                        picture.asImageBitmap(),
+                        picture,
                         contentDescription = tr("The working screen", "작업 중인 화면"),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
@@ -552,6 +613,19 @@ private fun PreviewContent(
                 } else {
                     PreviewPlaceholder(notice, off, onEnableBackground)
                 }
+            }
+            // What the running task is doing now, under the picture it is standing in for.
+            if (status != null) {
+                Text(
+                    if (off) tr("Working · $status", "작업 중 · $status") else status,
+                    color = c.text, fontSize = 9.5.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(c.surface.copy(alpha = 0.9f))
+                        .padding(start = 6.dp, end = 24.dp, top = 2.dp, bottom = 2.dp),
+                )
             }
             // The resize handle: the bottom-right corner, where a window is pulled to change its size.
             Box(
