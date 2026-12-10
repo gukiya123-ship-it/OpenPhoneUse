@@ -62,10 +62,35 @@ object EffortPolicy {
     fun escalate(consecutiveFailures: Int, unchangedSteps: Int, riskyStep: Boolean): Boolean =
         riskyStep || consecutiveFailures >= FAILURES || unchangedSteps >= STUCK_STEPS
 
-    /** What a run already uses, raised one level; HIGH stays HIGH. */
-    fun raise(effort: String): String = when (effort.lowercase()) {
-        "high" -> "high"
-        "medium" -> "high"
-        else -> "medium"
+    /** The five steps in order, as a provider is asked for them (Settings "추론 강도"). */
+    val LADDER = listOf("low", "medium", "high", "xhigh", "max")
+
+    /** Where [effort] sits on [LADDER]; null when a backend's own value is not one of the five. */
+    fun step(effort: String): Int? = when (val e = effort.lowercase()) {
+        // The middle of the older three steps.
+        "middle" -> 1
+        else -> LADDER.indexOf(e).takeIf { it >= 0 }
+    }
+
+    /** What a run already uses, raised one level; MAX stays MAX. An unknown value starts from the middle step. */
+    fun raise(effort: String): String {
+        val at = step(effort) ?: return "medium"
+        return LADDER[minOf(at + 1, LADDER.lastIndex)]
+    }
+
+    /**
+     * [effort] lowered to [cap] when it sits above it: a backend that refused xhigh or max the first time is asked
+     * for at most the step it did take, so thinking stays on instead of being dropped from the request.
+     */
+    /** The step one below [effort]; null at the bottom (the backend takes no effort at all). */
+    fun down(effort: String): String? {
+        val at = step(effort) ?: return null
+        return if (at == 0) null else LADDER[at - 1]
+    }
+
+    fun atMost(effort: String, cap: String): String {
+        val at = step(effort) ?: return effort
+        val top = step(cap) ?: return effort
+        return LADDER[minOf(at, top)]
     }
 }

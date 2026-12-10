@@ -1,5 +1,6 @@
 package com.phoneuse.model
 
+import com.phoneuse.agent.EffortPolicy
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -59,11 +60,14 @@ class OpenAiResponsesClient(
         onSearch: (WebSearchCall) -> Unit,
     ): ModelTurn {
         var verbosity = options.verbosity?.takeIf { verbosityKey() !in noVerbosity }
+        var effort: String? = options.effort.takeIf { !off("reasoning") }?.let { wanted ->
+            effortCap[verbosityKey()]?.let { cap -> EffortPolicy.atMost(wanted, cap) } ?: wanted
+        }
         var carry = verbosityKey() !in noReasoningCarry
         var droppedCarry = false
         while (true) {
             try {
-                val turn = send(body(instructions, input, tools, verbosity, carry), onTextDelta, onSearch)
+                val turn = send(body(instructions, input, tools, verbosity, carry, effort), onTextDelta, onSearch)
                 // Remembered only once the request without it went through: a 400 that merely mentioned it (and
                 // fails anyway) must not turn reasoning carry off for every later run.
                 if (droppedCarry) noReasoningCarry += verbosityKey()
@@ -79,11 +83,20 @@ class OpenAiResponsesClient(
                     if (field != null && rejected.add(verbosityKey() + "|" + field)) {
                         if (field == "text") verbosity = null
                         if (field == "include") carry = false
+                        if (field == "reasoning") effort = null
                         continue
                     }
                     throw ModelException(400, PLAN_UNSUPPORTED, code = e.code, retryable = false)
                 }
                 when {
+                    // A backend that took high but refused xhigh or max keeps thinking at the step it did take;
+                    // one that takes no reasoning.effort at all loses it for the rest of the session.
+                    // Only a step this app asked for is lowered; a backend's own value that fails is a real error.
+                    effort != null && EffortPolicy.step(effort!!) != null && rejectsEffortValue(e.message) -> {
+                        val lower = EffortPolicy.down(effort!!)
+                        if (lower != null) effortCap[verbosityKey()] = lower else rejected += verbosityKey() + "|reasoning"
+                        effort = lower
+                    }
                     verbosity != null && rejectsVerbosity(e.message) -> {
                         noVerbosity += verbosityKey()
                         verbosity = null
@@ -110,6 +123,7 @@ class OpenAiResponsesClient(
         tools: List<ToolSpec>,
         verbosity: String?,
         carryReasoning: Boolean,
+        effort: String?,
     ): String =
         buildJsonObject {
             put("model", options.model)
@@ -136,7 +150,7 @@ class OpenAiResponsesClient(
             put("stream", true)
             // Lets update_plan and data lookups go along with an action; the agent loop runs at most one phone action per turn.
             if (!off("parallel_tool_calls")) put("parallel_tool_calls", true)
-            if (!off("reasoning")) put("reasoning", buildJsonObject { put("effort", options.effort) })
+            if (!off("reasoning") && effort != null) put("reasoning", buildJsonObject { put("effort", effort) })
             if (!off("prompt_cache_key")) options.promptCacheKey?.let { put("prompt_cache_key", it) }
             if (!off("text")) verbosity?.let { v -> put("text", buildJsonObject { put("verbosity", v) }) }
             if (options.fast && !off("service_tier")) put("service_tier", "priority")
@@ -153,6 +167,9 @@ class OpenAiResponsesClient(
         if ("service" in p && "tier" in p) return "service_tier"
         return p.substringBefore('.').substringBefore('[').takeIf { it in DROPPABLE }
     }
+
+    /** A 400 about reasoning.effort itself: an input item merely mentions "reasoning" and is a real error. */
+    private fun rejectsEffortValue(message: String?): Boolean = message?.contains("effort", ignoreCase = true) == true
 
     /** Only an error that names verbosity: other 400s that mention some "text" field are real errors. */
     private fun rejectsVerbosity(message: String?): Boolean = message?.contains("verbosity", ignoreCase = true) == true
@@ -487,6 +504,9 @@ class OpenAiResponsesClient(
 
         /** Request fields that may be left out when a backend rejects them. */
         private val DROPPABLE = setOf("prompt_cache_key", "service_tier", "parallel_tool_calls", "include", "text", "tools", "reasoning")
+
+        /** baseUrl|model pairs that refused a higher step: the step they did take, asked for from then on. */
+        val effortCap: MutableMap<String, String> = java.util.concurrent.ConcurrentHashMap()
 
         /** baseUrl|model|field entries a backend rejected as unsupported; not sent to it again this session. */
         val rejected: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()

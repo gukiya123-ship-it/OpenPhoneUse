@@ -318,7 +318,8 @@ fun ChatScreen(
                 },
                 // Stop and steering belong to the run shown here; another conversation's run has the banner.
                 running = runningHere,
-                showMic = card !is ChatCard.Confirm,
+                // The mic stays while a task runs (and while it asks to confirm): a correction can be spoken too.
+                showMic = true,
                 onSend = { submit() },
                 onStop = { vm.stop() },
                 focusRequester = focus,

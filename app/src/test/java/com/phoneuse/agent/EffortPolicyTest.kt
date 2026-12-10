@@ -2,6 +2,7 @@ package com.phoneuse.agent
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,9 +22,34 @@ class EffortPolicyTest {
         assertTrue(EffortPolicy.escalate(consecutiveFailures = 0, unchangedSteps = 0, riskyStep = true))
     }
 
-    @Test fun theLadderIsRaisedOneStepAndStopsAtHigh() {
+    @Test fun theLadderIsRaisedOneStepAndStopsAtMax() {
         assertEquals("medium", EffortPolicy.raise("low"))
         assertEquals("high", EffortPolicy.raise("medium"))
-        assertEquals("high", EffortPolicy.raise("high"))
+        assertEquals("xhigh", EffortPolicy.raise("high"))
+        assertEquals("max", EffortPolicy.raise("xhigh"))
+        assertEquals("max", EffortPolicy.raise("max"))
+    }
+
+    @Test fun theOlderMiddleNameStillClimbsFromTheMiddle() {
+        assertEquals("high", EffortPolicy.raise("middle"))
+        assertEquals("medium", EffortPolicy.raise("something else"))
+    }
+
+    @Test fun aRefusedStepComesDownOneAtATime() {
+        assertEquals("xhigh", EffortPolicy.down("max"))
+        assertEquals("high", EffortPolicy.down("xhigh"))
+        assertEquals("medium", EffortPolicy.down("high"))
+        assertEquals("low", EffortPolicy.down("medium"))
+        assertNull(EffortPolicy.down("low"))
+        assertNull(EffortPolicy.down("not a step"))
+    }
+
+    @Test fun aBackendCapHoldsTheStepItTook() {
+        assertEquals("high", EffortPolicy.atMost("max", "high"))
+        assertEquals("high", EffortPolicy.atMost("xhigh", "high"))
+        assertEquals("high", EffortPolicy.atMost("high", "high"))
+        assertEquals("low", EffortPolicy.atMost("low", "high"))
+        // A value the backend named itself is left alone.
+        assertEquals("minimal", EffortPolicy.atMost("minimal", "high"))
     }
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.app.MODEL_PRESETS
+import com.phoneuse.app.ModelCatalog
 import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.auth.PlanConfig
@@ -57,10 +58,96 @@ import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.PuRadio
 import com.phoneuse.ui.theme.PuSwitch
-import com.phoneuse.ui.theme.Segmented
 import com.phoneuse.ui.theme.pu
 
-val EFFORT_OPTIONS get() = listOf(ReasoningEffort.LOW to tr("Low", "낮음"), ReasoningEffort.MEDIUM to tr("Medium", "보통"), ReasoningEffort.HIGH to tr("High", "높음"))
+/** The five steps of Settings "추론 강도", lowest first. */
+val EFFORT_OPTIONS get() = listOf(
+    ReasoningEffort.LOW to tr("Low", "낮음"),
+    ReasoningEffort.MIDDLE to tr("Medium", "보통"),
+    ReasoningEffort.HIGH to tr("High", "높음"),
+    ReasoningEffort.EXTRA_HIGH to tr("Extra high", "매우 높음"),
+    ReasoningEffort.MAX to tr("Max", "최대"),
+)
+
+/** What each step is for, under its name in the picker. */
+fun effortHint(effort: ReasoningEffort): String = when (effort) {
+    ReasoningEffort.LOW -> tr("Fastest · short, familiar tasks", "가장 빨라요 · 짧고 익숙한 작업")
+    ReasoningEffort.MIDDLE -> tr("Balanced speed and care", "속도와 꼼꼼함의 균형")
+    ReasoningEffort.HIGH -> tr("Thinks longer on complicated screens", "복잡한 화면에서 더 오래 생각해요")
+    ReasoningEffort.EXTRA_HIGH -> tr("Slower · for tasks that keep going astray", "느려요 · 자꾸 헤매는 작업에")
+    ReasoningEffort.MAX -> tr("Slowest · the hardest thinking", "가장 느려요 · 가장 깊게 생각해요")
+}
+
+/** The effort name for a row or a settings value. */
+fun effortLabel(effort: ReasoningEffort): String = EFFORT_OPTIONS.firstOrNull { it.first == effort }?.second ?: effort.wire
+
+/**
+ * Settings "추론 강도" on its own: the five steps, no model list above them. Each row says what the step costs and
+ * buys, because the names alone ("매우 높음" against "최대") do not.
+ */
+@Composable
+fun EffortContent(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.verticalScroll(rememberScrollState())) {
+        EffortRows(effort, onEffort, title = true)
+    }
+}
+
+/** The five steps as rows; [title] off when a sheet (the model sheet) already names them above. */
+@Composable
+fun EffortRows(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, modifier: Modifier = Modifier, title: Boolean = true) {
+    val c = pu
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (title) Text(REASONING_EFFORT_LABEL, Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text)
+        for ((step, label) in EFFORT_OPTIONS) {
+            val on = step == effort
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 60.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (on) c.accentSoft else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onEffort(step) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PuRadio(on)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(label, fontSize = 15.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, color = c.text, maxLines = 1)
+                    Text(effortHint(step), fontSize = 12.5.sp, color = c.textSub, maxLines = 1)
+                }
+            }
+        }
+        Text(
+            tr(
+                "Higher thinks longer before acting and costs more. If complex tasks keep going astray, turn it up.",
+                "높을수록 행동 전에 더 오래 생각하고 사용량을 더 써요. 복잡한 작업이 자꾸 헤매면 올려 보세요.",
+            ),
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+            color = c.textSub,
+        )
+    }
+}
+
+/** Settings' "추론 강도" sheet: only the five steps. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EffortSheet(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = pu.surface,
+        scrimColor = pu.scrim,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(pu.inputBorder))
+        },
+    ) {
+        EffortContent(effort, onEffort, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp))
+    }
+}
 
 /** The names of these two settings, shared by this sheet and Settings so the two screens cannot drift apart. */
 val FAST_MODE_LABEL get() = tr("Fast mode", "빠른 모드")
@@ -96,6 +183,7 @@ fun ModelSheet(
     choices: ModelChoices = ModelChoices(),
     auto: Boolean = false,
     onAuto: (() -> Unit)? = null,
+    showEffort: Boolean = true,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -107,7 +195,7 @@ fun ModelSheet(
             Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(pu.inputBorder))
         },
     ) {
-        ModelSettingsContent(model, fast, effort, onModel, onFast, onEffort, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), choices, auto, onAuto)
+        ModelSettingsContent(model, fast, effort, onModel, onFast, onEffort, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), choices, auto, onAuto, showEffort)
     }
 }
 
@@ -123,12 +211,18 @@ fun ModelSettingsContent(
     choices: ModelChoices = ModelChoices(),
     auto: Boolean = false,
     onAuto: (() -> Unit)? = null,
+    /** Settings' 모델 선택 leaves effort out: it has its own sheet, so the list is not buried under it. */
+    showEffort: Boolean = true,
 ) {
     val c = pu
     val context = LocalContext.current
-    val known = (choices.presets + choices.listed).distinct()
+    val everyId = (choices.presets + choices.listed).distinct()
+    // The newest generation of each family; the search box reaches everything else the provider still serves.
+    val all = ModelCatalog.latest(everyId, keep = model)
+    var query by remember { mutableStateOf("") }
+    val known = if (query.isBlank()) all else all.filter { it.contains(query.trim(), ignoreCase = true) }
     var custom by remember { mutableStateOf(false) }
-    var customText by remember { mutableStateOf(if (model in known) "" else model) }
+    var customText by remember { mutableStateOf(if (model in everyId) "" else model) }
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(tr("Model", "모델"), Modifier.padding(start = 4.dp, bottom = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text)
         if (choices.planUsage) {
@@ -143,6 +237,15 @@ fun ModelSettingsContent(
                 fontSize = 12.5.sp,
                 color = c.textSub,
                 textDecoration = TextDecoration.Underline,
+            )
+        }
+        ModelSearch(query, onChange = { query = it })
+        if (query.isNotBlank() && known.isEmpty()) {
+            Text(
+                tr("No model matches \"$query\"", "\"$query\"와 맞는 모델이 없어요"),
+                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                fontSize = 13.sp,
+                color = c.textSub,
             )
         }
         // "자동": follows the newest of the default's family; any row below pins that model, today's newest too.
@@ -286,10 +389,45 @@ fun ModelSettingsContent(
             PuSwitch(fast, onFast, FAST_MODE_LABEL, width = 52.dp, height = 32.dp)
         }
 
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(REASONING_EFFORT_LABEL, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text)
-            Segmented(EFFORT_OPTIONS, effort, onEffort)
-            Text(tr("Lower is faster. If complex tasks keep going astray, turn it up.", "낮을수록 빨라요. 복잡한 작업이 자꾸 헤매면 올려 보세요."), fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub)
+        if (showEffort) EffortRows(effort, onEffort, Modifier.padding(top = 14.dp))
+    }
+}
+
+/** The search box at the top of the model list: the newest ids are short, the rest is one word away. */
+@Composable
+private fun ModelSearch(query: String, onChange: (String) -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .height(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .border(1.dp, c.inputBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Search, null, tint = c.textSub, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text(tr("Search models", "모델 이름 검색"), fontSize = 14.sp, color = c.textSub)
+            BasicTextField(
+                query,
+                onChange,
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 14.sp, color = c.text),
+                cursorBrush = SolidColor(c.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Icon(
+                PuIcons.Close,
+                tr("Clear", "지우기"),
+                tint = c.textSub,
+                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(9.dp)).clickable(role = Role.Button) { onChange("") },
+            )
         }
     }
 }

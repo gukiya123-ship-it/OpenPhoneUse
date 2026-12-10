@@ -80,6 +80,7 @@ import com.phoneuse.ui.chat.rememberAttachActions
 import com.phoneuse.ui.chat.rememberConversationDraft
 import com.phoneuse.ui.chat.DrawerContent
 import com.phoneuse.ui.chat.ModelChoices
+import com.phoneuse.ui.chat.EffortSheet
 import com.phoneuse.ui.chat.ModelSheet
 import com.phoneuse.ui.chat.asChatRunner
 import com.phoneuse.ui.settings.AccountInfo
@@ -436,6 +437,9 @@ private fun AppRoot(
         }
     }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
+    // The same sheet from Settings' 모델 선택 leaves effort out (it has its own sheet); the chat chip keeps it.
+    var sheetShowEffort by rememberSaveable { mutableStateOf(true) }
+    var effortOpen by rememberSaveable { mutableStateOf(false) }
     var accountVersion by remember { mutableIntStateOf(0) }
     // Settings' 커넥터 line: what is connected.
     val connectorServers by AppGraph.connectors.store.servers.collectAsState()
@@ -453,7 +457,7 @@ private fun AppRoot(
     val model by settings.model.collectAsState(SettingsStore.DEFAULT_MODEL)
     val modelAuto by settings.modelAuto.collectAsState(true)
     val fast by settings.fastMode.collectAsState(SettingsStore.DEFAULT_FAST_MODE)
-    val effort by settings.reasoningEffort.collectAsState(ReasoningEffort.MEDIUM)
+    val effort by settings.reasoningEffort.collectAsState(ReasoningEffort.DEFAULT)
     val authMode by settings.authMode.collectAsState(null)
     // The chosen provider's presets and, with its key, the models its own endpoint lists.
     val modelChoices by produceState(ModelChoices(), authMode, accountVersion) {
@@ -604,7 +608,7 @@ private fun AppRoot(
                 fast = fast && authMode?.let { ModelProviders.supportsFast(it) } == true,
                 showMenuButton = showMenu,
                 onMenu = { scope.launch { drawerState.open() } },
-                onModelChip = { sheetOpen = true },
+                onModelChip = { sheetShowEffort = true; sheetOpen = true },
                 input = ownerDraft.value,
                 onInput = { ownerDraft.value = it },
                 onAppendSpeech = { ownerDraft.value = ownerDraft.value.appendSpeech(it) },
@@ -702,7 +706,8 @@ private fun AppRoot(
             webSearch = webSearch,
             memory = MemorySettings(memoryOn, autoRemember, memories?.size ?: 0, personalization),
             onAccountChanged = { accountVersion++ },
-            onOpenModelSheet = { sheetOpen = true },
+            onOpenModelSheet = { sheetShowEffort = false; sheetOpen = true },
+            onOpenEffortSheet = { effortOpen = true },
             onOpenUsage = { screen = Screen.USAGE },
             onOpenMemory = { openMemory(Screen.SETTINGS) },
             onDeleteAll = {
@@ -889,6 +894,14 @@ private fun AppRoot(
             onEffort = { scope.launch { settings.setReasoningEffort(it) } },
             onDismiss = { sheetOpen = false },
             choices = modelChoices,
+            showEffort = sheetShowEffort,
+        )
+    }
+    if (effortOpen) {
+        EffortSheet(
+            effort = effort,
+            onEffort = { scope.launch { settings.setReasoningEffort(it) } },
+            onDismiss = { effortOpen = false },
         )
     }
     }

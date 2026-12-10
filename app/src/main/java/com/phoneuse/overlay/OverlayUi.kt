@@ -91,8 +91,8 @@ import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.delay
 
 /** The agent-activity blue stays the same in light and dark (OverlayRunning board). */
-private val GlowEdge = Color(0xFFE4572E)
-private val GlowSoft = Color(0xFFF08A66)
+private val GlowEdge = Color(0xFF00CEC8)
+private val GlowSoft = Color(0xFF66E2DE)
 private val Halo = Color(0xFFE4572E)
 
 private const val GLOW_STEPS = 24
@@ -248,6 +248,7 @@ fun DockContent(
             onStop = onStop,
             onOpen = { opened = true },
             refused = sendRefused,
+            onVoice = onVoice,
         )
         return
     }
@@ -259,6 +260,11 @@ fun DockContent(
             onInstruct = {
                 opened = true
                 focusOnOpen = true
+            },
+            onVoice = {
+                // The panel opens so the heard words land in its field, ready to send as a steer.
+                opened = true
+                onVoice()
             },
         )
         return
@@ -439,6 +445,8 @@ private fun CompactBar(
     onResume: () -> Unit,
     onOpen: () -> Unit,
     onInstruct: () -> Unit,
+    /** Speaking a steer while the app is operated: the panel opens with the words in its field. */
+    onVoice: () -> Unit,
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
@@ -479,8 +487,26 @@ private fun CompactBar(
             )
             PauseChip(state.paused, onPause, onResume)
             StopChip(onStop)
+            // The mic stays beside 지시 while the agent works: say the correction instead of typing it.
+            MicChip(onVoice)
             InstructChip(onInstruct)
         }
+    }
+}
+
+/** The compact bar's mic, beside 지시: the same soft chip, so a spoken correction is one tap away. */
+@Composable
+private fun MicChip(onClick: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(c.accentSoft)
+            .clickable(role = Role.Button, onClickLabel = tr("Speak an instruction", "말로 지시"), onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PuIcons.Mic, tr("Voice input", "음성 입력"), tint = c.accentText, modifier = Modifier.size(15.dp))
     }
 }
 
@@ -522,6 +548,7 @@ private fun PausedBar(
     onStop: () -> Unit,
     onOpen: () -> Unit,
     refused: Boolean,
+    onVoice: () -> Unit = {},
 ) {
     val c = pu
     val shape = RoundedCornerShape(22.dp)
@@ -596,6 +623,7 @@ private fun PausedBar(
                         keyboardActions = KeyboardActions(onSend = { onSend() }),
                     )
                 }
+                IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, modifier = Modifier.size(36.dp))
                 SendCircle(onSend, enabled = draft.text.isNotBlank(), size = 36.dp)
             }
             if (refused) {

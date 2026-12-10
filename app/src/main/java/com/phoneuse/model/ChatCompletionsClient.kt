@@ -1,5 +1,6 @@
 package com.phoneuse.model
 
+import com.phoneuse.agent.EffortPolicy
 import com.phoneuse.i18n.tr
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -57,14 +58,23 @@ class ChatCompletionsClient(
         tools: List<ToolSpec>,
         onTextDelta: (String) -> Unit,
     ): ModelTurn {
-        var effort = options.effort.takeIf { effortKey() !in noEffort }
+        var effort = options.effort.takeIf { effortKey() !in noEffort }?.let { wanted ->
+            effortCap[effortKey()]?.let { cap -> EffortPolicy.atMost(wanted, cap) } ?: wanted
+        }
         val names = tools.map { it.name }
         while (true) {
             try {
                 return send(body(instructions, input, tools, effort), names, onTextDelta)
             } catch (e: ModelException) {
-                // Some models take no reasoning_effort: drop it for the rest of the session and try again.
+                // A server that took high but refused xhigh or max keeps thinking at the step it did take; one
+                // that takes no reasoning_effort at all loses it for the rest of the session.
                 if (e.status == 400 && effort != null && rejectsEffort(e.message)) {
+                    val lower = EffortPolicy.down(effort)
+                    if (lower != null) {
+                        effortCap[effortKey()] = lower
+                        effort = lower
+                        continue
+                    }
                     noEffort += effortKey()
                     effort = null
                     continue
@@ -175,6 +185,7 @@ class ChatCompletionsClient(
     private fun rejectsEffort(message: String?): Boolean =
         message != null && (message.contains("reasoning_effort", ignoreCase = true) ||
             message.contains("reasoning effort", ignoreCase = true) || message.contains("reasoningEffort", ignoreCase = true))
+
 
     private fun rejectsStreamOptions(message: String?): Boolean =
         message != null && (message.contains("stream_options", ignoreCase = true) ||
@@ -359,6 +370,9 @@ class ChatCompletionsClient(
 
         /** baseUrl|model pairs that rejected reasoning_effort; it is not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** baseUrl|model pairs that refused a higher step: the step they did take, asked for from then on. */
+        private val effortCap: MutableMap<String, String> = ConcurrentHashMap()
 
         /** baseUrl|model pairs that rejected stream_options; it is left out for them from then on. */
         private val noStreamOptions: MutableSet<String> = ConcurrentHashMap.newKeySet()

@@ -449,13 +449,40 @@ class AccessibilityDeviceController(
     }
 
     private fun line(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): GestureDescription {
-        val path = Path().apply {
+        val totalMs = ms.coerceIn(MIN_GESTURE_MS, MAX_GESTURE_MS)
+        if (totalMs < 180L || (x1 == x2 && y1 == y2)) {
+            val path = Path().apply {
+                moveTo(x1.toFloat(), y1.toFloat())
+                lineTo(x2.toFloat(), y2.toFloat())
+            }
+            return GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, totalMs))
+                .build()
+        }
+        // Smooth ease-out with a brief settle at the end so Android's VelocityTracker does not fling violently.
+        val settleMs = (totalMs * 0.18).toLong().coerceIn(50L, 140L)
+        val moveMs = totalMs - settleMs
+        val firstMs = (moveMs * 0.48).toLong().coerceAtLeast(1L)
+        val secondMs = (moveMs - firstMs).coerceAtLeast(1L)
+        val midX = x1 + (x2 - x1) * 0.58f
+        val midY = y1 + (y2 - y1) * 0.58f
+
+        val p1 = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
+            lineTo(midX, midY)
+        }
+        val p2 = Path().apply {
+            moveTo(midX, midY)
             lineTo(x2.toFloat(), y2.toFloat())
         }
-        return GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, ms.coerceIn(MIN_GESTURE_MS, MAX_GESTURE_MS)))
-            .build()
+        val p3 = Path().apply {
+            moveTo(x2.toFloat(), y2.toFloat())
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val s1 = GestureDescription.StrokeDescription(p1, 0, firstMs, true)
+        val s2 = s1.continueStroke(p2, firstMs, secondMs, true)
+        val s3 = s2.continueStroke(p3, firstMs + secondMs, settleMs, false)
+        return GestureDescription.Builder().addStroke(s3).build()
     }
 
     /**
@@ -555,17 +582,18 @@ class AccessibilityDeviceController(
         return swipeInside(0, 0, m.width(), m.height(), direction)
     }
 
-    /** "down" reveals content further down, so the finger moves up. Uses the middle 60% of the box. */
+    /** "down" reveals content further down, so the finger moves up. Uses the middle 44% of the box smoothly. */
     private suspend fun swipeInside(l: Int, t: Int, r: Int, b: Int, direction: String): Boolean {
         val cx = (l + r) / 2
         val cy = (t + b) / 2
-        val dx = ((r - l) * 0.3f).toInt()
-        val dy = ((b - t) * 0.3f).toInt()
+        val dx = ((r - l) * 0.22f).toInt()
+        val dy = ((b - t) * 0.22f).toInt()
+        val scrollMs = 580L
         return when (direction) {
-            "down" -> swipe(cx, cy + dy, cx, cy - dy)
-            "up" -> swipe(cx, cy - dy, cx, cy + dy)
-            "right" -> swipe(cx + dx, cy, cx - dx, cy)
-            "left" -> swipe(cx - dx, cy, cx + dx, cy)
+            "down" -> swipe(cx, cy + dy, cx, cy - dy, scrollMs)
+            "up" -> swipe(cx, cy - dy, cx, cy + dy, scrollMs)
+            "right" -> swipe(cx + dx, cy, cx - dx, cy, scrollMs)
+            "left" -> swipe(cx - dx, cy, cx + dx, cy, scrollMs)
             else -> false
         }
     }

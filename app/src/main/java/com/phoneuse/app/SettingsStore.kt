@@ -27,7 +27,29 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 /** The model provider; [COMPATIBLE] is any OpenAI-compatible server at a base URL (see [CompatibleEndpoints]). */
 enum class AuthMode { CHATGPT, API_KEY, CLAUDE, GROK, GEMINI, COMPATIBLE }
 
-enum class ReasoningEffort { LOW, MEDIUM, HIGH }
+/**
+ * Settings "추론 강도": the five steps, sent to a provider as [wire]. Anthropic takes all five (low, medium, high,
+ * xhigh, max); an OpenAI-shaped backend may stop earlier, which its client lowers on the first refusal
+ * (see com.phoneuse.agent.EffortPolicy.atMost).
+ */
+enum class ReasoningEffort(val wire: String) {
+    LOW("low"),
+    MIDDLE("medium"),
+    HIGH("high"),
+    EXTRA_HIGH("xhigh"),
+    MAX("max");
+
+    companion object {
+        /** The step stored as [name]; MEDIUM was the middle of the three steps before v0.0.29. */
+        fun parse(name: String?): ReasoningEffort? = when (name) {
+            null -> null
+            "MEDIUM" -> MIDDLE
+            else -> entries.firstOrNull { it.name == name }
+        }
+
+        val DEFAULT = MIDDLE
+    }
+}
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -94,7 +116,7 @@ class SettingsStore internal constructor(
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
     val reasoningEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
-        prefs[REASONING]?.let { s -> ReasoningEffort.entries.firstOrNull { it.name == s } } ?: ReasoningEffort.MEDIUM
+        ReasoningEffort.parse(prefs[REASONING]) ?: ReasoningEffort.DEFAULT
     }
 
     /** The model-hosted web search tool; on by default. */

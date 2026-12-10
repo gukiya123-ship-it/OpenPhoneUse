@@ -577,7 +577,7 @@ class AgentRunner(
                 // Routines use the light model when "루틴은 가벼운 모델로" is on.
                 if (source == Source.ROUTINE) settings.routineModel.first() else settings.model.first(),
                 settings.fastMode.first(),
-                settings.reasoningEffort.first().name.lowercase(),
+                settings.reasoningEffort.first().wire,
                 webSearch = settings.webSearch.first(),
                 promptCacheKey = "phoneuse-conversation-$id",
                 verbosity = personalization.length.verbosity,
