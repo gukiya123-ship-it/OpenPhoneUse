@@ -76,7 +76,7 @@ object BackgroundDisplay {
         _preferBackground.value = enabled
         // The background display is a background task of its own: with the toggle on it holds the keep-alive
         // (media session + wake lock) so the system does not freeze the apps running on it between runs.
-        if (enabled && isOn(context)) KeepAlive.acquire(context, KEEP_ALIVE)
+        if (enabled && isOn(context)) KeepAlive.acquire(context, KEEP_ALIVE) else KeepAlive.release(context, KEEP_ALIVE)
     }
 
     /** Re-discovers an existing overlay display after app restart if background mode was left on. */
