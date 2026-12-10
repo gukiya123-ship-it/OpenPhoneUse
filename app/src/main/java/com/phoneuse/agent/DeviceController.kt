@@ -42,7 +42,7 @@ interface DeviceController {
      * overlay that blocks the user's touches, so nothing has to be lifted. False when it cannot; tap instead.
      */
     suspend fun click(node: UiNode, long: Boolean = false): Boolean = false
-    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 300): Boolean
+    suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 550): Boolean
 
     /** Two fingers around (x, y): spreading apart when [zoomIn] (a map or photo grows), closing in otherwise. */
     suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long = 400): Boolean = false

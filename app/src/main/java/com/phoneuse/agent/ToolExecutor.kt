@@ -1362,7 +1362,7 @@ class ToolExecutor(
         )
         private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
-        private const val DEFAULT_SWIPE_MS = 300
+        private const val DEFAULT_SWIPE_MS = 550
 
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0
