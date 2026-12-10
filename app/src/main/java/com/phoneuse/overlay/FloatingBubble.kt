@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.background
@@ -52,9 +53,10 @@ import kotlin.math.roundToInt
 
 /**
  * The floating button over every app, drawn by the accessibility service with the same window type as the run
- * overlay. It is the way to give an order without opening OpenPhoneUse: tap the circle and its order sheet opens
- * (an activity of the app's own, [BubbleAskActivity] — typing in it behaves like the chat), then the run starts in
- * the app that is in front.
+ * overlay. It is the way to give an order without opening OpenPhoneUse: a tap opens its two buttons — watch the
+ * screen the task works on ([FloatingPreview]) and give an order in the chat (an activity of the app's own,
+ * [BubbleAskActivity] — typing in it behaves like the chat; holding the row opens it listening and sends what is
+ * said by itself). A second tap, or a tap outside it, folds the two buttons away again.
  *
  * The run's own dock still owns the screen while the agent works, but the button does not go dead with it: it is
  * dimmed yet still opens its sheet while the run operates the phone, so an instruction or a correction typed
@@ -70,6 +72,12 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     private var dot: ComposeView? = null
     private var dotParams: WindowManager.LayoutParams? = null
+
+    /** The two buttons a tap unfolds, and the screen preview one of them opens. */
+    private var menu: ComposeView? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private val menuOwner = OverlayLifecycleOwner()
+    private val preview = FloatingPreview(service)
 
     private var busy = false
     private var capturing = false
@@ -124,6 +132,8 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     fun hide() = onMain {
         if (closed) return@onMain
         closed = true
+        removeMenu()
+        preview.release()
         dot?.let { v -> runCatching { wm.removeView(v) } }
         dot = null
         dotParams = null
@@ -139,9 +149,18 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
      */
     fun setAgentState(busy: Boolean, capturing: Boolean) = onMain {
         if (this.busy == busy && this.capturing == capturing) return@onMain
+        val wasBusy = this.busy
         this.busy = busy
         this.capturing = capturing
-        if (capturing) BubbleAskActivity.closeIfOpen()
+        if (capturing) {
+            BubbleAskActivity.closeIfOpen()
+            removeMenu()
+        }
+        preview.setAgentState(busy, capturing)
+        // The run's touch blocker is added after these windows: put the menu back on top so its buttons still answer.
+        if (busy && !wasBusy) {
+            menu?.let { v -> menuParams?.let { p -> raise(v, p) } }
+        }
         val v = dot ?: return@onMain
         v.alpha = when {
             capturing -> 0f
@@ -164,34 +183,121 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     /** A tap on the button went through the run's touch blocker: the same as tapping the button itself. */
     fun openPanelFromUser() {
-        if (BubbleAskActivity.isOpen()) return
-        openPanel()
+        togglePanel()
     }
 
+    /** An outside tap during a run: the two buttons fold away (the tap itself is the run's, as before). */
+    fun onOutsideTap() {
+        if (menu != null) removeMenu()
+    }
+
+    /** Tapped: the two buttons unfold beside it; tapped again (or outside) they fold away. */
     private fun togglePanel() {
         if (capturing) return
-        // Tapped again while its sheet is up: the same tap puts it away.
-        if (BubbleAskActivity.isOpen()) BubbleAskActivity.closeIfOpen() else openPanel()
+        if (menu != null) removeMenu() else showMenu()
     }
 
     /**
-     * Held rather than tapped: the sheet opens with the microphone already listening, so an order can be spoken
-     * without a single tap inside it. With the sheet up already, it starts listening where it is.
+     * Held rather than tapped: the sheet opens with the microphone already listening and sends what is said by
+     * itself when the words end, so an order is spoken in one gesture. With the sheet up already, it starts
+     * listening where it is.
      */
     private fun openVoice() {
         if (capturing) return
-        if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true)
+        if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true, autoSend = true)
+    }
+
+    /** The two buttons, in a window of their own beside the button (a tap outside folds them). Main thread. */
+    private fun showMenu() = onMain {
+        if (closed || capturing || dot == null || menu != null) return@onMain
+        val p = dotParams ?: return@onMain
+        val area = area()
+        val size = dp(WINDOW_DP)
+        val box = BubbleMenuLogic.place(
+            p.x, p.y, size,
+            dp(MENU_W_DP), dp(MENU_H_DP), dp(MENU_GAP_DP),
+            area.left, area.top, area.right, area.bottom,
+        )
+        val params = WindowManager.LayoutParams(
+            box.width,
+            box.height,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            x = box.x
+            y = box.y
+            title = "PhoneUse menu"
+        }
+        val view = composeView {
+            BubbleMenu(
+                onViewScreen = {
+                    removeMenu()
+                    preview.toggle()
+                },
+                onChat = {
+                    removeMenu()
+                    openPanel()
+                },
+                onSpeak = {
+                    removeMenu()
+                    openPanel(voice = true, autoSend = true)
+                },
+            )
+        }
+        // A tap anywhere else puts the two buttons away, as a tap outside any other popup does.
+        view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                removeMenu()
+                true
+            } else {
+                false
+            }
+        }
+        menuOwner.resume()
+        val wasBusy = busy
+        try {
+            wm.addView(view, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "menu refused", e)
+            return@onMain
+        }
+        menu = view
+        menuParams = params
+        if (wasBusy) raise(view, params)
+    }
+
+    private fun removeMenu() = onMain {
+        menu?.let { v -> runCatching { wm.removeView(v) } }
+        menu = null
+        menuParams = null
+        menuOwner.pause()
+    }
+
+    /**
+     * Puts a window back above the run's touch blocker (the windows added last are on top): without this the
+     * blocker would swallow every touch meant for the menu or the preview while a task works.
+     */
+    private fun raise(v: android.view.View, p: WindowManager.LayoutParams) {
+        runCatching { wm.removeView(v) }
+        runCatching { wm.addView(v, p) }.onFailure { Log.w(TAG, "raise failed", it) }
     }
 
     /**
      * The order sheet, as the app's own activity. An overlay window can show a keyboard but not let it behave like
      * the chat's, so the field that has to feel like typing anywhere else lives in an activity.
      */
-    private fun openPanel(voice: Boolean = false) = onMain {
+    private fun openPanel(voice: Boolean = false, autoSend: Boolean = false) = onMain {
         if (closed || capturing || dot == null) return@onMain
         val intent = Intent(service, BubbleAskActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(BubbleAskActivity.EXTRA_VOICE, voice)
+            .putExtra(BubbleAskActivity.EXTRA_AUTO_SEND, autoSend)
         try {
             // An accessibility service is one of the few places that may open an activity from the background.
             service.startActivity(intent)
@@ -205,6 +311,8 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     private fun drag(dx: Float, dy: Float) {
         val p = dotParams ?: return
         val v = dot ?: return
+        // The menu is pinned beside the button's old spot: a drag starts over, and folds it away.
+        if (menu != null) removeMenu()
         val area = area()
         val size = dp(WINDOW_DP)
         val next = BubbleLogic.clamp(
@@ -300,6 +408,11 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         /** The bubble's window: a small capsule-sized button, not a big disc (it must not cover the app). */
         const val WINDOW_DP = 40
         const val EDGE_DP = 4
+
+        /** The two-button menu's frame and the gap from the button. */
+        const val MENU_W_DP = 178
+        const val MENU_H_DP = 116
+        const val MENU_GAP_DP = 6
         const val DIM_ALPHA = 0.35f
 
         /** Right edge, a little below the middle: out of the way of what most apps keep at the bottom. */

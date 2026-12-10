@@ -185,13 +185,13 @@ object BackgroundDisplay {
      * A PNG of the background display. The file goes through the app's own external files directory, which the shell
      * user may write to and the app may read.
      */
-    suspend fun screenshot(context: Context): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun screenshot(context: Context, name: String = "background-display.png"): Result<ByteArray> = withContext(Dispatchers.IO) {
         val id = displayId ?: return@withContext Result.failure(
             IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
         )
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         if (!dir.isDirectory) dir.mkdirs()
-        val file = File(dir, "background-display.png")
+        val file = File(dir, name)
         if (file.exists()) file.delete()
         val shot = ShellAccess.exec("screencap -d $id -p '${file.absolutePath}'", 20_000)
         if (!shot.ok) return@withContext Result.failure(IllegalStateException(shot.output.trim().ifBlank { "screencap failed" }))

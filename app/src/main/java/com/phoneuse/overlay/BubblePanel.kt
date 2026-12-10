@@ -78,6 +78,9 @@ import kotlinx.coroutines.launch
  * It is drawn in an activity of the app's own ([BubbleAskActivity]) rather than an overlay window: only an app
  * window gets the keyboard the way the chat does — the cursor, Korean composition while a syllable is still open,
  * and the field staying above the keyboard.
+ *
+ * With [autoSend] the sheet is opened by holding a button: it listens straight away and sends what was said by
+ * itself when the words end, so one hold carries the whole order.
  */
 @Composable
 internal fun BubbleSheet(
@@ -91,6 +94,8 @@ internal fun BubbleSheet(
     onHideButton: () -> Unit,
     /** Bumped when the sheet should start listening at once (the button's long press). */
     voiceSignal: Int = 0,
+    /** Held rather than tapped: send what is said as soon as the words end, without a tap on the send button. */
+    autoSend: Boolean = false,
 ) {
     val c = pu
     val runner = AppGraph.runner
@@ -141,7 +146,17 @@ internal fun BubbleSheet(
                 voiceRequest = null
                 // The listener keeps its own latest words when the sheet takes them back; text lands where the
                 // cursor would have put typed text.
-                if (!spoken.isNullOrBlank()) draft = draft.appendSpeech(spoken)
+                val words = if (spoken.isNullOrBlank()) null else draft.appendSpeech(spoken)
+                if (words != null) draft = words
+                if (autoSend) {
+                    // One hold is the whole order: it leaves as soon as the words end. Nothing heard (or nothing
+                    // taken) leaves the sheet where it is, with the field ready for the words typed instead.
+                    if (words != null && words.text.isNotBlank()) refused = !onSend(words.text)
+                    if (refused || words == null) {
+                        runCatching { focus.requestFocus() }
+                        keyboard?.show()
+                    }
+                }
             }
         }
         voiceRequest = id

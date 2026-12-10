@@ -142,7 +142,13 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     // A tap on the floating button is the button's, not the user taking the phone: its sheet opens so
                     // an instruction typed there goes into the run that is working, and the run does not pause.
                     val bubble = service.bubble
-                    if (bubble != null && bubble.contains(event.rawX, event.rawY)) bubble.openPanelFromUser() else onPause()
+                    if (bubble != null && bubble.contains(event.rawX, event.rawY)) {
+                        bubble.openPanelFromUser()
+                    } else {
+                        // Anywhere else is the user taking the phone: the run pauses and the button's menu folds away.
+                        bubble?.onOutsideTap()
+                        onPause()
+                    }
                 }
                 true
             }

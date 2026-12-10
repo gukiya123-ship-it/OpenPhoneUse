@@ -36,6 +36,9 @@ class BubbleAskActivity : ComponentActivity() {
     /** Counts the requests to listen: the button's long press, whether it opened the sheet or found it up. */
     private val voiceRequests = MutableStateFlow(0)
 
+    /** Held rather than tapped on the way in: what is said is sent by itself when the words end. */
+    private var autoSend = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -44,6 +47,7 @@ class BubbleAskActivity : ComponentActivity() {
         if (instance != null && instance !== this) finish()
         instance = this
         // Opened by holding the button: listen straight away, without waiting for a tap in the field.
+        autoSend = intent.getBooleanExtra(EXTRA_AUTO_SEND, false)
         if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequests.value = 1
         setContent {
             val theme by AppGraph.themeMode.collectAsState()
@@ -58,6 +62,7 @@ class BubbleAskActivity : ComponentActivity() {
                     onClose = { finish() },
                     onHideButton = ::hideButton,
                     voiceSignal = voice,
+                    autoSend = autoSend,
                 )
             }
         }
@@ -127,6 +132,9 @@ class BubbleAskActivity : ComponentActivity() {
 
         /** The sheet opens listening when the button that opened it was held instead of tapped. */
         const val EXTRA_VOICE = "voice"
+
+        /** …and sends what was said by itself when the words end, without a second tap. */
+        const val EXTRA_AUTO_SEND = "auto_send"
 
         fun closeIfOpen() {
             instance?.finish()
