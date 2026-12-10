@@ -1,5 +1,9 @@
 package com.phoneuse.agent
 
+import com.phoneuse.phone.AndroidNotificationSource
+import com.phoneuse.phone.NotificationStore
+import com.phoneuse.playbook.PlaybookStore
+
 /**
  * The agent's tool modules, in the order their tools appear in the model's tool list. That list is part of the
  * prompt and its cache (pinned by ToolSpecsPinTest), so reordering it costs every user a cold cache: add a new
@@ -25,6 +29,26 @@ internal object ToolRegistry {
             PlanModule(),
             ControlsModule(d.phone?.controls),
             PeopleModule(d.phone?.callLog, d.phone?.contactAdder, d.gate, d.userGaveContact),
+            // The phone read directly, with no screen and no model call in between: clipboard, app usage, Settings.
+            d.context?.let { DeviceExtrasModule(it) },
+            // 최근 인증번호: the code from the notification shade, found on the phone.
+            d.context?.let {
+                OtpModule(OtpQuickAction(AndroidNotificationSource(it, NotificationStore.get(it))))
+            },
+            // App guides: a routine the user records once, or a guide the model writes for one app.
+            d.context?.let {
+                PlaybookModule(
+                    PlaybookStore.of(it.filesDir),
+                    appLabel = { pkg -> appLabelOf(it, pkg) },
+                    version = { pkg -> versionOf(it, pkg) },
+                )
+            },
+            // Web page as text, and a short local script: work that is not a tap on the screen.
+            d.context?.let { WebModule(it) },
+            // The app's own background browser (WebView): pages read and driven without the user's screen.
+            d.context?.let { BrowserModule(it) },
+            // A second display the phone drives while the user keeps theirs (needs the shell user).
+            d.context?.let { BackgroundModule(it) },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

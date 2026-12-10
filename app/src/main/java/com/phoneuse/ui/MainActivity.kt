@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -63,6 +64,7 @@ import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.voice.HotwordService
 import com.phoneuse.ui.chat.ChatPaneLayout
 import com.phoneuse.ui.chat.ChatPaneState
 import com.phoneuse.ui.cards.CardStateStore
@@ -146,6 +148,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        turnScreenOnForWakeWord()
         if (savedInstanceState == null) openRequest = conversationOf(intent)
         if (savedInstanceState == null) nudgeRequest = nudgeOf(intent)
         if (savedInstanceState == null) screenRequest = screenOf(intent)
@@ -163,6 +166,16 @@ class MainActivity : ComponentActivity() {
             },
         )
         setContent {
+            // Settings "백그라운드 실행": while it is on, this screen never lets the display sleep (and the
+            // toggle takes effect at once, without a restart).
+            val keepAwake by AppGraph.settings.backgroundKeepAlive.collectAsState(false)
+            LaunchedEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val loaded by AppGraph.themeMode.collectAsState()
             val theme = loaded ?: return@setContent
             val dark = isDark(theme)
@@ -188,6 +201,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        turnScreenOnForWakeWord()
         conversationOf(intent)?.let { openRequest = it }
         nudgeOf(intent)?.let { nudgeRequest = it }
         screenOf(intent)?.let { screenRequest = it }
@@ -197,6 +211,10 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppGraph.uiVisible.value = true
+        AppGraph.screenStarted()
+        // The wake word cannot start itself from the background on Android 14+ (a reboot, an update): it comes
+        // back here, the first time the app is in front after the setting says it should be listening.
+        HotwordService.arm(this)
     }
 
     override fun onResume() {
@@ -207,10 +225,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         AppGraph.uiVisible.value = false
+        AppGraph.screenStopped()
         super.onStop()
     }
 
     // MainActivity is exported (the launcher); extras count only with our own signature (LaunchToken).
+    /**
+     * The wake word can be heard with the screen off: that launch lights the screen up. It does not go over the
+     * lock screen — the chat stays behind the keyguard, so nothing private is readable until the phone is unlocked.
+     */
+    private fun turnScreenOnForWakeWord() {
+        if (AppGraph.takeHotwordWake()) setTurnScreenOn(true)
+    }
+
     private fun conversationOf(intent: Intent?): OpenRequest? {
         val id = intent?.getLongExtra(EXTRA_CONVERSATION, -1L)?.takeIf { it >= 0 } ?: return null
         if (!LaunchToken.of(this).verify(LaunchToken.conversation(id), intent.getStringExtra(LaunchToken.EXTRA))) return null
@@ -435,8 +462,10 @@ private fun AppRoot(
     // The chosen provider's presets and, with its key, the models its own endpoint lists.
     val modelChoices by produceState(ModelChoices(), authMode, accountVersion) {
         val mode = authMode ?: return@produceState
+        // An OpenAI-compatible server's model chips depend on which server it is (CheaperInference offers two).
+        val compatibleBase = if (mode == com.phoneuse.app.AuthMode.COMPATIBLE) settings.compatibleBaseUrl.first() else ""
         val base = ModelChoices(
-            presets = ModelProviders.presets(mode), defaultModel = ModelProviders.defaultModel(mode),
+            presets = ModelProviders.presets(mode, compatibleBase), defaultModel = ModelProviders.defaultModel(mode),
             fastSupported = ModelProviders.supportsFast(mode),
             autoSupported = mode != com.phoneuse.app.AuthMode.COMPATIBLE,
         )
@@ -462,7 +491,7 @@ private fun AppRoot(
         val shown = value
         value = try {
             val listed = ModelProviders.listModels(mode, key, AppGraph.http, baseUrl)
-            // A newer model of the default's family becomes the default, unless one was picked.
+            // Refresh the automatic choice from the account's current catalog.
             settings.rememberListedModels(mode, listed)
             shown.copy(listed = listed, defaultModel = ModelProviders.upgrades(mode, listed).first ?: shown.defaultModel)
         } catch (e: kotlinx.coroutines.CancellationException) {

@@ -1,5 +1,6 @@
 package com.phoneuse.service
 
+import com.phoneuse.app.ControlSpeed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -190,7 +191,7 @@ class IdleWaiterTest {
         val w = waiter()
         val t = launch {
             while (true) {
-                w.onEvent("com.phoneuse")
+                w.onEvent(com.phoneuse.AppId.PACKAGE)
                 delay(50)
             }
         }
@@ -214,6 +215,16 @@ class IdleWaiterTest {
         val w = waiter()
         assertEquals(Settled.NO_CHANGE, w.settle(policy.scaled(1.4), waitForChange = true))
         assertTrue("returned at $currentTime", currentTime in 840..890)
+    }
+
+    @Test fun defaultSpeedEndsTheQuickNoChangeWaitAtItsDeadline() = runTest {
+        assertEquals(ControlSpeed.TURBO, ControlSpeed.DEFAULT)
+        val quick = SettlePolicy(firstEventMs = 220, quietMs = 150, stableGapMs = 120, capMs = 500)
+            .scaled(ControlSpeed.DEFAULT.waitScale)
+        assertEquals(150L, quick.quietMs)
+        assertEquals(120L, quick.stableGapMs)
+        assertEquals(Settled.NO_CHANGE, waiter().settle(quick, waitForChange = true))
+        assertEquals(121L, currentTime)
     }
 
     @Test fun eventsBeforeTheWaitDoNotCount() = runTest {

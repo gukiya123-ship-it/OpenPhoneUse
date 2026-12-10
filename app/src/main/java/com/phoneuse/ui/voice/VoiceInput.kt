@@ -43,8 +43,8 @@ import java.util.Locale
 private const val ERROR_SHOW_MS = 2_600L
 
 /**
- * One in-app voice input: the mic button calls [toggle], the listening UI draws [state] and offers [done] and
- * [cancel]. Made by [rememberVoiceInput].
+ * One in-app voice input: the one mic button calls [toggle] (start, then stop when tapped again), the listening
+ * UI draws [state] and offers [done], [cancel] and [clear]. Made by [rememberVoiceInput].
  */
 @Stable
 class VoiceInput internal constructor(
@@ -69,6 +69,12 @@ class VoiceInput internal constructor(
     /** Done: keep what was said. */
     fun done() {
         if (cancelPending()) ended() else recognizer.stop()
+    }
+
+    /** Wipes every word heard so far and keeps listening, so a misrecognised dictation is spoken again. */
+    fun clear() {
+        if (cancelPending()) return
+        recognizer.clearSpoken()
     }
 
     /** The input is being hidden: return anything heard to its draft. */

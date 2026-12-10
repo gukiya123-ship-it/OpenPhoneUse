@@ -15,6 +15,7 @@ import com.phoneuse.risk.RiskGuard
 import com.phoneuse.risk.RiskMatch
 import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.CompressedScreen
+import com.phoneuse.screen.GridLines
 import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screen.UiNode
@@ -296,9 +297,9 @@ class ToolExecutor(
         sameTried = 0
     }
 
-    suspend fun observe(): ToolResult {
+    suspend fun observe(grid: Boolean = false): ToolResult {
         markThirdParty()
-        return screenResult("", refresh())
+        return screenResult("", refresh(), grid = grid)
     }
 
     /**
@@ -391,8 +392,9 @@ class ToolExecutor(
             val current = context.screen
             return when (name) {
                 "list_apps" -> listApps(args.str("query"))
-                "screenshot" -> screenshotTool()
-                "get_screen" -> observe()
+                "screenshot" -> screenshotTool(args.bool("grid") == true)
+                "get_screen" -> observe(args.bool("grid") == true)
+                "wait_for" -> waitFor(args)
                 "batch" -> batch(args, current ?: return error("no screen"))
                 in BATCH_TOOLS -> {
                     // The settle compares against the live screen the step acted on, when it read one.
@@ -528,6 +530,17 @@ class ToolExecutor(
                 val asTap = hypot((x2 - x1).toDouble(), (y2 - y1).toDouble()) < TAP_SLOP_PX
                 if (allowed(tool, pointTarget(x1, y1, now).index, now, args, x1 to y1, swipe = !asTap) == Gate.DENIED) return null
                 if (!device.swipe(x1, y1, x2, y2, duration)) throw StepFail("$tool failed")
+            }
+            "drag" -> {
+                val seen = need(screenOrNull)
+                val now = liveScreen(live)
+                // The start is an element (index) or a point; the end is always a point on the same screen.
+                val start = liveTarget(args, seen, now)
+                val x2 = args.requireInt("x2")
+                val y2 = args.requireInt("y2")
+                val duration = (args.int("duration_ms") ?: DEFAULT_DRAG_MS).toLong().coerceIn(200, 5000)
+                if (allowed(tool, start.index, now, args, start.x to start.y, swipe = true) == Gate.DENIED) return null
+                if (!device.drag(start.x, start.y, x2, y2, duration)) throw StepFail("$tool failed")
             }
             "pinch" -> {
                 need(screenOrNull)
@@ -1042,10 +1055,43 @@ class ToolExecutor(
         return ToolResult(apps.joinToString("\n") { "${it.label} (${it.packageName})" }, null, null, null)
     }
 
-    private suspend fun screenshotTool(): ToolResult {
+    private suspend fun screenshotTool(grid: Boolean = false): ToolResult {
         if (!screenshots) return error("screenshots are off in settings (text only); use get_screen")
-        val (screen, shot) = checkedScreen(readNow(), Capture.PLAIN)
-        return ToolResult("OK\n\n# Screen\n${screen.text}", screen, shot, null)
+        val (screen, shot) = checkedScreen(readNow(), if (grid) Capture.GRID else Capture.PLAIN)
+        val note = if (grid) "\n\n" + GridLines.note(screen.displayWidth, screen.displayHeight) else ""
+        return ToolResult("OK\n\n# Screen\n${screen.text}$note", screen, shot, null)
+    }
+
+    /**
+     * Waits until [text] shows on the phone's screen, reading the live tree without acting, then returns the screen
+     * where it appeared. A wait that times out still returns the screen, so the model decides what to do next.
+     */
+    private suspend fun waitFor(args: JsonObject): ToolResult {
+        val wanted = args.requireStr("text").trim()
+        if (wanted.isEmpty()) throw ArgException("text required")
+        val timeout = (args.int("timeout_ms") ?: DEFAULT_WAIT_FOR_MS).coerceIn(200, MAX_WAIT_FOR_MS)
+        val deadline = System.currentTimeMillis() + timeout
+        var seen: CompressedScreen? = null
+        var found = false
+        while (true) {
+            val screen = readNow()
+            seen = screen
+            if (screen.fullLabels.values.any { it.contains(wanted, ignoreCase = true) } ||
+                screen.text.contains(wanted, ignoreCase = true)
+            ) {
+                found = true
+                break
+            }
+            if (System.currentTimeMillis() >= deadline) break
+            delay(POLL_MS)
+        }
+        val screen = seen ?: readNow()
+        val head = if (found) {
+            "OK: \"$wanted\" is on screen now."
+        } else {
+            "NOT FOUND: \"$wanted\" did not appear within ${timeout}ms. The screen below is what is there now."
+        }
+        return screenResult(head, screen)
     }
 
     // ---- results ------------------------------------------------------------------------------
@@ -1133,15 +1179,38 @@ class ToolExecutor(
 
     private suspend fun settled(head: String, afterTool: String? = null, baseline: CompressedScreen? = null): ToolResult {
         val screen = refresh(afterTool, baseline)
-        return screenResult(head, screen, ScreenJournal.delta(baseline, screen))
+        return screenResult(head, screen, ScreenJournal.delta(baseline, screen), previous = baseline)
     }
 
-    private suspend fun screenResult(head: String, screen: CompressedScreen, delta: String? = null): ToolResult {
+    /**
+     * The result of a screen read: the screen text, its delta line, and the picture.
+     *
+     * [previous] is the screen the step acted on: when the new one mostly repeats it, the unchanged text lines are
+     * counted instead of sent again (see [ScreenDiff]); element numbers are always the current ones.
+     */
+    private suspend fun screenResult(
+        head: String,
+        screen: CompressedScreen,
+        delta: String? = null,
+        grid: Boolean = false,
+        previous: CompressedScreen? = null,
+    ): ToolResult {
         val prefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
         val tail = if (delta == null) "" else "\n\n$delta"
         return try {
-            val (visible, image) = checkedScreen(screen, if (screenshots) Capture.MARKED else Capture.PROBE)
-            ToolResult(prefix + visible.text + tail, visible, image, null)
+            val (visible, image) = checkedScreen(
+                screen,
+                when {
+                    grid -> Capture.GRID
+                    screenshots -> Capture.MARKED
+                    else -> Capture.PROBE
+                },
+            )
+            val shortened = if (grid) null else ScreenDiff.shorten(previous?.text, visible.text)
+            val body = shortened ?: visible.text
+            val diffNote = if (shortened == null) "" else "\n\n" + ScreenDiff.NOTE
+            val gridNote = if (grid) "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight) else ""
+            ToolResult(prefix + body + diffNote + gridNote + tail, visible, image, null)
         } catch (e: WithheldScreen) {
             withheldResult(prefix, e.screen)
         }
@@ -1164,7 +1233,7 @@ class ToolExecutor(
         }
     }
 
-    private enum class Capture { PROBE, MARKED, PLAIN }
+    private enum class Capture { PROBE, MARKED, PLAIN, GRID }
 
     /** A past success cannot authorize a new view in the same app. Each published image doubles as its check. */
     private suspend fun checkedScreen(
@@ -1178,6 +1247,7 @@ class ToolExecutor(
             Capture.PROBE -> null
             Capture.MARKED -> markedScreenshot(screen)
             Capture.PLAIN -> device.screenshot()
+            Capture.GRID -> device.griddedScreenshot()
         }
         val visible = if (capture == Capture.PROBE) device.canCaptureScreen() else image != null
         if (visible) {
@@ -1364,6 +1434,14 @@ class ToolExecutor(
         private const val MAX_WAIT_MS = 5000
         private const val DEFAULT_SWIPE_MS = 550
 
+        /** long_press then move: the hold a reorder or a slider handle needs before it follows the finger. */
+        private const val DEFAULT_DRAG_MS = 800
+
+        /** wait_for: how long it may wait, and how often the live tree is read while it does. */
+        private const val DEFAULT_WAIT_FOR_MS = 8000
+        private const val MAX_WAIT_FOR_MS = 30000
+        private const val POLL_MS = 250L
+
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0
         private val GENERIC_AFFIRMATIVES = listOf(
@@ -1380,16 +1458,21 @@ class ToolExecutor(
         )
         private const val STALE = "the screen changed since you read it, so element numbers are stale; choose again on the screen below."
         private val TWO_FINGER_TOOLS = setOf("rotate", "two_finger_swipe")
-        private val COORDINATE_GESTURES = setOf("swipe", "pinch") + TWO_FINGER_TOOLS
-        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "batch") + COORDINATE_GESTURES
-        /** Tools that act on or read the phone screen; their results carry deviceTool=true. */
+        private val COORDINATE_GESTURES = setOf("swipe", "pinch", "drag") + TWO_FINGER_TOOLS
+        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "batch", "wait_for") + COORDINATE_GESTURES
+        /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
-            "get_screen", "screenshot", "wait", "open_route", "run_route",
+            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "run_route",
+        )
+        /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
+        val BACKGROUND_TOOLS: Set<String> = setOf(
+            "background_mode", "background_open_app", "background_tap", "background_long_press",
+            "background_swipe", "background_text", "background_key", "background_screenshot",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
-        const val TARGET_POLL_MS = 150L
+        const val TARGET_POLL_MS = 100L
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that
@@ -1422,7 +1505,7 @@ class ToolExecutor(
                 "(the app's own search, another tab, a deep link)."
 
         private val BATCH_TOOLS = setOf(
-            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait",
+            "tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
         )
     }
 }

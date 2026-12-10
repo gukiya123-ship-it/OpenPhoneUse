@@ -207,10 +207,13 @@ internal object LiveDeviceController : DeviceController {
     override suspend fun screenshot(): ByteArray? = ready().screenshot()
     override suspend fun canCaptureScreen(): Boolean = ready().canCaptureScreen()
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? = ready().markedScreenshot(marks)
+    override suspend fun griddedScreenshot(): ByteArray? = ready().griddedScreenshot()
     override suspend fun tap(x: Int, y: Int): Boolean = readyToAct().tap(x, y)
     override suspend fun longPress(x: Int, y: Int): Boolean = readyToAct().longPress(x, y)
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
         readyToAct().swipe(x1, y1, x2, y2, durationMs)
+    override suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        readyToAct().drag(x1, y1, x2, y2, durationMs)
     override suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long): Boolean =
         readyToAct().pinch(x, y, zoomIn, durationMs)
     override fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int?) = device().planRotate(x, y, degrees, spreadPx)

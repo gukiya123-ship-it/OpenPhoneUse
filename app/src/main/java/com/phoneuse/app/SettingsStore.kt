@@ -34,8 +34,14 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** Settings "측면 버튼 길게 누르기": suggestions for the screen underneath, or only the input. */
 enum class AssistAction { SUGGEST, TYPE }
 
-/** Settings "조작 속도": every settle wait of the agent is multiplied by [waitScale]. */
-enum class ControlSpeed(val waitScale: Double) { TURBO(0.55), FAST(0.7), NORMAL(1.0), SLOW(1.4) }
+/** Settings "조작 속도": [waitScale] adjusts how long the agent waits for screen changes. */
+enum class ControlSpeed(val waitScale: Double) {
+    TURBO(0.55), FAST(0.7), NORMAL(1.0), SLOW(1.4);
+
+    companion object {
+        val DEFAULT = TURBO
+    }
+}
 
 /** Settings "글자 크기": multiplies the system font scale inside the app. */
 enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f) }
@@ -175,13 +181,33 @@ class SettingsStore internal constructor(
     val understandNotifications: Flow<Boolean> = store.data.map { it[UNDERSTAND_NOTIFICATIONS] ?: true }
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], AssistAction.SUGGEST) }
-    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.FAST) }
+    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.DEFAULT) }
 
     /**
      * Settings "플로팅 버튼": a button over every app that opens the order panel (on by default). It rides on the
      * accessibility service, which is also what lets the app draw over other apps at all.
      */
     val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: DEFAULT_FLOATING_BUTTON }
+
+    /**
+     * Settings "호출어": the app listens for "오픈폰" while it is closed and opens for the order
+     * (voice/HotwordService). Off by default: it keeps the microphone and a notification up while it runs.
+     */
+    val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: false }
+
+    suspend fun setHotword(v: Boolean) {
+        store.edit { it[HOTWORD] = v }
+    }
+
+    /**
+     * Settings "백그라운드 실행": the app keeps its process up (media session, silent loop, wake lock) between tasks
+     * too, so Android does not freeze or close it while it waits. Off by default: it costs battery by design.
+     */
+    val backgroundKeepAlive: Flow<Boolean> = store.data.map { it[BACKGROUND_KEEP_ALIVE] ?: false }
+
+    suspend fun setBackgroundKeepAlive(v: Boolean) {
+        store.edit { it[BACKGROUND_KEEP_ALIVE] = v }
+    }
 
     /** Where the floating button was left, as fractions of the usable screen; null = its default edge spot. */
     val floatingButtonSpot: Flow<Pair<Float, Float>?> = store.data.map { prefs ->
@@ -324,7 +350,7 @@ class SettingsStore internal constructor(
         }
     }
 
-    /** "자동": no model is kept, so the newest of the default's family is used (see [ModelUpgrade]). */
+    /** "자동": no fixed model is kept, so the account's available models determine the default. */
     suspend fun setModelAuto() {
         store.edit { prefs -> prefs.remove(ModelProviders.modelPref(modeOf(prefs))) }
     }
@@ -546,6 +572,8 @@ class SettingsStore internal constructor(
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
+        private val HOTWORD = booleanPreferencesKey("hotword")
+        private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
         private val FLOATING_Y = intPreferencesKey("floating_button_y")
 

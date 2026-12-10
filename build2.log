@@ -1,0 +1,74 @@
+Starting a Gradle Daemon, 3 busy and 1 incompatible and 1 stopped Daemons could not be reused, use --status for details
+Configuration 'debugCompileClasspath' was resolved during configuration time.
+This is a build performance and scalability issue.
+See https://github.com/gradle/gradle/issues/2298
+Run with --info for a stacktrace.
+Configuration 'debugRuntimeClasspath' was resolved during configuration time.
+This is a build performance and scalability issue.
+See https://github.com/gradle/gradle/issues/2298
+Run with --info for a stacktrace.
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:prepareLibraryDefinitionsDebug UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:compressDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugJavaResource
+> Task :app:desugarDebugFileDependencies
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:mergeExtDexDebug
+
+The message received from the daemon indicates that the daemon has disappeared.
+Build request sent: Build{id=ecdabcf5-18cd-460e-b29e-9f9c5fe540a1, currentDir=/workspace/opu}
+Attempting to read last messages from the daemon log...
+Daemon pid: 36
+  log file: /workspace/opu/?/.gradle/daemon/9.9.1/daemon-36.out.log
+----- Last 20 lines from daemon log file - daemon-36.out.log -----
+2026-12-08T10:26:03.629+0900 [DEBUG] [org.gradle.cache.internal.DefaultFileLockManager] Lock acquired on daemon addresses registry.
+2026-12-08T10:26:03.659+0900 [DEBUG] [org.gradle.cache.internal.DefaultFileLockManager] Releasing lock on daemon addresses registry.
+2026-12-08T10:26:03.677+0900 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] resetting idle timer
+2026-12-08T10:26:03.681+0900 [DEBUG] [org.gradle.launcher.daemon.server.DaemonStateCoordinator] daemon is running. Sleeping until state changes.
+2026-12-08T10:26:03.682+0900 [INFO] [org.gradle.launcher.daemon.server.exec.StartBuildOrRespondWithBusy] Daemon is about to start building Build{id=ecdabcf5-18cd-460e-b29e-9f9c5fe540a1, currentDir=/workspace/opu}. Dispatching build started information...
+2026-12-08T10:26:03.683+0900 [DEBUG] [org.gradle.launcher.daemon.server.SynchronizedDispatchConnection] thread 21: dispatching org.gradle.launcher.daemon.protocol.BuildStarted@6370d27e
+2026-12-08T10:26:03.686+0900 [DEBUG] [org.gradle.launcher.daemon.server.exec.LogToClient] About to start relaying all logs to the client via the connection.
+2026-12-08T10:26:03.687+0900 [INFO] [org.gradle.launcher.daemon.server.exec.LogToClient] The client will now receive all logging from the daemon (pid: 36). The daemon log file: /workspace/opu/?/.gradle/daemon/9.9.1/daemon-36.out.log
+2026-12-08T10:26:03.689+0900 [DEBUG] [org.gradle.launcher.daemon.server.exec.ApplyClientEnvironmentVariables] Configuring env variables: [PATH, TZ, PICKLE_FORWARD_PROXY, JAVA_HOME, PICKLE_BRIDGE_TOKEN, GIT_CONFIG_COUNT, LANG, PICKLE_BRIDGE_URL, ANDROID_HOME, GIT_CONFIG_VALUE_0, GIT_CONFIG_VALUE_1, PWD, GIT_CONFIG_VALUE_2, GIT_CONFIG_KEY_1, GIT_CONFIG_KEY_0, GIT_CONFIG_KEY_2, PIP_DISABLE_PIP_VERSION_CHECK, GIT_TERMINAL_PROMPT, OLDPWD, PIP_NO_CACHE_DIR, GH_TOKEN, TMPDIR, ORT_DISABLE_TELEMETRY, PICKLE_FORWARD_CA_FILE, HOME]
+2026-12-08T10:26:03.692+0900 [INFO] [org.gradle.launcher.daemon.server.exec.LogAndCheckHealth] Starting build in new daemon [memory: 4 GiB]
+2026-12-08T10:26:03.698+0900 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] The daemon has started executing the build.
+2026-12-08T10:26:03.698+0900 [DEBUG] [org.gradle.launcher.daemon.server.exec.ExecuteBuild] Executing build with daemon context: DefaultDaemonContext[uid=72e9c500-01b0-4233-b99b-62886a958074,javaHome=/workspace/tools/jdk/jdk-17.0.21.1+2,javaVersion=17,javaVendor=Eclipse Adoptium,daemonRegistryDir=/workspace/opu/?/.gradle/daemon,pid=36,idleTimeout=10800000,priority=NORMAL,applyInstrumentationAgent=true,nativeServicesMode=ENABLED,daemonOpts=-Xmx4096m,-Dfile.encoding=UTF-8,-Duser.country,-Duser.language=en,-Duser.variant]
+Configuration 'debugCompileClasspath' was resolved during configuration time.
+This is a build performance and scalability issue.
+See https://github.com/gradle/gradle/issues/2298
+Run with --info for a stacktrace.
+Configuration 'debugRuntimeClasspath' was resolved during configuration time.
+This is a build performance and scalability issue.
+See https://github.com/gradle/gradle/issues/2298
+Run with --info for a stacktrace.----- End of the daemon log -----
+
+JVM crash log found: file:///workspace/opu/hs_err_pid36.log
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+EXIT=1

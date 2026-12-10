@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.withFrameNanos
 import com.phoneuse.chat.MessageRole
+import com.phoneuse.app.AppGraph
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 import com.phoneuse.app.ChatCard
@@ -140,6 +143,17 @@ fun ChatScreen(
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) runCatching { focus.requestFocus() }
     }
+    // The wake word ("오픈폰") opens the app for an order: the cursor goes in the composer with the keyboard up,
+    // so saying the phrase and then typing (or tapping the mic) is all it takes. Taken once, so a chat opened later
+    // does not pop the keyboard on its own.
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        if (!AppGraph.takeComposerFocus()) return@LaunchedEffect
+        // The activity's window takes focus a moment after it opens; the field follows it.
+        delay(180)
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+    }
 
     val home = current == null && messages.isEmpty()
     val listState = paneState.listState(current)
@@ -169,8 +183,11 @@ fun ChatScreen(
             }
             pending.isNotEmpty() && (running || card != null) ->
                 Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
-            runningHere -> Toast.makeText(context, tr("Your instruction is still here. Try Send again when the task finishes.", "지시가 입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요."), Toast.LENGTH_SHORT).show()
-            running -> Toast.makeText(context, tr("You can send when the task in the other chat finishes", "다른 대화의 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
+            // Text is only kept here when the run just ended, or when another chat's question is waiting to be answered.
+            anyCard != null && card == null ->
+                Toast.makeText(context, tr("A question is waiting in another chat — answer it there", "다른 대화에서 답을 기다리고 있어요. 그 대화에서 답해 주세요"), Toast.LENGTH_SHORT).show()
+            else ->
+                Toast.makeText(context, tr("Your instruction is still here. Try Send again.", "지시가 입력창에 남아 있어요. 다시 한 번 보내 주세요."), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -219,13 +236,13 @@ fun ChatScreen(
                         onDigest = onOpenDigest,
                         // The event by its time only (its title may come from someone else's invitation).
                         onEvent = { item ->
-                            if (!vm.startCardPrompt(tr("Show my ${item.time} event today as a card", "오늘 ${item.time} 일정 카드로 보여줘"))) {
-                                Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
+                            if (!vm.sendPrompt(tr("Show my ${item.time} event today as a card", "오늘 ${item.time} 일정 카드로 보여줘"))) {
+                                Toast.makeText(context, tr("Answer the question waiting in the chat first", "대화에서 기다리는 질문에 먼저 답해 주세요"), Toast.LENGTH_SHORT).show()
                             }
                         },
                     ),
                     nudgeLog = nudgeLog,
-                    onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.startCardPrompt(it) } },
+                    onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.sendPrompt(it) } },
                     onNudgeClose = { proactive.ignored(it.dedupeKey) },
                 )
             } else {

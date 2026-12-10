@@ -56,8 +56,9 @@ import com.phoneuse.ui.voice.rememberDraftVoiceInput
  * The pill-shaped input from the boards: the + attach button (× while the attach sheet is open), multi-line
  * text, 🎤, and a 44dp round send button that becomes ■ stop while the agent runs. Typing while it runs steers
  * it (the small arrow sends the text). [hasAttachments] lets a message without text be sent.
- * 🎤 listens in place. The pill turns into [VoiceBar] (waveform, live words, × and ✓) and returns the
- * recognised segment to the editable draft.
+ * 🎤 listens in place until it is tapped again. The pill turns into [VoiceBar] (waveform, live words, ×,
+ * 지우기 and ■) and returns the recognised text to the editable draft. With text in the field, a × beside the
+ * mic wipes it all in one tap.
  */
 @Composable
 fun Composer(
@@ -110,7 +111,13 @@ fun Composer(
             label = "composerVoice",
         ) { active ->
             if (active) {
-                VoiceBar(voice.state, onCancel = voice::cancel, onDone = voice::done, onRetry = voice::toggle)
+                VoiceBar(
+                    voice.state,
+                    onCancel = voice::cancel,
+                    onDone = voice::done,
+                    onRetry = voice::toggle,
+                    onClear = voice::clear,
+                )
             } else {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -139,6 +146,16 @@ fun Composer(
                             cursorBrush = SolidColor(c.accent),
                             maxLines = 6,
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        )
+                    }
+                    // One tap wipes the whole draft, typed or recognized, without closing the keyboard.
+                    if (value.text.isNotEmpty()) {
+                        IconBtn(
+                            PuIcons.Close,
+                            tr("Clear input", "입력한 내용 지우기"),
+                            onClick = { onValueChange(TextFieldValue("")) },
+                            tint = c.textSub,
+                            iconSize = 18.dp,
                         )
                     }
                     if (showMic) IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = voice::toggle, tint = c.textSub)

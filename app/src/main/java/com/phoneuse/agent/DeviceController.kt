@@ -34,6 +34,13 @@ interface DeviceController {
      * can match what it sees to the numbered screen list. JPEG; null on a secure screen.
      */
     suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? = screenshot()
+
+    /**
+     * A screenshot with the pixel coordinate grid drawn on it (see [com.phoneuse.screen.GridLines]), labelled with
+     * real screen pixels: for a screen whose element tree is unreadable, a game or a canvas. JPEG; null on a secure
+     * screen.
+     */
+    suspend fun griddedScreenshot(): ByteArray? = markedScreenshot(emptyList())
     suspend fun tap(x: Int, y: Int): Boolean
     suspend fun longPress(x: Int, y: Int): Boolean
 
@@ -43,6 +50,12 @@ interface DeviceController {
      */
     suspend fun click(node: UiNode, long: Boolean = false): Boolean = false
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 550): Boolean
+
+    /**
+     * Press at (x1, y1), hold, move to (x2, y2) and let go: a list item carried to a new position, a slider handle
+     * pulled, an icon moved. False when the gesture cannot run.
+     */
+    suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 800): Boolean = false
 
     /** Two fingers around (x, y): spreading apart when [zoomIn] (a map or photo grows), closing in otherwise. */
     suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long = 400): Boolean = false

@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.phoneuse.playbook.RoutineRecorderHub
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -138,8 +139,29 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             refreshIgnoredWindows()
         }
+        // The system's pairing window: read the code off it and pair by ourselves (Settings › 무선 디버깅 연결).
+        com.phoneuse.virtual.PairingWatch.onEvent(this, e)
+        // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
+        if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
         // IdleWaiter keeps only the event types that mean the app's screen changed.
         idleWaiter.onEvent(e.packageName, type, e.windowId, e.className)
+    }
+
+    /** Hands one event to the routine recording in progress (see [RoutineRecorderHub]). */
+    private fun recordRoutineStep(e: AccessibilityEvent, type: Int) {
+        val pkg = e.packageName?.toString() ?: return
+        when (type) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val label = e.text?.firstOrNull()?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                val editable = e.className?.toString()?.contains("EditText") == true
+                RoutineRecorderHub.onTap(pkg, label, editable)
+            }
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                val title = e.text?.firstOrNull()?.toString()?.takeIf { it.isNotBlank() }
+                if (title != null) RoutineRecorderHub.onScreen(pkg, title)
+            }
+        }
     }
 
     /**

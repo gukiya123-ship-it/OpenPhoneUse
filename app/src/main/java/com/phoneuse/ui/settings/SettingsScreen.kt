@@ -2,9 +2,14 @@ package com.phoneuse.ui.settings
 
 import com.phoneuse.understand.UnderstandScheduler
 import com.phoneuse.understand.UnderstandText
+import com.phoneuse.voice.Hotword
+import com.phoneuse.voice.HotwordService
+import com.phoneuse.voice.HotwordStatus
 import com.phoneuse.i18n.tr
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -42,7 +47,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import com.phoneuse.app.AssistAction
@@ -75,6 +85,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
@@ -192,6 +205,7 @@ fun SettingsScreen(
     var choice by rememberSaveable { mutableStateOf<Choice?>(null) }
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
+    var pairingOpen by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     // A shorter retention that would delete conversations at once: (days, how many) until confirmed.
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -200,7 +214,7 @@ fun SettingsScreen(
     val riskJudge by settings.riskJudge.collectAsState(true)
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
-    val speed by settings.controlSpeed.collectAsState(ControlSpeed.FAST)
+    val speed by settings.controlSpeed.collectAsState(ControlSpeed.DEFAULT)
     val summaryMinute by settings.summaryMinute.collectAsState(SettingsStore.DEFAULT_SUMMARY_MINUTE)
     val quiet by settings.quietHours.collectAsState(QuietHours())
     val fontSize by settings.fontSize.collectAsState(FontSize.DEFAULT)
@@ -210,6 +224,19 @@ fun SettingsScreen(
     val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
+    val hotword by settings.hotword.collectAsState(false)
+    var hotwordGuide by remember { mutableStateOf(false) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) {
+            Toast.makeText(context, tr("The wake word needs the microphone", "호출어를 쓰려면 마이크 권한을 허용해 주세요"), Toast.LENGTH_LONG).show()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            settings.setHotword(true)
+            HotwordService.start(context)
+        }
+        hotwordGuide = true
+    }
 
     if (permissionsOpen) {
         BackHandler { permissionsOpen = false }
@@ -309,6 +336,52 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
+                // A second screen the phone drives while the user keeps theirs: apps run there through the shell user.
+                var backgroundOn by remember { mutableStateOf(com.phoneuse.virtual.BackgroundDisplay.isOn(context)) }
+                var backgroundNote by remember { mutableStateOf<String?>(null) }
+                SwitchRow(
+                    tr("Background display", "백그라운드 화면"),
+                    tr(
+                        "Runs apps on a second screen so the one in your hand keeps working · one wireless debugging pairing",
+                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · 무선 디버깅 페어링 한 번이면 돼요",
+                    ),
+                    backgroundOn,
+                ) { v ->
+                    scope.launch {
+                        if (v) {
+                            val result = com.phoneuse.virtual.BackgroundDisplay.enable(context)
+                            backgroundOn = result.isSuccess
+                            if (result.isSuccess) com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
+                            backgroundNote = result.exceptionOrNull()?.message
+                        } else {
+                            com.phoneuse.virtual.BackgroundDisplay.disable(context)
+                            backgroundOn = false
+                            backgroundNote = null
+                        }
+                    }
+                }
+                backgroundNote?.let { note ->
+                    SubRow(tr("Background display", "백그라운드 화면"), note, onClick = { backgroundNote = null })
+                }
+                // The one-step wireless debugging setup the shell user (and so the background display) needs.
+                SubRow(
+                    tr("Connect wireless debugging", "무선 디버깅 연결"),
+                    tr("Pairs this phone with itself from Developer options, no cable, no other app", "개발자 옵션의 페어링 코드로 케이블·다른 앱 없이 연결"),
+                    onClick = { pairingOpen = true },
+                )
+                // The user's own switch: keeps the process up between tasks, not only while one works.
+                val keepAliveOn by settings.backgroundKeepAlive.collectAsState(false)
+                SwitchRow(
+                    tr("Background execution", "백그라운드 실행"),
+                    tr("When enabled, the app won't close automatically.", "켜져 있으면 앱이 자동으로 꺼지지 않습니다."),
+                    keepAliveOn,
+                ) { v ->
+                    scope.launch {
+                        settings.setBackgroundKeepAlive(v)
+                        if (v) com.phoneuse.service.KeepAlive.acquire(context, com.phoneuse.service.KeepAlive.SETTING_REASON)
+                        else com.phoneuse.service.KeepAlive.release(context, com.phoneuse.service.KeepAlive.SETTING_REASON)
+                    }
+                }
                 // A button over other apps: the quickest way in, and it rides on the accessibility service.
                 val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
                 SwitchRow(
@@ -318,6 +391,64 @@ fun SettingsScreen(
                 ) { v ->
                     scope.launch { settings.setFloatingButton(v) }
                     if (v && !accessibilityOn) floatingGuide = true
+                }
+                // The wake word: a microphone foreground service that listens while the app is closed.
+                SwitchRow(
+                    tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""),
+                    tr("Listens even with the screen off, then opens the floating order sheet · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 플로팅 입력창이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
+                    hotword,
+                ) { v ->
+                    when {
+                        !v -> {
+                            scope.launch { settings.setHotword(false) }
+                            HotwordService.stop(context)
+                        }
+                        // The permission first: a service started without it would sit there doing nothing.
+                        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        else -> {
+                            // Write the setting before the service reads it, or it would start and stop itself.
+                            scope.launch {
+                                settings.setHotword(true)
+                                HotwordService.start(context)
+                            }
+                            hotwordGuide = true
+                        }
+                    }
+                }
+                // What the service is doing, live. A wake word that is not heard and a phone where the microphone
+                // is held look the same from outside, so the state and the one thing blocking it are shown here
+                // (and in the notification) instead of being guessed at.
+                if (hotword) {
+                    val wake by HotwordService.state.collectAsState()
+                    var overlayOk by remember { mutableStateOf(HotwordService.overlayAllowed(context)) }
+                    val activity = LocalActivity.current as? LifecycleOwner
+                    DisposableEffect(activity) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) overlayOk = HotwordService.overlayAllowed(context)
+                        }
+                        activity?.lifecycle?.addObserver(observer)
+                        onDispose { activity?.lifecycle?.removeObserver(observer) }
+                    }
+                    StatusRow(
+                        tr("Wake word now", "지금 호출어"),
+                        wake.text(),
+                        dot = when (wake.kind) {
+                            HotwordStatus.Kind.LISTENING -> c.success
+                            HotwordStatus.Kind.ENGINE_ERROR, HotwordStatus.Kind.NO_ENGINE,
+                            HotwordStatus.Kind.NO_PERMISSION, HotwordStatus.Kind.CANNOT_OPEN -> c.accentText
+                            else -> c.textSub
+                        },
+                        // A service the system stopped (a battery cleaner, a long sleep) comes back with a tap.
+                        onClick = { HotwordService.start(context) },
+                    )
+                    if (!overlayOk) {
+                        SubRow(
+                            tr("Display over other apps", "다른 앱 위에 표시"),
+                            tr("Lets the sheet open by itself while the screen is off · tap to allow", "화면이 꺼져 있을 때 창이 스스로 열리게 해요 · 눌러서 허용"),
+                            onClick = { Permissions.openOverlay(context) },
+                        )
+                    }
                 }
             }
 
@@ -403,6 +534,10 @@ fun SettingsScreen(
         }
     }
 
+    if (pairingOpen) {
+        WirelessPairingDialog(onDismiss = { pairingOpen = false })
+    }
+
     if (floatingGuide) {
         AlertDialog(
             onDismissRequest = { floatingGuide = false },
@@ -426,6 +561,45 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { floatingGuide = false }) { Text(tr("Close", "닫기"), color = c.text) }
+            },
+        )
+    }
+
+    if (hotwordGuide) {
+        AlertDialog(
+            onDismissRequest = { hotwordGuide = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text(tr("Listening for \"${Hotword.SPOKEN_EN}\"", "\"${Hotword.SPOKEN}\"를 듣고 있어요"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            text = {
+                Text(
+                    tr(
+                        "Just say \"${Hotword.SPOKEN_EN}\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
+                            "The phrase is the name alone, so it does not collide with the phone's own assistant (\"Hi Bixby\").\n\n" +
+                            "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
+                            "It gives the microphone back during a call, a recording or the app's own mic. " +
+                            "With the phone locked the screen lights up and the sheet is there once you unlock it. " +
+                            "Settings › Phone control shows what it is doing right now; if it cannot open by itself, allow \"Display over other apps\". " +
+                            "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
+                        "화면이 꺼져 있어도 \"${Hotword.SPOKEN}\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
+                            "호출어가 이름 하나라서 폰에 들어 있는 비서(\"하이 빅스비\")와 겹치지 않아요.\n\n" +
+                            "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
+                            "통화 · 녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
+                            "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +
+                            "설정 › 폰 조작에 지금 무엇을 하는지가 나오고, 창이 스스로 안 열리면 '다른 앱 위에 표시'를 허용해 주세요. " +
+                            "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요. 위의 배터리 최적화를 해제하면 절전 모드가 끊지 않아요.",
+                    ),
+                    fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { hotwordGuide = false }) { Text(tr("OK", "확인"), color = c.accentText) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    hotwordGuide = false
+                    Permissions.open(context, PermissionKey.BATTERY)
+                }) { Text(tr("Keep it alive", "배터리 최적화 해제"), color = c.text) }
             },
         )
     }
@@ -565,6 +739,33 @@ fun styleSummary(p: Personalization): String =
         if (p.polite) tr("Formal", "존댓말") else tr("Casual", "반말"),
         p.length.label,
     ).joinToString(" · ")
+
+/**
+ * A line that only says what is happening (the wake word's state): no chevron, and the value is allowed a second
+ * line, because "음성 인식기 오류: Google · network" is the useful part and must not be cut off.
+ */
+@Composable
+private fun StatusRow(title: String, value: String, dot: Color?, onClick: () -> Unit) {
+    val c = pu
+    RowDivider(false)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (dot != null) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, color = c.text)
+            Text(value, fontSize = 12.5.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 @Composable
 private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boolean = false) {
@@ -964,8 +1165,8 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
         Text(tr("OpenAI-compatible API", "OpenAI 호환 API"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
         Text(
             tr(
-                "Any server with an OpenAI-style API: OpenRouter, Groq, Ollama on this phone and more. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
-                "OpenRouter, Groq, 이 폰의 Ollama처럼 OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
+                "Any server with an OpenAI-style API: CheaperInference, OpenRouter, Groq, Ollama on this phone and more. The model must support tool calling. If it can't read images, set what is sent to the model to text only.",
+                "CheaperInference, OpenRouter, Groq, 이 폰의 Ollama처럼 OpenAI 방식 API를 쓰는 곳이면 연결할 수 있어요. 모델이 도구 호출을 지원해야 해요. 이미지를 못 읽는 모델이면 '모델에 보내는 화면 내용'을 텍스트만으로 바꿔 주세요.",
             ),
             fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
         )
@@ -1165,6 +1366,215 @@ private fun backgroundUseNote(): String =
     tr("Routines can also run in the background and use your plan without you tapping anything.", "루틴은 백그라운드에서도 실행되어 직접 누르지 않아도 요금제를 사용할 수 있어요.")
 
 /** "폰 권한" (board Settings → 연결): each permission with what it is for and the way to grant it. */
+/**
+ * The one-step wireless debugging wizard: turn wireless debugging on, let the phone's own pairing service be found
+ * over mDNS, type the six-digit code, and pair. It writes nothing to the user's accounts; the connection is between
+ * this phone and its own ADB service, which is what the shell user (and the background display) need.
+ */
+@Composable
+private fun WirelessPairingDialog(onDismiss: () -> Unit) {
+    val c = pu
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val found = remember { mutableStateListOf<com.phoneuse.virtual.PairingWizard.Endpoint>() }
+    var code by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var working by remember { mutableStateOf(false) }
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    // The pairing port wins over the connect port when both are advertised: it is the only one that takes a code.
+    val pairingEndpoint = found.firstOrNull { it.pairing && it.local } ?: found.firstOrNull { it.pairing }
+    val typedPort = manualPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+
+    val discovery = remember {
+        com.phoneuse.virtual.PairingWizard.discover(
+            context,
+            onFound = { endpoint ->
+                main.post {
+                    if (found.none { it.address == endpoint.address && it.pairing == endpoint.pairing }) found.add(endpoint)
+                }
+            },
+            // A closed pairing window takes its port with it: a stale port is what a pairing then fails on.
+            onLost = { endpoint ->
+                main.post { found.removeAll { it.address == endpoint.address && it.pairing == endpoint.pairing } }
+            },
+        )
+    }
+
+    DisposableEffect(discovery) {
+        onDispose { discovery.stop() }
+    }
+
+    // With accessibility off nothing can read the pairing window, so the reply field is put in the shade right away:
+    // the user opens "Pair device with pairing code" and types the digits there, leaving that window open.
+    LaunchedEffect(Unit) {
+        if (com.phoneuse.service.PhoneUseAccessibilityService.instance == null &&
+            !com.phoneuse.virtual.PairingWizard.connected()
+        ) {
+            com.phoneuse.virtual.PairingNotifier.showInput(context, null)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("Wireless debugging", "무선 디버깅 연결"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    com.phoneuse.virtual.PairingWizard.instructions(),
+                    fontSize = 13.5.sp, color = c.text2, lineHeight = 20.sp,
+                )
+                Text(
+                    when {
+                        com.phoneuse.virtual.PairingWizard.connected() -> tr("Connected now.", "지금 연결됨")
+                        com.phoneuse.virtual.PairingWizard.paired() -> tr("Paired before. Press Connect.", "페어링 기록이 있어요. '연결'을 눌러 주세요.")
+                        else -> tr("Not connected yet.", "아직 연결되지 않았어요.")
+                    },
+                    fontSize = 13.sp, color = if (com.phoneuse.virtual.PairingWizard.connected()) c.success else c.textSub,
+                )
+                if (found.isEmpty()) {
+                    Text(tr("Looking for the phone's pairing port…", "휴대폰의 페어링 포트를 찾는 중…"), fontSize = 13.sp, color = c.textSub)
+                } else {
+                    found.forEach { endpoint ->
+                        Text(
+                            "${endpoint.name} · ${endpoint.address}" +
+                                when {
+                                    !endpoint.pairing -> tr(" (connect)", " (연결)")
+                                    !endpoint.local -> tr(" (another device)", " (다른 기기)")
+                                    else -> tr(" (pairing)", " (페어링)")
+                                },
+                            fontSize = 13.sp,
+                            color = if (endpoint.pairing && endpoint.local) c.text else c.textSub,
+                        )
+                    }
+                }
+                if (com.phoneuse.service.PhoneUseAccessibilityService.instance != null) {
+                    Text(
+                        tr(
+                            "Accessibility is on: open \"Pair device with pairing code\" and the code is read and paired by itself.",
+                            "접근성이 켜져 있어요. \"페어링 코드로 기기 페어링\" 창을 열면 코드를 읽어 알아서 페어링해요.",
+                        ),
+                        fontSize = 12.5.sp, color = c.success, lineHeight = 18.sp,
+                    )
+                }
+                BasicTextField(
+                    value = code,
+                    onValueChange = { v -> code = v.filter(Char::isDigit).take(6) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = c.text, letterSpacing = 4.sp),
+                    singleLine = true,
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(c.bg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            if (code.isEmpty()) Text(tr("Six-digit pairing code", "6자리 페어링 코드"), fontSize = 15.sp, color = c.textSub)
+                            inner()
+                        }
+                    },
+                )
+                // The pairing window prints the port ("IP address & Port") even when mDNS does not show it.
+                BasicTextField(
+                    value = manualPort,
+                    onValueChange = { v -> manualPort = v.filter(Char::isDigit).take(5) },
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = c.text, letterSpacing = 2.sp),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(c.bg, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            if (manualPort.isEmpty()) {
+                                Text(tr("Port, if the port was not found (optional)", "포트를 못 찾았으면 직접 입력 (선택)"), fontSize = 14.sp, color = c.textSub)
+                            }
+                            inner()
+                        }
+                    },
+                )
+                Text(com.phoneuse.virtual.PairingWizard.portHint(), fontSize = 12.sp, color = c.textSub, lineHeight = 17.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val port = typedPort ?: pairingEndpoint?.port
+                            val shown = com.phoneuse.virtual.PairingNotifier.showInput(context, port)
+                            status = if (shown) {
+                                tr("Notification sent. Type the six digits there — the pairing window stays open.", "알림을 보냈어요. 페어링 창을 닫지 않고 알림창에 6자리를 넣으세요.")
+                            } else {
+                                tr("Notifications are off for this app, so the notice cannot be shown.", "이 앱의 알림이 꺼져 있어서 알림을 보낼 수 없어요.")
+                            }
+                        },
+                    ) { Text(tr("Pair from notification", "알림으로 페어링"), color = c.accentText, fontSize = 13.sp) }
+                    TextButton(
+                        onClick = {
+                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                status = tr("Developer options could not be opened.", "개발자 옵션을 열지 못했어요.")
+                            }
+                        },
+                    ) { Text(tr("Open Developer options", "개발자 옵션 열기"), color = c.text, fontSize = 13.sp) }
+                }
+                if (status.isNotEmpty()) Text(status, fontSize = 13.sp, color = c.text2, lineHeight = 18.sp)
+                if (working) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val port = typedPort ?: pairingEndpoint?.port
+                    if (port == null) {
+                        status = tr(
+                            "No pairing port yet. Open \"Pair device with pairing code\" and keep it open, or type the port above.",
+                            "페어링 포트를 아직 못 찾았어요. \"페어링 코드로 기기 페어링\" 창을 열어 두거나 위에 포트를 넣어 주세요.",
+                        )
+                        return@TextButton
+                    }
+                    if (code.length < 6) {
+                        status = tr("Type the six-digit code first.", "6자리 코드를 먼저 입력하세요.")
+                        return@TextButton
+                    }
+                    working = true
+                    status = ""
+                    scope.launch {
+                        // The port typed or found first; mDNS ports are tried too when that one is stale.
+                        val result = com.phoneuse.virtual.AdbAutoPair.pairAndConnect(context, port, code)
+                        status = if (result.ok) result.message else listOfNotNull(result.message, result.detail).joinToString("\n")
+                        working = false
+                    }
+                },
+                enabled = !working,
+            ) { Text(tr("Pair", "페어링"), color = c.accentText) }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    working = true
+                    status = ""
+                    scope.launch {
+                        status = com.phoneuse.virtual.PairingWizard.connect().fold(
+                            { ok -> ok },
+                            { e ->
+                                listOfNotNull(e.message ?: tr("Could not connect.", "연결하지 못했어요."), com.phoneuse.virtual.PairingWizard.lastError())
+                                    .distinct()
+                                    .joinToString("\n")
+                            },
+                        )
+                        working = false
+                    }
+                },
+                enabled = !working,
+            ) { Text(tr("Connect", "연결"), color = c.text) }
+        },
+    )
+}
+
 @Composable
 private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> Unit, modifier: Modifier) {
     val c = pu

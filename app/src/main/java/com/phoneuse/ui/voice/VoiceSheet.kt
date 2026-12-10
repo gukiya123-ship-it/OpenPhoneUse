@@ -41,8 +41,8 @@ import com.phoneuse.ui.theme.pu
 
 /**
  * The assistant's voice sheet (AssistVoiceActivity): a compact card at the bottom, styled like the assistant
- * sheet, with the [VoiceOrb], the live words and a × to cancel. Slides in, and listening starts right away
- * when [autoStart]. Tapping the scrim calls [onDismiss].
+ * sheet, with the [VoiceOrb], the live words, a 지우기 chip for a misheard dictation and a × to cancel. Slides
+ * in, and listening starts right away when [autoStart]. Tapping the scrim calls [onDismiss].
  */
 @Composable
 fun VoiceSheet(voice: VoiceInput, autoStart: Boolean, onDismiss: () -> Unit) {
@@ -92,6 +92,8 @@ fun VoiceSheet(voice: VoiceInput, autoStart: Boolean, onDismiss: () -> Unit) {
                     idleHint = tr("Say what you want me to do", "할 일을 말해 주세요"),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     align = TextAlign.Center,
+                    // Distinct from the sheet's own × above: this only wipes the words and keeps listening.
+                    onClear = voice::clear,
                 )
             }
         }

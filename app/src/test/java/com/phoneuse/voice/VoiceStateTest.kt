@@ -83,6 +83,101 @@ class VoiceStateTest {
         assertNull(finalText(VoiceState(phase = VoicePhase.PROCESSING), listOf("")))
     }
 
+    // A pause is only the end of one segment: the dictation goes on until the user stops it.
+
+    @Test fun aPauseKeepsTheDictationGoing() {
+        val s = run(
+            VoiceEvent.Start,
+            VoiceEvent.Ready,
+            VoiceEvent.Partial("내일 날씨"),
+            VoiceEvent.Segment("내일 날씨"),
+            VoiceEvent.Partial("알려줘"),
+        )
+        assertEquals(VoicePhase.LISTENING, s.phase)
+        assertTrue(s.listening)
+        assertEquals("내일 날씨", s.committed)
+        assertEquals("알려줘", s.partial)
+        assertEquals("내일 날씨 알려줘", s.spoken)
+    }
+
+    @Test fun manyPausesJoinIntoOneText() {
+        val s = run(
+            VoiceEvent.Start, VoiceEvent.Ready,
+            VoiceEvent.Partial("내일"), VoiceEvent.Segment("내일 날씨"),
+            VoiceEvent.Partial("알려줘"), VoiceEvent.Segment("알려줘"),
+            VoiceEvent.Partial("아침에"), VoiceEvent.Segment("아침에"),
+        )
+        assertEquals("내일 날씨 알려줘 아침에", s.spoken)
+        assertEquals(VoicePhase.LISTENING, s.phase)
+        assertEquals("", s.partial)
+    }
+
+    @Test fun aSegmentTheEngineSendsAgainAddsNothing() {
+        assertEquals("버스만", joinSpoken("버스만", "버스만"))
+        assertEquals("버스만 타", joinSpoken("버스만", "버스만 타"))
+        assertEquals("버스만 타", joinSpoken("버스", "버스만 타"))
+        assertEquals("내일 날씨 알려줘", joinSpoken("내일 날씨 알려줘", "알려줘"))
+        // An engine repeating itself is dropped; two identical segments merge (a rare, deliberate repeat).
+        assertEquals("네", joinSpoken("네", "네"))
+        assertEquals("", joinSpoken("  ", "  "))
+
+        val s = run(
+            VoiceEvent.Start, VoiceEvent.Ready,
+            VoiceEvent.Segment("버스만"), VoiceEvent.Segment("버스만"), VoiceEvent.Segment("버스만 타"),
+        )
+        assertEquals("버스만 타", s.spoken)
+    }
+
+    @Test fun theSameButtonStopsAndKeepsEverySegment() {
+        val s = run(
+            VoiceEvent.Start, VoiceEvent.Ready,
+            VoiceEvent.Segment("회계감사"),
+            VoiceEvent.Partial("정리해"),
+            VoiceEvent.EndOfSpeech,
+        )
+        assertEquals(VoicePhase.PROCESSING, s.phase)
+        assertEquals("회계감사 정리해", s.spoken)
+        assertEquals("회계감사 정리해 줘", finalText(s, listOf("정리해 줘")))
+        assertEquals("회계감사 정리해", finalText(s, emptyList()))
+        assertEquals(VoiceState(), s.reduce(VoiceEvent.Final(emptyList())))
+    }
+
+    @Test fun clearingDropsTheWordsAndKeepsListening() {
+        val s = run(
+            VoiceEvent.Start, VoiceEvent.Ready,
+            VoiceEvent.Segment("잘못 들은 말"), VoiceEvent.Partial("또 잘못"),
+            VoiceEvent.ClearSpoken,
+        )
+        assertEquals(VoicePhase.LISTENING, s.phase)
+        assertEquals("", s.spoken)
+        assertFalse(s.hasSpoken)
+        val again = s.reduce(VoiceEvent.Partial("다시 말한 말"))
+        assertEquals("다시 말한 말", again.spoken)
+        // Nothing to clear when nothing was heard.
+        assertEquals(VoiceState(), VoiceState().reduce(VoiceEvent.ClearSpoken))
+    }
+
+    @Test fun aManualStopWithNothingSaidEndsEmpty() {
+        val s = run(VoiceEvent.Start, VoiceEvent.Ready, VoiceEvent.EndOfSpeech)
+        assertNull(finalText(s, emptyList()))
+        // Nothing to keep: the input shows "didn't catch that" rather than ending with empty text.
+        val ended = s.reduce(VoiceEvent.Failed(VoiceError.NO_MATCH))
+        assertEquals(VoicePhase.ERROR, ended.phase)
+        assertEquals(VoiceError.NO_MATCH, ended.error)
+    }
+
+    @Test fun aFailureKeepsTheSegmentsAlreadyHeard() {
+        val s = run(
+            VoiceEvent.Start, VoiceEvent.Ready,
+            VoiceEvent.Segment("회의실 예약"),
+            VoiceEvent.Partial("오후 세 시"),
+            VoiceEvent.Failed(VoiceError.NETWORK),
+        )
+        assertEquals(VoicePhase.ERROR, s.phase)
+        assertEquals(VoiceError.NETWORK, s.error)
+        assertEquals("", s.spoken)
+    }
+
     @Test fun errorCodesMapToTheInlineMessages() {
         // Values of SpeechRecognizer.ERROR_*.
         assertEquals(VoiceError.NETWORK, voiceErrorOf(1))

@@ -161,7 +161,7 @@ fun ModelSettingsContent(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        tr("Auto · always the newest", "자동 · 항상 최신 모델"),
+                        tr("Auto · based on your account", "자동 · 계정에 맞춰 선택"),
                         fontSize = 15.sp,
                         fontWeight = if (auto) FontWeight.Medium else FontWeight.Normal,
                         color = c.text,

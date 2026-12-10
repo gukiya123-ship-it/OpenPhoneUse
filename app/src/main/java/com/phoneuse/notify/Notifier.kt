@@ -43,6 +43,18 @@ object Notifier {
         DAILY_SUMMARY("phoneuse_daily_summary", NotificationManager.IMPORTANCE_DEFAULT, "Today's summary", "오늘 요약"),
         NUDGES("phoneuse_nudges", NotificationManager.IMPORTANCE_DEFAULT, "Smart nudges", "알아서 챙기기"),
         REMINDERS("phoneuse_reminders", NotificationManager.IMPORTANCE_HIGH, "Reminders", "알림", quietable = false),
+
+        /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
+        LISTENING("phoneuse_listening", NotificationManager.IMPORTANCE_MIN, "Wake word", "호출어", quietable = false),
+
+        /**
+         * A task's keep-alive foreground service (mediaPlayback): no icon and no sound, up only while a task works so
+         * the system keeps the process running instead of freezing it.
+         */
+        RUNNING("phoneuse_running", NotificationManager.IMPORTANCE_MIN, "Background task", "백그라운드 작업", quietable = false),
+
+        /** The "최근 인증번호" tile's card: the code, readable at a glance, with no model call behind it. */
+        OTP("phoneuse_otp", NotificationManager.IMPORTANCE_HIGH, "Verification codes", "인증번호"),
         ;
 
         val label: String get() = tr(en, ko)
@@ -50,6 +62,9 @@ object Notifier {
 
     const val TAG_RESULT = "result"
     const val TAG_ROUTINE_RESULT = "routine_result"
+
+    /** The card of the latest verification code (assist/OtpTileService). */
+    const val TAG_OTP = "otp"
     private const val TAG_NEEDS_OK = "needs_ok"
     private const val TAG_PROGRESS = "progress"
     private const val GROUP_RESULTS = "com.phoneuse.RESULTS"

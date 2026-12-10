@@ -16,17 +16,21 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -89,11 +93,20 @@ fun VoiceWave(level: Float, color: Color, modifier: Modifier = Modifier, bars: I
 }
 
 /**
- * The composer while listening: × cancel, the live waveform over what has been heard so far (or the inline
- * error), and a round done button (✓; a spinner while the final text comes; 🎤 to try again after an error).
+ * The composer while dictating: × cancel, the live waveform over everything heard so far in the dictation (or
+ * the inline error), a 지우기 chip that wipes the words and keeps listening while they are there, and the one
+ * round button that finishes (■ while listening; a spinner while the final text comes; 🎤 to try again after
+ * an error).
  */
 @Composable
-fun VoiceBar(state: VoiceState, onCancel: () -> Unit, onDone: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun VoiceBar(
+    state: VoiceState,
+    onCancel: () -> Unit,
+    onDone: () -> Unit,
+    onRetry: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = pu
     Row(
         modifier.fillMaxWidth(),
@@ -115,11 +128,11 @@ fun VoiceBar(state: VoiceState, onCancel: () -> Unit, onDone: () -> Unit, onRetr
                 VoiceWave(
                     level = if (state.phase == VoicePhase.LISTENING) state.level else 0f,
                     color = if (state.phase == VoicePhase.PROCESSING) c.textSub else c.accent,
-                    modifier = Modifier.fillMaxWidth().height(if (state.partial.isEmpty()) 30.dp else 18.dp),
+                    modifier = Modifier.fillMaxWidth().height(if (state.hasSpoken) 18.dp else 22.dp),
                 )
-                if (state.partial.isNotEmpty()) {
+                if (state.hasSpoken) {
                     Text(
-                        state.partial,
+                        state.spoken,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         fontSize = 16.sp,
                         lineHeight = 22.sp,
@@ -127,13 +140,45 @@ fun VoiceBar(state: VoiceState, onCancel: () -> Unit, onDone: () -> Unit, onRetr
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
+                } else if (state.phase != VoicePhase.PROCESSING) {
+                    // The same button started it: say plainly that it also finishes.
+                    Text(
+                        tr("Listening · tap again to finish", "듣고 있어요 · 다시 누르면 완료"),
+                        fontSize = 12.5.sp,
+                        color = c.textSub,
+                    )
                 }
             }
         }
+        if (state.hasSpoken && state.listening) VoiceClearChip(onClear)
         VoiceDoneButton(state, onDone, onRetry)
     }
 }
 
+/** Small pill that wipes every word heard so far and leaves the mic listening (a misheard dictation). */
+@Composable
+fun VoiceClearChip(onClear: () -> Unit, modifier: Modifier = Modifier) {
+    val c = pu
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.chip)
+            .border(1.dp, c.line, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClear)
+            .semantics { contentDescription = tr("Clear what was heard", "들은 내용 지우기") }
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Close, null, tint = c.textSub, modifier = Modifier.size(11.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(tr("Clear", "지우기"), color = c.textSub, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * The one button that ends the dictation: the mic turns into a stop square (■) as it starts, and tapping that
+ * same spot again finishes. A spinner while the last segment's words come, and 🎤 to try again after an error.
+ */
 @Composable
 private fun VoiceDoneButton(state: VoiceState, onDone: () -> Unit, onRetry: () -> Unit, size: Dp = 44.dp) {
     val c = pu
@@ -145,7 +190,13 @@ private fun VoiceDoneButton(state: VoiceState, onDone: () -> Unit, onRetry: () -
             .clip(CircleShape)
             .background(c.primary)
             .clickable(enabled = !processing, role = Role.Button, onClick = if (error) onRetry else onDone)
-            .semantics { contentDescription = if (error) tr("Try again", "다시 말하기") else tr("Done", "완료") },
+            .semantics {
+                contentDescription = when {
+                    error -> tr("Try again", "다시 말하기")
+                    processing -> tr("Finishing", "마무리하는 중")
+                    else -> tr("Tap again to finish", "다시 눌러 완료")
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
@@ -156,7 +207,8 @@ private fun VoiceDoneButton(state: VoiceState, onDone: () -> Unit, onRetry: () -
             when (phase) {
                 VoicePhase.PROCESSING -> CircularProgressIndicator(Modifier.size(18.dp), color = c.onPrimary, strokeWidth = 2.dp)
                 VoicePhase.ERROR -> Icon(PuIcons.Mic, null, tint = c.onPrimary, modifier = Modifier.size(20.dp))
-                else -> Icon(PuIcons.Check, null, tint = c.onPrimary, modifier = Modifier.size(20.dp))
+                // The same button the mic was: ■ means "tap this to stop and keep the words".
+                else -> Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(c.onPrimary))
             }
         }
     }
@@ -176,7 +228,8 @@ private fun VoiceErrorText(state: VoiceState, fontSize: Float, align: TextAlign 
 
 /**
  * The big round mic (fold flex mode, the assistant's voice sheet): a [size] filled circle in a halo that swells
- * with the voice. Shows 🎤 when idle and the live waveform while listening. Tapping it starts or stops.
+ * with the voice. Shows 🎤 when idle and the live waveform over a small ■ while listening. Tapping it starts,
+ * and tapping the same button again stops and keeps the words.
  */
 @Composable
 fun VoiceOrb(state: VoiceState, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 96.dp) {
@@ -205,12 +258,16 @@ fun VoiceOrb(state: VoiceState, onClick: () -> Unit, modifier: Modifier = Modifi
                 label = "voiceOrb",
             ) { live ->
                 if (live) {
-                    VoiceWave(
-                        level = if (listening) state.level else 0f,
-                        color = c.onPrimary,
-                        modifier = Modifier.size(size * 0.5f, size * 0.36f),
-                        bars = 9,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(size * 0.05f)) {
+                        VoiceWave(
+                            level = if (listening) state.level else 0f,
+                            color = c.onPrimary,
+                            modifier = Modifier.size(size * 0.5f, size * 0.3f),
+                            bars = 9,
+                        )
+                        // The stop cue on the very button that started it: tap here again to finish.
+                        if (listening) Box(Modifier.size(size * 0.11f).clip(RoundedCornerShape(2.dp)).background(c.onPrimary))
+                    }
                 } else {
                     Icon(PuIcons.Mic, null, tint = c.onPrimary, modifier = Modifier.size(size * 0.4f))
                 }
@@ -222,11 +279,19 @@ fun VoiceOrb(state: VoiceState, onClick: () -> Unit, modifier: Modifier = Modifi
 private fun isError(state: VoiceState) = state.phase == VoicePhase.ERROR
 
 /**
- * The words next to or under [VoiceOrb]: [idleTitle]/[idleHint] at rest; while listening, what has been heard
- * (or "듣고 있어요") and how to finish; the inline error after a failure.
+ * The words next to or under [VoiceOrb]: [idleTitle]/[idleHint] at rest; while listening, everything heard so
+ * far in the dictation (or "듣고 있어요") and the cue that the same button finishes; the inline error after a
+ * failure. [onClear] adds a 지우기 chip under the words so a misheard dictation is spoken again from scratch.
  */
 @Composable
-fun VoiceCaption(state: VoiceState, idleTitle: String, idleHint: String, modifier: Modifier = Modifier, align: TextAlign = TextAlign.Start) {
+fun VoiceCaption(
+    state: VoiceState,
+    idleTitle: String,
+    idleHint: String,
+    modifier: Modifier = Modifier,
+    align: TextAlign = TextAlign.Start,
+    onClear: (() -> Unit)? = null,
+) {
     val c = pu
     Column(modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         when (state.phase) {
@@ -237,23 +302,28 @@ fun VoiceCaption(state: VoiceState, idleTitle: String, idleHint: String, modifie
             VoicePhase.ERROR -> VoiceErrorText(state, fontSize = 14.5f, align = align)
             else -> {
                 Text(
-                    state.partial.ifEmpty { tr("Listening…", "듣고 있어요…") },
+                    state.spoken.ifEmpty { tr("Listening…", "듣고 있어요…") },
                     Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                     fontSize = 15.sp,
                     lineHeight = 21.sp,
-                    fontWeight = if (state.partial.isEmpty()) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (state.hasSpoken) FontWeight.Normal else FontWeight.SemiBold,
                     color = c.text,
                     textAlign = align,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (state.phase == VoicePhase.PROCESSING) tr("Finishing…", "마무리하는 중…") else tr("Tap the mic again when you're done", "다 말했으면 마이크를 다시 누르세요"),
+                    if (state.phase == VoicePhase.PROCESSING) tr("Finishing…", "마무리하는 중…") else tr("Tap this button again to finish", "다 말했으면 같은 버튼을 다시 누르세요"),
                     Modifier.fillMaxWidth(),
                     fontSize = 13.5.sp,
                     color = c.textSub,
                     textAlign = align,
                 )
+                if (onClear != null && state.hasSpoken && state.phase != VoicePhase.PROCESSING) {
+                    Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = if (align == TextAlign.Center) Alignment.Center else Alignment.CenterStart) {
+                        VoiceClearChip(onClear)
+                    }
+                }
             }
         }
     }

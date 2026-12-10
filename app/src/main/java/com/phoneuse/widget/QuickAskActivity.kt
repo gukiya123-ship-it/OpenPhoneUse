@@ -243,6 +243,10 @@ private fun Sheet(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
+                // One tap wipes the whole line, typed or recognized, without closing the keyboard.
+                if (text.isNotEmpty()) {
+                    IconBtn(PuIcons.Close, tr("Clear input", "입력한 내용 지우기"), onClick = { text = "" }, tint = c.textSub, iconSize = 18.dp)
+                }
                 if (text.isBlank() && mode != QuickAskMode.REMEMBER) {
                     IconBtn(PuIcons.Mic, tr("Voice", "음성"), onMic)
                 } else {

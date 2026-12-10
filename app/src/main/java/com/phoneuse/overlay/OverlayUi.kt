@@ -49,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -184,6 +186,9 @@ fun DockContent(
     var sendRefused by remember(draft.text) { mutableStateOf(false) }
     // While the agent operates the phone the dock is a one-line bar; a tap opens the full panel.
     var opened by rememberSaveable { mutableStateOf(false) }
+    // Opened from the bar's 지시 button: the field takes the keyboard at once, so an instruction needs no extra tap.
+    var focusOnOpen by remember { mutableStateOf(false) }
+    val inputFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -193,6 +198,14 @@ fun DockContent(
             keyboard?.show()
             wantKeyboard = false
         }
+    }
+
+    LaunchedEffect(focusOnOpen) {
+        if (!focusOnOpen) return@LaunchedEffect
+        focusOnOpen = false
+        wantKeyboard = true
+        delay(60)
+        runCatching { inputFocus.requestFocus() }
     }
 
     // The overlay asks for this before gestures and system keys so they reach the app, not the dock.
@@ -240,7 +253,14 @@ fun DockContent(
     }
 
     if (card == null && state.compact && !opened) {
-        CompactBar(state, onStop, onPause, onResume, onOpen = { opened = true })
+        CompactBar(
+            state, onStop, onPause, onResume,
+            onOpen = { opened = true },
+            onInstruct = {
+                opened = true
+                focusOnOpen = true
+            },
+        )
         return
     }
 
@@ -281,6 +301,7 @@ fun DockContent(
                     onSend = { send() },
                     onStop = onStop,
                     onVoice = onVoice,
+                    focusRequester = if (card == null) inputFocus else null,
                     onFocus = { focused ->
                         onInputFocus(focused)
                         if (focused) wantKeyboard = true
@@ -310,7 +331,7 @@ fun DockContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        if (state.paused) PuIcons.Play else PuIcons.Lock,
+                        if (state.paused) PuIcons.Play else PuIcons.Send,
                         null,
                         tint = c.textSub,
                         modifier = Modifier.size(12.dp),
@@ -318,7 +339,7 @@ fun DockContent(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (state.paused) tr("The screen is yours; sending carries on", "화면은 당신 거예요. 보내면 이어서 할게요")
-                        else tr("Screen touch is locked while I work", "작업 중에는 화면 터치가 잠겨요"),
+                        else tr("Type below to add an instruction while I work", "작업 중에도 아래 입력창에 바로 지시할 수 있어요"),
                         fontSize = 11.5.sp, color = c.textSub,
                     )
                 }
@@ -406,11 +427,19 @@ private fun StatusHeader(phase: AgentPhase, paused: Boolean, onStop: () -> Unit,
 }
 
 /**
- * The dock folded to one line while the agent operates the phone: the step it is on, Stop, and a tap anywhere to
- * open the full panel. It keeps the app's own screen (and the agent's touch on it) visible.
+ * The dock folded to one line while the agent operates the phone: the step it is on, a 지시 button that opens the
+ * panel with the field ready to type, Stop, and a tap anywhere to open the panel. It keeps the app's own screen
+ * (and the agent's touch on it) visible.
  */
 @Composable
-private fun CompactBar(state: AgentUiState, onStop: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onOpen: () -> Unit) {
+private fun CompactBar(
+    state: AgentUiState,
+    onStop: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onOpen: () -> Unit,
+    onInstruct: () -> Unit,
+) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
     Box(
@@ -450,14 +479,30 @@ private fun CompactBar(state: AgentUiState, onStop: () -> Unit, onPause: () -> U
             )
             PauseChip(state.paused, onPause, onResume)
             StopChip(onStop)
-            IconBtn(
-                PuIcons.ChevronUp,
-                tr("Open the working panel", "작업 패널 열기"),
-                onClick = onOpen,
-                tint = c.textSub,
-                modifier = Modifier.size(34.dp),
-            )
+            InstructChip(onInstruct)
         }
+    }
+}
+
+/**
+ * The one tap that corrects a run mid-task: the panel opens with its field focused and the keyboard up, so the
+ * next keystroke is the instruction (no Pause, no Stop, no leaving the app).
+ */
+@Composable
+private fun InstructChip(onClick: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(c.accentSoft)
+            .clickable(role = Role.Button, onClickLabel = tr("Type an instruction", "지시 입력"), onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Send, null, tint = c.accentText, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(tr("Instruct", "지시"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = c.accentText)
     }
 }
 
@@ -626,6 +671,7 @@ private fun InputPill(
     onStop: () -> Unit,
     onFocus: (Boolean) -> Unit,
     onVoice: () -> Unit,
+    focusRequester: FocusRequester? = null,
 ) {
     val c = pu
     val text = draft.text
@@ -645,6 +691,7 @@ private fun InputPill(
                 onValueChange = onText,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .onFocusChanged { onFocus(it.isFocused) }
                     .semantics { contentDescription = placeholder },
                 singleLine = true,

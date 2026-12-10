@@ -18,6 +18,13 @@ private val coordY = prop("integer", "Y pixel coordinate.")
 
 private val direction = enumProp("Scroll direction.", listOf("up", "down", "left", "right"))
 
+/** The screenshot option that draws real pixel coordinates, for screens whose element tree is unreadable. */
+private val gridProp = prop(
+    "boolean",
+    "Draw a pixel coordinate grid on the picture, labelled with real screen pixels. Use it on a game, a canvas or " +
+        "a photo editor, where the element list cannot tell you where to tap.",
+)
+
 private val batchActions = buildJsonObject {
     put("type", "array")
     put(
@@ -174,7 +181,32 @@ internal object ScreenToolSpecs {
         ToolSpec(
             "screenshot",
             "Capture a screenshot together with the current screen elements.",
-            schema(),
+            schema(props = mapOf("grid" to gridProp)),
+        ),
+        ToolSpec(
+            "drag",
+            "Press and drag: hold an element (by index) or a point and move it to another point, then let go. For " +
+                "reordering a list item, moving a slider handle, or moving an icon. For scrolling a list use scroll, " +
+                "for a plain stroke swipe.",
+            schema(
+                required = listOf("x2", "y2"),
+                props = mapOf(
+                    "index" to index, "x1" to coordX, "y1" to coordY, "x2" to coordX, "y2" to coordY,
+                    "duration_ms" to prop("integer", "How long the press holds before the move, in milliseconds (default 800)."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            "wait_for",
+            "Wait until text appears on screen (a loading spinner ends, a payment completes, a chat message arrives) and " +
+                "return the screen then. Gives up after timeout_ms and returns the screen as it is, saying what was not found.",
+            schema(
+                required = listOf("text"),
+                props = mapOf(
+                    "text" to prop("string", "The text (or part of it) to wait for, as the screen shows it."),
+                    "timeout_ms" to prop("integer", "How long to wait, at most 30000 (default 8000)."),
+                ),
+            ),
         ),
         ToolSpec(
             "wait",
@@ -204,7 +236,7 @@ internal object ScreenToolSpecs {
         ToolSpec(
             "get_screen",
             "Look at the phone's current screen (element tree), optionally with a screenshot. Call it when you need the phone state.",
-            schema(props = mapOf("screenshot" to prop("boolean", "Also capture a screenshot."))),
+            schema(props = mapOf("screenshot" to prop("boolean", "Also capture a screenshot."), "grid" to gridProp)),
         ),
     )
 }

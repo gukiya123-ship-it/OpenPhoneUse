@@ -1,6 +1,7 @@
 package com.phoneuse.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -10,8 +11,8 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -27,18 +28,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.phoneuse.app.AppGraph
-import com.phoneuse.app.Source
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.i18n.tr
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.virtual.BackgroundDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,13 +51,16 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * The floating button (and its compact order panel) over every app, drawn by the accessibility service with the
- * same window type as the run overlay. It is the way to give an order without opening OpenPhoneUse: tap the
- * circle, type (or say) what to do, send, and the run starts in the app that is in front.
+ * The floating button over every app, drawn by the accessibility service with the same window type as the run
+ * overlay. It is the way to give an order without opening OpenPhoneUse: a tap opens its two buttons — watch the
+ * screen the task works on ([FloatingPreview]) and give an order in the chat (an activity of the app's own,
+ * [BubbleAskActivity] — typing in it behaves like the chat; holding the row opens it listening and sends what is
+ * said by itself). A second tap, or a tap outside it, folds the two buttons away again.
  *
- * The run's own dock still owns the screen while the agent works: this button is dimmed and takes no touches
- * while the run is operating the phone (or while a screen is captured, so it never lands in the agent's view),
- * and it is usable again the moment the run pauses.
+ * The run's own dock still owns the screen while the agent works, but the button does not go dead with it: it is
+ * dimmed yet still opens its sheet while the run operates the phone, so an instruction or a correction typed
+ * mid-task goes straight into that run (a run that is paused takes it and carries on). Only while a screen is
+ * captured does it step out — no touch and no pixel — so it never lands in the agent's view.
  */
 class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
@@ -65,12 +71,15 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     private var dot: ComposeView? = null
     private var dotParams: WindowManager.LayoutParams? = null
-    private var panel: ComposeView? = null
-    private var panelParams: WindowManager.LayoutParams? = null
+
+    /** The two buttons a tap unfolds, and the screen preview one of them opens. */
+    private var menu: ComposeView? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private val menuOwner = OverlayLifecycleOwner()
+    private val preview = FloatingPreview(service)
 
     private var busy = false
     private var capturing = false
-    private var panelOpen = false
 
     @Volatile
     private var closed = false
@@ -96,7 +105,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val start = BubbleLogic.fromFractions(DEFAULT_X, DEFAULT_Y, size, area.left, area.top, area.right, area.bottom)
         p.x = start.x
         p.y = start.y
-        val view = composeView { BubbleDot(onTap = ::togglePanel, onDrag = ::drag, onDragEnd = ::drop) }
+        val view = composeView {
+            BubbleDot(onTap = ::togglePanel, onVoice = ::openVoice, onDrag = ::drag, onDragEnd = ::drop)
+        }
         owner.resume()
         wm.addView(view, p)
         dot = view
@@ -116,30 +127,39 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         }
     }
 
-    /** Removes the button and its panel; safe to call twice. */
+    /** Removes the button; safe to call twice. */
     fun hide() = onMain {
         if (closed) return@onMain
         closed = true
+        removeMenu()
+        preview.release()
         dot?.let { v -> runCatching { wm.removeView(v) } }
-        panel?.let { v -> runCatching { wm.removeView(v) } }
         dot = null
         dotParams = null
-        panel = null
-        panelParams = null
-        panelOpen = false
         owner.pause()
         scope.cancel()
     }
 
     /**
-     * The run is operating the phone (or a screen is being captured): the button fades, takes no touches and
-     * closes its panel, so it can neither steal the agent's tap nor appear in a screenshot. Main thread.
+     * The run is operating the phone (or a screen is being captured): the button fades so it stays out of the
+     * agent's way. Only a capture makes it take no touches and closes its sheet (it must not appear in a
+     * screenshot, nor take the agent's tap); while the run merely works it stays tappable, so the user can type an
+     * instruction into the run from anywhere. Main thread.
      */
     fun setAgentState(busy: Boolean, capturing: Boolean) = onMain {
         if (this.busy == busy && this.capturing == capturing) return@onMain
+        val wasBusy = this.busy
         this.busy = busy
         this.capturing = capturing
-        if (busy || capturing) closePanel()
+        if (capturing) {
+            BubbleAskActivity.closeIfOpen()
+            removeMenu()
+        }
+        preview.setAgentState(busy, capturing)
+        // The run's touch blocker is added after these windows: put the menu back on top so its buttons still answer.
+        if (busy && !wasBusy) {
+            menu?.let { v -> menuParams?.let { p -> raise(v, p) } }
+        }
         val v = dot ?: return@onMain
         v.alpha = when {
             capturing -> 0f
@@ -149,88 +169,144 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         applyTouchable()
     }
 
+    /**
+     * Whether a touch at these raw screen coordinates is on the button. While the run works, the touch blocker owns
+     * the screen and passes a tap here to [openPanelFromUser] instead of taking it as the user grabbing the phone.
+     */
+    fun contains(x: Float, y: Float): Boolean {
+        val p = dotParams ?: return false
+        if (closed || dot == null) return false
+        val size = dp(WINDOW_DP)
+        return x >= p.x && x <= p.x + size && y >= p.y && y <= p.y + size
+    }
+
+    /** A tap on the button went through the run's touch blocker: the same as tapping the button itself. */
+    fun openPanelFromUser() {
+        togglePanel()
+    }
+
+    /** An outside tap during a run: the two buttons fold away (the tap itself is the run's, as before). */
+    fun onOutsideTap() {
+        if (menu != null) removeMenu()
+    }
+
+    /** Tapped: the two buttons unfold beside it; tapped again (or outside) they fold away. */
     private fun togglePanel() {
-        if (busy || capturing) return
-        if (panelOpen) closePanel() else openPanel()
-    }
-
-    private fun openPanel() = onMain {
-        if (panelOpen || closed || busy || capturing) return@onMain
-        if (dot == null) return@onMain
-        panelOpen = true
-        owner.resume()
-        val area = area()
-        val width = (area.right - area.left - dp(PANEL_SIDE_DP) * 2).coerceAtLeast(dp(MIN_PANEL_DP))
-        val p = WindowManager.LayoutParams(
-            width,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = area.top + dp(PANEL_TOP_DP)
-            // The keyboard shortens the window instead of covering the field; the panel sits at the top.
-            @Suppress("DEPRECATION")
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "PhoneUse panel"
-        }
-        val view = composeView {
-            BubblePanel(
-                onSend = ::send,
-                onPause = { AppGraph.runner.pause() },
-                onResume = { AppGraph.runner.resume() },
-                onStop = { AppGraph.runner.stop() },
-                onClose = { closePanel() },
-            )
-        }.apply {
-            isFocusable = true
-            isFocusableInTouchMode = true
-        }
-        try {
-            wm.addView(view, p)
-            view.post { view.requestFocus() }
-        } catch (e: RuntimeException) {
-            // The connection can go while the panel is being added; the button stays usable.
-            Log.w(TAG, "panel refused", e)
-            panelOpen = false
-            return@onMain
-        }
-        panel = view
-        panelParams = p
-    }
-
-    private fun closePanel() = onMain {
-        if (!panelOpen) return@onMain
-        panelOpen = false
-        panel?.let { v -> runCatching { wm.removeView(v) } }
-        panel = null
-        panelParams = null
+        if (capturing) return
+        if (menu != null) removeMenu() else showMenu()
     }
 
     /**
-     * Sends the panel's text: it starts a task when nothing runs, steers a running one, and carries on a paused
-     * one. False when nothing took it (the panel keeps the text and says so).
+     * Held rather than tapped: the sheet opens with the microphone already listening and sends what is said by
+     * itself when the words end, so an order is spoken in one gesture. With the sheet up already, it starts
+     * listening where it is.
      */
-    private fun send(text: String): Boolean {
-        val runner = AppGraph.runner
-        val typed = text.trim()
-        val taken = when (BubbleLogic.command(runner.running.value, runner.paused.value, typed)) {
-            BubbleCommand.NONE -> false
-            BubbleCommand.START -> runner.send(null, typed, Source.APP)
-            BubbleCommand.STEER -> runner.steer(typed)
-            BubbleCommand.STEER_AND_RESUME -> runner.steer(typed).also { if (it) runner.resume() }
+    private fun openVoice() {
+        if (capturing) return
+        if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true, autoSend = true)
+    }
+
+    /** The two buttons, in a window of their own beside the button (a tap outside folds them). Main thread. */
+    private fun showMenu() = onMain {
+        if (closed || capturing || dot == null || menu != null) return@onMain
+        val p = dotParams ?: return@onMain
+        val area = area()
+        val size = dp(WINDOW_DP)
+        val box = BubbleMenuLogic.place(
+            p.x, p.y, size,
+            dp(MENU_W_DP), dp(MENU_H_DP), dp(MENU_GAP_DP),
+            area.left, area.top, area.right, area.bottom,
+        )
+        // As big as the usable screen: a tap anywhere else, on the button itself included, folds the two buttons
+        // away. It stays above the system navigation bar, which is the user's even while a run works.
+        val params = WindowManager.LayoutParams(
+            (area.right - area.left).coerceAtLeast(1),
+            (area.bottom - area.top).coerceAtLeast(1),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            x = area.left
+            y = area.top
+            title = "PhoneUse menu"
         }
-        if (taken) closePanel()
-        return taken
+        val at = OverlayBox(box.x - area.left, box.y - area.top, box.width, box.height)
+        val view = composeView {
+            BubbleMenu(
+                at = at,
+                onDismiss = { removeMenu() },
+                onViewScreen = {
+                    removeMenu()
+                    preview.toggle()
+                },
+                onChat = {
+                    removeMenu()
+                    openPanel()
+                },
+                onSpeak = {
+                    removeMenu()
+                    openPanel(voice = true, autoSend = true)
+                },
+            )
+        }
+        menuOwner.resume()
+        val wasBusy = busy
+        try {
+            wm.addView(view, params)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "menu refused", e)
+            return@onMain
+        }
+        menu = view
+        menuParams = params
+        if (wasBusy) raise(view, params)
+    }
+
+    private fun removeMenu() = onMain {
+        menu?.let { v -> runCatching { wm.removeView(v) } }
+        menu = null
+        menuParams = null
+        menuOwner.pause()
+    }
+
+    /**
+     * Puts a window back above the run's touch blocker (the windows added last are on top): without this the
+     * blocker would swallow every touch meant for the menu or the preview while a task works.
+     */
+    private fun raise(v: android.view.View, p: WindowManager.LayoutParams) {
+        runCatching { wm.removeView(v) }
+        runCatching { wm.addView(v, p) }.onFailure { Log.w(TAG, "raise failed", it) }
+    }
+
+    /**
+     * The order sheet, as the app's own activity. An overlay window can show a keyboard but not let it behave like
+     * the chat's, so the field that has to feel like typing anywhere else lives in an activity.
+     */
+    private fun openPanel(voice: Boolean = false, autoSend: Boolean = false) = onMain {
+        if (closed || capturing || dot == null) return@onMain
+        val intent = Intent(service, BubbleAskActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(BubbleAskActivity.EXTRA_VOICE, voice)
+            .putExtra(BubbleAskActivity.EXTRA_AUTO_SEND, autoSend)
+        try {
+            // An accessibility service is one of the few places that may open an activity from the background.
+            service.startActivity(intent)
+        } catch (e: RuntimeException) {
+            // The connection can go while the sheet is opening; the button stays usable.
+            Log.w(TAG, "order sheet refused", e)
+        }
     }
 
     /** Moves the button by a drag's delta, kept inside the usable area (raw screen pixels). */
     private fun drag(dx: Float, dy: Float) {
         val p = dotParams ?: return
         val v = dot ?: return
+        // The menu is pinned beside the button's old spot: a drag starts over, and folds it away.
+        if (menu != null) removeMenu()
         val area = area()
         val size = dp(WINDOW_DP)
         val next = BubbleLogic.clamp(
@@ -258,7 +334,12 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         scope.launch { runCatching { AppGraph.settings.setFloatingButtonSpot(spot.first, spot.second) } }
     }
 
-    /** False while the agent owns the screen: the button then lets every touch reach what is behind it. */
+    /**
+     * False while the agent owns the screen: the button then lets every touch (the agent's own gestures included)
+     * reach what is behind it. A user's tap is still caught — the run's touch blocker recognizes the button's spot
+     * and opens its sheet (see [contains] and [openPanelFromUser]) — so the button answers without standing in the
+     * agent's way.
+     */
     private fun applyTouchable() {
         val v = dot ?: return
         val p = dotParams ?: return
@@ -318,11 +399,14 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         const val TAG = "PhoneUse"
 
         /** The window is a little larger than the circle so the shadow has room. */
-        const val WINDOW_DP = 64
+        /** The bubble's window: a small capsule-sized button, not a big disc (it must not cover the app). */
+        const val WINDOW_DP = 40
         const val EDGE_DP = 4
-        const val PANEL_SIDE_DP = 12
-        const val MIN_PANEL_DP = 220
-        const val PANEL_TOP_DP = 10
+
+        /** The two-button menu's frame and the gap from the button. */
+        const val MENU_W_DP = 178
+        const val MENU_H_DP = 116
+        const val MENU_GAP_DP = 6
         const val DIM_ALPHA = 0.35f
 
         /** Right edge, a little below the middle: out of the way of what most apps keep at the bottom. */
@@ -333,13 +417,27 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
 /** The button itself: brand circle with the app's phone mark; a dot says a task is going. */
 @Composable
-private fun BubbleDot(onTap: () -> Unit, onDrag: (Float, Float) -> Unit, onDragEnd: () -> Unit) {
+private fun BubbleDot(
+    onTap: () -> Unit,
+    onVoice: () -> Unit,
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+) {
     val c = pu
     val running by AppGraph.runner.running.collectAsState()
+    val bgActive by BackgroundDisplay.active.collectAsState()
+    val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    val bgMode = bgActive && bgPrefer
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
+            .combinedClickable(
+                role = Role.Button,
+                onClickLabel = tr("Toggle instruction panel", "지시 패널 열기 또는 닫기"),
+                onLongClickLabel = tr("Voice input", "음성 입력"),
+                onClick = onTap,
+                onLongClick = onVoice,
+            )
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragEnd = onDragEnd,
@@ -353,23 +451,23 @@ private fun BubbleDot(onTap: () -> Unit, onDrag: (Float, Float) -> Unit, onDragE
     ) {
         Box(
             Modifier
-                .padding(4.dp)
+                .padding(2.dp)
                 .fillMaxSize()
-                .shadow(8.dp, CircleShape)
+                .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(c.primary)
                 .border(1.dp, c.onPrimary.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(24.dp))
-            if (running) {
+            Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
+            if (running || bgMode) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 8.dp, end = 8.dp)
-                        .size(9.dp)
+                        .padding(top = 5.dp, end = 5.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
-                        .background(c.accent)
+                        .background(if (bgMode) c.success else c.accent)
                         .border(1.5.dp, c.primary, CircleShape),
                 )
             }

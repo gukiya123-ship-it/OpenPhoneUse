@@ -37,6 +37,23 @@ class ModelProvidersTest {
         assertEquals(null, ModelProviders.lightModel(mutablePreferencesOf(), AuthMode.GEMINI))
     }
 
+    @Test fun autoPrefersAstraWhenTheOpenAiAccountOffersIt() {
+        val terra = "gpt-6.2-terra"
+        val astra = "gpt-6-astra"
+        val newerAstra = "gpt-6.2-astra"
+        for (mode in listOf(AuthMode.CHATGPT, AuthMode.API_KEY)) {
+            assertEquals(terra, ModelProviders.upgrades(mode, listOf(terra)).first)
+            assertEquals(astra, ModelProviders.upgrades(mode, listOf(terra, astra)).first)
+            assertEquals(newerAstra, ModelProviders.upgrades(mode, listOf(terra, astra, newerAstra)).first)
+
+            val prefs = mutablePreferencesOf()
+            prefs[ModelProviders.autoPref(mode)] = astra
+            assertEquals(astra, ModelProviders.chosenModel(prefs, mode))
+            prefs[ModelProviders.modelPref(mode)] = terra
+            assertEquals(terra, ModelProviders.chosenModel(prefs, mode))
+        }
+    }
+
     @Test fun anOpenAiKeyListsTheGptChatgptAndOFamiliesOnly() {
         for (id in listOf("gpt-6.1-terra", "chatgpt-6-latest", "o5", "o4-mini")) assertTrue(id, ModelProviders.openAiChatModel(id))
         for (id in listOf("text-embedding-3-large", "whisper-1", "dall-e-3", "gpt-6-transcribe", "gpt-6-realtime", "omni-moderation-latest", "gpt-image-2", "gpt-6-tts"))

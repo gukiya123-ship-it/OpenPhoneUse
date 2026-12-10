@@ -125,6 +125,17 @@ class AssistVoiceActivity : ComponentActivity() {
         }
     }
 
+    /** This sheet listens itself: the wake word stands down while it is in front. */
+    override fun onStart() {
+        super.onStart()
+        AppGraph.screenStarted()
+    }
+
+    override fun onStop() {
+        AppGraph.screenStopped()
+        super.onStop()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_PARTIAL, partial)
@@ -135,7 +146,6 @@ class AssistVoiceActivity : ComponentActivity() {
         if (!isChangingConfigurations) interrupt()
         super.onDestroy()
     }
-
     companion object {
         const val EXTRA_CONVERSATION = "conversation"
         const val EXTRA_BRIDGE_SESSION = "bridge_session"

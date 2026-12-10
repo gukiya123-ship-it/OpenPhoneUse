@@ -40,8 +40,9 @@ import com.phoneuse.ui.theme.pu
 import java.time.ZoneId
 
 /**
- * Runs a nudge button, from its home card or its notification: a prompt starts a card-originated run in a new
- * conversation ([startPrompt], so the usual confirmations apply), a place opens a map app, "나중에" puts it off.
+ * Runs a nudge button, from its home card or its notification: a prompt goes into the run that is going (or starts
+ * a card-originated one in a new conversation, [startPrompt], so the usual confirmations apply), a place opens a map
+ * app, "나중에" puts it off.
  */
 fun runNudgeAction(context: Context, id: String, action: NudgeAction, startPrompt: (String) -> Boolean) {
     val system = ProactiveSystem.get(context)
@@ -50,7 +51,7 @@ fun runNudgeAction(context: Context, id: String, action: NudgeAction, startPromp
         is CardAction.Prompt -> if (startPrompt(card.text)) {
             system.opened(id)
         } else {
-            Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, tr("Answer the question waiting in the chat first", "대화에서 기다리는 질문에 먼저 답해 주세요"), Toast.LENGTH_SHORT).show()
         }
         else -> {
             runCardAction(context, card) { }

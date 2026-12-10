@@ -81,6 +81,7 @@ import kotlinx.coroutines.cancelAndJoin
 import com.phoneuse.notify.NeedsOk
 import com.phoneuse.notify.Notifier
 import com.phoneuse.notify.UpdateThrottle
+import com.phoneuse.service.KeepAlive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -158,6 +159,8 @@ class AgentRunner(
     )
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** The app guides saved on the phone (playbooks/): offered with the remembered tips when a run reaches an app. */
+    private val playbooks = com.phoneuse.playbook.PlaybookStore.of(context.filesDir)
     private val runSlot = RunSlot()
     val running: StateFlow<Boolean> = runSlot.running
 
@@ -312,6 +315,12 @@ class AgentRunner(
             runSource = source
             _paused.value = false
             _currentTask.value = text.trim()
+            // The steering mailbox is here from the first moment of the run: an instruction typed while the model and
+            // the tools are still being set up waits in it and is read at the first step, instead of being refused.
+            steering = SteeringQueue()
+            // A run must survive the screen going off and the app going to the background (Doze, app standby): a
+            // mediaPlayback foreground service with an inaudible loop holds the process for as long as it works.
+            KeepAlive.acquire(context, KEEP_ALIVE_RUN)
             val o = OverlaySession(
                 onStop = { stop() },
                 onSteer = { steer(it) },
@@ -341,6 +350,8 @@ class AgentRunner(
                 _liveSteps.value = emptyList()
                 _liveShots.value = emptyMap()
                 _liveSearches.value = 0
+                // Ended, failed or stopped: the silence, session and wake lock go with it, at once.
+                KeepAlive.release(context, KEEP_ALIVE_RUN)
             }
         }
         launched.start()
@@ -383,11 +394,15 @@ class AgentRunner(
     }
 
     fun steer(text: String): Boolean {
+        val said = text.trim()
+        if (said.isEmpty()) return false
         if (finishing || job?.isActive != true) return false
+        // A run that has just started already opened its mailbox (see send()), so an instruction typed in its first
+        // second is kept and read at the first step rather than reported as undeliverable.
         val queue = steering ?: return false
-        if (!queue.post(text)) return false
-        steps?.let { publishStep(it, tr("Me: $text", "나: $text")) }
-        session?.addLine(tr("Me: $text", "나: $text"))
+        if (!queue.post(said)) return false
+        steps?.let { publishStep(it, tr("Me: $said", "나: $said")) }
+        session?.addLine(tr("Me: $said", "나: $said"))
         return true
     }
 
@@ -512,7 +527,6 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
-            // What earlier runs learned that applies everywhere (the app's own memories come with its first screen).
             val taskMemoryNote = if (policy.appTips) {
                 try {
                     val store = taskMemory
@@ -528,11 +542,26 @@ class AgentRunner(
             } else {
                 null
             }
-            val runNote = listOfNotNull(memoryNote, taskMemoryNote).joinToString("\n\n").ifBlank { null }
+            val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
+                com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
+            } else {
+                null
+            }
+            val backgroundNote = if (bgId != null) {
+                "Background display mode is ON (displayId=$bgId). The user is actively using another app on their main screen. " +
+                    "Run any app actions ONLY on the background display with background_open_app, background_screenshot, " +
+                    "background_tap, background_long_press, background_swipe, background_text, and background_key. " +
+                    "Do NOT use foreground screen tools (open_app, get_screen, screenshot, tap, swipe, press_key) unless the user explicitly asks to act on the main screen. " +
+                    "Always end with finish(stay_in_app=true)."
+            } else {
+                null
+            }
+            val runNote = listOfNotNull(memoryNote, taskMemoryNote, backgroundNote).joinToString("\n\n").ifBlank { null }
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
-            val queue = SteeringQueue()
+            // The mailbox send() opened for this run; a steer that arrived before this point is already in it.
+            val queue = steering ?: SteeringQueue().also { steering = it }
             // Tools of connected services; a connector that fails is skipped, never the whole run.
             val connectorTools = try {
                 connectors?.forRun()
@@ -664,7 +693,8 @@ class AgentRunner(
                         } catch (e: Exception) {
                             null
                         }
-                        listOfNotNull(tip, learned).joinToString("\n\n").ifBlank { null }
+                        val guide = runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
+                        listOfNotNull(tip, learned, guide).joinToString("\n\n").ifBlank { null }
                     }
                 } else {
                     null
@@ -1133,6 +1163,9 @@ class AgentRunner(
 
     private companion object {
         const val TAG = "PhoneUse"
+
+        /** The reason a run holds [KeepAlive] (and gives it back when it ends). */
+        const val KEEP_ALIVE_RUN = "run"
         const val PROGRESS_FIRST_MS = 2_500L
         const val PROGRESS_EVERY_MS = 1_000L
         const val RESULT_LINGER_MS = 2000L

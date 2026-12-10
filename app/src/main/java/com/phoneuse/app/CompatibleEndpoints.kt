@@ -12,6 +12,7 @@ object CompatibleEndpoints {
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
     val PRESETS = listOf(
+        Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
         Preset("OpenRouter", "https://openrouter.ai/api/v1/"),
         Preset("Groq", "https://api.groq.com/openai/v1/"),
         Preset("Mistral", "https://api.mistral.ai/v1/"),
@@ -20,6 +21,20 @@ object CompatibleEndpoints {
         Preset("Ollama", "http://localhost:11434/v1/", needsKey = false),
         Preset("LM Studio", "http://localhost:1234/v1/", needsKey = false),
     )
+
+    /**
+     * Model ids offered as chips for a known server, before (and beside) the ids the server itself lists. Only ids:
+     * the API key is always the user's own, entered in Settings, never shipped with the app.
+     */
+    val MODEL_PRESETS = mapOf(
+        "api.cheaperinference.com" to listOf("gpt-6.1-terra", "gpt-6.1-terra-fast"),
+    )
+
+    /** The model ids [MODEL_PRESETS] offers for [baseUrl]; empty for a server without a known list. */
+    fun modelPresets(baseUrl: String): List<String> {
+        val host = baseUrl.toHttpUrlOrNull()?.host?.lowercase() ?: return emptyList()
+        return MODEL_PRESETS[host].orEmpty()
+    }
 
     /** The hosts plain http may reach; keep in step with network_security_config.xml. */
     val CLEARTEXT_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")

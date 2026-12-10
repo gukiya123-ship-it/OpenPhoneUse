@@ -3,13 +3,60 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- No texts, calls, call log or contacts permissions: next to accessibility they make Galaxy phones block the
-         install as a suspected phishing app ("악성 앱으로 의심"). The agent uses the Phone, Messages and Contacts apps
-         through the screen instead, and phone.Declared leaves out the tools that would need them. -->
+    <!-- A phone build still installs on a tablet or a Chromebook: the hardware the permissions imply is optional. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <!-- This build is the owner's own personal build, not a store release: every permission the agent's tools can use
+         is declared, so a tool never fails for a missing declaration. Galaxy phones warn about the combination of
+         accessibility and the messaging/contacts permissions when sideloading; the install is still allowed after
+         the warning. -->
+    <!-- Messages: sms_search / send_sms read and send directly instead of through the Messages app. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <!-- Calls and the call log: find_contact, call, recent_calls. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.WRITE_CALL_LOG" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- Camera: a photo or a QR code the user points at. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- app_usage_stats: how long each app was in front (granted from Settings > Special access). -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- list_apps and open_app see every installed app, not only the ones a launcher intent reaches. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Background capture (VirtualDisplaySupport): a foreground service of this type may hold a MediaProjection. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A task's keep-alive: a mediaPlayback foreground service playing silence, so Doze and app standby leave the
+         process alone while the agent works in the background. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The wake word ("웬디야") is a foreground service that listens while the app is closed: a microphone
+         foreground service on Android 14+, and a short tick in the hand when it hears the phrase. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- "다른 앱 위에 표시": the exemption Android's own background-activity rules accept, and the only way the
+         wake word's order sheet can open by itself while the screen is off and another app (or no app) is in front.
+         Settings asks for it next to the wake word switch and says what it is for. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Asked for only when get_location is first used. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -115,6 +162,39 @@
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
+        <!-- The wake word: keeps a recognizer listening for "웬디야" while the app is closed. Started from
+             Settings (and again when a screen of the app comes up, which is how it returns after a reboot). -->
+        <service
+            android:name=".voice.HotwordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Keeps a task's process running (and unfrozen) while it works: an active media session over an
+             inaudible loop, for as long as the run and the background display need it. -->
+        <service
+            android:name=".service.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".voice.HotwordBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The floating button's order sheet: a dimmed screen of the app's own over the app in front, with the
+             keyboard up. Its own window, because typing in an overlay window does not behave like typing in an app. -->
+        <activity
+            android:name=".overlay.BubbleAskActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+
         <service
             android:name=".assist.StubRecognitionService"
             android:exported="true"
@@ -130,6 +210,40 @@
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Quick Settings: the voice tile and the latest-code tile (usually added from the panel's edit list). -->
+        <service
+            android:name=".assist.VoiceTileService"
+            android:exported="true"
+            android:label="@string/tile_voice_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".assist.OtpTileService"
+            android:exported="true"
+            android:label="@string/tile_otp_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Background screen reading: the consent dialog, and the foreground service that keeps the projection. -->
+        <activity
+            android:name=".service.ProjectionPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".service.ProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <receiver
             android:name=".routine.ReminderReceiver"
@@ -195,6 +309,10 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- The wireless debugging pairing code typed into the notification's reply field (virtual/PairingCodeReceiver). -->
+        <receiver
+            android:name=".virtual.PairingCodeReceiver"
+            android:exported="false" />
         <!-- "알아서 챙기기": the 15-minute check and a nudge swiped away or put off. -->
         <receiver
             android:name=".proactive.ProactiveReceiver"

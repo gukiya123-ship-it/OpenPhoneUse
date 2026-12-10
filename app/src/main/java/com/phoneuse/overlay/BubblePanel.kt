@@ -1,16 +1,24 @@
 package com.phoneuse.overlay
 
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,193 +30,394 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.app.AppGraph
+import com.phoneuse.assist.AssistVoiceActivity
+import com.phoneuse.assist.VoiceBridge
+import com.phoneuse.ui.chat.appendSpeech
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.SendCircle
 import com.phoneuse.ui.theme.pu
-import kotlinx.coroutines.delay
+import com.phoneuse.virtual.BackgroundDisplay
+import kotlinx.coroutines.launch
 
 /**
- * The floating button's panel: a compact order box over whatever app is in front. With nothing running the text
- * starts a task; while a run goes it steers it, and while the run is paused it carries it on. A paused or running
- * task also gets Resume/Pause and Stop here, so the phone can be handled from the button alone.
+ * The floating button's order sheet: a dimmed screen with the order box at the bottom and the keyboard up. With
+ * nothing running the text starts a task in the app in front; while a run goes it steers it, and while the run is
+ * paused it carries it on. A paused or running task also gets Resume/Pause and Stop here, so the phone can be
+ * handled from the button alone.
+ *
+ * It is drawn in an activity of the app's own ([BubbleAskActivity]) rather than an overlay window: only an app
+ * window gets the keyboard the way the chat does — the cursor, Korean composition while a syllable is still open,
+ * and the field staying above the keyboard.
+ *
+ * With [autoSend] the sheet is opened by holding a button: it listens straight away and sends what was said by
+ * itself when the words end, so one hold carries the whole order.
  */
 @Composable
-internal fun BubblePanel(
+internal fun BubbleSheet(
     /** Runs the text; false when nothing took it (then it stays in the field). */
     onSend: (String) -> Boolean,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
     onClose: () -> Unit,
+    /** Turns the floating button itself off, from the sheet that belongs to it. */
+    onHideButton: () -> Unit,
+    /** Bumped when the sheet should start listening at once (the button's long press). */
+    voiceSignal: Int = 0,
+    /** Held rather than tapped: send what is said as soon as the words end, without a tap on the send button. */
+    autoSend: Boolean = false,
 ) {
     val c = pu
     val runner = AppGraph.runner
     val running by runner.running.collectAsState()
     val paused by runner.paused.collectAsState()
     val steps by runner.liveSteps.collectAsState()
-    var text by remember { mutableStateOf("") }
-    var refused by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    val text = draft.text
+    // A refusal belongs to the words that were refused: new words (typed or spoken) clear it.
+    var refused by remember(text) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val main = remember { Handler(Looper.getMainLooper()) }
+    val scope = rememberCoroutineScope()
+    var voiceRequest by remember { mutableStateOf<Int?>(null) }
+    val bgActive by BackgroundDisplay.active.collectAsState()
+    val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    val bgApp by BackgroundDisplay.runningApp.collectAsState()
+    var bgBusy by remember { mutableStateOf(false) }
+    var bgError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        // The window has to be laid out (and able to take focus) before the keyboard may attach.
-        delay(120)
+        BackgroundDisplay.initState(context)
+        if (BackgroundDisplay.preferBackground(context) && BackgroundDisplay.displayId == null) {
+            BackgroundDisplay.syncIfNeeded(context)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        // Straight to listening: the keyboard would only be in the way of the voice sheet.
+        if (voiceSignal > 0) return@LaunchedEffect
+        // The activity's own window is already focusable, so the field takes the keyboard right away (an overlay
+        // window had to wait for the window manager to hand it focus first).
         runCatching { focus.requestFocus() }
         keyboard?.show()
     }
 
-    fun send() {
-        if (text.isBlank()) return
-        if (onSend(text)) {
-            text = ""
-            refused = false
-        } else {
-            refused = true
-        }
-    }
-
-    val shape = RoundedCornerShape(24.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .shadow(18.dp, shape, ambientColor = Color(0x3314161A), spotColor = Color(0x3314161A))
-            .clip(shape)
-            .background(c.surface.copy(alpha = 0.98f))
-            .border(1.dp, c.line, shape)
-            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (running && !paused) c.agentDot else if (paused) c.accentText else c.line),
-            )
-            Spacer(Modifier.width(7.dp))
-            Text(
-                if (running) {
-                    if (paused) tr("Paused", "일시정지됨") else tr("Working", "작업 중")
-                } else {
-                    tr("OpenPhoneUse", "오픈폰")
-                },
-                color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            IconBtn(
-                PuIcons.Close,
-                tr("Close", "닫기"),
-                onClick = onClose,
-                tint = c.textSub,
-                iconSize = 18.dp,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-
-        if (running) {
-            Text(
-                steps.lastOrNull()?.text?.takeIf { !paused }
-                    ?: tr("The screen is yours. Send an instruction to carry on.", "화면은 당신 거예요. 지시를 보내면 이어서 할게요."),
-                color = c.text2, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (paused) {
-                    PanelChip(PuIcons.Play, tr("Resume", "계속"), onClick = onResume)
-                } else {
-                    PanelChip(PuIcons.Pause, tr("Pause", "일시정지"), onClick = onPause)
-                }
-                PanelChip(PuIcons.Close, tr("Stop", "중단"), danger = true, onClick = onStop)
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 46.dp)
-                    .clip(RoundedCornerShape(23.dp))
-                    .background(c.sunken)
-                    .border(1.dp, c.inputBorder, RoundedCornerShape(23.dp))
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                    ) {
+    /** Listens with the app's own voice sheet and puts what it heard into the field. */
+    fun startVoice() {
+        if (voiceRequest != null) return
+        // The voice sheet is a screen of its own: hand it the screen and the microphone cleanly.
+        focusManager.clearFocus()
+        keyboard?.hide()
+        val id = VoiceBridge.request { spoken ->
+            main.post {
+                voiceRequest = null
+                // The listener keeps its own latest words when the sheet takes them back; text lands where the
+                // cursor would have put typed text.
+                val words = if (spoken.isNullOrBlank()) null else draft.appendSpeech(spoken)
+                if (words != null) draft = words
+                if (autoSend) {
+                    // One hold is the whole order: it leaves as soon as the words end. Nothing heard (or nothing
+                    // taken) leaves the sheet where it is, with the field ready for the words typed instead.
+                    if (words != null && words.text.isNotBlank()) refused = !onSend(words.text)
+                    if (refused || words == null) {
                         runCatching { focus.requestFocus() }
                         keyboard?.show()
                     }
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (text.isEmpty()) {
-                    Text(
-                        if (paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
-                        else if (running) tr("Add an instruction…", "지시 추가…")
-                        else tr("What should I do?", "무엇을 해 드릴까요?"),
-                        color = c.textSub, fontSize = 15.sp, maxLines = 1,
-                    )
                 }
-                BasicTextField(
-                    value = text,
-                    onValueChange = {
-                        text = it
-                        if (refused) refused = false
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focus)
-                        .semantics { contentDescription = tr("Order", "지시") },
-                    textStyle = TextStyle(color = c.text, fontSize = 15.sp),
-                    cursorBrush = SolidColor(c.accent),
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send() }),
-                )
             }
-            Spacer(Modifier.width(6.dp))
-            SendCircle(onClick = { send() }, enabled = text.isNotBlank(), size = 42.dp)
         }
+        voiceRequest = id
+        try {
+            context.startActivity(
+                Intent(context, AssistVoiceActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra(AssistVoiceActivity.EXTRA_BRIDGE_SESSION, id),
+            )
+        } catch (e: RuntimeException) {
+            voiceRequest = null
+            VoiceBridge.deliver(id, null)
+            Toast.makeText(context, tr("Could not open voice input", "음성 입력을 열 수 없어요"), Toast.LENGTH_SHORT).show()
+        }
+    }
 
-        Text(
-            when {
-                refused -> tr("Nothing took it — a task may already be running.", "지금은 보낼 수 없어요. 이미 작업 중일 수 있어요.")
-                running -> tr("Steering goes in with the screen in front of you.", "추가 지시는 지금 화면과 함께 전달돼요.")
-                else -> tr("Ask without opening OpenPhoneUse.", "오픈폰을 열지 않고 바로 시키기.")
-            },
-            color = if (refused) c.danger else c.textSub, fontSize = 11.5.sp, maxLines = 1,
+    LaunchedEffect(voiceSignal) {
+        if (voiceSignal > 0) startVoice()
+    }
+
+    // The sheet can go away while the listener is still open (an instruction sent from elsewhere, the run
+    // taking the screen): the session must not stay waiting for a sheet that is gone.
+    DisposableEffect(Unit) {
+        onDispose { voiceRequest?.let { VoiceBridge.deliver(it, null) } }
+    }
+
+    fun send() {
+        if (text.isBlank()) return
+        refused = !onSend(text)
+    }
+
+    val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(c.scrim)
+            // A tap outside the sheet puts it away, like any other sheet.
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(c.surface)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (running && !paused) c.agentDot else if (paused) c.accentText else c.line),
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    if (running) {
+                        if (paused) tr("Paused", "일시정지됨") else tr("Working", "작업 중")
+                    } else {
+                        tr("OpenPhoneUse", "오픈폰")
+                    },
+                    color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(8.dp))
+                BackgroundTogglePill(
+                    active = bgActive && bgPrefer,
+                    loading = bgBusy,
+                    onClick = {
+                        if (bgBusy) return@BackgroundTogglePill
+                        scope.launch {
+                            bgBusy = true
+                            bgError = null
+                            if (bgActive && bgPrefer) {
+                                BackgroundDisplay.setPreferBackground(context, false)
+                                BackgroundDisplay.disable(context)
+                            } else {
+                                val res = BackgroundDisplay.enable(context)
+                                if (res.isSuccess) {
+                                    BackgroundDisplay.setPreferBackground(context, true)
+                                } else {
+                                    bgError = res.exceptionOrNull()?.message
+                                }
+                            }
+                            bgBusy = false
+                        }
+                    },
+                )
+                Spacer(Modifier.weight(1f))
+                // The button itself, for someone who has had enough of it: a quiet line next to the one that
+                // just closes the sheet, so the two are never mistaken for each other.
+                Text(
+                    tr("Hide button", "버튼 끄기"),
+                    color = c.textSub, fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(role = Role.Button, onClick = onHideButton)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                ClosePill(onClick = onClose)
+            }
+
+            if (running) {
+                Text(
+                    steps.lastOrNull()?.text?.takeIf { !paused }
+                        ?: tr("The screen is yours. Send an instruction to carry on.", "화면은 당신 거예요. 지시를 보내면 이어서 할게요."),
+                    color = c.text2, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (paused) {
+                        BubbleChip(PuIcons.Play, tr("Resume", "계속"), onClick = onResume)
+                    } else {
+                        BubbleChip(PuIcons.Pause, tr("Pause", "일시정지"), onClick = onPause)
+                    }
+                    BubbleChip(PuIcons.Close, tr("Stop", "중단"), danger = true, onClick = onStop)
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(c.sunken)
+                        .border(1.dp, c.inputBorder, RoundedCornerShape(24.dp))
+                        .clickable(interactionSource = null, indication = null) {
+                            runCatching { focus.requestFocus() }
+                            keyboard?.show()
+                        }
+                        .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) {
+                            if (text.isEmpty()) {
+                                Text(
+                                    if (paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
+                                    else if (running) tr("Add an instruction…", "지시 추가…")
+                                    else tr("What should I do?", "무엇을 해 드릴까요?"),
+                                    color = c.textSub, fontSize = 15.sp, maxLines = 1,
+                                )
+                            }
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focus)
+                                    .semantics { contentDescription = tr("Order", "지시") },
+                                textStyle = TextStyle(color = c.text, fontSize = 15.sp),
+                                cursorBrush = SolidColor(c.accent),
+                                // A TextFieldValue, not a plain string: the open Korean syllable keeps its composition.
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { send() }),
+                            )
+                        }
+                        // Inside the field, at the end of the words: one tap wipes everything typed or spoken and the
+                        // keyboard stays up for the next take. Always drawn (faint when there is nothing to clear),
+                        // so it is where a clear button is looked for instead of appearing out of nowhere.
+                        ClearInputButton(
+                            enabled = text.isNotEmpty(),
+                            onClick = {
+                                draft = TextFieldValue("")
+                                runCatching { focus.requestFocus() }
+                                keyboard?.show()
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                IconBtn(
+                    PuIcons.Mic,
+                    tr("Voice input", "음성 입력"),
+                    onClick = { startVoice() },
+                    tint = c.textSub,
+                    iconSize = 20.dp,
+                )
+                SendCircle(onClick = { send() }, enabled = text.isNotBlank(), size = 44.dp)
+            }
+
+            Text(
+                when {
+                    bgError != null -> bgError!!
+                    refused -> tr("Nothing took it — a task may already be running.", "지금은 보낼 수 없어요. 이미 작업 중일 수 있어요.")
+                    bgActive && bgPrefer && running -> tr(
+                        "Running on background display${bgApp?.let { " ($it)" } ?: ""} · keep using other apps.",
+                        "백그라운드 화면에서 실행 중${bgApp?.let { " ($it)" } ?: ""} · 다른 앱을 계속 쓸 수 있어요.",
+                    )
+                    bgActive && bgPrefer -> tr(
+                        "Background mode ON · apps run on a second screen while you use other apps.",
+                        "백그라운드 모드 켜짐 · 다른 앱을 쓰는 동안 뒤에서 실행돼요.",
+                    )
+                    running -> tr("Steering goes in with the screen in front of you.", "추가 지시는 지금 화면과 함께 전달돼요.")
+                    else -> tr("Ask without opening OpenPhoneUse.", "오픈폰을 열지 않고 바로 시키기.")
+                },
+                color = if (refused || bgError != null) c.danger else if (bgActive && bgPrefer) c.accentText else c.textSub,
+                fontSize = 11.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * The sheet's close button: an × and the word for it, in a pill of its own. A bare icon in the corner was where the
+ * user looked and found nothing, and the field's clear × sat a few centimetres below it looking the same.
+ */
+@Composable
+private fun ClosePill(onClick: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.chip)
+            .border(1.dp, c.line, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = tr("Close", "닫기") }
+            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Close, contentDescription = null, tint = c.text, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(tr("Close", "닫기"), color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * The × at the end of the input: clears the whole order (typed and spoken at once) and keeps the field and the
+ * keyboard where they are. Faint and inert while there is nothing to clear, so the row stays calm and the button is
+ * still in the same place every time.
+ */
+@Composable
+private fun ClearInputButton(enabled: Boolean, onClick: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = tr("Clear input", "입력한 내용 지우기") },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            PuIcons.Close,
+            contentDescription = null,
+            tint = c.textSub.copy(alpha = if (enabled) 0.9f else 0.25f),
+            modifier = Modifier.size(16.dp),
         )
     }
 }
 
-/** A small pill button of the panel (Pause / Resume / Stop). */
+/** A small pill button of the sheet (Pause / Resume / Stop). */
 @Composable
-private fun PanelChip(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+private fun BubbleChip(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
     val c = pu
     val tint = if (danger) c.danger else c.text
     Row(
@@ -216,12 +425,42 @@ private fun PanelChip(icon: ImageVector, label: String, danger: Boolean = false,
             .clip(RoundedCornerShape(18.dp))
             .background(if (danger) c.dangerSoft else c.chip)
             .border(1.dp, if (danger) c.dangerBorder else c.line, RoundedCornerShape(18.dp))
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(5.dp))
         Text(label, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** Toggles background-display multitasking directly from the floating sheet. */
+@Composable
+private fun BackgroundTogglePill(active: Boolean, loading: Boolean, onClick: () -> Unit) {
+    val c = pu
+    val tint = if (active) c.accentText else c.textSub
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (active) c.accentSoft else c.chip)
+            .border(1.dp, if (active) c.accentBorder else c.line, RoundedCornerShape(16.dp))
+            .clickable(enabled = !loading, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(PuIcons.Screen, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            when {
+                loading -> tr("Starting…", "켜는 중…")
+                active -> tr("Background ON", "백그라운드 켜짐")
+                else -> tr("Background", "백그라운드")
+            },
+            color = tint,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
     }
 }
