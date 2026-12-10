@@ -41,8 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The app's mark: the aqua squircle with the spark. Used where the agent introduces itself (the home hero, the
- * model chip), so the brand is one shape everywhere instead of a logo file.
+ * The app's mark where a plain badge is wanted: the daisy in a rounded square, tinted with the brand. Used beside
+ * the daisy where a flower would be too soft (nothing yet — [DaisyLogo] and [DaisyAvatar] carry the brand now).
  */
 @Composable
 fun BrandMark(size: Dp = 26.dp) {
@@ -54,7 +54,7 @@ fun BrandMark(size: Dp = 26.dp) {
             .background(c.primary),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(PuIcons.Spark, null, tint = c.onPrimary, modifier = Modifier.size(size * 0.6f))
+        DaisyLogo(size = size * 0.72f)
     }
 }
 

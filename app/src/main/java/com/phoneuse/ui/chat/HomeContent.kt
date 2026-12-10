@@ -44,7 +44,8 @@ import com.phoneuse.proactive.SentNudge
 import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.home.NudgeCards
 import androidx.compose.ui.draw.shadow
-import com.phoneuse.ui.theme.BrandMark
+import com.phoneuse.ui.theme.DaisyAvatar
+import com.phoneuse.ui.theme.DaisyBrand
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -109,17 +110,33 @@ fun HomeContent(
             verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 22.dp),
         ) {
             Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrandMark(size = 22.dp)
-                    Text(homeDateLine(now, zone), style = MonoStyle, fontSize = 12.5.sp, color = c.textSub)
+                // The daisy welcomes first: the character is the app's face on its home screen.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DaisyAvatar(size = 46.dp)
+                    Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            DaisyBrand.greeting(),
+                            fontSize = 16.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.text,
+                        )
+                        Text(
+                            DaisyBrand.homeLine(),
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            color = c.textSub,
+                        )
+                    }
                 }
-                Text(tr("Today", "오늘 챙길 것"), fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = c.text)
                 Text(
-                    tr("Tell me what to take care of — I'll do it on the phone", "무엇을 챙길지 말해 주세요. 폰에서 제가 할게요"),
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
+                    homeDateLine(now, zone),
+                    Modifier.padding(top = 4.dp),
+                    style = MonoStyle,
+                    fontSize = 12.5.sp,
                     color = c.textSub,
                 )
+                Text(tr("Today", "오늘 챙길 것"), fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = c.text)
             }
 
             val nudges = remember(nudgeLog, now) { NudgeLog.active(nudgeLog, now) }

@@ -118,6 +118,11 @@ fun ChatScreen(
     onOpenDigest: () -> Unit = {},
     /** Scroll position and attach sheet; held by the caller so they survive flex mode, where no chat is drawn. */
     paneState: ChatPaneState = remember { ChatPaneState() },
+    /**
+     * False while the bottom bar stands under the chat: the bar covers the navigation bar's inset, so the composer
+     * must not add it twice (the keyboard's inset is still its own).
+     */
+    reserveNavBar: Boolean = true,
 ) {
     val c = pu
     val messages by vm.messages.collectAsState()
@@ -269,7 +274,13 @@ fun ChatScreen(
         Column(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+                .windowInsetsPadding(
+                    if (reserveNavBar) {
+                        WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+                    } else {
+                        WindowInsets.ime.only(WindowInsetsSides.Bottom)
+                    },
+                )
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

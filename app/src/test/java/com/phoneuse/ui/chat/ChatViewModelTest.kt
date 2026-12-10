@@ -39,6 +39,10 @@ private class FakeRunner(private val repo: ChatRepository, private val scope: Co
 
     var refuse = false
 
+    /** The run is finishing: an instruction is refused, but a next message is queued behind it (as AgentRunner does). */
+    var refuseSteer = false
+    var queueAfterRun = false
+
     /** False: the run stays before conversation creation (e.g. it fails early, or is still starting). */
     var createsConversation = true
 
@@ -47,7 +51,7 @@ private class FakeRunner(private val repo: ChatRepository, private val scope: Co
     }
 
     override fun send(conversationId: Long?, text: String, fromCard: Boolean, attachments: List<Attachment>): Boolean {
-        if (running.value || refuse) return false
+        if ((running.value && !queueAfterRun) || refuse) return false
         running.value = true
         sent += conversationId to text
         this.fromCard += fromCard
@@ -68,7 +72,7 @@ private class FakeRunner(private val repo: ChatRepository, private val scope: Co
         }
     }
 
-    override fun steer(text: String): Boolean = !refuse && steered.add(text)
+    override fun steer(text: String): Boolean = !refuse && !refuseSteer && steered.add(text)
 
     override fun stop() {
         stops++
@@ -347,6 +351,23 @@ class ChatViewModelTest {
 
         assertEquals(1, runner.sent.size)
         assertEquals(listOf("날짜별로"), runner.steered)
+    }
+
+    @Test
+    fun anInstructionRefusedAsTheRunEndsBecomesTheNextMessage() = runTest(UnconfinedTestDispatcher()) {
+        val (_, runner, vm) = setup()
+        vm.send("사진 정리해줘")
+        advanceUntilIdle()
+
+        // The run is writing its report: stealing is refused, but a message queues behind it and is not lost.
+        runner.refuseSteer = true
+        runner.queueAfterRun = true
+
+        assertTrue(vm.send("  다 끝나면 정리해줘 "))
+        advanceUntilIdle()
+
+        assertTrue(runner.steered.isEmpty())
+        assertEquals(listOf("사진 정리해줘", "다 끝나면 정리해줘"), runner.sent.map { it.second })
     }
 
     @Test

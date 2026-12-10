@@ -102,7 +102,8 @@ import com.phoneuse.ui.chat.effortLabel
 import com.phoneuse.ui.chat.FAST_MODE_LABEL
 import com.phoneuse.ui.chat.REASONING_EFFORT_LABEL
 import com.phoneuse.ui.chat.modelDisplayName
-import com.phoneuse.ui.theme.BrandMark
+import com.phoneuse.ui.theme.DaisyBrand
+import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.ButtonKind
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.MonoStyle
@@ -417,7 +418,7 @@ fun SettingsScreen(
                 val accessibilityOn = permissions.firstOrNull { it.key == PermissionKey.ACCESSIBILITY }?.granted == true
                 SwitchRow(
                     tr("Floating button", "플로팅 버튼"),
-                    tr("Tap it in any app to give an order without opening OpenPhoneUse", "다른 앱을 쓰는 중에도 눌러서 바로 시키기"),
+                    tr("Tap it in any app to give an order without opening Daisy", "다른 앱을 쓰는 중에도 눌러서 바로 시키기"),
                     floating,
                 ) { v ->
                     scope.launch { settings.setFloatingButton(v) }
@@ -586,8 +587,8 @@ fun SettingsScreen(
             text = {
                 Text(
                     tr(
-                        "The button sits on the accessibility service, which also draws over other apps. Switch OpenPhoneUse on in Accessibility, and the button appears right away.",
-                        "플로팅 버튼은 접근성이 켜져 있어야 다른 앱 위에 떠요. 설정에서 오픈폰 접근성을 켜면 바로 나타나요.",
+                        "The button sits on the accessibility service, which also draws over other apps. Switch Daisy on in Accessibility, and the button appears right away.",
+                        "플로팅 버튼은 접근성이 켜져 있어야 다른 앱 위에 떠요. 설정에서 데이지 접근성을 켜면 바로 나타나요.",
                     ),
                     fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
                 )
@@ -703,7 +704,7 @@ fun SettingsScreen(
             ) { v -> scope.launch { settings.setSummaryMinute(v) } }
             Choice.QUIET -> ChoiceDialog(
                 tr("Quiet hours", "방해하지 않는 시간"), QUIET_OPTIONS.map { it to quietLabel(it) }, if (quiet.on) quiet else QUIET_OPTIONS.first(), close,
-                note = tr("During this time, OpenPhoneUse notifications arrive without sound or vibration.", "이 시간에는 OpenPhoneUse 알림이 소리와 진동 없이 와요."),
+                note = tr("During this time, Daisy notifications arrive without sound or vibration.", "이 시간에는 데이지 알림이 소리와 진동 없이 와요."),
             ) { v -> scope.launch { settings.setQuietHours(v) } }
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
@@ -1095,11 +1096,11 @@ private fun AccountCard(
     ) {
         // The agent introduces itself here: its mark and name above the account it is signed in with.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BrandMark(size = 32.dp)
+            DaisyLogo(size = 34.dp)
             Column(Modifier.weight(1f)) {
-                Text(tr("Phone Use", "폰유즈"), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Text(DaisyBrand.name(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.text)
                 Text(
-                    tr("An agent that works your phone for you", "폰에서 일을 대신 해 주는 에이전트"),
+                    DaisyBrand.tagline(),
                     fontSize = 12.5.sp,
                     color = c.textSub,
                 )

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,8 +38,8 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.i18n.tr
 import com.phoneuse.service.PhoneUseAccessibilityService
+import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.PhoneUseTheme
-import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.virtual.BackgroundDisplay
@@ -53,8 +52,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * The floating button over every app, drawn by the accessibility service with the same window type as the run
- * overlay. It is the way to give an order without opening OpenPhoneUse: a tap opens its two buttons — watch the
+ * The floating daisy over every app, drawn by the accessibility service with the same window type as the run
+ * overlay. It is the way to give an order without opening the app: a tap opens the two buttons of the daisy — watch the
  * screen the task works on ([FloatingPreview]) and give an order in the chat (an activity of the app's own,
  * [BubbleAskActivity] — typing in it behaves like the chat; holding the row opens it listening and sends what is
  * said by itself). A second tap, or a tap outside it, folds the two buttons away again.
@@ -104,7 +103,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "PhoneUse button"
+            title = "Daisy button"
         }
         val area = area()
         val start = BubbleLogic.fromFractions(DEFAULT_X, DEFAULT_Y, size, area.left, area.top, area.right, area.bottom)
@@ -236,7 +235,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             x = area.left
             y = area.top
-            title = "PhoneUse menu"
+            title = "Daisy menu"
         }
         val at = OverlayBox(box.x - area.left, box.y - area.top, box.width, box.height)
         val view = composeView {
@@ -469,11 +468,15 @@ private fun BubbleDot(
                 .then(if (dim) Modifier.graphicsLayer { alpha = BUBBLE_DIM_ALPHA } else Modifier)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(c.primary)
-                .border(1.dp, c.onPrimary.copy(alpha = 0.12f), CircleShape),
+                .background(c.surface)
+                .border(1.dp, c.accentBorder, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(PuIcons.Phone, contentDescription = null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
+            // The button's face: the daisy, drawn as vectors so its petals and smile stay clean in this small
+            // window. [BubbleLogic.mark] is the one answer to what the button shows.
+            when (BubbleLogic.mark()) {
+                BubbleMark.DAISY -> DaisyLogo(size = 26.dp, description = null)
+            }
             if (running || bgMode) {
                 Box(
                     Modifier
@@ -482,7 +485,7 @@ private fun BubbleDot(
                         .size(7.dp)
                         .clip(CircleShape)
                         .background(if (bgMode) c.success else c.accent)
-                        .border(1.5.dp, c.primary, CircleShape),
+                        .border(1.5.dp, c.surface, CircleShape),
                 )
             }
         }

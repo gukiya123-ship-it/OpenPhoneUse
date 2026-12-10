@@ -220,7 +220,7 @@ internal fun BubbleSheet(
                     if (running) {
                         if (paused) tr("Paused", "일시정지됨") else tr("Working", "작업 중")
                     } else {
-                        tr("OpenPhoneUse", "오픈폰")
+                        tr("Daisy", "데이지")
                     },
                     color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                 )
@@ -356,7 +356,7 @@ internal fun BubbleSheet(
                         "백그라운드 모드 켜짐 · 다른 앱을 쓰는 동안 뒤에서 실행돼요.",
                     )
                     running -> tr("Steering goes in with the screen in front of you.", "추가 지시는 지금 화면과 함께 전달돼요.")
-                    else -> tr("Ask without opening OpenPhoneUse.", "오픈폰을 열지 않고 바로 시키기.")
+                    else -> tr("Ask without opening Daisy.", "데이지를 열지 않고 바로 시키기.")
                 },
                 color = if (refused || bgError != null) c.danger else if (bgActive && bgPrefer) c.accentText else c.textSub,
                 fontSize = 11.5.sp,

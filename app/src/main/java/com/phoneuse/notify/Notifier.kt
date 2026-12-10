@@ -150,7 +150,7 @@ object Notifier {
         val plain = NotifyText.plain(answer).ifBlank { answer.trim() }
         val tap = open(context, Taps.result(conversationId))
         val builder = builder(context, Channel.RESULTS, quiet)
-            .setContentTitle(NotifyText.title(title, "OpenPhoneUse"))
+            .setContentTitle(NotifyText.title(title, tr("Daisy", "데이지")))
             .setContentText(NotifyText.firstLine(plain))
             .setStyle(Notification.BigTextStyle().bigText(NotifyText.clip(plain, NotifyText.BIG_CHARS)))
             .setCategory(Notification.CATEGORY_STATUS)

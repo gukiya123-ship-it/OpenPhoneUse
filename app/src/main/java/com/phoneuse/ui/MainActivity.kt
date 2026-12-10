@@ -23,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -59,8 +60,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import android.provider.Settings
+
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.ReasoningEffort
@@ -110,6 +116,15 @@ import com.phoneuse.ui.routines.RoutinesScreen
 import com.phoneuse.proactive.ProactiveSystem
 import com.phoneuse.ui.home.runNudgeAction
 import com.phoneuse.ui.settings.NudgeSettingsScreen
+import com.phoneuse.ui.explore.ExploreCatalog
+import com.phoneuse.ui.explore.ExploreScreen
+import com.phoneuse.ui.mine.DaisyCheckKey
+import com.phoneuse.ui.mine.DaisyCounts
+import com.phoneuse.ui.mine.DaisyMineScreen
+import com.phoneuse.ui.mine.DaisyStatus
+import com.phoneuse.ui.settings.PermissionKey
+import com.phoneuse.ui.settings.Permissions
+import com.phoneuse.ui.theme.DaisyBrand
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
@@ -121,7 +136,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, DIGEST, ROUTINES, NUDGES }
+// The screens themselves live in DaisyTabs.kt, each knowing which bottom tab it belongs to.
 
 /** Width from which the conversation list stays on screen (unfolded Fold, tablets). */
 private val WIDE = FoldLayoutPolicy.WIDE_DP.dp
@@ -321,6 +336,7 @@ internal suspend fun loadAccount(settings: SettingsStore): AccountInfo {
     )
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AppRoot(
     theme: ThemeMode,
@@ -389,6 +405,14 @@ private fun AppRoot(
     }
 
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    // The bottom bar's open tab; a pushed screen (settings, vault, …) keeps the tab it was opened from.
+    var tab by rememberSaveable { mutableStateOf(MainTab.CHAT) }
+    fun openTab(next: MainTab) {
+        tab = next
+        screen = DaisyTabs.root(next)
+    }
+    // A screen that is a tab's root (a notification's, the drawer's) moves the bar with it.
+    LaunchedEffect(screen) { screen.tab?.let { tab = it } }
     // Where the memory screen was opened from (the chat's memory chips or settings); back returns there.
     var memoryFrom by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
     // Where the digest was opened from (settings or the home tile); back returns there.
@@ -584,6 +608,8 @@ private fun AppRoot(
     BackHandler(enabled = screen == Screen.DIGEST) { screen = digestFrom }
     BackHandler(enabled = screen == Screen.ROUTINES) { screen = Screen.CHAT }
     BackHandler(enabled = screen == Screen.NUDGES) { screen = Screen.SETTINGS }
+    // Explore and the hub both sit on the chat: back returns to it, as tapping its tab does.
+    BackHandler(enabled = screen == Screen.EXPLORE || screen == Screen.MINE) { openTab(MainTab.CHAT) }
     val routineList by remember { com.phoneuse.routine.RoutineSystem.get(context).store.routines }.collectAsState()
 
     val draftState = rememberConversationDraft(current)
@@ -609,8 +635,8 @@ private fun AppRoot(
     // The picker and import scope survive even when a fold layout temporarily has no chat pane.
     val attach = rememberAttachActions(vm, chatPaneState)
     val chatPane = remember(vm, attach) {
-        movableContentOf { showMenu: Boolean, modifier: Modifier, layout: ChatPaneLayout, composer: Pair<Long?, ConversationDraft> ->
-            val (owner, ownerDraft) = composer
+        movableContentOf { showMenu: Boolean, modifier: Modifier, layout: ChatPaneLayout, composer: Triple<Long?, ConversationDraft, Boolean> ->
+            val (owner, ownerDraft, reserveNavBar) = composer
             ChatScreen(
                 vm = vm,
                 current = owner,
@@ -649,11 +675,33 @@ private fun AppRoot(
                 layout = layout,
                 paneState = chatPaneState,
                 onOpenDigest = { openDigest(Screen.CHAT) },
+                reserveNavBar = reserveNavBar,
             )
         }
     }
 
+    // The phone's own answers for the hub's status card; read again when the app comes back from system settings.
+    val checks = remember(resumeTick) {
+        val byKey = Permissions.check(context).associateBy { it.key }
+        DaisyStatus.checks(
+            accessibility = byKey[PermissionKey.ACCESSIBILITY]?.granted == true,
+            overlay = Settings.canDrawOverlays(context),
+            notifications = byKey[PermissionKey.NOTIFICATIONS]?.granted == true,
+        )
+    }
+    // What the hub counts; the stores are read on their own flows, not on every recomposition.
+    val counts = remember(resumeTick, routineList, memories) {
+        DaisyCounts(
+            memories = memories?.size ?: 0,
+            routines = routineList.size,
+            routinesOn = routineList.count { it.enabled },
+        )
+    }
+
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+
+    // While the keyboard is up the bottom bar steps aside: the composer needs the room more than the tabs do.
+    val imeVisible = WindowInsets.isImeVisible
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
         val wide = maxWidth >= WIDE
@@ -818,6 +866,60 @@ private fun AppRoot(
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
+            Screen.EXPLORE -> Column(Modifier.fillMaxSize().background(c.bg)) {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    ExploreScreen(
+                        conversations = conversations,
+                        // A card's sentence lands in the composer, where the user still sees it (and can edit it)
+                        // before anything runs; a routine template asks for the routine, as the routine screen's
+                        // own box does.
+                        onCard = { card ->
+                            val text = if (card.routine) ExploreCatalog.routineSentence(card.prompt) else card.prompt
+                            draftState.value = TextFieldValue(text, TextRange(text.length))
+                            openTab(MainTab.CHAT)
+                        },
+                        onRecent = { id ->
+                            vm.select(id)
+                            openTab(MainTab.CHAT)
+                        },
+                        onOpenRoutines = { screen = Screen.ROUTINES },
+                        onOpenSettings = { screen = Screen.SETTINGS },
+                        modifier = Modifier.widthIn(max = 640.dp),
+                    )
+                }
+                DaisyBottomBar(selected = MainTab.EXPLORE, onSelect = { openTab(it) })
+            }
+            Screen.MINE -> Column(Modifier.fillMaxSize().background(c.bg)) {
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    DaisyMineScreen(
+                        model = model,
+                        fast = fast,
+                        checks = checks,
+                        counts = counts,
+                        versionName = com.phoneuse.BuildConfig.VERSION_NAME,
+                        onFix = { key ->
+                            when (key) {
+                                DaisyCheckKey.ACCESSIBILITY -> Permissions.open(context, PermissionKey.ACCESSIBILITY)
+                                DaisyCheckKey.OVERLAY -> Permissions.openOverlay(context)
+                                DaisyCheckKey.NOTIFICATIONS -> Permissions.open(context, PermissionKey.NOTIFICATIONS)
+                            }
+                        },
+                        onOpenModel = { sheetOpen = true },
+                        onOpenRoutines = { screen = Screen.ROUTINES },
+                        onOpenMemory = { openMemory(Screen.MINE) },
+                        onOpenSettings = { screen = Screen.SETTINGS },
+                        onOpenUpdate = { screen = Screen.SETTINGS },
+                        modifier = Modifier.widthIn(max = 640.dp),
+                    )
+                }
+                DaisyBottomBar(selected = MainTab.MINE, onSelect = { openTab(it) })
+            }
             Screen.CHAT -> {
                 val card = resultCard
                 @Composable
@@ -845,7 +947,7 @@ private fun AppRoot(
                         }
                         Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                         Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
-                            chatPane(false, Modifier.widthIn(max = 560.dp), ChatPaneLayout.NORMAL, current to draftState)
+                            chatPane(false, Modifier.widthIn(max = 560.dp), ChatPaneLayout.NORMAL, Triple(current, draftState, true))
                         }
                     }
                     // Board UnfoldedFlex: the whole screen; opening the device flat again returns to the chat.
@@ -874,7 +976,7 @@ private fun AppRoot(
                                 Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                             }
                             Box(Modifier.width(chatColumn).fillMaxHeight().windowInsetsPadding(topInsets)) {
-                                chatPane(!fold.listRail, Modifier.fillMaxSize(), ChatPaneLayout.BESIDE_RESULT, current to draftState)
+                                chatPane(!fold.listRail, Modifier.fillMaxSize(), ChatPaneLayout.BESIDE_RESULT, Triple(current, draftState, true))
                             }
                             Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                             ResultPane(card, onResultAction, Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(topInsets))
@@ -882,10 +984,23 @@ private fun AppRoot(
                         if (fold.listRail) panes() else withDrawer { panes() }
                     }
                     else -> withDrawer {
-                        Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(topInsets)) {
-                            // Board UnfoldedSplit: a small window beside the app being operated shows the progress only.
-                            val layout = if (fold.mode == FoldMode.SPLIT_PROGRESS) ChatPaneLayout.PROGRESS else ChatPaneLayout.NORMAL
-                            chatPane(true, Modifier.fillMaxSize(), layout, current to draftState)
+                        // Board UnfoldedSplit: a small window beside the app being operated shows the progress only.
+                        val layout = if (fold.mode == FoldMode.SPLIT_PROGRESS) ChatPaneLayout.PROGRESS else ChatPaneLayout.NORMAL
+                        // The bar sits under the conversation, and steps aside while the keyboard is up so the
+                        // composer keeps the room; the small progress window has no bar at all.
+                        val barShown = layout == ChatPaneLayout.NORMAL && !imeVisible
+                        Column(Modifier.fillMaxSize().background(c.bg)) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets)) {
+                                    chatPane(true, Modifier.fillMaxSize(), layout, Triple(current, draftState, !barShown))
+                                }
+                            }
+                            if (barShown) {
+                                DaisyBottomBar(
+                                    selected = MainTab.CHAT,
+                                    onSelect = { openTab(it) },
+                                )
+                            }
                         }
                     }
                 }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -46,7 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.chat.Conversation
-import com.phoneuse.ui.theme.BrandMark
+import com.phoneuse.ui.theme.DaisyBrand
+import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -82,9 +82,19 @@ fun DrawerContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                BrandMark(size = 24.dp)
+                DaisyLogo(size = 26.dp, description = null)
                 Spacer(Modifier.width(9.dp))
-                Text("OpenPhoneUse", fontSize = 17.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, color = c.text)
+                Column {
+                    Text(
+                        DaisyBrand.drawerTitle(),
+                        fontSize = 17.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        color = c.text,
+                    )
+                    Text(DaisyBrand.drawerSubtitle(), fontSize = 10.5.sp, lineHeight = 13.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             val pill = RoundedCornerShape(20.dp)
             Row(
@@ -154,25 +164,39 @@ fun DrawerContent(
             }
         }
 
+        // The bottom of the menu: settings pinned to the left corner, where a thumb reaches it, and the signed-in
+        // account's line beside it.
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
         Row(
             Modifier
-                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 18.dp)
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .clickable(role = Role.Button, onClick = onSettings)
-                .padding(horizontal = 8.dp),
+                .padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(c.bubble), contentAlignment = Alignment.Center) {
-                Icon(PuIcons.Gear, null, tint = c.text2, modifier = Modifier.size(18.dp))
+            val shape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier
+                    .height(46.dp)
+                    .clip(shape)
+                    .background(c.accentSoft)
+                    .border(1.dp, c.accentBorder, shape)
+                    .clickable(role = Role.Button, onClickLabel = tr("Settings", "설정"), onClick = onSettings)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(PuIcons.Gear, null, tint = c.accentText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(tr("Settings", "설정"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr("Settings", "설정"), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = c.text)
-                Text(accountLine, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(
+                accountLine,
+                Modifier.weight(1f).padding(start = 10.dp),
+                fontSize = 11.5.sp,
+                color = c.textSub,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 

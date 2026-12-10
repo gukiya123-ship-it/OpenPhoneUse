@@ -38,6 +38,7 @@ object SttModels {
 
     val ALL = listOf(
         "gpt-4o-transcribe",
+        "transcribe-2-pro",
         "gemini-3.5-transcribe",
         "grok-stt",
         "mai-transcribe-2",
@@ -63,6 +64,7 @@ object SttModels {
     /** What Settings shows for a model id. */
     fun label(id: String): String = when (id) {
         "gpt-4o-transcribe" -> "GPT-4o Transcribe · 고유명사에 강함 (기본)"
+        "transcribe-2-pro" -> "Transcribe 2 Pro · Cheaper Inference 무료 음성 인식"
         "whisper-large-v3-turbo" -> "Whisper Large v3 Turbo · 기기에서 인식이 비어 버려 더 이상 쓰지 않아요"
         "grok-stt" -> "Grok STT"
         "mai-transcribe-2" -> "MAI Transcribe 2"

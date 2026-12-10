@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -60,6 +62,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -97,6 +101,22 @@ import kotlinx.coroutines.delay
 private val GlowEdge = Color(0xFF00CEC8)
 private val GlowSoft = Color(0xFF66E2DE)
 private val Halo = Color(0xFF00CEC8)
+
+/**
+ * Takes the touch down that lands on the dock's field, before the text field sees it. The dock's window starts
+ * non-focusable (`FLAG_NOT_FOCUSABLE`) so the app underneath keeps the screen while the agent works; a tap therefore
+ * never gives the window focus, so `onFocusChanged` never fires and the field would wait for a focus it cannot get
+ * (no keyboard, nothing to type into). Here the down itself asks for input focus — the manager drops the flag at
+ * once — focuses the field, and the keyboard follows from [onTouchDown]'s "wants keyboard" state.
+ */
+private fun Modifier.dockTyping(focus: FocusRequester, onTouchDown: () -> Unit): Modifier =
+    pointerInput(focus) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            onTouchDown()
+            runCatching { focus.requestFocus() }
+        }
+    }
 
 private const val GLOW_STEPS = 24
 private const val CORNER_DP = 36f
@@ -648,6 +668,7 @@ private fun PausedBar(
 ) {
     val c = pu
     val shape = RoundedCornerShape(22.dp)
+    val fieldFocus = remember { FocusRequester() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -655,6 +676,7 @@ private fun PausedBar(
             .clip(shape)
             .background(c.surface.copy(alpha = 0.95f))
             .border(1.dp, if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f), shape)
+            .dockTyping(fieldFocus) { onFocus(true) }
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -705,6 +727,8 @@ private fun PausedBar(
                         onValueChange = onDraftChange,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(fieldFocus)
+                            .dockTyping(fieldFocus) { onFocus(true) }
                             .onFocusChanged { onFocus(it.isFocused) }
                             .semantics { contentDescription = tr("Instruction to the agent", "에이전트에게 보낼 지시") },
                         singleLine = true,
@@ -793,11 +817,15 @@ private fun InputPill(
 ) {
     val c = pu
     val text = draft.text
+    // The field's own requester when the card is not the one that opens focused; the touch down below always uses it.
+    val ownFocus = remember { FocusRequester() }
+    val fieldFocus = focusRequester ?: ownFocus
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(c.sunken)
+            .dockTyping(fieldFocus) { onFocus(true) }
             .padding(3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -809,7 +837,8 @@ private fun InputPill(
                 onValueChange = onText,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .focusRequester(fieldFocus)
+                    .dockTyping(fieldFocus) { onFocus(true) }
                     .onFocusChanged { onFocus(it.isFocused) }
                     .semantics { contentDescription = placeholder },
                 singleLine = true,

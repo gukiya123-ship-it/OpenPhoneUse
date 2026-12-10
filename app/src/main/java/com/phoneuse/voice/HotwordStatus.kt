@@ -44,7 +44,7 @@ data class HotwordStatus(val kind: Kind, val detail: String = "") {
         Kind.OFF -> tr("Off", "꺼져 있어요")
         Kind.STARTING -> tr("Starting…", "켜는 중…")
         Kind.LISTENING -> tr("Hearing \"${Hotword.SPOKEN_EN}\"", "\"${Hotword.SPOKEN}\"를 듣고 있어요")
-        Kind.APP_OPEN -> tr("Waiting · OpenPhoneUse is on screen", "앱 화면을 보는 동안은 쉬어요")
+        Kind.APP_OPEN -> tr("Waiting · Daisy is on screen", "앱 화면을 보는 동안은 쉬어요")
         Kind.MIC_BUSY -> tr("The microphone is in use by another app", "다른 앱이 마이크를 쓰고 있어요")
         Kind.ENGINE_ERROR ->
             if (detail.isBlank()) tr("Speech recognizer error", "음성 인식기 오류")

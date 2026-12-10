@@ -63,6 +63,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     /** Pause the run; the overlay then shows Resume and the screen is the user's again. */
     var onPause: () -> Unit = {}
     var onResume: () -> Unit = {}
+    /** A hand on the phone: hold the run where it is, without calling it Paused. True when this started the hold. */
+    var onHoldPause: () -> Boolean = { false }
+    /** The hand is gone (or the caret left the dock's field): the run goes on. An explicit Pause stays. */
+    var onHoldResume: () -> Unit = {}
     override var onCardResult: (id: Long, result: String) -> Boolean = { _, _ -> false }
     override var onClosed: () -> Unit = {}
 
@@ -97,6 +101,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     /** The user's finger is in the dock's field (or was, until they sent or closed the keyboard). */
     private var inputTyping = false
+
+    /** A finger (or a caret) holds the run for a moment, so the agent's next step never lands under it. */
+    private val touchHold = TouchHold()
+    private val holdResume = Runnable { if (touchHold.due(android.os.SystemClock.uptimeMillis())) onHoldResume() }
 
     /** The dock window's own dictation: its panel is drawn with the dock, so nothing has to disappear for it. */
     private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -155,17 +163,22 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         fitBlockerAboveNavBar(bp)
         val blockerView = View(service).apply {
             setOnTouchListener { _, event ->
-                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
-                    // A tap on the floating button is the button's, not the user taking the phone: its sheet opens so
-                    // an instruction typed there goes into the run that is working, and the run does not pause.
-                    val bubble = service.bubble
-                    if (bubble != null && bubble.contains(event.rawX, event.rawY)) {
-                        bubble.openPanelFromUser()
-                    } else {
-                        // Anywhere else is the user taking the phone: the run pauses and the button's menu folds away.
-                        bubble?.onOutsideTap()
-                        onPause()
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        // A tap on the floating button is the button's, not the user taking the phone: its sheet opens
+                        // so an instruction typed there goes into the run that is working, and the run does not pause.
+                        val bubble = service.bubble
+                        if (bubble != null && bubble.contains(event.rawX, event.rawY)) {
+                            bubble.openPanelFromUser()
+                        } else {
+                            // A finger on the screen holds the run where it is. Letting go resumes it after a short
+                            // grace, so a stray tap no longer leaves a run stopped until Resume is pressed; Pause on
+                            // the dock is still a pause that stays.
+                            bubble?.onOutsideTap()
+                            holdStart()
+                        }
                     }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> holdRelease()
                 }
                 true
             }
@@ -197,6 +210,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             gravity = Gravity.BOTTOM
             @Suppress("DEPRECATION") // the replacement (setFitInsetsTypes) does not cover IME resizing on API 30
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            // The dock stops at the system bars: the home, back and recents buttons (and the gesture bar) stay the
+            // user's, and the keyboard can take the bottom of the screen without the dock sliding under it.
+            fitInsetsTypes = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             title = "PhoneUse dock"
         }
         val draft = PanelDraft(conversationId)
@@ -214,10 +230,22 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 focusClears = clears,
                 onStop = { onStop() },
                 onSubmit = { card ->
-                    shown && !closing && card == state.value.card && draft.submit { text ->
-                        // Typed on the paused dock: the user's next instruction, and the run goes on from here.
-                        if (card == null && state.value.paused) submitWhilePaused(text)
-                        else submitDockText(card, text, onCardResult, onSteer)
+                    // The card the field belonged to may already be gone: an answer that arrived elsewhere, the next
+                    // question, or the run's end. The words are never dropped for that — they go to the run.
+                    if (!shown || closing) {
+                        false
+                    } else {
+                        draft.submit { text ->
+                            submitFromDock(
+                                card = card,
+                                shown = state.value.card,
+                                text = text,
+                                paused = state.value.paused,
+                                answer = onCardResult,
+                                steer = onSteer,
+                                resumeWith = { t -> submitWhilePaused(t) },
+                            )
+                        }
                     }
                 },
                 onCardResult = { id, result -> onCardResult(id, result) },
@@ -261,6 +289,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         dockParams = null
         inputFocusable = false
         inputTyping = false
+        main.removeCallbacks(holdResume)
+        touchHold.cancel()
         actions.value = null
         touches.value = emptyList()
         // Words heard but not yet finished go into the draft before it is handed to the conversation.
@@ -463,9 +493,23 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private fun setInputFocus(focused: Boolean) {
         if (focused && state.value.card is DockCard.HandOff) return
         inputTyping = focused
+        // The caret in the field is a hand on the phone too: the next step waits until the user sends or closes it.
+        if (focused) holdStart() else holdRelease()
         if (inputFocusable == focused) return
         inputFocusable = focused
         applyState()
+    }
+
+    /** The user's finger or caret went down: hold the run at its next step, and keep the hold through re-touches. */
+    private fun holdStart() {
+        main.removeCallbacks(holdResume)
+        if (touchHold.down(android.os.SystemClock.uptimeMillis())) onHoldPause()
+    }
+
+    /** The hand is gone: the run goes on after the grace, unless the user pressed Pause in the meantime. */
+    private fun holdRelease() {
+        val at = touchHold.up(android.os.SystemClock.uptimeMillis()) ?: return
+        main.postDelayed(holdResume, (at - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
     }
 
     private fun setHandoff(id: Long?) {

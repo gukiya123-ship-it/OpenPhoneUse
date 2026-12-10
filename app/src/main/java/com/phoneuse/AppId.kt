@@ -12,5 +12,5 @@ object AppId {
     val PACKAGE: String = BuildConfig.APPLICATION_ID
 
     /** The app's display name, as the launcher shows it (strings.xml app_name). */
-    const val NAME = "폰유즈"
+    const val NAME = "데이지"
 }

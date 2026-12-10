@@ -290,8 +290,8 @@ fun UpdateCard(
             text = {
                 Text(
                     tr(
-                        "Android asks this once per app. Allow “install unknown apps” for OpenPhoneUse, and from then on the update button opens the install screen by itself — only builds from this repository's releases are ever offered.",
-                        "안드로이드가 앱마다 한 번만 물어봐요. OpenPhoneUse의 ‘출처를 알 수 없는 앱 설치’를 허용해 두면, 그다음부터는 업데이트 버튼만 누르면 설치 화면이 열려요. 이 저장소의 릴리스에 올라온 빌드만 받아요.",
+                        "Android asks this once per app. Allow “install unknown apps” for Daisy, and from then on the update button opens the install screen by itself — only builds from this repository's releases are ever offered.",
+                        "안드로이드가 앱마다 한 번만 물어봐요. 데이지의 ‘출처를 알 수 없는 앱 설치’를 허용해 두면, 그다음부터는 업데이트 버튼만 누르면 설치 화면이 열려요. 이 저장소의 릴리스에 올라온 빌드만 받아요.",
                     ),
                     fontSize = 14.sp,
                     color = c.text2,

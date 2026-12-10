@@ -305,6 +305,9 @@ class AgentRunner(
     @Volatile private var currentRun: RunState? = null
     @Volatile private var steps: MutableList<StepLog>? = null
 
+    /** The run is held by a hand on the phone (see [holdPause]), not by the user's Pause. */
+    @Volatile private var heldByPhone = false
+
     /**
      * Sends [text] to [conversationId], or to a new conversation titled with its first 30 characters when null.
      * Returns true only when a run was actually launched. [attachments] go with the user message (never for
@@ -333,6 +336,7 @@ class AgentRunner(
             finishing = false
             runSource = source
             _paused.value = false
+            heldByPhone = false
             _currentTask.value = text.trim()
             // The steering mailbox is here from the first moment of the run: an instruction typed while the model and
             // the tools are still being set up waits in it and is read at the first step, instead of being refused.
@@ -342,9 +346,11 @@ class AgentRunner(
             KeepAlive.acquire(context, KEEP_ALIVE_RUN)
             val o = OverlaySession(
                 onStop = { stop() },
-                onSteer = { steer(it) },
+                onSteer = { steerOrSend(it) },
                 onPause = { pause() },
                 onResume = { resume() },
+                onHoldPause = { holdPause() },
+                onHoldResume = { holdResume() },
             )
             overlay = o
             session = o
@@ -420,6 +426,8 @@ class AgentRunner(
         val gate = runState()?.pauseGate ?: return
         if (gate.paused || job?.isActive != true) return
         gate.pause()
+        // A pause the user asked for is theirs: a finger leaving the screen must not undo it.
+        heldByPhone = false
         _paused.value = true
         session?.setPaused(true)
         session?.addLine(tr("Paused · use the phone, then press Resume", "일시정지 · 폰을 쓰고 나서 계속을 누르세요"))
@@ -430,9 +438,31 @@ class AgentRunner(
         val gate = runState()?.pauseGate ?: return
         if (!gate.paused) return
         gate.resume()
+        heldByPhone = false
         _paused.value = false
         session?.setPaused(false)
         session?.addLine(tr("Resuming from the screen you left", "당신이 둔 화면에서 이어서 할게요"))
+    }
+
+    /**
+     * The user's finger (or the caret in the dock's field) is on the phone: the run holds at its next step so the
+     * agent never taps or reads under it. This is not the Paused state the user sees — the dock keeps showing the
+     * task running — so letting go can carry on without a Resume. True when this started the hold.
+     */
+    fun holdPause(): Boolean {
+        val gate = runState()?.pauseGate ?: return false
+        if (gate.paused || job?.isActive != true) return false
+        gate.pause()
+        heldByPhone = true
+        return true
+    }
+
+    /** The hand is gone: the run goes on. A pause the user pressed (or a paused run they took over) stays paused. */
+    fun holdResume() {
+        if (!heldByPhone) return
+        heldByPhone = false
+        if (_paused.value) return
+        runState()?.pauseGate?.resume()
     }
 
     /** The run state of the job that is running now (see [run]): its pause gate, if any. */
@@ -455,6 +485,19 @@ class AgentRunner(
         steps?.let { publishStep(it, tr("Me: $said", "나: $said")) }
         session?.addLine(tr("Me: $said", "나: $said"))
         return true
+    }
+
+    /**
+     * An instruction typed outside the chat (the dock's field, the floating sheet): it steers the run, and when the
+     * run has just ended (or is writing its last words) it becomes that conversation's next message instead of
+     * being refused — the same fallback the chat composer makes. False only when nothing could take it, so the
+     * field keeps the words.
+     */
+    fun steerOrSend(text: String): Boolean {
+        val said = text.trim()
+        if (said.isEmpty()) return false
+        if (steer(said)) return true
+        return send(_activeConversation.value, said, Source.APP)
     }
 
     private suspend fun run(

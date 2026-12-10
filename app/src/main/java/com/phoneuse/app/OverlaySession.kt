@@ -38,6 +38,10 @@ internal class OverlaySession(
     private val onPause: () -> Unit = {},
     /** The user resumed the paused run. */
     private val onResume: () -> Unit = {},
+    /** The user's hand on the phone: hold the run at its next step without calling it Paused. */
+    private val onHoldPause: () -> Boolean = { false },
+    /** The hand is gone: the run goes on, unless the user pressed Pause. */
+    private val onHoldResume: () -> Unit = {},
 ) {
     @Volatile
     private var overlay: OverlayManager? = null
@@ -91,6 +95,8 @@ internal class OverlaySession(
         manager.onSteer = onSteer
         manager.onPause = onPause
         manager.onResume = onResume
+        manager.onHoldPause = onHoldPause
+        manager.onHoldResume = onHoldResume
         manager.state.value = AgentUiState(AgentPhase.THINKING, listOf(firstLine), null)
         manager.setBlocking(true)
         return try {
@@ -159,6 +165,8 @@ internal class OverlaySession(
         guarded("hide") { manager.hide() }
         manager.onStop = {}
         manager.onSteer = { false }
+        manager.onHoldPause = { false }
+        manager.onHoldResume = {}
         overlay = null
         overlayGate = null
     }

@@ -18,12 +18,21 @@ enum class BubbleCommand {
     NONE,
 }
 
+/** What the floating button shows on its face. It is the daisy now, not the fork's phone mark. */
+enum class BubbleMark { DAISY }
+
 /**
  * The floating button's geometry and its panel's sending rule, apart from the window code so both can be
  * checked without a device. Coordinates are raw screen pixels; [left], [top], [right], [bottom] are the
  * usable area inside the system bars and the cutout.
  */
 object BubbleLogic {
+    /**
+     * The mark on the button: the app's daisy ([BubbleMark.DAISY]). Kept as a rule here so a change of face is a
+     * change of this one answer, which the button's drawing and the tests both read.
+     */
+    fun mark(): BubbleMark = BubbleMark.DAISY
+
     /** Keeps a dragged button of [size] square inside the usable area. */
     fun clamp(x: Int, y: Int, size: Int, left: Int, top: Int, right: Int, bottom: Int): BubbleSpot {
         val maxX = (right - size).coerceAtLeast(left)

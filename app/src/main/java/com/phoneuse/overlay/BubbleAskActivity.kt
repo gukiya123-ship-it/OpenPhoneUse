@@ -120,8 +120,9 @@ class BubbleAskActivity : ComponentActivity() {
         val taken = when (BubbleLogic.command(runner.running.value, runner.paused.value, typed)) {
             BubbleCommand.NONE -> false
             BubbleCommand.START -> runner.send(null, typed, Source.APP)
-            BubbleCommand.STEER -> runner.steer(typed)
-            BubbleCommand.STEER_AND_RESUME -> runner.steer(typed).also { if (it) runner.resume() }
+            BubbleCommand.STEER -> runner.steerOrSend(typed)
+            // The run may have just ended: then the words carry on as its next message, as in the chat composer.
+            BubbleCommand.STEER_AND_RESUME -> runner.steerOrSend(typed).also { if (it) runner.resume() }
         }
         if (taken) {
             done = true

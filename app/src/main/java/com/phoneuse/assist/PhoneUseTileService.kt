@@ -50,7 +50,7 @@ class VoiceTileService : TileService() {
         val tile = qsTile ?: return
         val on = PhoneUseAccessibilityService.instance != null
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = tr("PhoneUse", "폰유즈")
+        tile.label = tr("Daisy", "데이지")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = if (on) tr("Voice input", "음성으로 말하기") else tr("Set up first", "먼저 설정 필요")
         }

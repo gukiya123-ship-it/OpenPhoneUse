@@ -120,7 +120,7 @@ class LoopbackServer(
 
     private fun page(message: String) =
         "<!doctype html><html lang=\"${Lang.tag}\"><head><meta charset=\"utf-8\">" +
-            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>OpenPhoneUse</title></head>" +
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Daisy</title></head>" +
             "<body style=\"font-family:sans-serif;text-align:center;padding:48px 16px\"><h2>$message</h2></body></html>"
 
     private fun respond(client: Socket, status: Int, html: String) {
