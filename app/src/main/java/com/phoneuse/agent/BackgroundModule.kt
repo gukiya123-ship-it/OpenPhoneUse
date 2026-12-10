@@ -13,7 +13,8 @@ import kotlinx.serialization.json.JsonObject
  * Every action names its display explicitly (`input -d <id>`, `am start --display <id>`, `screencap -d <id>`), so
  * nothing here touches the phone in the user's hand — the app they are watching stays where it is.
  *
- * They need the shell user (Shizuku); without it they refuse and say what to turn on. The screen in front is still
+ * They need the shell user (the app's own wireless-debugging pairing); without it they refuse and say what to turn
+ * on. The screen in front is still
  * driven by the ordinary tap/scroll/get_screen tools.
  */
 internal class BackgroundModule(private val context: Context) : ToolModule {
@@ -34,8 +35,8 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
         ),
         ToolSpec(
             "background_status",
-            "Whether the background display is up, its id, and how commands reach the shell user (Shizuku or the app's " +
-                "own user).",
+            "Whether the background display is up, its id, and how commands reach the shell user (the app's own wireless " +
+                "debugging pairing, or the app's own user).",
             schema(),
         ),
         ToolSpec(
@@ -172,12 +173,10 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
         val id = BackgroundDisplay.displayId
         val lines = mutableListOf<String>()
         val who = when (backend) {
-            com.phoneuse.virtual.ShellBackend.SHIZUKU -> "Shizuku"
             com.phoneuse.virtual.ShellBackend.ADB -> "the app's own adb (wireless debugging pairing)"
             com.phoneuse.virtual.ShellBackend.APP -> "the app's own user (background display needs a wireless debugging pairing)"
         }
         val whoKo = when (backend) {
-            com.phoneuse.virtual.ShellBackend.SHIZUKU -> "Shizuku"
             com.phoneuse.virtual.ShellBackend.ADB -> "앱 자체 ADB (무선 디버깅 페어링)"
             com.phoneuse.virtual.ShellBackend.APP -> "앱 자체 권한 (백그라운드 화면에는 무선 디버깅 연결 필요)"
         }

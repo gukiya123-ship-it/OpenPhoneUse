@@ -77,6 +77,7 @@ import kotlinx.coroutines.cancelAndJoin
 import com.phoneuse.notify.NeedsOk
 import com.phoneuse.notify.Notifier
 import com.phoneuse.notify.UpdateThrottle
+import com.phoneuse.service.KeepAlive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -309,6 +310,12 @@ class AgentRunner(
             runSource = source
             _paused.value = false
             _currentTask.value = text.trim()
+            // The steering mailbox is here from the first moment of the run: an instruction typed while the model and
+            // the tools are still being set up waits in it and is read at the first step, instead of being refused.
+            steering = SteeringQueue()
+            // A run must survive the screen going off and the app going to the background (Doze, app standby): a
+            // mediaPlayback foreground service with an inaudible loop holds the process for as long as it works.
+            KeepAlive.acquire(context, KEEP_ALIVE_RUN)
             val o = OverlaySession(
                 onStop = { stop() },
                 onSteer = { steer(it) },
@@ -338,6 +345,8 @@ class AgentRunner(
                 _liveSteps.value = emptyList()
                 _liveShots.value = emptyMap()
                 _liveSearches.value = 0
+                // Ended, failed or stopped: the silence, session and wake lock go with it, at once.
+                KeepAlive.release(context, KEEP_ALIVE_RUN)
             }
         }
         launched.start()
@@ -380,11 +389,15 @@ class AgentRunner(
     }
 
     fun steer(text: String): Boolean {
+        val said = text.trim()
+        if (said.isEmpty()) return false
         if (finishing || job?.isActive != true) return false
+        // A run that has just started already opened its mailbox (see send()), so an instruction typed in its first
+        // second is kept and read at the first step rather than reported as undeliverable.
         val queue = steering ?: return false
-        if (!queue.post(text)) return false
-        steps?.let { publishStep(it, tr("Me: $text", "나: $text")) }
-        session?.addLine(tr("Me: $text", "나: $text"))
+        if (!queue.post(said)) return false
+        steps?.let { publishStep(it, tr("Me: $said", "나: $said")) }
+        session?.addLine(tr("Me: $said", "나: $said"))
         return true
     }
 
@@ -527,7 +540,8 @@ class AgentRunner(
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
-            val queue = SteeringQueue()
+            // The mailbox send() opened for this run; a steer that arrived before this point is already in it.
+            val queue = steering ?: SteeringQueue().also { steering = it }
             // Tools of connected services; a connector that fails is skipped, never the whole run.
             val connectorTools = try {
                 connectors?.forRun()
@@ -1086,6 +1100,9 @@ class AgentRunner(
 
     private companion object {
         const val TAG = "PhoneUse"
+
+        /** The reason a run holds [KeepAlive] (and gives it back when it ends). */
+        const val KEEP_ALIVE_RUN = "run"
         const val PROGRESS_FIRST_MS = 2_500L
         const val PROGRESS_EVERY_MS = 1_000L
         const val RESULT_LINGER_MS = 2000L

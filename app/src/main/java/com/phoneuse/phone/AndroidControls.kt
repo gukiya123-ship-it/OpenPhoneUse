@@ -76,7 +76,8 @@ class AndroidControlsSource(private val context: Context) : ControlsSource {
         audio.dispatchMediaKeyEvent(KeyEvent(at, at, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
-    override fun musicActive(): Boolean = audio.isMusicActive
+    // The app's own keep-alive silence is an active media track too; only another app's playback counts as music.
+    override fun musicActive(): Boolean = com.phoneuse.service.KeepAlive.otherAudioPlaying(audio)
 
     override fun battery(): BatteryLevel? {
         // The sticky broadcast: a null receiver only reads the last one, nothing is registered.

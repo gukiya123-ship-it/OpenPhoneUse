@@ -183,8 +183,11 @@ fun ChatScreen(
             }
             pending.isNotEmpty() && (running || card != null) ->
                 Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
-            runningHere -> Toast.makeText(context, tr("Your instruction is still here. Try Send again when the task finishes.", "지시가 입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요."), Toast.LENGTH_SHORT).show()
-            running -> Toast.makeText(context, tr("You can send when the task in the other chat finishes", "다른 대화의 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
+            // Text is only kept here when the run just ended, or when another chat's question is waiting to be answered.
+            anyCard != null && card == null ->
+                Toast.makeText(context, tr("A question is waiting in another chat — answer it there", "다른 대화에서 답을 기다리고 있어요. 그 대화에서 답해 주세요"), Toast.LENGTH_SHORT).show()
+            else ->
+                Toast.makeText(context, tr("Your instruction is still here. Try Send again.", "지시가 입력창에 남아 있어요. 다시 한 번 보내 주세요."), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -233,13 +236,13 @@ fun ChatScreen(
                         onDigest = onOpenDigest,
                         // The event by its time only (its title may come from someone else's invitation).
                         onEvent = { item ->
-                            if (!vm.startCardPrompt(tr("Show my ${item.time} event today as a card", "오늘 ${item.time} 일정 카드로 보여줘"))) {
-                                Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
+                            if (!vm.sendPrompt(tr("Show my ${item.time} event today as a card", "오늘 ${item.time} 일정 카드로 보여줘"))) {
+                                Toast.makeText(context, tr("Answer the question waiting in the chat first", "대화에서 기다리는 질문에 먼저 답해 주세요"), Toast.LENGTH_SHORT).show()
                             }
                         },
                     ),
                     nudgeLog = nudgeLog,
-                    onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.startCardPrompt(it) } },
+                    onNudgeAction = { sent, action -> runNudgeAction(context, sent.dedupeKey, action) { vm.sendPrompt(it) } },
                     onNudgeClose = { proactive.ignored(it.dedupeKey) },
                 )
             } else {

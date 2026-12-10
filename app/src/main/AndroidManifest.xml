@@ -44,6 +44,9 @@
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A task's keep-alive: a mediaPlayback foreground service playing silence, so Doze and app standby leave the
+         process alone while the agent works in the background. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- The wake word ("웬디야") is a foreground service that listens while the app is closed: a microphone
          foreground service on Android 14+, and a short tick in the hand when it hears the phrase. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -165,6 +168,13 @@
             android:name=".voice.HotwordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- Keeps a task's process running (and unfrozen) while it works: an active media session over an
+             inaudible loop, for as long as the run and the background display need it. -->
+        <service
+            android:name=".service.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <receiver
             android:name=".voice.HotwordBootReceiver"

@@ -17,7 +17,7 @@ class PhoneUseApp : Application() {
             osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }
         AppGraph.init(this)
-        // The app's own adb client (wireless debugging pairing, no Shizuku) needs the app context for its key and port.
+        // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
         com.phoneuse.virtual.ShellAccess.init(this)
         com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)
     }

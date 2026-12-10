@@ -2,6 +2,7 @@ package com.phoneuse.virtual
 
 import android.content.Context
 import com.phoneuse.i18n.tr
+import com.phoneuse.service.KeepAlive
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -18,12 +19,15 @@ import kotlinx.coroutines.withContext
  * Nothing here is drawn over the user's screen and nothing steals focus: the app on the background display runs on
  * its own displayId, so the phone in their hand keeps showing what they were doing.
  *
- * It needs the shell user (see [ShellAccess]): either the app's own adb connection, paired once over wireless debugging
- * and needing no other app at all, or Shizuku when that is installed. The app's own uid cannot create an overlay display
- * or inject input into it; without either the calls say so and change nothing.
+ * It needs the shell user (see [ShellAccess]): the app's own adb connection, paired once over wireless debugging and
+ * needing no other app at all. The app's own uid cannot create an overlay display or inject input into it; without
+ * that connection the calls say so and change nothing.
  */
 object BackgroundDisplay {
     private const val PREFS = "background_display"
+
+    /** The reason the background display holds the process keep-alive (see [KeepAlive]). */
+    private const val KEEP_ALIVE = "background"
     private const val KEY_ON = "on"
     private const val KEY_ID = "display_id"
     private const val KEY_SIZE = "size"
@@ -70,6 +74,9 @@ object BackgroundDisplay {
     fun setPreferBackground(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_PREFER, enabled).apply()
         _preferBackground.value = enabled
+        // The background display is a background task of its own: with the toggle on it holds the keep-alive
+        // (media session + wake lock) so the system does not freeze the apps running on it between runs.
+        if (enabled && isOn(context)) KeepAlive.acquire(context, KEEP_ALIVE)
     }
 
     /** Re-discovers an existing overlay display after app restart if background mode was left on. */
@@ -84,6 +91,7 @@ object BackgroundDisplay {
         displayId = found
         _active.value = true
         prefs(context).edit().putInt(KEY_ID, found).apply()
+        if (_preferBackground.value || preferBackground(context)) KeepAlive.acquire(context, KEEP_ALIVE)
         return found
     }
 
@@ -122,6 +130,8 @@ object BackgroundDisplay {
         prefs(context).edit().putBoolean(KEY_ON, true).putInt(KEY_ID, found).putString(KEY_SIZE, size).apply()
         // A fresh overlay display starts as freeform on some builds; fullscreen keeps app coordinates equal to pixels.
         ShellAccess.exec("wm set-display-windowing-mode -d $found 1", 8_000)
+        // Whatever runs on it is background work the system must not freeze, even between the agent's steps.
+        KeepAlive.acquire(context, KEEP_ALIVE)
         return Result.success(found)
     }
 
@@ -133,6 +143,7 @@ object BackgroundDisplay {
         _runningApp.value = null
         _preferBackground.value = false
         prefs(context).edit().putBoolean(KEY_ON, false).putBoolean(KEY_PREFER, false).remove(KEY_ID).apply()
+        KeepAlive.release(context, KEEP_ALIVE)
         if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output))
     }
 

@@ -56,9 +56,10 @@ import kotlin.math.roundToInt
  * (an activity of the app's own, [BubbleAskActivity] — typing in it behaves like the chat), then the run starts in
  * the app that is in front.
  *
- * The run's own dock still owns the screen while the agent works: this button is dimmed and takes no touches
- * while the run is operating the phone (or while a screen is captured, so it never lands in the agent's view),
- * and it is usable again the moment the run pauses.
+ * The run's own dock still owns the screen while the agent works, but the button does not go dead with it: it is
+ * dimmed yet still opens its sheet while the run operates the phone, so an instruction or a correction typed
+ * mid-task goes straight into that run (a run that is paused takes it and carries on). Only while a screen is
+ * captured does it step out — no touch and no pixel — so it never lands in the agent's view.
  */
 class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
@@ -131,14 +132,16 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     }
 
     /**
-     * The run is operating the phone (or a screen is being captured): the button fades, takes no touches and
-     * closes its sheet, so it can neither steal the agent's tap nor appear in a screenshot. Main thread.
+     * The run is operating the phone (or a screen is being captured): the button fades so it stays out of the
+     * agent's way. Only a capture makes it take no touches and closes its sheet (it must not appear in a
+     * screenshot, nor take the agent's tap); while the run merely works it stays tappable, so the user can type an
+     * instruction into the run from anywhere. Main thread.
      */
     fun setAgentState(busy: Boolean, capturing: Boolean) = onMain {
         if (this.busy == busy && this.capturing == capturing) return@onMain
         this.busy = busy
         this.capturing = capturing
-        if (busy || capturing) BubbleAskActivity.closeIfOpen()
+        if (capturing) BubbleAskActivity.closeIfOpen()
         val v = dot ?: return@onMain
         v.alpha = when {
             capturing -> 0f
@@ -148,8 +151,25 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         applyTouchable()
     }
 
+    /**
+     * Whether a touch at these raw screen coordinates is on the button. While the run works, the touch blocker owns
+     * the screen and passes a tap here to [openPanelFromUser] instead of taking it as the user grabbing the phone.
+     */
+    fun contains(x: Float, y: Float): Boolean {
+        val p = dotParams ?: return false
+        if (closed || dot == null) return false
+        val size = dp(WINDOW_DP)
+        return x >= p.x && x <= p.x + size && y >= p.y && y <= p.y + size
+    }
+
+    /** A tap on the button went through the run's touch blocker: the same as tapping the button itself. */
+    fun openPanelFromUser() {
+        if (BubbleAskActivity.isOpen()) return
+        openPanel()
+    }
+
     private fun togglePanel() {
-        if (busy || capturing) return
+        if (capturing) return
         // Tapped again while its sheet is up: the same tap puts it away.
         if (BubbleAskActivity.isOpen()) BubbleAskActivity.closeIfOpen() else openPanel()
     }
@@ -159,7 +179,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
      * without a single tap inside it. With the sheet up already, it starts listening where it is.
      */
     private fun openVoice() {
-        if (busy || capturing) return
+        if (capturing) return
         if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true)
     }
 
@@ -168,7 +188,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
      * the chat's, so the field that has to feel like typing anywhere else lives in an activity.
      */
     private fun openPanel(voice: Boolean = false) = onMain {
-        if (closed || busy || capturing || dot == null) return@onMain
+        if (closed || capturing || dot == null) return@onMain
         val intent = Intent(service, BubbleAskActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(BubbleAskActivity.EXTRA_VOICE, voice)
@@ -212,7 +232,12 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         scope.launch { runCatching { AppGraph.settings.setFloatingButtonSpot(spot.first, spot.second) } }
     }
 
-    /** False while the agent owns the screen: the button then lets every touch reach what is behind it. */
+    /**
+     * False while the agent owns the screen: the button then lets every touch (the agent's own gestures included)
+     * reach what is behind it. A user's tap is still caught — the run's touch blocker recognizes the button's spot
+     * and opens its sheet (see [contains] and [openPanelFromUser]) — so the button answers without standing in the
+     * agent's way.
+     */
     private fun applyTouchable() {
         val v = dot ?: return
         val p = dotParams ?: return

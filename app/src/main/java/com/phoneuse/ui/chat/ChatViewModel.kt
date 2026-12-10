@@ -291,10 +291,21 @@ class ChatViewModel(
         return when {
             // Only a question of the run shown here; elsewhere the text is a steer or stays in the composer.
             open is ChatCard.Ask && open.belongsTo(_current.value) -> runner.answer(open.id, t)
-            // Only the run shown here can be steered; text typed elsewhere stays in the composer.
+            // A text instruction goes to the run in progress. Seen from another chat or from home it still belongs
+            // to that run, so it is delivered there and the screen follows it: typing a correction never means
+            // opening the right conversation first. Only a question card waiting elsewhere keeps it in the composer.
             runner.running.value -> {
-                val here = isHere(true, runner.activeConversation.value, _current.value, following.value)
-                here && runner.steer(t)
+                if (open != null && !open.belongsTo(_current.value)) false
+                else if (isHere(true, runner.activeConversation.value, _current.value, following.value)) runner.steer(t)
+                else {
+                    val target = runner.activeConversation.value
+                    if (runner.steer(t)) {
+                        if (target != null) select(target)
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
             else -> {
                 val target = _current.value
@@ -356,6 +367,18 @@ class ChatViewModel(
         following.value = true
         typedAsk = null
         return runner.send(null, t).also { started -> if (!started) following.value = false }
+    }
+
+    /**
+     * A prompt from a screen outside the composer (a home tile, a nudge card): while a run is going it joins that
+     * run as the user's instruction (and the screen follows it) instead of being refused; otherwise it starts a new
+     * conversation, card-originated. Refused only when a question card is waiting to be answered.
+     */
+    fun sendPrompt(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (runner.card.value != null) return false
+        return if (runner.running.value) send(t) else startCardPrompt(t)
     }
 
     fun answer(cardId: Long, text: String) = runner.answer(cardId, text)

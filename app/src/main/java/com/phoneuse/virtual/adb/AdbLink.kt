@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * The app's own ADB: pairing by code over wireless debugging and a single connection to this phone's adbd, used to run
- * background display commands as the shell user. No `adb` binary and no Shizuku involved.
+ * background display commands as the shell user. No `adb` binary and no other app involved.
  *
  * The identity is an RSA key stored wrapped by an Android Keystore key. The connect port is remembered between runs;
  * when it is gone, mDNS and then a sweep of this device's own ports find the new one.

@@ -138,7 +138,7 @@ object AdbAutoPair {
                 AdbLink.connect()
                 PairingResult(
                     true,
-                    tr("Paired and connected. This needs no Shizuku.", "페어링하고 연결했어요. Shizuku 없이 동작해요."),
+                    tr("Paired and connected.", "페어링하고 연결했어요."),
                     port = pairedPort,
                 )
             } catch (e: Exception) {

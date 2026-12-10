@@ -336,8 +336,8 @@ fun SettingsScreen(
                 SwitchRow(
                     tr("Background display", "백그라운드 화면"),
                     tr(
-                        "Runs apps on a second screen so the one in your hand keeps working · one wireless debugging pairing, no Shizuku",
-                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · 무선 디버깅 페어링 한 번이면 돼요 (Shizuku 없이)",
+                        "Runs apps on a second screen so the one in your hand keeps working · one wireless debugging pairing",
+                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · 무선 디버깅 페어링 한 번이면 돼요",
                     ),
                     backgroundOn,
                 ) { v ->
@@ -1403,7 +1403,7 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                 )
                 Text(
                     when {
-                        com.phoneuse.virtual.PairingWizard.connected() -> tr("Connected now — no Shizuku needed.", "지금 연결됨 · Shizuku 필요 없어요.")
+                        com.phoneuse.virtual.PairingWizard.connected() -> tr("Connected now.", "지금 연결됨")
                         com.phoneuse.virtual.PairingWizard.paired() -> tr("Paired before. Press Connect.", "페어링 기록이 있어요. '연결'을 눌러 주세요.")
                         else -> tr("Not connected yet.", "아직 연결되지 않았어요.")
                     },

@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Android publishes two mDNS services while wireless debugging is on: `_adb-tls-pairing._tcp` (the pairing port, with
  * the code) and `_adb-tls-connect._tcp` (the connect port). Discovery here finds the endpoints to show; the pairing
  * itself is spoken by the app's own adb client (see [com.phoneuse.virtual.adb.AdbPairing]), so no `adb` binary and no
- * Shizuku are needed. The resulting connection is the shell user that the background display and input injection need.
+ * computer is needed. The resulting connection is the shell user that the background display and input injection need.
  */
 object PairingWizard {
     const val PAIRING_SERVICE = AdbServiceTypes.PAIRING
@@ -188,7 +188,7 @@ object PairingWizard {
         AdbLink.pair(host, port, clean).mapCatching {
             try {
                 AdbLink.connect()
-                tr("Paired and connected. This needs no Shizuku.", "페어링하고 연결했어요. Shizuku 없이 동작해요.")
+                tr("Paired and connected.", "페어링하고 연결했어요.")
             } catch (e: Exception) {
                 throw AdbConnectAfterPairException(e)
             }
@@ -254,11 +254,11 @@ object PairingWizard {
         "1. Turn on Developer options > Wireless debugging.\n" +
             "2. Tap \"Pair device with pairing code\": a code and a port appear.\n" +
             "3. With accessibility on, that window is read and paired on the spot — or type the code here, or send it from the notification.\n" +
-            "Pairing happens inside this app, so no computer and no Shizuku are needed.",
+            "Pairing happens inside this app, so no computer is needed.",
         "1. 개발자 옵션 > 무선 디버깅을 켜세요.\n" +
             "2. \"페어링 코드로 기기 페어링\"을 누르면 코드와 포트가 나와요.\n" +
             "3. 접근성이 켜져 있으면 그 창을 읽어 바로 페어링해요. 아니면 여기에 코드를 넣거나 알림에서 보내세요.\n" +
-            "페어링은 이 앱 안에서 끝나요. 컴퓨터도 Shizuku도 필요 없어요.",
+            "페어링은 이 앱 안에서 끝나요. 컴퓨터도 필요 없어요.",
     )
 
     /** Where the port is when mDNS does not show it: the "IP address & Port" line of the same window. */

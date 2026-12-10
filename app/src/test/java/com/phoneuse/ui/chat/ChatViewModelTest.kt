@@ -385,6 +385,35 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aHomeTilePromptJoinsTheRunInProgress() = runTest(UnconfinedTestDispatcher()) {
+        val (repo, runner, vm) = setup()
+        val a = repo.createConversation("a")
+        vm.select(a)
+        vm.send("작업")
+        advanceUntilIdle()
+
+        // A question waiting anywhere keeps the tile's prompt out: it may not become the card's answer.
+        runner.card.value = ChatCard.Ask("어느 앨범?", emptyList(), id = 5, conversationId = a)
+        assertFalse(vm.sendPrompt("오늘 3시 일정 카드로 보여줘"))
+        assertTrue(runner.steered.isEmpty())
+        assertTrue(runner.answers.isEmpty())
+
+        runner.card.value = null
+        assertTrue(vm.sendPrompt("오늘 3시 일정 카드로 보여줘"))
+        assertEquals(listOf("오늘 3시 일정 카드로 보여줘"), runner.steered)
+        assertEquals(1, runner.sent.size)
+    }
+
+    @Test
+    fun aHomeTilePromptStartsACardConversationWhenNothingRuns() = runTest(UnconfinedTestDispatcher()) {
+        val (_, runner, vm) = setup()
+        assertTrue(vm.sendPrompt("안 읽은 알림 요약해줘"))
+        assertEquals(listOf<Pair<Long?, String>>(null to "안 읽은 알림 요약해줘"), runner.sent)
+        assertEquals(listOf(true), runner.fromCard)
+        assertTrue(runner.steered.isEmpty())
+    }
+
+    @Test
     fun blankTextIsIgnored() = runTest(UnconfinedTestDispatcher()) {
         val (_, runner, vm) = setup()
         assertFalse(vm.send("   "))
@@ -434,7 +463,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun homeIsNotRunningHereWhileOtherConversationRuns() = runTest(UnconfinedTestDispatcher()) {
+    fun typingOnHomeSteersTheRunInAnotherConversation() = runTest(UnconfinedTestDispatcher()) {
         val (repo, runner, vm) = setup()
         val a = repo.createConversation("a")
         vm.select(a)
@@ -445,9 +474,11 @@ class ChatViewModelTest {
         vm.newChat()
         advanceUntilIdle()
         assertFalse(vm.runningHere.value)
-        // Typing on home must not silently steer the other conversation's run.
-        assertFalse(vm.send("새 일"))
-        assertTrue(runner.steered.isEmpty())
+        // An instruction typed on home goes into the run in progress, and the screen follows it there.
+        assertTrue(vm.send("새 일"))
+        assertEquals(listOf("새 일"), runner.steered)
+        assertEquals(a, vm.current.value)
+        assertTrue(vm.runningHere.value)
     }
 
     @Test
@@ -463,7 +494,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun otherConversationRunIsNotHere() = runTest(UnconfinedTestDispatcher()) {
+    fun otherConversationRunIsNotHereButTakesATypedInstruction() = runTest(UnconfinedTestDispatcher()) {
         val (repo, runner, vm) = setup()
         val a = repo.createConversation("a")
         val b = repo.createConversation("b")
@@ -472,8 +503,10 @@ class ChatViewModelTest {
         vm.select(b)
         advanceUntilIdle()
         assertFalse(vm.runningHere.value)
-        assertFalse(vm.send("지시"))
-        assertTrue(runner.steered.isEmpty())
+        // Typed in another chat, the correction still reaches the run (v0.0.26), and the screen goes to it.
+        assertTrue(vm.send("지시"))
+        assertEquals(listOf("지시"), runner.steered)
+        assertEquals(a, vm.current.value)
     }
 
     @Test

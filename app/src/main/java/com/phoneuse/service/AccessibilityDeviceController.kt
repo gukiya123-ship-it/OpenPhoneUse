@@ -586,7 +586,8 @@ class AccessibilityDeviceController(
 
     override fun playingOrInCall(): Boolean {
         val audio = PhoneUseAccessibilityService.instance?.getSystemService(AudioManager::class.java) ?: return false
-        return audio.isMusicActive || audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
+        // The app's own keep-alive silence is not media the user is watching; only another app's playback counts.
+        return KeepAlive.otherAudioPlaying(audio) || audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
     }
 
     override suspend fun launchApp(packageName: String, fresh: Boolean): Boolean {

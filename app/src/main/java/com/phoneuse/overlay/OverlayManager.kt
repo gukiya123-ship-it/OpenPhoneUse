@@ -90,6 +90,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var shown = false
     private var blocking = true
     private var inputFocusable = false
+
+    /** The user's finger is in the dock's field (or was, until they sent or closed the keyboard). */
+    private var inputTyping = false
     private var handoffId: Long? = null
     private var handoffAtBottom = false
     private var movedFrom: Bounds? = null
@@ -132,11 +135,15 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     private fun addWindows(conversationId: Long?) {
         val bp = fullScreenParams(touchable = true)
+        fitBlockerAboveNavBar(bp)
         val blockerView = View(service).apply {
             setOnTouchListener { _, event ->
-                // The blocker swallows the screen from the user: a touch here is them taking the phone, so the run
-                // holds (and the screen is released) instead of ignoring them.
-                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onPause()
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    // A tap on the floating button is the button's, not the user taking the phone: its sheet opens so
+                    // an instruction typed there goes into the run that is working, and the run does not pause.
+                    val bubble = service.bubble
+                    if (bubble != null && bubble.contains(event.rawX, event.rawY)) bubble.openPanelFromUser() else onPause()
+                }
                 true
             }
         }
@@ -190,7 +197,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     }
                 },
                 onCardResult = { id, result -> onCardResult(id, result) },
-                onInputFocus = { setInputFocusable(it) },
+                onInputFocus = { setInputFocus(it) },
                 onVoice = { startVoice(draft::appendSpeech) },
                 onMoveHandoff = {
                     if (handoff != null && state.value.card == handoff) moveHandoff()
@@ -224,6 +231,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         borderParams = null
         dockParams = null
         inputFocusable = false
+        inputTyping = false
         actions.value = null
         touches.value = emptyList()
         voiceRequest?.let(VoiceBridge::interrupt)
@@ -420,6 +428,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     /** Main thread. Makes the dock non-focusable again and clears its text-field focus. True if it was focusable. */
     private fun dropInputFocus(): Boolean {
+        // Never mid-word: while the user is typing, a step of the run leaves their field (and keyboard) alone. The
+        // focus goes back when they send or close the keyboard, which the dock reports itself (setInputFocus).
+        if (inputTyping) return false
         focusClears.value++
         if (!inputFocusable) return false
         inputFocusable = false
@@ -436,10 +447,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         return Rect(loc[0], loc[1], loc[0] + d.width, loc[1] + d.height).contains(x, y)
     }
 
-    private fun setInputFocusable(focusable: Boolean) {
-        if (focusable && state.value.card is DockCard.HandOff) return
-        if (inputFocusable == focusable) return
-        inputFocusable = focusable
+    private fun setInputFocus(focused: Boolean) {
+        if (focused && state.value.card is DockCard.HandOff) return
+        inputTyping = focused
+        if (inputFocusable == focused) return
+        inputFocusable = focused
         applyState()
     }
 
@@ -463,6 +475,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         } else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         if (id != null) {
             inputFocusable = false
+            inputTyping = false
             service.refreshIgnoredWindows()
             positionHandoff()
         }
@@ -574,10 +587,23 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         }
     }
 
+    /**
+     * The blocker covers the screen down to the top of the system navigation bar: during a run the home, back and
+     * recents controls stay the user's (the agent works in the app above them, and a system button is not ours to
+     * swallow). Main thread.
+     */
+    private fun fitBlockerAboveNavBar(p: WindowManager.LayoutParams) {
+        val metrics = wm.currentWindowMetrics
+        val nav = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        p.width = WindowManager.LayoutParams.MATCH_PARENT
+        p.height = OverlayGeometry.blockerHeight(metrics.bounds.height(), nav.bottom)
+        p.gravity = Gravity.TOP or Gravity.START
+    }
+
     /** Re-applies layout params after a display change (fold/unfold, rotation). */
     private fun relayout() {
         positionHandoff()
-        blocker?.let { v -> blockerParams?.let { update(v, it) } }
+        blocker?.let { v -> blockerParams?.let { fitBlockerAboveNavBar(it); update(v, it) } }
         border?.let { v -> borderParams?.let { update(v, it) } }
         dock?.let { v -> dockParams?.let { update(v, it) } }
     }

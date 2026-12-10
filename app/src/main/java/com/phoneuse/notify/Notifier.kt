@@ -47,6 +47,12 @@ object Notifier {
         /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
         LISTENING("phoneuse_listening", NotificationManager.IMPORTANCE_MIN, "Wake word", "호출어", quietable = false),
 
+        /**
+         * A task's keep-alive foreground service (mediaPlayback): no icon and no sound, up only while a task works so
+         * the system keeps the process running instead of freezing it.
+         */
+        RUNNING("phoneuse_running", NotificationManager.IMPORTANCE_MIN, "Background task", "백그라운드 작업", quietable = false),
+
         /** The "최근 인증번호" tile's card: the code, readable at a glance, with no model call behind it. */
         OTP("phoneuse_otp", NotificationManager.IMPORTANCE_HIGH, "Verification codes", "인증번호"),
         ;
