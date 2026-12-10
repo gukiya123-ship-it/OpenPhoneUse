@@ -139,6 +139,19 @@ object AppGraph {
         // Runs at every start and does nothing once they are gone; a failure just tries again next start.
         scope.launch { runCatching { settings.dropRetiredSecrets() } }
         scope.launch { runCatching { settings.dropRetiredPrefs() } }
+        // A personal build carries the owner's CheaperInference key as a starting value: it fills the field once, and
+        // only when nothing is saved yet, so a key the user later changes is never overwritten. A public build has
+        // none (the field is empty), and the app waits for the user's own key.
+        scope.launch {
+            try {
+                val seeded = com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
+                if (seeded.isNotBlank() && settings.providerKey(AuthMode.COMPATIBLE).first().isBlank()) {
+                    settings.setProviderKey(AuthMode.COMPATIBLE, seeded)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppGraph", "seeding the default key failed", e)
+            }
+        }
         // A failed read falls back to the system theme, and so does a read that takes too long: the activity holds
         // its first frame until this is known, so it must never stay null.
         val theme = MutableStateFlow<ThemeMode?>(null)

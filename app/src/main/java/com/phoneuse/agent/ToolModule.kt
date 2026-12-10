@@ -80,4 +80,8 @@ class ToolDeps internal constructor(
     val userAskedTimer: () -> Boolean = { false },
     /** Whether the user's own words this run give this contact's number, name and email (see ToolExecutor.userGaveContact). */
     val userGaveContact: (name: String, number: String, email: String?) -> Boolean = { _, _, _ -> false },
+    /** The assistant model (TypeSafe Jev) for this run; null = not configured or switched off. */
+    val jev: JevJudge? = null,
+    /** Settings "실행 중 배운 내용 바로 활용": what the run learns from a screen is used, not held as a guess. */
+    val learnLive: Boolean = true,
 )

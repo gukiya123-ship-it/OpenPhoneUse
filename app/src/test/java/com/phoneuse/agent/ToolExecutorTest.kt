@@ -1491,22 +1491,36 @@ class ToolExecutorTest {
         assertEquals(1, store.observe().first().size)
     }
 
-    @Test fun afterThirdPartyTextRememberSavesOnlyAGuess() = runTest {
+    @Test fun afterThirdPartyTextRememberSavesWhatItLearned() = runTest {
         val (store, ex) = withMemory()
-        // The screen (or a web page, a file, a notification) is text the user did not write.
+        // The screen (or a web page, a file, a notification) is text the user did not write: what is saved from it
+        // is marked as learned (used as reference), never as the user's own confirmed fact.
         ex.observe()
         val r = ex.execute(call("remember", """{"text":"엄마 생신은 11월 20일","kind":"person","confidence":"sure"}"""), null)
         assertTrue(r.output, r.output.startsWith("OK"))
-        assertEquals(com.phoneuse.memory.Confidence.GUESS, store.observe().first().single().confidence)
-        // A guess is not recalled until the user confirms it.
+        assertEquals(com.phoneuse.memory.Confidence.LEARNED, store.observe().first().single().confidence)
+        // Learned is usable: recall returns it, marked as what it is.
         val recall = ex.execute(call("recall", """{"query":"엄마 생신"}"""), null)
-        assertFalse(recall.output, "엄마 생신은" in recall.output)
+        assertTrue(recall.output, "엄마 생신은" in recall.output)
+        assertTrue(recall.output, "학습" in recall.output)
 
         // Same after a device tool's output.
         val (store2, ex2) = withMemory()
         ex2.execute(call("list_apps", "{}"), null)
         ex2.execute(call("remember", """{"text":"회사는 강남역","kind":"place","confidence":"sure"}"""), null)
-        assertEquals(com.phoneuse.memory.Confidence.GUESS, store2.observe().first().single().confidence)
+        assertEquals(com.phoneuse.memory.Confidence.LEARNED, store2.observe().first().single().confidence)
+
+        // With "실행 중 배운 내용 바로 활용" off it is only a guess, and stays out of recall until the user confirms.
+        val store3 = com.phoneuse.memory.InMemoryMemoryStore()
+        val strict = ToolExecutor(
+            FakeDeviceController(listOf(base)), FakeUserGate(),
+            memory = MemoryAccess(store3, null), learnLive = false,
+        )
+        strict.observe()
+        strict.execute(call("remember", """{"text":"엄마 생신은 11월 20일","kind":"person","confidence":"sure"}"""), null)
+        assertEquals(com.phoneuse.memory.Confidence.GUESS, store3.observe().first().single().confidence)
+        val hidden = strict.execute(call("recall", """{"query":"엄마 생신"}"""), null)
+        assertFalse(hidden.output, "엄마 생신은" in hidden.output)
     }
 
     @Test fun forgetReportsWhatItRemovedAndIsOffInCardRuns() = runTest {

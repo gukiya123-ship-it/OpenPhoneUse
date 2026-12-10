@@ -177,7 +177,7 @@ class MessagingToolsTest {
         assertEquals(4, Json.parseToJsonElement(r.output).jsonObject["total"]!!.jsonPrimitive.content.toInt())
     }
 
-    @Test fun notificationAndSmsTextMakeRememberAGuess() = runBlocking {
+    @Test fun notificationAndSmsTextMakeRememberLearned() = runBlocking {
         for (tool in listOf("notifications_recent" to "{}", "sms_search" to "{}")) {
             val s = InMemoryMemoryStore()
             val e = ToolExecutor(
@@ -187,7 +187,7 @@ class MessagingToolsTest {
             )
             run(tool.first, tool.second, e)
             run("remember", """{"text":"엄마는 반찬을 해 둔다","kind":"person","confidence":"sure"}""", e)
-            assertEquals(tool.first, Confidence.GUESS, s.observe().first().single().confidence)
+            assertEquals(tool.first, Confidence.LEARNED, s.observe().first().single().confidence)
         }
     }
 
@@ -220,7 +220,7 @@ class MessagingToolsTest {
         assertEquals(Confidence.SURE, s.observe().first().single().confidence)
         run("notifications_recent", "{}", e)
         run("remember", """{"text":"엄마는 반찬을 해 둔다","kind":"person","confidence":"sure"}""", e)
-        assertEquals(Confidence.GUESS, s.observe().first().single { "반찬" in it.text }.confidence)
+        assertEquals(Confidence.LEARNED, s.observe().first().single { "반찬" in it.text }.confidence)
     }
 
     @Test fun sendSmsAsksEvenWithSendConfirmOff() {
@@ -258,7 +258,7 @@ class MessagingToolsTest {
             historyTainted = chats.thirdPartySeen(conv),
         )
         run("remember", """{"text":"엄마는 반찬을 해 둔다","kind":"person","confidence":"sure"}""", next)
-        assertEquals(Confidence.GUESS, s.observe().first().single().confidence)
+        assertEquals(Confidence.LEARNED, s.observe().first().single().confidence)
         gate.confirmResult = true
         run("send_sms", """{"to":"01012345678","body":"네 갈게요","user_authorized":true}""", next)
         assertEquals(RiskCategory.SEND, gate.confirms.single().first)

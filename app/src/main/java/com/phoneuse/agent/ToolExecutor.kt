@@ -10,6 +10,7 @@ import com.phoneuse.model.LenientJson
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.phone.ContactAdder
 import com.phoneuse.phone.SmsTool
+import com.phoneuse.jev.JevAssist
 import com.phoneuse.risk.RiskCategory
 import com.phoneuse.risk.RiskGuard
 import com.phoneuse.risk.RiskMatch
@@ -92,6 +93,14 @@ class ToolExecutor(
     appContext: android.content.Context? = null,
     /** Settings "AI 안전 검사": the acting model's inline risk declaration counts (see [RiskJudge]); false = keywords only. */
     private val inlineRisk: Boolean = false,
+    /**
+     * The assistant model (TypeSafe Jev) when "Jev 보조 판단" is on and a key is saved: a second opinion on a
+     * step the keywords already suspect or whose label says nothing (see [allowed]); null = exactly the run it
+     * was without it.
+     */
+    private val jev: JevJudge? = null,
+    /** Settings "실행 중 배운 내용 바로 활용" (see MemoryModule): learned facts are used without waiting for approval. */
+    private val learnLive: Boolean = true,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
 ) {
@@ -227,6 +236,8 @@ class ToolExecutor(
             userFixedSend = ::userFixedSend, userAskedDelete = ::userAskedDelete,
             userAskedCall = ::userAskedCall, userAskedAlarm = ::userAskedAlarm, userAskedTimer = ::userAskedTimer,
             userGaveContact = ::userGaveContact,
+            jev = jev,
+            learnLive = learnLive,
         ),
     )
 
@@ -786,13 +797,38 @@ class ToolExecutor(
         /** type_text's text: shown on the card, and what user_authorized is checked against. */
         typed: String? = null,
     ): Gate {
-        val check = requiredConfirmation(tool, index, screen, args, point, swipe, typed) ?: return Gate.PASSED
+        var check = requiredConfirmation(tool, index, screen, args, point, swipe, typed)
+        if (jev != null && RiskJudge.judges(tool, screen.packageName)) {
+            val label = index?.let { screen.fullLabels[it] }?.trim().orEmpty()
+            // One extra call only where it can change the outcome: a step already suspected, or a label that says
+            // nothing (an icon, a bare 확인/OK/Next). It can raise the risk, never clear it.
+            if (check != null || JevAssist.ambiguous(label)) {
+                val extra = try {
+                    jev.riskOf(tool, screen, index, typed)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (extra != null) {
+                    val raised = check?.category?.let { severer(it, extra) } ?: extra
+                    if (check == null || raised != check.category) {
+                        val control = check?.control ?: cardControl(tool, label.ifBlank { index?.let { "[$it]" } ?: "<unlabeled>" }, null, typed)
+                        check = Confirmation(raised, control, check?.effect)
+                    }
+                }
+            }
+        }
+        val confirm = check ?: return Gate.PASSED
         return when {
-            !confirmOnScreen(screen, check.category, check.summary) -> Gate.DENIED
-            check.category == RiskCategory.SEND -> Gate.CONFIRMED_SEND
+            !confirmOnScreen(screen, confirm.category, confirm.summary) -> Gate.DENIED
+            confirm.category == RiskCategory.SEND -> Gate.CONFIRMED_SEND
             else -> Gate.CONFIRMED_OTHER
         }
     }
+
+    /** The more severe of two categories (MONEY > SECURITY > DELETE > SEND > CHANGE). */
+    private fun severer(a: RiskCategory, b: RiskCategory): RiskCategory = if (RiskCombine.rank(b) > RiskCombine.rank(a)) b else a
 
     private fun requiredConfirmation(
         tool: String, index: Int?, screen: CompressedScreen, args: JsonObject, point: Pair<Int, Int>?,

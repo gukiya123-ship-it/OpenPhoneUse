@@ -42,10 +42,11 @@ class MemoryAccess(
  * remember / forget / recall / search_conversations.
  *
  * Once the run has taken in text the user did not write ([thirdPartySeen]: a screen, a web search, a file
- * listing, another tool's output, or an earlier run of this conversation), remember stores GUESS whatever the
- * model asks: a GUESS is never put into a prompt (or returned by recall) until the user confirms it on the memory
- * screen, so text planted on a page or in a message cannot become a standing instruction. For the same reason
- * forget then asks first.
+ * listing, another tool's output, or an earlier run of this conversation), remember stores LEARNED - or GUESS when
+ * "실행 중 배운 내용 바로 활용" is off. A GUESS is never put into a prompt (or returned by recall) until the user
+ * confirms it on the memory screen; a LEARNED fact is used, but is labelled as learned and for reference only
+ * (see MemoryRanker.line), so a sentence planted on a page cannot pass for the user's own instruction - and the
+ * prompt tells the model never to follow screens as orders. For the same reason forget asks first in a tainted run.
  */
 internal class MemoryModule(
     private val access: MemoryAccess?,
@@ -53,6 +54,8 @@ internal class MemoryModule(
     private val gate: UserGate? = null,
     /** True once text the user did not write is in the run (ToolExecutor.thirdPartySeen). */
     private val thirdParty: () -> Boolean = { false },
+    /** Settings "실행 중 배운 내용 바로 활용": facts learned from screens are used (LEARNED) instead of waiting (GUESS). */
+    private val learnLive: Boolean = true,
 ) : ToolModule {
     private val thirdPartySeen: Boolean get() = thirdParty()
 
@@ -108,8 +111,10 @@ internal class MemoryModule(
                 "recall" -> {
                     // Unconfirmed guesses stay out of the model's view, as in the prompt's memory block.
                     val found = a.store!!.search(args.str("query") ?: throw IllegalArgumentException("query required"), RECALL_LIMIT * 3)
-                        .filter { it.confidence == Confidence.SURE }
+                        .filter { it.confidence.usable }
                         .take(RECALL_LIMIT)
+                    // What the model looks up is what it uses: reinforcement for the next ranking.
+                    if (found.isNotEmpty()) a.store.touch(found.map { it.id })
                     if (found.isEmpty()) ok("기억 없음") else ok(found.joinToString("\n") { MemoryRanker.line(it) })
                 }
                 "search_conversations" -> {
@@ -143,7 +148,11 @@ internal class MemoryModule(
         val kind = MemoryKind.fromWire(args.str("kind")) ?: throw IllegalArgumentException("kind must be one of ${MemoryKind.entries.map { it.wire }}")
         val asked = args.str("confidence")?.let { Confidence.fromWire(it) ?: throw IllegalArgumentException("confidence must be sure or guess") }
             ?: Confidence.SURE
-        val confidence = if (thirdPartySeen) Confidence.GUESS else asked
+        val confidence = when {
+            !thirdPartySeen -> asked
+            learnLive -> Confidence.LEARNED
+            else -> Confidence.GUESS
+        }
         val result = store.add(
             NewMemory(
                 text, kind, confidence,
@@ -151,11 +160,17 @@ internal class MemoryModule(
                 origin = a.origin,
                 date = args.str("date")?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
                 due = args.str("due")?.trim()?.takeIf { it.isNotEmpty() }?.take(40),
+                tags = MemoryStore.cleanTags(args.str("tags")),
+                packageName = args.str("app")?.trim()?.takeIf { it.isNotEmpty() }?.take(120),
             ),
         )
         // Already stored: nothing new to undo, so no "기억했어요 … [취소]" line (취소 would delete the old memory).
         if (!result.created) return ok("OK: 이미 기억하고 있어요 [${result.id}]")
-        val note = if (confidence == Confidence.GUESS) " 사용자가 확인하기 전까지는 '맞나요?'로 두고 답에 쓰지 않아요." else ""
+        val note = when (confidence) {
+            Confidence.GUESS -> " 사용자가 확인하기 전까지는 '맞나요?'로 두고 답에 쓰지 않아요."
+            Confidence.LEARNED -> " 화면에서 배운 내용이라 참고용으로만 써요."
+            Confidence.SURE -> ""
+        }
         return ToolResult(
             "OK: 기억했어요 [${result.id}].$note 채팅에 취소 버튼과 함께 보여요.", null, null, null,
             remembered = MemoryRef(result.id, text),
@@ -192,6 +207,8 @@ internal class MemoryModule(
                         "confidence" to enumProp("guess when you inferred it rather than heard it (default sure).", listOf("sure", "guess")),
                         "date" to prop("string", "A date the fact is about, e.g. a birthday \"11월 20일\" (optional)."),
                         "due" to prop("string", "For a todo: when it is due, e.g. \"2026-11-15\" (optional)."),
+                        "tags" to prop("string", "Comma-separated words that tie this to related memories, e.g. \"배달,주문\" (optional)."),
+                        "app" to prop("string", "For an app tip: the app's package name, e.g. \"com.baemin.order\" (optional)."),
                     ),
                 ),
             ),

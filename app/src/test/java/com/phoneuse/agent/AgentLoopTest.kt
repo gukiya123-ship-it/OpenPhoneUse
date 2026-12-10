@@ -290,9 +290,10 @@ class AgentLoopTest {
             return store.observe().first().single().confidence
         }
         assertEquals(com.phoneuse.memory.Confidence.SURE, saved(emptyList(), attached = false))
-        // A photo, or a file's text (no image), is content the user did not write.
-        assertEquals(com.phoneuse.memory.Confidence.GUESS, saved(listOf(InputItem.UserImage("UEhPVE8=")), attached = true))
-        assertEquals(com.phoneuse.memory.Confidence.GUESS, saved(emptyList(), attached = true))
+        // A photo, or a file's text (no image), is content the user did not write: saved as what the run learned,
+        // never as the user's own confirmed fact (and with "실행 중 배운 내용 바로 활용" off, only as a guess).
+        assertEquals(com.phoneuse.memory.Confidence.LEARNED, saved(listOf(InputItem.UserImage("UEhPVE8=")), attached = true))
+        assertEquals(com.phoneuse.memory.Confidence.LEARNED, saved(emptyList(), attached = true))
     }
 
     @Test fun attachedPhotosGoWithTheFirstModelCallOnly() = runTest {

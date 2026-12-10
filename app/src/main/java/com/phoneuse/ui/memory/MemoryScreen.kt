@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.phoneuse.memory.AppTip
+import com.phoneuse.memory.AppTipStore
 import com.phoneuse.memory.Confidence
 import com.phoneuse.memory.Memory
 import com.phoneuse.memory.MemoryKind
@@ -88,6 +91,7 @@ object MemoryLabels {
     fun sub(m: Memory, today: LocalDate, zone: ZoneId): String {
         val where = when {
             m.confidence == Confidence.GUESS -> tr("Not sure, is this right?", "확실하지 않아요, 맞나요?")
+            m.confidence == Confidence.LEARNED -> tr("Learned while working · used as reference", "실행 중 학습 · 참고용으로 써요")
             m.conversationId == null -> tr("Told by you", "직접 알려줌")
             else -> {
                 val day = Instant.ofEpochMilli(m.createdAt).atZone(zone).toLocalDate()
@@ -126,6 +130,8 @@ private val BASE_TABS = listOf(MemoryKind.ME, MemoryKind.PERSON, MemoryKind.PLAC
 @Composable
 fun MemoryScreen(
     store: MemoryStore,
+    /** Learned app routes and pitfalls (AppTipStore); null hides that section (e.g. a store without tips). */
+    appTips: AppTipStore? = null,
     memoryOn: Boolean,
     onMemoryOn: (Boolean) -> Unit,
     onBack: (() -> Unit)?,
@@ -144,6 +150,18 @@ fun MemoryScreen(
     val now = remember(memories) { System.currentTimeMillis() }
     val today = remember(now) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate() }
     val shown = remember(memories, tab, query) { MemoryLabels.filter(memories, tab, query) }
+    // Learned app routes and pitfalls; they live in their own table, so they are read on demand.
+    var tips by remember { mutableStateOf(emptyList<AppTip>()) }
+    suspend fun loadTips() {
+        tips = try {
+            appTips?.all() ?: emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+    LaunchedEffect(appTips, memories) { loadTips() }
 
     val snackbar = remember { SnackbarHostState() }
 
@@ -244,7 +262,55 @@ fun MemoryScreen(
                         onEdit = { editing = m },
                         onDelete = { delete(m) },
                         onConfirm = { act { store.confirm(m.id) } },
+                        onPin = { act { store.setPinned(m.id, !m.pinned) } },
                     )
+                }
+            }
+            if (appTips != null) {
+                item(key = "tips-head") {
+                    Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(tr("Learned in apps", "앱에서 배운 것"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
+                            Text(
+                                tr(
+                                    "${tips.size} routes and pitfalls · used in the next task in that app",
+                                    "${tips.size}개 · 그 앱에서 다음 작업할 때 참고해요",
+                                ),
+                                fontSize = 12.5.sp, color = c.textSub,
+                            )
+                        }
+                        if (tips.isNotEmpty()) {
+                            SmallButton(tr("Delete all", "전체 삭제"), primary = false) {
+                                act {
+                                    appTips.deleteAllTips()
+                                    loadTips()
+                                }
+                            }
+                        }
+                    }
+                }
+                if (tips.isEmpty()) {
+                    item(key = "tips-empty") {
+                        Text(
+                            tr("Nothing learned yet. Routes that work and pitfalls to avoid are saved as you use apps.", "아직 배운 게 없어요. 앱을 쓰다 보면 성공한 방법과 피해야 할 곳을 저장해요."),
+                            Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            fontSize = 13.sp, color = c.textSub,
+                        )
+                    }
+                } else {
+                    itemsIndexed(tips, key = { _, t -> "tip-${t.id}" }) { i, t ->
+                        AppTipRow(
+                            t,
+                            first = i == 0,
+                            last = i == tips.lastIndex,
+                            onDelete = {
+                                act {
+                                    appTips.deleteTip(t.id)
+                                    loadTips()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -380,6 +446,7 @@ private fun MemoryRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onConfirm: () -> Unit,
+    onPin: () -> Unit = {},
 ) {
     val c = pu
     val r = 18.dp
@@ -398,7 +465,10 @@ private fun MemoryRow(
         if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text(m.text, fontSize = 14.5.sp, lineHeight = 21.sp, color = c.text)
+                Text(
+                    (if (m.pinned) "★ " else "") + m.text,
+                    fontSize = 14.5.sp, lineHeight = 21.sp, color = c.text,
+                )
                 Text(sub, Modifier.padding(top = 2.dp), fontSize = 12.sp, color = c.textSub)
                 if (guess) {
                     Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -411,6 +481,13 @@ private fun MemoryRow(
             Box {
                 IconBtn(PuIcons.More, tr("Edit or delete this memory", "이 기억 고치거나 지우기"), { menu = true }, Modifier.size(40.dp), tint = c.textSub, iconSize = 18.dp)
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
+                    DropdownMenuItem(
+                        text = { Text(if (m.pinned) tr("Unpin", "고정 해제") else tr("Pin (keep and use first)", "고정 (지키고 먼저 쓰기)"), color = c.text) },
+                        onClick = {
+                            menu = false
+                            onPin()
+                        },
+                    )
                     DropdownMenuItem(text = { Text(tr("Edit", "고치기"), color = c.text) }, onClick = {
                         menu = false
                         onEdit()
@@ -421,6 +498,33 @@ private fun MemoryRow(
                     })
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppTipRow(t: AppTip, first: Boolean, last: Boolean, onDelete: () -> Unit) {
+    val c = pu
+    val r = 18.dp
+    val shape = RoundedCornerShape(
+        topStart = if (first) r else 0.dp, topEnd = if (first) r else 0.dp,
+        bottomStart = if (last) r else 0.dp, bottomEnd = if (last) r else 0.dp,
+    )
+    Column(Modifier.fillMaxWidth().clip(shape).background(if (t.caution) c.sunken else c.surface)) {
+        if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    (if (t.caution) tr("⚠ ", "⚠ ") else "") + t.steps,
+                    fontSize = 13.5.sp, lineHeight = 20.sp, color = c.text,
+                )
+                Text(
+                    t.packageName + (if (t.hits > 0) tr(" · used ${t.hits}×", " · ${t.hits}번 참고") else ""),
+                    Modifier.padding(top = 2.dp),
+                    fontSize = 11.5.sp, color = c.textSub,
+                )
+            }
+            IconBtn(PuIcons.Trash, tr("Delete this", "이 요령 지우기"), onDelete, Modifier.size(38.dp), tint = c.textSub, iconSize = 17.dp)
         }
     }
 }

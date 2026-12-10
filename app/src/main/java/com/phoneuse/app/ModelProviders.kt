@@ -61,8 +61,19 @@ object ModelProviders {
     }
 
     /** [defaultModel], or the newer one of its family the provider's own list showed last (see [ModelUpgrade]). */
-    fun defaultModel(prefs: Preferences, mode: AuthMode): String =
-        prefs[autoPref(mode)]?.takeIf { it.isNotBlank() } ?: defaultModel(mode)
+    fun defaultModel(prefs: Preferences, mode: AuthMode): String {
+        prefs[autoPref(mode)]?.takeIf { it.isNotBlank() }?.let { return it }
+        if (mode == AuthMode.COMPATIBLE) {
+            // The default server's own model; another server keeps its list (blank = pick from what it lists).
+            val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
+            return if (CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/').lowercase() == base.trimEnd('/')) {
+                CompatibleEndpoints.DEFAULT_MODEL
+            } else {
+                ""
+            }
+        }
+        return defaultModel(mode)
+    }
 
     /** The quick model for the helper, routines and side calls; null = the chosen model (no reliable light id). */
     fun lightModel(mode: AuthMode): String? = when (mode) {
@@ -161,6 +172,9 @@ object ModelProviders {
     private val OPENAI_NOT_CHAT = listOf("transcribe", "search", "realtime", "moderation", "instruct")
 
     private val NOT_CHAT = listOf("embedding", "imagen", "imagine", "-image", "veo", "tts", "aqa", "audio", "live", "lyria", "robotics")
+
+    /** [AuthMode.COMPATIBLE]'s saved server (SettingsStore keeps it here so the default model can follow it). */
+    val BASE_URL = stringPreferencesKey("compatible_base_url")
 
     private val MODEL_OPENAI = stringPreferencesKey("model")
     private val MODEL_CLAUDE = stringPreferencesKey("model_claude")

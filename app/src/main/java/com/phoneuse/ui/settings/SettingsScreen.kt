@@ -206,6 +206,10 @@ fun SettingsScreen(
     val modelAuto by settings.modelAuto.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
     val riskJudge by settings.riskJudge.collectAsState(true)
+    val learnLive by settings.learnLive.collectAsState(true)
+    val jevOn by settings.jevAssist.collectAsState(true)
+    val jevKey by settings.typesafeApiKey.collectAsState("")
+    var jevDialog by remember { mutableStateOf(false) }
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
     val speed by settings.controlSpeed.collectAsState(ControlSpeed.DEFAULT)
@@ -301,6 +305,15 @@ fun SettingsScreen(
                     memory.autoRemember,
                     enabled = memory.enabled,
                 ) { v -> scope.launch { settings.setAutoRemember(v) } }
+                SwitchRow(
+                    tr("Use what it learns right away", "실행 중 배운 내용 바로 활용"),
+                    tr(
+                        "Routes and facts learned while working are used in the next task without waiting for approval · always marked as learned, reference only",
+                        "작업하면서 배운 요령과 사실을 승인 없이 다음 작업에 바로 써요 · 언제나 '실행 중 학습 · 참고용'으로만 써요",
+                    ),
+                    learnLive,
+                    enabled = memory.enabled,
+                ) { v -> scope.launch { settings.setLearnLive(v) } }
                 ValueRow(tr("Keep chat history", "대화 기록 보관"), label(RETENTION_LABELS, retention), onClick = { choice = Choice.RETENTION })
             }
 
@@ -328,6 +341,23 @@ fun SettingsScreen(
                     tr("The AI judges from the screen whether a step pays, and asks you then. Off: keyword checks only", "AI가 화면을 보고 결제인지 판단해 결제 직전에 확인을 받아요. 끄면 키워드 검사만 해요"),
                     riskJudge,
                 ) { v -> scope.launch { settings.setRiskJudge(v) } }
+                SwitchRow(
+                    tr("Jev assistant", "Jev 보조 판단"),
+                    tr(
+                        "A fast decision model (Jev) double-checks payments and sends, checks a finish and finds elements on screen · works with the key above, no extra setup",
+                        "빠른 판단 모델(Jev)이 결제·전송을 한 번 더 보고, 끝났는지 확인하고, 화면 요소 위치를 짚어 줘요 · 위의 키만 있으면 따로 설정 없이 동작해요",
+                    ),
+                    jevOn,
+                ) { v -> scope.launch { settings.setJevAssist(v) } }
+                SubRow(
+                    tr("TypeSafe API key", "TypeSafe API 키"),
+                    if (jevKey.isNotBlank()) {
+                        tr("Saved · TypeSafe's own endpoint (finds elements too)", "저장됨 · TypeSafe 직접 연결 (요소 위치도 찾아요)")
+                    } else {
+                        tr("Optional · without it, the model server above is used", "선택 · 없으면 위 모델 서버 키로 동작해요")
+                    },
+                    onClick = { jevDialog = true },
+                )
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
                 // A second screen the phone drives while the user keeps theirs: apps run there through the shell user.
@@ -704,6 +734,13 @@ fun SettingsScreen(
     if (styleDialog) {
         StyleDialog(memory.personalization, onSave = { p -> scope.launch { settings.setPersonalization(p) } }, onDismiss = { styleDialog = false })
     }
+    if (jevDialog) {
+        JevKeyDialog(
+            initial = jevKey,
+            onSave = { v -> scope.launch { settings.setTypesafeApiKey(v) } },
+            onDismiss = { jevDialog = false },
+        )
+    }
     if (aboutDialog) {
         AboutDialog(memory.personalization.about, onSave = { text ->
             scope.launch { settings.setPersonalization(memory.personalization.copy(about = text)) }
@@ -828,6 +865,64 @@ private fun StyleDialog(initial: Personalization, onSave: (Personalization) -> U
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
+        },
+    )
+}
+
+/**
+ * Settings › 폰 조작 › TypeSafe API 키: the optional key for TypeSafe's own endpoint (images and boxes). Without it
+ * the Jev assistant runs on the model server's key (CheaperInference), which the app already has.
+ */
+@Composable
+private fun JevKeyDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val c = pu
+    var text by rememberSaveable { mutableStateOf(initial) }
+    var shown by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("TypeSafe API key", "TypeSafe API 키"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "Optional. Jev already runs on the model server's key above; a TypeSafe key adds its own endpoint, which can also find elements on the screen. The key is stored encrypted on this device.",
+                        "선택이에요. Jev는 위 모델 서버 키로 이미 동작해요. TypeSafe 키를 넣으면 TypeSafe 직접 연결로 바뀌고, 화면 요소 위치도 찾아요. 키는 기기 안에 암호화해서 저장해요.",
+                    ),
+                    fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                )
+                DialogField(
+                    if (shown) text else text.map { if (it == ' ') ' ' else '•' }.joinToString(""),
+                    { text = it },
+                    "ts_…",
+                    48.dp,
+                    singleLine = true,
+                    label = tr("TypeSafe API key", "TypeSafe API 키"),
+                )
+                Text(
+                    if (shown) tr("Hide", "가리기") else tr("Show", "보기"),
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { shown = !shown }.padding(horizontal = 4.dp, vertical = 6.dp),
+                    fontSize = 13.sp, color = c.textSub,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(cleanKey(text))
+                onDismiss()
+            }) { Text(tr("Save", "저장"), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        },
+        dismissButton = {
+            Row {
+                if (initial.isNotBlank()) {
+                    TextButton(onClick = {
+                        onSave("")
+                        onDismiss()
+                    }) { Text(tr("Clear", "지우기"), color = c.danger, fontSize = 15.sp) }
+                }
+                TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
+            }
         },
     )
 }

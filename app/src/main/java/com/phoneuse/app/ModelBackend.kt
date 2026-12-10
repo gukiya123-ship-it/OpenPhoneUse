@@ -57,8 +57,15 @@ internal suspend fun SettingsStore.chosenBackend(planAuth: ModelAuth): ModelBack
     AuthMode.GROK, AuthMode.GEMINI -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
         ModelBackend.Chat(mode, ModelProviders.endpoint(mode)!!, key)
     }
-    // A local server may take no key; a server and a model are what it needs.
-    AuthMode.COMPATIBLE -> compatibleBaseUrl.first().takeIf { it.isNotBlank() && model.first().isNotBlank() }?.let { base ->
-        ModelBackend.Chat(mode, ModelProviders.compatibleEndpoint(base), providerKey(mode).first())
+    // A local server may take no key; anywhere else a key is what makes the server usable at all.
+    AuthMode.COMPATIBLE -> {
+        val base = compatibleBaseUrl.first()
+        val key = providerKey(mode).first()
+        val local = CompatibleEndpoints.CLEARTEXT_HOSTS.any { base.contains(it, ignoreCase = true) }
+        if (base.isNotBlank() && model.first().isNotBlank() && (key.isNotBlank() || local)) {
+            ModelBackend.Chat(mode, ModelProviders.compatibleEndpoint(base), key)
+        } else {
+            null
+        }
     }
 }

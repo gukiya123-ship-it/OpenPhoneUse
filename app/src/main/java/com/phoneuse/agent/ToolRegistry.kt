@@ -7,7 +7,7 @@ import com.phoneuse.playbook.PlaybookStore
 /**
  * The agent's tool modules, in the order their tools appear in the model's tool list. That list is part of the
  * prompt and its cache (pinned by ToolSpecsPinTest), so reordering it costs every user a cold cache: add a new
- * module just above the connectors, which change per run anyway. A module that needs the phone itself takes
+ * module just above the connectors, which change per run anyway (as the assistant model's jev_locate does). A module that needs the phone itself takes
  * [ToolDeps.context], which is null in unit tests, e.g. `d.context?.let { DeviceInfoModule(BatteryProvider.of(it)) }`.
  */
 internal object ToolRegistry {
@@ -20,7 +20,7 @@ internal object ToolRegistry {
             d.screen,
             FileModule(d.files, d.confirming),
             UserModule(d.gate),
-            MemoryModule(d.memory, d.gate) { d.historyTainted || d.runTainted() },
+            MemoryModule(d.memory, d.gate, { d.historyTainted || d.runTainted() }, d.learnLive),
             phone,
             RoutineModule(d.routines),
             // show_card measures a places card from this run's get_location fix.
@@ -49,6 +49,8 @@ internal object ToolRegistry {
             d.context?.let { BrowserModule(it) },
             // A second display the phone drives while the user keeps theirs (needs the shell user).
             d.context?.let { BackgroundModule(it) },
+            // The assistant model, when the user configured one: where an element is (jev_locate).
+            d.jev?.let { JevModule(it, d.device) },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

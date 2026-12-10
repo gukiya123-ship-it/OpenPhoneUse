@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 27
-        versionName = "0.0.27"
+        versionCode = 28
+        versionName = "0.0.28"
     }
 
     // The release key stays outside the repository: in ~/.openphoneuse/keystore.properties on the maintainer's
@@ -60,8 +60,11 @@ android {
             signingConfig = signingConfigs.findByName("fork")
         }
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // -PnoMinify builds without R8 for a machine whose per-process limits it cannot meet; the committed
+            // setting stays on, so a normal release is shrunk and obfuscated.
+            val shrink = (findProperty("noMinify") == null)
+            isMinifyEnabled = shrink
+            isShrinkResources = shrink
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.findByName("fork")
         }
@@ -86,6 +89,16 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    defaultConfig {
+        // A personal build may ship with the owner's own key as the starting value of the CheaperInference field, so
+        // the app works the moment it is installed. The key comes from local.properties (never committed) or the
+        // environment, and is empty in every build that leaves it out - a public release carries no key at all.
+        val ciKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("cheaperinference.apiKey")
+        } ?: System.getenv("CHEAPERINFERENCE_API_KEY")).orEmpty()
+        buildConfigField("String", "CHEAPERINFERENCE_KEY", "\"$ciKey\"")
     }
 }
 

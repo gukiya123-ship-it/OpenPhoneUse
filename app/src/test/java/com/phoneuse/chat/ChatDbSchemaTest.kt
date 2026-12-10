@@ -54,8 +54,10 @@ class ChatDbSchemaTest {
                 "INSERT INTO messages (conversation_id, role, text, steps_json, created_at, cards_json) " +
                     "VALUES (1, 'ASSISTANT', '등산 스틱은 어때요', '[]', 12, '[]')",
             )
-            val sql = ChatDbSchema.migrations(2, 3)
-            for (s in sql) assertTrue(s, "DROP" !in s.uppercase() && "ALTER" !in s.uppercase())
+            // Up to the current version: the later steps only add columns, and the lookups below use them all.
+            val sql = ChatDbSchema.migrations(2, ChatDbSchema.VERSION)
+            // Nothing is ever dropped; later versions only add columns and tables.
+            for (s in sql) assertTrue(s, "DROP" !in s.uppercase())
             c.exec(*sql.toTypedArray())
 
             // Every v2 message survives and is searchable right away.
@@ -211,7 +213,7 @@ class ChatDbSchemaTest {
 
     @Test
     fun freshSchemaMatchesMigratedOne() {
-        assertEquals(8, ChatDbSchema.VERSION)
+        assertEquals(9, ChatDbSchema.VERSION)
         val messages = ChatDbSchema.create.single { it.startsWith("CREATE TABLE messages") }
         assertTrue(messages, "cards_json TEXT" in messages)
         assertTrue(messages, "steps_json TEXT NOT NULL" in messages)
@@ -222,7 +224,7 @@ class ChatDbSchemaTest {
         }
         val migrated = db().use { c ->
             c.exec(*v2.toTypedArray())
-            c.exec(*ChatDbSchema.migrations(2, 8).toTypedArray())
+            c.exec(*ChatDbSchema.migrations(2, ChatDbSchema.VERSION).toTypedArray())
             c.schema()
         }
         assertEquals(fresh, migrated)
@@ -231,8 +233,8 @@ class ChatDbSchemaTest {
 
     @Test
     fun noStepsWhenAlreadyCurrentAndUnknownVersionsFail() {
-        assertEquals(emptyList<String>(), ChatDbSchema.migrations(7, 7))
+        assertEquals(emptyList<String>(), ChatDbSchema.migrations(ChatDbSchema.VERSION, ChatDbSchema.VERSION))
         assertTrue(runCatching { ChatDbSchema.migrations(1, 99) }.isFailure)
-        assertTrue(runCatching { ChatDbSchema.migrations(7, 1) }.isFailure)
+        assertTrue(runCatching { ChatDbSchema.migrations(ChatDbSchema.VERSION, 1) }.isFailure)
     }
 }

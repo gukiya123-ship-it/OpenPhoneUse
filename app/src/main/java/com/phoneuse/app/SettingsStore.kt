@@ -82,7 +82,7 @@ class SettingsStore internal constructor(
     constructor(context: Context, secrets: SecretBox = KeystoreSecretBox()) : this(context.applicationContext.dataStore, secrets)
 
     val authMode: Flow<AuthMode> = store.data.map { prefs ->
-        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.CHATGPT
+        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
     }
 
     val apiKey: Flow<String> = store.data
@@ -120,8 +120,11 @@ class SettingsStore internal constructor(
         return if (name == KEY_API) apiKey else store.data.map { prefs -> openStored(prefs, name) ?: "" }
     }
 
-    /** [AuthMode.COMPATIBLE]'s server, a base URL ending with a slash; empty until one is saved. */
-    val compatibleBaseUrl: Flow<String> = store.data.map { it[COMPATIBLE_BASE_URL] ?: "" }
+    /**
+     * [AuthMode.COMPATIBLE]'s server, a base URL ending with a slash; a new install starts on the one whose free
+     * model needs only its own key ([CompatibleEndpoints.DEFAULT_BASE_URL]).
+     */
+    val compatibleBaseUrl: Flow<String> = store.data.map { it[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL }
 
     /**
      * Saves [baseUrl] (already [CompatibleEndpoints.parse]d). Another server has other model ids, so the model
@@ -147,6 +150,23 @@ class SettingsStore internal constructor(
 
     /** Settings "대화에서 자동으로 기억": the prompt asks the model to remember new facts; on by default. */
     val autoRemember: Flow<Boolean> = store.data.map { it[AUTO_REMEMBER] ?: true }
+
+    /**
+     * Settings "실행 중 배운 내용 바로 활용": what the agent learns while it works (a screen it read, a route that
+     * worked) is stored as LEARNED and used by later runs without waiting for the user to confirm it. Off: such
+     * facts are GUESSes and wait on the memory screen. On by default.
+     */
+    val learnLive: Flow<Boolean> = store.data.map { it[LEARN_LIVE] ?: true }
+
+    /**
+     * Settings "Jev 보조 판단": TypeSafe AI's System One model (see [com.phoneuse.jev.JevClient]) gives a second
+     * opinion on a suspect step, checks a finish and locates elements on the screen. On by default, and only ever
+     * used while a TypeSafe API key is saved.
+     */
+    val jevAssist: Flow<Boolean> = store.data.map { it[JEV_ASSIST] ?: true }
+
+    /** The TypeSafe AI API key (Settings › Jev 보조 판단); empty when none is saved. */
+    val typesafeApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_TYPESAFE) ?: "" }
 
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
     val personalization: Flow<Personalization> = store.data.map { prefs ->
@@ -372,7 +392,7 @@ class SettingsStore internal constructor(
     val lightModel: Flow<String?> = store.data.map { ModelProviders.lightModel(it, modeOf(it)) }
 
     private fun modeOf(prefs: Preferences): AuthMode =
-        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.CHATGPT
+        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
 
     suspend fun setFastMode(v: Boolean) {
         store.edit { it[FAST_MODE] = v }
@@ -415,6 +435,18 @@ class SettingsStore internal constructor(
 
     suspend fun setAutoRemember(v: Boolean) {
         store.edit { it[AUTO_REMEMBER] = v }
+    }
+
+    suspend fun setLearnLive(v: Boolean) {
+        store.edit { it[LEARN_LIVE] = v }
+    }
+
+    suspend fun setJevAssist(v: Boolean) {
+        store.edit { it[JEV_ASSIST] = v }
+    }
+
+    suspend fun setTypesafeApiKey(v: String) {
+        writeSecret(KEY_TYPESAFE, cleanKey(v).ifEmpty { null })
     }
 
     suspend fun setPersonalization(v: Personalization) {
@@ -511,6 +543,12 @@ class SettingsStore internal constructor(
 
     companion object {
         const val DEFAULT_MODEL = "gpt-6.1-terra"
+
+        /**
+         * A new install talks to CheaperInference with muse-ember-1.1: the model is free, holds 1M tokens of
+         * context, and its key alone also turns on the Jev assistant. A saved choice always wins over this.
+         */
+        val DEFAULT_AUTH_MODE: AuthMode = AuthMode.COMPATIBLE
         const val DEFAULT_FAST_MODE = true
         /** Dictation follows the device language until the user picks one. */
         val DEFAULT_VOICE_LANGUAGE: VoiceLanguage = VoiceLanguage.SYSTEM
@@ -519,6 +557,9 @@ class SettingsStore internal constructor(
         /** The fast helper's model: quick, with a large quota. */
         const val HELPER_MODEL = ROUTINE_LIGHT_MODEL
         const val KEY_API = "api_key"
+
+        /** TypeSafe AI's key for the assistant model (Jev); sealed and also kept in plain as a fallback. */
+        const val KEY_TYPESAFE = "typesafe_api_key"
         /** Sign in with ChatGPT plan usage: the sign-in, each account's registration and this install's host id. */
         const val KEY_PLAN_TOKENS = "chatgpt_plan_tokens"
         const val KEY_PLAN_REGISTRATIONS = "chatgpt_plan_registrations"
@@ -535,7 +576,7 @@ class SettingsStore internal constructor(
         private val PLAN_WELCOME = booleanPreferencesKey("plan_welcome_shown")
         private val PLAN_PAUSED_UNTIL = longPreferencesKey("plan_paused_until")
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
-        private val COMPATIBLE_BASE_URL = stringPreferencesKey("compatible_base_url")
+        private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val REASONING = stringPreferencesKey("reasoning_effort")
         private val THEME = stringPreferencesKey("theme_mode")
@@ -544,6 +585,8 @@ class SettingsStore internal constructor(
         private val HELPER = booleanPreferencesKey("helper_model")
         private val MEMORY_ON = booleanPreferencesKey("memory_enabled")
         private val AUTO_REMEMBER = booleanPreferencesKey("auto_remember")
+        private val LEARN_LIVE = booleanPreferencesKey("learn_live")
+        private val JEV_ASSIST = booleanPreferencesKey("jev_assist")
         private val CALL_NAME = stringPreferencesKey("call_name")
         private val POLITE = booleanPreferencesKey("polite")
         private val ANSWER_LENGTH = stringPreferencesKey("answer_length")
@@ -597,6 +640,7 @@ class SettingsStore internal constructor(
          */
         private val PLAIN_FALLBACK = setOf(
             KEY_API,
+            KEY_TYPESAFE,
             ModelProviders.KEY_CLAUDE,
             ModelProviders.KEY_XAI,
             ModelProviders.KEY_GEMINI,

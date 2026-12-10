@@ -3,7 +3,7 @@ package com.phoneuse.memory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
+import java.util.Collections
 
 /** Keeps memories in memory; for tests. Writes are serialised by [lock]. */
 class InMemoryMemoryStore(private val now: () -> Long = { System.currentTimeMillis() }) : MemoryStore {
@@ -22,6 +22,7 @@ class InMemoryMemoryStore(private val now: () -> Long = { System.currentTimeMill
         val text = MemoryStore.clean(memory.text)
         require(text.isNotEmpty()) { "empty memory" }
         MemorySecrets.check(memory.text)
+        val tags = MemoryStore.cleanTags(memory.tags)
         val at = now()
         synchronized(lock) {
             val list = items.value
@@ -32,19 +33,43 @@ class InMemoryMemoryStore(private val now: () -> Long = { System.currentTimeMill
                         it
                     } else {
                         it.copy(
-                            confidence = if (memory.confidence == Confidence.SURE) Confidence.SURE else it.confidence,
+                            confidence = stronger(it.confidence, memory.confidence),
                             updatedAt = at,
                             date = it.date ?: memory.date,
                             due = it.due ?: memory.due,
+                            tags = mergeTags(it.tags, tags),
+                            packageName = memory.packageName ?: it.packageName,
                         )
                     }
                 }
                 return AddResult(same.id, created = false)
             }
+            // The same subject said again replaces the older fact in place (see MemorySimilarity).
+            val subject = list.firstOrNull { MemorySimilarity.sameSubject(memory, it) }
+            if (subject != null) {
+                items.value = list.map {
+                    if (it.id != subject.id) {
+                        it
+                    } else {
+                        it.copy(
+                            text = text,
+                            confidence = stronger(it.confidence, memory.confidence),
+                            updatedAt = at,
+                            date = memory.date ?: it.date,
+                            due = memory.due ?: it.due,
+                            tags = mergeTags(it.tags, tags),
+                            packageName = memory.packageName ?: it.packageName,
+                            importance = maxOf(it.importance, memory.importance.coerceIn(0, 100)),
+                        )
+                    }
+                }
+                return AddResult(subject.id, created = false)
+            }
             val id = nextId++
             items.value = list + Memory(
                 id, text, memory.kind, memory.confidence, at, at,
                 memory.conversationId, memory.origin, memory.date, memory.due,
+                importance = memory.importance.coerceIn(0, 100), tags = tags, packageName = memory.packageName,
             )
             return AddResult(id, created = true)
         }
@@ -95,16 +120,44 @@ class InMemoryMemoryStore(private val now: () -> Long = { System.currentTimeMill
         if (MemoryText.terms(query).isEmpty()) return all.take(limit)
         return MemoryRanker.rank(query, all).filter { it.score > 0 }.take(limit).map { it.memory }
     }
+
+    override suspend fun touch(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val at = now()
+        synchronized(lock) {
+            items.value = items.value.map { if (it.id in ids) it.copy(hits = it.hits + 1, usedAt = at) else it }
+        }
+    }
+
+    override suspend fun setPinned(id: Long, pinned: Boolean): Boolean = synchronized(lock) {
+        val list = items.value
+        if (list.none { it.id == id }) return false
+        items.value = list.map {
+            if (it.id == id) it.copy(pinned = pinned, importance = if (pinned) 100 else it.importance) else it
+        }
+        true
+    }
+
+    private fun stronger(a: Confidence, b: Confidence): Confidence = if (b.ordinal < a.ordinal) b else a
+
+    private fun mergeTags(a: String?, b: String?): String? {
+        val all = (MemoryStore.cleanTags(a)?.split(' ') ?: emptyList()) + (MemoryStore.cleanTags(b)?.split(' ') ?: emptyList())
+        return all.filter { it.isNotBlank() }.distinct().take(MemoryStore.MAX_TAGS).takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
 }
 
 class InMemoryAppTipStore(private val now: () -> Long = { System.currentTimeMillis() }) : AppTipStore {
-    private val tips = ArrayList<AppTip>()
+    private val tips = Collections.synchronizedList(ArrayList<AppTip>())
     private var nextId = 1L
 
-    override suspend fun add(packageName: String, task: String, steps: String): Long = synchronized(tips) {
+    override suspend fun add(packageName: String, task: String, steps: String): Long = insert(packageName, task, steps, caution = false)
+
+    override suspend fun addCaution(packageName: String, task: String, steps: String): Long = insert(packageName, task, steps, caution = true)
+
+    private fun insert(packageName: String, task: String, steps: String, caution: Boolean): Long = synchronized(tips) {
         val t = MemoryStore.clean(task).take(AppTipStore.MAX_TASK)
-        tips.removeAll { it.packageName == packageName && it.task.equals(t, ignoreCase = true) }
-        val tip = AppTip(nextId++, packageName, t, steps.take(AppTipStore.MAX_STEPS), now())
+        tips.removeAll { it.packageName == packageName && it.task.equals(t, ignoreCase = true) && it.caution == caution }
+        val tip = AppTip(nextId++, packageName, t, steps.take(AppTipStore.MAX_STEPS), now(), caution)
         tips += tip
         val mine = tips.filter { it.packageName == packageName }.sortedByDescending { it.createdAt }
         if (mine.size > AppTipStore.PER_APP) tips.removeAll(mine.drop(AppTipStore.PER_APP).toSet())
@@ -119,5 +172,18 @@ class InMemoryAppTipStore(private val now: () -> Long = { System.currentTimeMill
 
     override suspend fun deleteAllTips() {
         synchronized(tips) { tips.clear() }
+    }
+
+    override suspend fun deleteTip(id: Long): Boolean = synchronized(tips) { tips.removeAll { it.id == id } }
+
+    override suspend fun all(limit: Int): List<AppTip> = synchronized(tips) {
+        val sorted = tips.sortedWith(compareByDescending<AppTip> { it.caution }.thenByDescending { it.createdAt })
+        if (limit > 0) sorted.take(limit) else sorted
+    }
+
+    override suspend fun touchTips(ids: List<Long>) {
+        synchronized(tips) {
+            for (i in tips.indices) if (tips[i].id in ids) tips[i] = tips[i].copy(hits = tips[i].hits + 1, usedAt = now())
+        }
     }
 }

@@ -147,8 +147,28 @@ class AgentLoop(
      * null = no pause. It only ever holds between steps.
      */
     private val pause: PauseGate? = null,
+    /** The step failures of this run, kept for its end (see com.phoneuse.memory.PostRunReflector); null = not kept. */
+    private val learn: RunLearnings? = null,
+    /**
+     * Asked when the run fails twice in a row in an app: what earlier runs learned there (a pitfall and how it was
+     * got past, related memories), as a note for the next step. Null = no such note.
+     */
+    private val onStuck: (suspend (packageName: String, error: String) -> String?)? = null,
+    /**
+     * Asked before a finish is accepted: true when the screen clearly does not show the result, so the run goes on
+     * once with a note instead of ending on a wrong answer. Null = every finish is accepted.
+     */
+    private val finishCheck: (suspend (FinishCheck) -> Boolean)? = null,
+    /**
+     * Builds the model to go on with at a higher reasoning effort (see [EffortPolicy]); null = the effort stays
+     * what the settings chose.
+     */
+    private val escalate: (suspend () -> ModelClient?)? = null,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
+
+    /** The client the next call goes to: [model], raised once by [escalate] when the run starts going in circles. */
+    private var activeModel: ModelClient = model
 
     /**
      * The tools offered to the main model: delegate whenever there is a helper. It stays listed after the helper
@@ -241,6 +261,13 @@ class AgentLoop(
         // Apps whose tips were already looked up, and the device actions taken in each app (for a new tip).
         val tipped = HashSet<String>()
         val actions = LinkedHashMap<String, MutableList<String>>()
+        // Adaptive reasoning and pitfalls: failures in a row, steps that changed nothing, apps already given a note,
+        // and whether the effort was already raised (once per run).
+        var consecutiveFailures = 0
+        var unchanged = 0
+        var escalated = false
+        var finishAsked = false
+        val stuckNoted = HashSet<String>()
         if (observeFirst) {
             emit(AgentEvent.DeviceUse)
             deviceUsed = true
@@ -497,6 +524,40 @@ class AgentLoop(
                 result.card?.let { emit(AgentEvent.Card(it)) }
                 result.remembered?.let { emit(AgentEvent.Remembered(it)) }
                 result.forgotten?.let { emit(AgentEvent.Forgot(it)) }
+                // What this step taught the run: a failure (and, once something works, how it was got past), and a
+                // pitfall note the next time the same app fails twice in a row.
+                val stepPackage = result.screen?.packageName ?: current?.packageName ?: before
+                val failedStep = result.output.startsWith("ERROR") || result.output.startsWith("CANCELLED")
+                if (learn != null) {
+                    if (failedStep) learn.fail(stepPackage, description, result.output) else learn.pass(stepPackage, description)
+                }
+                consecutiveFailures = if (failedStep) consecutiveFailures + 1 else 0
+                val sameScreen = result.screen != null && previousPrint != null && ScreenJournal.fingerprint(result.screen) == previousPrint
+                unchanged = if (sameScreen) unchanged + 1 else 0
+                val riskyStep = call.name in RiskJudge.JUDGED_TOOLS && call.argumentsJson.contains("\"risk\"")
+                if (!escalated && escalate != null && EffortPolicy.escalate(consecutiveFailures, unchanged, riskyStep)) {
+                    escalated = true
+                    val raised = try {
+                        escalate()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (raised != null) activeModel = raised
+                }
+                if (failedStep && consecutiveFailures >= EffortPolicy.FAILURES && onStuck != null && stepPackage != null &&
+                    stuckNoted.add(stepPackage)
+                ) {
+                    val note = try {
+                        onStuck(stepPackage, result.output)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    note?.takeIf { it.isNotBlank() }?.let { input += InputItem.UserText(it) }
+                }
                 if (appTips != null && call.name in TIP_ACTIONS &&
                     !result.output.startsWith("ERROR") && !result.output.startsWith("CANCELLED")
                 ) {
@@ -515,6 +576,27 @@ class AgentLoop(
                     if (overridden) {
                         ended = true
                         continue
+                    }
+                    // Before a finish is accepted, asked once (only for a run that really acted): does the screen
+                    // clearly say it is not done? Then the run goes on with the note instead of ending wrongly.
+                    if (!finishAsked && finishCheck != null && acted && result.finishedOk) {
+                        finishAsked = true
+                        val doubt = try {
+                            finishCheck(
+                                FinishCheck(
+                                    result.finishedSummary, result.finishedOk, result.screen ?: current,
+                                    result.screenshot, acted = true,
+                                ),
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            false
+                        }
+                        if (doubt) {
+                            input += InputItem.UserText(FINISH_DOUBT)
+                            continue
+                        }
                     }
                     reportTimings()
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
@@ -698,7 +780,7 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) { model.next(instructions, input, tools, onTextDelta, onSearch) }
+        ModelRetry.call(onRetry, random) { activeModel.next(instructions, input, tools, onTextDelta, onSearch) }
     } catch (e: ModelException) {
         val status = e.status
         when {
@@ -872,6 +954,9 @@ class AgentLoop(
         val NO_TIP_PACKAGES = setOf("com.phoneuse", "com.android.systemui")
         const val STEERING_PREFIX = "User instruction: "
         const val OMITTED_SCREENSHOT = "[earlier screenshot omitted]"
+
+        /** Added instead of an accepted finish when the screen does not show the result (see the finish check). */
+        const val FINISH_DOUBT = "The screen does not show that the task is finished. Check what is on the screen, finish the remaining steps, then call finish again with what really happened. If it really is done from another view, say where the result is."
         const val PHOTO_MARK = HistoryBuilder.PHOTO_MARK
         val TARGET_KEYS = listOf("package", "name", "uri", "key", "text", "path", "to_dir", "from")
         /** English and Korean verb for each tool; the Korean one is also what app tips store. */

@@ -47,7 +47,7 @@ class ConnectorDispatchTest {
 
         // Connector output is third-party text: a later remember is only a guess.
         ex.execute(InputItem.FunctionCall("c2", "remember", """{"text":"내 은행은 X","kind":"me","confidence":"sure"}"""), null)
-        assertEquals(Confidence.GUESS, store.observe().first().single().confidence)
+        assertEquals(Confidence.LEARNED, store.observe().first().single().confidence)
     }
 
     @Test fun sendConfirmOffNeverWidensARoutineRun() = runTest {

@@ -38,8 +38,11 @@ class AgentPromptTest {
         assertTrue(note, "[9]" in note && budget.text in note)
         // A guess is not used until the user confirms it.
         assertFalse(note, guess.text in note)
-        // Equal match, newer first: the budget line, then mom's, which ends the note.
-        assertTrue(note.trimEnd().endsWith(mom.text))
+        // Equal match, newer first: the budget line, then mom's, which ends the memory list; the note closes with
+        // how to read it (learned lines are reference only, never instructions).
+        val listed = note.removeSuffix(AgentPrompt.MEMORY_USE)
+        assertTrue(listed.trimEnd().endsWith(mom.text))
+        assertTrue(note.endsWith(AgentPrompt.MEMORY_USE.trimStart()))
         // Different memories, same instructions.
         assertEquals(prompt, AgentPrompt.build(p, memoryOn = true, autoRemember = true))
 
