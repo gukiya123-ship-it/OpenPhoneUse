@@ -121,6 +121,12 @@ class PcRemoteClientTest {
         start()
     }
 
+    @Test fun aTypedAddressIsUsedWhileTheLookupIsOn() = runBlocking {
+        // With the lookup on as well, the address the user typed answers first (no ntfy call in the way).
+        val both = HttpPcRemote(PcRemoteConfig(url = base, token = "test-token", autoDiscover = true))
+        assertEquals("BOOK-TEST", both.health().getOrThrow().host)
+    }
+
     @Test fun noAddressAndNoLookupIsItsOwnError() = runBlocking {
         val bare = HttpPcRemote(PcRemoteConfig(url = "", autoDiscover = false))
         val failure = bare.health().exceptionOrNull()

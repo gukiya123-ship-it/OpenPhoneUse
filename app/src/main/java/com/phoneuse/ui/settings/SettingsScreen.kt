@@ -1088,7 +1088,7 @@ private fun PcRemoteDialog(
     var status by remember { mutableStateOf<String?>(null) }
     var statusOk by remember { mutableStateOf(false) }
 
-    fun probe(fillAddress: Boolean) {
+    fun probe() {
         if (busy) return
         busy = true
         status = null
@@ -1099,8 +1099,10 @@ private fun PcRemoteDialog(
             statusOk = result.isSuccess
             status = result.fold(
                 onSuccess = { h ->
-                    if (fillAddress && url.isBlank()) url = remote.endpoint
-                    tr("Connected", "연결됨") + " · " + h.summary()
+                    // The address that answered, not one saved into the field: a saved address would win over the
+                    // lookup and stop following the tunnel when it moves.
+                    val at = remote.endpoint.removePrefix("https://")
+                    tr("Connected", "연결됨") + " · " + at + " · " + h.summary()
                 },
                 onFailure = { e -> tr("Couldn't connect", "연결하지 못했어요") + " · " + (e.message ?: e.toString()) },
             )
@@ -1155,7 +1157,7 @@ private fun PcRemoteDialog(
                     Spacer(Modifier.width(12.dp))
                     Text(
                         tr("Test connection", "연결 테스트"),
-                        Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { probe(fillAddress = true) }
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { probe() }
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         fontSize = 13.sp, color = if (busy) c.textSub else c.accentText, fontWeight = FontWeight.SemiBold,
                     )

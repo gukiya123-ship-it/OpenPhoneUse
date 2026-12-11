@@ -204,18 +204,26 @@ class HttpPcRemote(private val config: PcRemoteConfig) : PcRemote {
 
     /** The address to use now; [fresh] re-reads the ntfy topic even when one was found recently. */
     private suspend fun base(fresh: Boolean = false): String {
-        config.url.trim().trimEnd('/').takeIf { it.isNotEmpty() }?.let { return it }
+        val typed = config.url.trim().trimEnd('/')
+        if (!fresh && typed.isNotEmpty()) return typed
         val known = found
         if (!fresh && known.isNotEmpty() && System.currentTimeMillis() - foundAt < 10 * 60_000L) return known
         if (!config.autoDiscover) {
+            if (typed.isNotEmpty()) return typed
             throw PcRemoteException(
                 tr("No PC address is set. Enter the tunnel address in Settings › PC remote.", "PC 주소가 없어요. 설정 › PC 원격제어에서 터널 주소를 넣어 주세요."),
             )
         }
-        return PcRemote.discover().also {
-            found = it
-            foundAt = System.currentTimeMillis()
+        val discovered = try {
+            PcRemote.discover()
+        } catch (e: PcRemoteException) {
+            // The topic could not be read: an address the user typed may still work, so it is the last resort.
+            if (typed.isNotEmpty()) return typed
+            throw e
         }
+        found = discovered
+        foundAt = System.currentTimeMillis()
+        return discovered
     }
 
     /**
@@ -227,7 +235,8 @@ class HttpPcRemote(private val config: PcRemoteConfig) : PcRemote {
         try {
             return call(first, token())
         } catch (e: PcRemoteException) {
-            if (!e.unreachable || config.url.isNotBlank() || !config.autoDiscover) throw e
+            // The typed address may be a tunnel that has since moved; with the lookup on, it is read again.
+            if (!e.unreachable || !config.autoDiscover) throw e
             val moved = base(fresh = true)
             if (moved == first) throw e
             return call(moved, token())
