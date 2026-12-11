@@ -166,15 +166,29 @@ class AgentHarnessTest {
         assertEquals("open the app's search", session.plan!!.checkpoints.first())
     }
 
-    @Test fun theFinishOfALongTaskIsCheckedOnceAtTheCommanderLevel() = runTest {
-        val model = SharedSupervisor(ArrayDeque(listOf("NOT DONE: the item is not in the cart yet", "OK")))
+    @Test fun theFinishOfALongTaskIsCheckedUpToThreeTimesAtTheCommanderLevel() = runTest {
+        val model = SharedSupervisor(
+            ArrayDeque(
+                listOf(
+                    "NOT DONE: the item is not in the cart yet",
+                    "NOT DONE: still the option sheet, not the cart",
+                    "OK",
+                ),
+            ),
+        )
         val session = HarnessSession(model.factory(), "이어폰 담아줘", complex = true, commander = StepEffort.XHIGH)
         assertTrue(session.verifyDue())
         val first = session.verify("담았어요", screen("장바구니 담기"))
         assertFalse(first!!.ok)
         assertTrue(first.reason!!.contains("not in the cart"))
         assertEquals(listOf(StepEffort.XHIGH), model.levels)
-        // One check per run: the second finish is taken as it comes.
+        // A second and a third finish are checked too: one check was how a half-done task ended on a "done".
+        assertTrue(session.verifyDue())
+        assertFalse(session.verify("담았어요", screen("옵션 선택"))!!.ok)
+        assertTrue(session.verifyDue())
+        assertTrue(session.verify("담았어요", screen("장바구니"))!!.ok)
+        assertEquals(3, model.levels.size)
+        // Three checks is the bound: a fourth finish is taken as it comes.
         assertFalse(session.verifyDue())
         assertNull(session.verify("담았어요", null))
     }

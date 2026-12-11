@@ -123,12 +123,22 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     private var handoffId: Long? = null
     private var handoffAtBottom = false
+
+    /** How far (px) the dock was lifted out of the navigation bar (see [fitDockAboveNavBar]); 0 when it clears it. */
+    private var dockLift = 0
+
+    /** The dock was measured against the navigation bar since the last change of layout: see [fitDockAboveNavBar]. */
+    private var navFitDone = false
     private var movedFrom: Bounds? = null
     private var handoffWindows = HandoffWindows()
     private var handoffSize by mutableStateOf<IntSize?>(null)
     private var passDepth = 0
     private var dockHideDepth = 0
     private var captureDepth = 0
+
+    /** Uptime of the agent's last own action inside the app; the events just after it are not the user's touch. */
+    @Volatile
+    private var agentActionAt = 0L
 
     private var closing = false
     private var panelDraft: PanelDraft? = null
@@ -159,30 +169,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
     private fun addWindows(conversationId: Long?) {
-        val bp = fullScreenParams(touchable = true)
+        val bp = fullScreenParams(touchable = false)
         fitBlockerAboveNavBar(bp)
-        val blockerView = View(service).apply {
-            setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        // A tap on the floating button is the button's, not the user taking the phone: its sheet opens
-                        // so an instruction typed there goes into the run that is working, and the run does not pause.
-                        val bubble = service.bubble
-                        if (bubble != null && bubble.contains(event.rawX, event.rawY)) {
-                            bubble.openPanelFromUser()
-                        } else {
-                            // A finger on the screen holds the run where it is. Letting go resumes it after a short
-                            // grace, so a stray tap no longer leaves a run stopped until Resume is pressed; Pause on
-                            // the dock is still a pause that stays.
-                            bubble?.onOutsideTap()
-                            holdStart()
-                        }
-                    }
-                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> holdRelease()
-                }
-                true
-            }
-        }
+        // The blocker is a full-screen window that takes no touch at all (see DockLayers.blockerTouchable): the user
+        // keeps the screen while a task works. Their touch is noticed from the accessibility events the app's own
+        // controls send (see onUserInteraction), which hold the run for a moment and then let it go on by itself.
+        val blockerView = View(service)
         wm.addView(blockerView, bp)
         blocker = blockerView
         blockerParams = bp
@@ -270,6 +262,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         dockFitInsets = dp.fitInsetsTypes
         dockView.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
             if (r - l != oldR - oldL || b - t != oldB - oldT) positionHandoff()
+            // Measured, not assumed: a device that lays the overlay inside the navigation bar is corrected here.
+            fitDockAboveNavBar()
         }
 
         displayManager.registerDisplayListener(displayListener, main)
@@ -289,6 +283,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         dockParams = null
         inputFocusable = false
         inputTyping = false
+        navFitDone = false
+        dockLift = 0
         main.removeCallbacks(holdResume)
         touchHold.cancel()
         actions.value = null
@@ -381,6 +377,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 withContext(NonCancellableMain) {
                     passDepth = (passDepth - 1).coerceAtLeast(0)
                     if (hidesDock) dockHideDepth = (dockHideDepth - 1).coerceAtLeast(0)
+                    // Its events may still arrive after the gesture returned: those are not the user's touch either.
+                    agentActionAt = android.os.SystemClock.uptimeMillis()
                     applyState()
                 }
             }
@@ -512,6 +510,41 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         main.postDelayed(holdResume, (at - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L))
     }
 
+    /**
+     * The user touched the app the run is working in: hold it at its next step and start the grace again, so that a
+     * scroll or a few taps keep the run waiting and it goes on by itself once the hand leaves (see [TouchHold]).
+     *
+     * The touch is not seen as a finger on a window - the blocker takes none (see [DockLayers.blockerTouchable]) so
+     * the app gets it - but from the accessibility events that touch makes in the app's own controls. The agent's own
+     * gestures make the same events, so anything inside a pass-through gesture, or just after one, is not the user.
+     */
+    fun onUserInteraction(packageName: String?, type: Int) {
+        if (!shown || closing || captureDepth > 0) return
+        if (type !in USER_TOUCH_EVENTS) return
+        // Our own dock, its sheet and the system's windows are not the app's screen.
+        if (packageName == null || packageName == service.packageName) return
+        onMain {
+            if (!shown || closing || !blocking) return@onMain
+            val now = android.os.SystemClock.uptimeMillis()
+            if (passDepth > 0 || now - agentActionAt < AGENT_ACTION_TAIL_MS) return@onMain
+            // The hand went on the phone: a menu the floating button unfolded folds away, as an outside tap did.
+            service.bubble?.onOutsideTap()
+            // The run is held from this touch and the grace counts from it, so a scroll keeps it waiting and it goes
+            // on by itself once the hand leaves (explicit Pause is the user's to keep; see TouchHold).
+            if (touchHold.touch(now)) onHoldPause()
+            main.removeCallbacks(holdResume)
+            main.postDelayed(holdResume, TouchHold.GRACE_MS)
+        }
+    }
+
+    /**
+     * The agent itself just acted inside the app (typed, pressed a key, used an accessibility action): the events that
+     * follows are not the user's touch, so they must not hold the run. Called from the device controller.
+     */
+    override fun markAgentAction() {
+        agentActionAt = android.os.SystemClock.uptimeMillis()
+    }
+
     private fun setHandoff(id: Long?) {
         if (!shown || handoffId == id) return
         val params = dockParams ?: return
@@ -522,6 +555,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         handoffSize = null
         params.y = 0
         params.x = 0
+        dockLift = 0
         params.width = if (id == null) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
         params.gravity = if (id == null) Gravity.BOTTOM else Gravity.TOP or Gravity.CENTER_HORIZONTAL
         // Handoff positions use display coordinates. Apply the safe insets once, in positionHandoff.
@@ -535,6 +569,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             inputTyping = false
             service.refreshIgnoredWindows()
             positionHandoff()
+        } else {
+            // Back at the bottom: the navigation bar is measured again once it is laid out there.
+            navFitDone = false
+            fitDockAboveNavBar()
         }
         applyState()
     }
@@ -659,11 +697,44 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
     /** Re-applies layout params after a display change (fold/unfold, rotation). */
+    /**
+     * Keeps the dock out of the system navigation bar (home, back and recents). `fitInsetsTypes` already asks the system
+     * for that, and on most devices it is enough; on some (Samsung's overlay windows) an accessibility overlay is laid
+     * out inside the bar anyway, and the home button ends up under the dock. So the dock is measured where it really is
+     * and lifted by the overlap ([OverlayGeometry.dockLift]); once it clears the bar the measurement is 0 and nothing
+     * moves. Main thread.
+     */
+    private fun fitDockAboveNavBar() {
+        if (!shown || navFitDone) return
+        val p = dockParams ?: return
+        val v = dock ?: return
+        // The hand-off bar lives at the top; its placement is computed against the windows it must avoid.
+        if (handoffId != null) return
+        if (v.visibility != View.VISIBLE || v.height == 0) return
+        // Measured once per layout configuration: after the lift the dock clears the bar, so measuring again would
+        // read 0 and put it back, and the two would chase each other for ever.
+        navFitDone = true
+        val metrics = wm.currentWindowMetrics
+        val nav = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        val lift = OverlayGeometry.dockLift(metrics.bounds.height(), nav.bottom, loc[1] + v.height)
+        if (lift <= 0) return
+        dockLift = lift
+        // With the window at the bottom, a positive y moves it up from that edge.
+        p.y = lift
+        update(v, p)
+    }
+
     private fun relayout() {
         positionHandoff()
         blocker?.let { v -> blockerParams?.let { fitBlockerAboveNavBar(it); update(v, it) } }
         border?.let { v -> borderParams?.let { update(v, it) } }
         dock?.let { v -> dockParams?.let { update(v, it) } }
+        // A rotation or a fold moves the bar: measure again after the new frames are laid out.
+        navFitDone = false
+        dockLift = 0
+        onMain { fitDockAboveNavBar() }
     }
 
     private fun fullScreenParams(touchable: Boolean): WindowManager.LayoutParams =
@@ -703,10 +774,24 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         /** A run never holds the screen on longer than this, even if the overlay is never hidden. */
         const val TAG = "PhoneUse"
         const val APPLY_DELAY_MS = 32L
-        /** The longest a gesture waits for the blocker to stop taking touches (a frame that never comes). */
+        /** The longest a gesture waits for the blocker's new flags to reach the screen (a frame that never comes). */
         const val APPLIED_TIMEOUT_MS = 400L
         /** How long a touch mark stays on screen. */
         const val TOUCH_MARK_MS = 700L
+
+        /**
+         * Accessibility events that only a person's own touch makes in an app: a tap, a long press on a control, a
+         * scroll, typing. Used to notice the user's hand while a task works (see onUserInteraction).
+         */
+        val USER_TOUCH_EVENTS = setOf(
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED,
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
+        )
+
+        /** How long after the agent's own action its events may still arrive; inside this they are not the user's. */
+        const val AGENT_ACTION_TAIL_MS = 400L
 
         /** How long the outline of the element being acted on stays (the layer fades it out before this). */
         const val ACTION_SPOT_MS = 1400L

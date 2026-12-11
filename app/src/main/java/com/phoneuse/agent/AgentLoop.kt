@@ -88,8 +88,12 @@ sealed interface AgentEvent {
      */
     data class Shot(val jpeg: ByteArray) : AgentEvent
     data class Usage(val step: Int, val inputTokens: Int, val outputTokens: Int, val millis: Long, val cachedTokens: Int = 0) : AgentEvent
-    /** [stayInApp]: the model's finish said the result is the other app on screen (see ReturnPolicy). */
-    data class Finished(val summary: String, val stayInApp: Boolean = false) : AgentEvent
+    /**
+     * [stayInApp]: the model's finish said the result is the other app on screen (see ReturnPolicy).
+     * [loginWall]: the run stopped on a sign-in screen the user has to finish themselves: the app they were looking
+     * at keeps the screen instead of the chat coming forward (see ReturnPolicy).
+     */
+    data class Finished(val summary: String, val stayInApp: Boolean = false, val loginWall: Boolean = false) : AgentEvent
     /**
      * [code]: the model error's code, when a model call is what failed. [reason]: why the run ended short, for the
      * report the user reads instead of the bare [message].
@@ -325,7 +329,8 @@ class AgentLoop(
         var escalated = false
         // The level a one-time escalation raised the run to (Settings "추론 강도" + one); null = not raised.
         var effortFloor: String? = null
-        var finishAsked = false
+        // How many unfinished finishes were sent back: a wrong "done" goes back to work, up to [MAX_FINISH_CHECKS].
+        var finishChecks = 0
         val stuckNoted = HashSet<String>()
         // Sign-in walls: noted once per screen to the model (how to get past) and to the user (what the run does about
         // it); two steps later on the same wall it is asked to change the approach or hand over instead of tapping on.
@@ -571,7 +576,12 @@ class AgentLoop(
                     input += InputItem.UserText(KEEP_GOING)
                     continue
                 }
-                emit(AgentEvent.Finished(if (text.isBlank()) progress?.summary() ?: text else text))
+                emit(
+                    AgentEvent.Finished(
+                        if (text.isBlank()) progress?.summary() ?: text else text,
+                        loginWall = LoginWall.detect(current) != null,
+                    ),
+                )
                 return
             }
             // The model's own reasoning goes back in, so the next step remembers its plan and what it tried.
@@ -734,10 +744,13 @@ class AgentLoop(
                         ended = true
                         continue
                     }
-                    // Before a finish is accepted, asked once (only for a run that really acted): does the screen
-                    // clearly say it is not done? Then the run goes on with the note instead of ending wrongly.
-                    if (!finishAsked && finishCheck != null && acted && result.finishedOk) {
-                        finishAsked = true
+                    // Before a finish is accepted, asked again and again (only for a run that really acted): does
+                    // the screen clearly say it is not done? Then the run goes on with the note instead of ending
+                    // wrongly. One check that passed and a second that gave up was how a half-done task ended: it is
+                    // refused up to [MAX_FINISH_CHECKS] times, and the bound keeps a screen that never shows the
+                    // result from looping for ever.
+                    if (finishChecks < MAX_FINISH_CHECKS && finishCheck != null && acted && result.finishedOk) {
+                        finishChecks++
                         val doubt = try {
                             finishCheck(
                                 FinishCheck(
@@ -774,10 +787,14 @@ class AgentLoop(
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
                     // not something the user stays to watch, so after working in an app only live media or a call keeps it.
                     val stayHonoured = result.stayInApp && (!worked || executor.playingOrInCall())
+                    // A run that stopped on a sign-in screen leaves it to the user: they finish the sign-in right
+                    // there, so the chat does not take the screen from them (see ReturnPolicy).
+                    val onLoginWall = LoginWall.detect(result.screen ?: current) != null
                     emit(
                         AgentEvent.Finished(
                             if (result.finishedSummary.isBlank()) progress?.summary() ?: result.finishedSummary else result.finishedSummary,
                             stayHonoured,
+                            loginWall = onLoginWall,
                         ),
                     )
                     return
@@ -1136,12 +1153,19 @@ class AgentLoop(
                 "(shorter swipes, or scroll on a part of the screen away from the selected control)."
 
         /** A model call that broke off is sent again this many times before the step fails. */
-        private const val MAX_MODEL_RESUMES = 3
+        private const val MAX_MODEL_RESUMES = 5
         private const val RESUME_DELAY_MS = 1200L
 
-        /** Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. */
-        private const val MAX_EMPTY_REPLIES = 2
-        private const val MAX_CONTINUES = 4
+        /**
+         * Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. A long task
+         * runs over many steps, so a hiccup at the twentieth step must not end one: these limits are generous and the
+         * step limit ([maxSteps]) is what really bounds a run.
+         */
+        private const val MAX_EMPTY_REPLIES = 4
+        private const val MAX_CONTINUES = 12
+
+        /** How many times a finish the screen does not back up is sent back before it is taken as it is. */
+        private const val MAX_FINISH_CHECKS = 3
 
         /** Steps spent on the same sign-in screen before the model is told to change the approach or hand over. */
         private const val STUCK_ON_WALL_STEPS = 2

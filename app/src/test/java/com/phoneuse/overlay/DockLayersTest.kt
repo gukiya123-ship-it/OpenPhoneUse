@@ -23,16 +23,11 @@ class DockLayersTest {
         assertTrue(DockLayers.dockTouchable(dockHideDepth = 0))
     }
 
-    @Test fun theBlockerTakesTouchesWhileTheUserDictates() {
-        // A tap meant for the app must not land in it mid-sentence.
-        assertTrue(DockLayers.blockerTouchable(blocking = true, passDepth = 0))
-    }
-
-    @Test fun aPausedRunLeavesTheScreenToTheApp() {
+    @Test fun theBlockerNeverTakesATouchSoTheScreenStaysTheUsers() {
+        // The user may scroll and tap the app while a task works; their touch is noticed from the app's own
+        // accessibility events instead (see OverlayManager.onUserInteraction).
+        assertFalse(DockLayers.blockerTouchable(blocking = true, passDepth = 0))
         assertFalse(DockLayers.blockerTouchable(blocking = false, passDepth = 0))
-    }
-
-    @Test fun aGesturePassesThroughTheBlocker() {
         assertFalse(DockLayers.blockerTouchable(blocking = true, passDepth = 1))
     }
 }

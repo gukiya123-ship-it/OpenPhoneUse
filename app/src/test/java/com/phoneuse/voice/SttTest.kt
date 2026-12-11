@@ -140,6 +140,22 @@ class SttTest {
         assertEquals("gpt-4o-transcribe", SttModels.DEFAULT)
     }
 
+    @Test fun theRowBesideTheSettingShowsTheModelNameOnOneLine() {
+        // The long label belongs in the choice dialog; beside the setting it folded the row into three lines.
+        assertEquals("GPT-4o Transcribe", SttModels.shortLabel(SttModels.DEFAULT))
+        assertEquals("Transcribe 2 Pro", SttModels.shortLabel("transcribe-2-pro"))
+        assertEquals("Gemini 3.5 Transcribe", SttModels.shortLabel("gemini-3.5-transcribe"))
+        assertEquals("Grok STT", SttModels.shortLabel("grok-stt"))
+        assertEquals("MAI Transcribe 2", SttModels.shortLabel("mai-transcribe-2"))
+        assertEquals("Whisper 1", SttModels.shortLabel("whisper-1"))
+        for (id in SttModels.ALL) {
+            val short = SttModels.shortLabel(id)
+            assertTrue(id, short.isNotBlank() && !short.contains("·") && short.length <= 22)
+        }
+        // An id from a newer build is shown as it is, like label does.
+        assertEquals("whisper-9-future", SttModels.shortLabel("whisper-9-future"))
+    }
+
     @Test fun theDefaultLeadsTheListAndTheRetiredModelIsGone() {
         assertEquals(SttModels.DEFAULT, SttModels.ALL.first())
         assertFalse(SttModels.ALL.contains("whisper-large-v3-turbo"))

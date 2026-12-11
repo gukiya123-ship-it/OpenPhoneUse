@@ -40,6 +40,21 @@ class TouchHold(private val graceMs: Long = GRACE_MS) {
         return at
     }
 
+    /**
+     * A touch the run only knows from the app's events (a tap, a scroll in the app's own controls) at [now]: the run
+     * is held from now and the grace counts from this touch, so a hand that keeps scrolling keeps the run waiting.
+     * Returns true when this started the hold, so the run is asked to wait once (see [OverlayManager.onUserInteraction]).
+     */
+    fun touch(now: Long): Boolean {
+        // Only the events are seen, not the finger leaving: the hand counts as here at this moment, and the grace
+        // counts from it, so a stream of them keeps the run waiting. A hold already counting from an earlier touch is
+        // the same hold, not a new one.
+        val started = resumeAt == null
+        held = false
+        resumeAt = now + graceMs
+        return started
+    }
+
     /** A fired timer: true when the grace has passed and no hand came back in the meantime. */
     fun due(now: Long): Boolean {
         val at = resumeAt ?: return false
@@ -55,7 +70,10 @@ class TouchHold(private val graceMs: Long = GRACE_MS) {
     }
 
     companion object {
-        /** Long enough for a second tap, short enough that the task barely waits for a stray one. */
-        const val GRACE_MS = 1_200L
+        /**
+         * Long enough for a second tap or a scroll the user is still making, short enough that the task barely waits
+         * after their hand leaves: a stray tap costs a pause of under two seconds, not the rest of the task.
+         */
+        const val GRACE_MS = 1_800L
     }
 }

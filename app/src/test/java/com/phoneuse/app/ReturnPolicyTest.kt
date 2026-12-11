@@ -7,12 +7,21 @@ import org.junit.Test
 import com.phoneuse.routine.RoutineRun
 
 class ReturnPolicyTest {
-    @Test fun appRunThatUsedTheDeviceReturnsOnEveryEnding() {
+    @Test fun onlyAFinishedRunBringsTheChatBack() {
         for (source in listOf(Source.APP, Source.CARD)) {
-            for (outcome in RunOutcome.entries) {
-                assertTrue("$source $outcome", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = false, outcome))
+            assertTrue("$source", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = false, RunOutcome.FINISHED))
+            // A run that failed, was stopped, lost the service or stopped at a sign-in screen leaves the app the
+            // user was looking at on screen: the chat coming forward there takes that screen away mid-thought.
+            for (outcome in RunOutcome.entries - RunOutcome.FINISHED) {
+                assertFalse("$source $outcome", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = false, outcome))
             }
         }
+    }
+
+    @Test fun aLoginWallKeepsTheScreenTheUserMustSignInOn() {
+        // The user finishes the sign-in on that very screen; pulling them into the chat loses it for them.
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = false, RunOutcome.LOGIN_WALL))
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = true, RunOutcome.LOGIN_WALL))
     }
 
     @Test fun runWithoutDeviceUseStays() {
@@ -26,9 +35,11 @@ class ReturnPolicyTest {
         assertFalse(ReturnPolicy.shouldReturn(Source.CARD, usedDevice = true, stayInApp = true, RunOutcome.FINISHED))
     }
 
-    @Test fun stayInAppDoesNotApplyToFailures() {
-        assertTrue(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = true, RunOutcome.FAILED))
-        assertTrue(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = true, RunOutcome.CANCELLED))
+    @Test fun stayInAppDoesNotMatterForAnEndingThatIsNotAFinish() {
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = true, RunOutcome.FAILED))
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = false, RunOutcome.FAILED))
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = false, RunOutcome.CANCELLED))
+        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = false, RunOutcome.SERVICE_LOST))
     }
 
     @Test fun assistRunsNeverReturn() {

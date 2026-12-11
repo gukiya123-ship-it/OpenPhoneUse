@@ -72,6 +72,21 @@ object SttModels {
         "whisper-1" -> "Whisper 1 · 예전 모델"
         else -> id
     }
+
+    /**
+     * The model's own name, for a row that shows the current choice beside its setting: one line, no description. The
+     * long [label] beside the setting folded into two or three lines and pushed the row out of shape.
+     */
+    fun shortLabel(id: String): String = when (id) {
+        "gpt-4o-transcribe" -> "GPT-4o Transcribe"
+        "transcribe-2-pro" -> "Transcribe 2 Pro"
+        "whisper-large-v3-turbo" -> "Whisper Large v3 Turbo"
+        "grok-stt" -> "Grok STT"
+        "mai-transcribe-2" -> "MAI Transcribe 2"
+        "gemini-3.5-transcribe" -> "Gemini 3.5 Transcribe"
+        "whisper-1" -> "Whisper 1"
+        else -> id
+    }
 }
 
 /**

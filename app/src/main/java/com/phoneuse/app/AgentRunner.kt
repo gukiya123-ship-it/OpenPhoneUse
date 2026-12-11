@@ -907,7 +907,8 @@ class AgentRunner(
                     is AgentEvent.Finished -> {
                         finishing = true
                         st.reply = WebSearch.stripMarks(event.summary)
-                        st.outcome = RunOutcome.FINISHED
+                        // A finish called on a sign-in screen leaves the user on that screen instead of the chat.
+                        st.outcome = if (event.loginWall) RunOutcome.LOGIN_WALL else RunOutcome.FINISHED
                         st.stayInApp = event.stayInApp
                     }
                     is AgentEvent.Failed -> {
@@ -1190,7 +1191,7 @@ class AgentRunner(
         val answer = e.reply
         // Not on the "Stopped" reply of a Stop that came just after the failure.
         val usageLimit = !e.cancelled && e.failureCode == ModelException.PLAN_USAGE_LIMIT
-        if (e.outcome == RunOutcome.FINISHED) liftPlanPause()
+        if (e.outcome == RunOutcome.FINISHED || e.outcome == RunOutcome.LOGIN_WALL) liftPlanPause()
         if (id != null && answer != null) {
             try {
                 val cited = synchronized(e.sources) { e.sources.values.toList() }
@@ -1270,7 +1271,9 @@ class AgentRunner(
         _liveSteps.value = emptyList()
         _liveShots.value = emptyMap()
         _liveSearches.value = 0
-        // A run from the chat that operated another app brings the chat back, showing the reply.
+        // A run from the chat that operated another app brings the chat back only when it finished there (see
+        // ReturnPolicy): a failure, a stop or a sign-in wall leaves the user on the app they were looking at, with
+        // the reply as a notification.
         val usedDevice = e.deviceUsed && !uiVisible.value
         val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
         // Finish any open dictation before bringing another activity forward or reading the reply aloud.

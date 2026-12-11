@@ -55,7 +55,15 @@ fun reduce(state: AgentUiState, event: AgentEvent): AgentUiState = when (event) 
     // The run now operates the phone: the dock folds to one line so the app's own screen stays visible.
     AgentEvent.DeviceUse -> state.copy(compact = true)
     is AgentEvent.Shot -> state
-    is AgentEvent.Finished -> withLine(state.copy(phase = AgentPhase.IDLE, card = null, compact = false), tr("Done: ${event.summary}", "완료: ${event.summary}"))
+    is AgentEvent.Finished -> withLine(
+        state.copy(phase = AgentPhase.IDLE, card = null, compact = false),
+        // A run that stopped on a sign-in screen keeps it on screen: the line says what is left to the user.
+        if (event.loginWall) {
+            tr("Sign-in needed · finish it on this screen", "로그인이 필요해요 · 이 화면에서 마무리해 주세요")
+        } else {
+            tr("Done: ${event.summary}", "완료: ${event.summary}")
+        },
+    )
     is AgentEvent.Failed -> withLine(state.copy(phase = AgentPhase.IDLE, card = null, compact = false), tr("Failed: ${event.message}", "실패: ${event.message}"))
     AgentEvent.Cancelled -> withLine(state.copy(phase = AgentPhase.IDLE, card = null, compact = false), tr("Stopped", "중단됨"))
 }

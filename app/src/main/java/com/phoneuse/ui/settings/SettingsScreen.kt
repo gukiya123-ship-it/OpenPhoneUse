@@ -532,7 +532,8 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setSttEnabled(v) } }
                 ValueRow(
                     tr("AI speech model", "AI 음성 인식 모델"),
-                    com.phoneuse.voice.SttModels.label(sttModel),
+                    // The model's own name on one line; the description stays in the choice dialog.
+                    com.phoneuse.voice.SttModels.shortLabel(sttModel),
                     onClick = { choice = Choice.STT_MODEL },
                     sub = if (sttKey.isNotBlank()) {
                         tr("Korean + names prompt on every take", "한국어와 이름 힌트를 함께 보내요")
@@ -1548,7 +1549,15 @@ private fun ValueRow(
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(dot))
             Spacer(Modifier.width(6.dp))
         }
-        Text(value, style = if (mono) MonoStyle else TextStyle.Default, fontSize = 13.5.sp, color = c.textSub)
+        Text(
+            value,
+            style = if (mono) MonoStyle else TextStyle.Default,
+            fontSize = 13.5.sp,
+            color = c.textSub,
+            // One line beside its setting: a long name must not fold the row into three.
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Text(" ›", fontSize = 13.5.sp, color = c.textSub)
     }
 }

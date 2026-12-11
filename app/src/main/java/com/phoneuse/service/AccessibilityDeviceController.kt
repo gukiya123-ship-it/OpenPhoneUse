@@ -561,6 +561,8 @@ class AccessibilityDeviceController(
 
     override suspend fun setText(node: UiNode, text: String): Boolean {
         val s = service()
+        // Its text-changed event is the agent's own, not a finger on the screen (see OverlayManager.onUserInteraction).
+        overlay?.markAgentAction()
         // A field below the fold is brought up smoothly first; typing into an off-screen field lands nowhere.
         if (!SmoothScroll.isInside(SmoothScroll.safeArea(displayBox(s)), node.bounds) && !reveal(node)) return false
         val reader = AccessibilityTreeReader(s)
@@ -588,6 +590,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {
+        overlay?.markAgentAction()
         val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
         return live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
     }
@@ -595,6 +598,8 @@ class AccessibilityDeviceController(
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
         val s = service()
         if (direction !in DIRECTIONS) return false
+        // A scroll it does itself (a gesture or the accessibility action below) is not the user scrolling.
+        overlay?.markAgentAction()
         val display = displayBounds(s)
         // Like a finger: 22%-45% of the box per swipe, ease-out over 300-600 ms, so the list visibly moves and a
         // form's earlier choice stays put. (The controller draws it as three stroke segments; see line().)
@@ -685,6 +690,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun globalAction(action: GlobalAction): Boolean {
+        overlay?.markAgentAction()
         val code = when (action) {
             GlobalAction.BACK -> AccessibilityService.GLOBAL_ACTION_BACK
             GlobalAction.HOME -> AccessibilityService.GLOBAL_ACTION_HOME

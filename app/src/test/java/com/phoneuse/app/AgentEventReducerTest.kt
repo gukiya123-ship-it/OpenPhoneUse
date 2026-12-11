@@ -40,6 +40,12 @@ class AgentEventReducerTest {
         assertEquals("실패: 앗", x.lines.last())
     }
 
+    @Test fun aFinishOnASignInScreenSaysWhatIsLeftToTheUser() {
+        val wall = reduce(start, AgentEvent.Finished("로그인이 필요해요", loginWall = true))
+        assertEquals(AgentPhase.IDLE, wall.phase)
+        assertEquals("로그인이 필요해요 · 이 화면에서 마무리해 주세요", wall.lines.last())
+    }
+
     @Test fun keepsOnlyLastThreeLines() {
         val s = withLine(withLine(withLine(start, "a"), "b"), "c")
         assertEquals(listOf("a", "b", "c"), s.lines)

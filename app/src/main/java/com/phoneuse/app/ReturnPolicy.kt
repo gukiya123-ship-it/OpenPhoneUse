@@ -3,23 +3,47 @@ package com.phoneuse.app
 import com.phoneuse.i18n.tr
 
 /** How a run ended. */
-enum class RunOutcome { FINISHED, FAILED, CANCELLED, SERVICE_LOST }
+enum class RunOutcome {
+    FINISHED,
 
-/** Whether the OpenPhoneUse chat comes back to the front when a run ends. */
-object ReturnPolicy {
+    /** It ended without the result: a model or tool failure, the step limit, a run that could not go on. */
+    FAILED,
+
+    /** The user stopped it. */
+    CANCELLED,
+
+    /** The accessibility service was turned off under it. */
+    SERVICE_LOST,
+
     /**
-     * A run sent from the chat ([Source.APP]) or a card button ([Source.CARD]) that operated another app
-     * ([usedDevice]: it drove the device and OpenPhoneUse is no longer on screen) returns to the chat however it
-     * ended, unless it finished with [stayInApp] (the result is the other app: music playing, a map it only opened;
-     * AgentLoop drops the model's flag when the run worked inside the app and nothing is playing).
-     * Side-button runs ([Source.ASSIST]) were started from the user's app, so they stay there. Routine runs
-     * ([Source.ROUTINE]) started by themselves: they never pull the user into the app; their result is a
-     * notification and the routine's conversation.
+     * It stopped on a sign-in screen (see com.phoneuse.agent.LoginWall): the user has to sign in on the app's own
+     * screen before anything can go on, and that screen is exactly where they should do it.
      */
+    LOGIN_WALL,
+}
+
+/**
+ * Whether the OpenPhoneUse chat comes back to the front when a run ends.
+ *
+ * Only a run that really finished hands the phone back to the chat ([RunOutcome.FINISHED]) and only when its result
+ * is the answer rather than the other app ([stayInApp]). Everything else leaves the screen where it is:
+ *
+ * - A run that failed, was stopped or stopped at a sign-in screen was working in an app the user was looking at; the
+ *   chat coming forward on top of it takes that screen away mid-thought, and the failure, the stop or the sign-in
+ *   request reaches them as a notification (or the dock's last line) instead.
+ * - A sign-in wall is the clearest case: the user has to sign in on the very screen the run stopped on, so pulling
+ *   them into the chat means they lose it and have to find their way back.
+ *
+ * Side-button runs ([Source.ASSIST]) were started from the user's app, so they stay there. Routine runs
+ * ([Source.ROUTINE]) started by themselves: they never pull the user into the app; their result is a notification and
+ * the routine's conversation.
+ */
+object ReturnPolicy {
+    /** Whether the chat should be brought forward after a run with these facts ended. */
     fun shouldReturn(source: Source, usedDevice: Boolean, stayInApp: Boolean, outcome: RunOutcome): Boolean {
         if (source == Source.ASSIST || source == Source.ROUTINE || !usedDevice) return false
-        if (stayInApp && outcome == RunOutcome.FINISHED) return false
-        return true
+        if (outcome != RunOutcome.FINISHED) return false
+        return !stayInApp
     }
 
     /**

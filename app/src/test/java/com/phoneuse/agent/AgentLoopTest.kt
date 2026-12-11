@@ -86,9 +86,49 @@ class AgentLoopTest {
         dev: FakeDeviceController = FakeDeviceController(listOf(snap)),
         helper: ModelClient? = null,
         gate: FakeUserGate = FakeUserGate(),
+        finishCheck: (suspend (FinishCheck) -> Boolean)? = null,
     ): Rig {
         val steering = SteeringQueue()
-        return Rig(dev, steering, AgentLoop(model, ToolExecutor(dev, gate), steering, maxSteps, helperModel = helper))
+        return Rig(
+            dev, steering,
+            AgentLoop(model, ToolExecutor(dev, gate), steering, maxSteps, helperModel = helper, finishCheck = finishCheck),
+        )
+    }
+
+    @Test fun aFinishTheScreenDisputesIsSentBackUpToThreeTimesNotOnce() = runTest {
+        var checks = 0
+        val model = FakeModelClient(listOf(tap(), finish(), finish(), finish(), finish()))
+        val events = rig(model, finishCheck = { checks++; true }).loop.run(emptyList(), "t", observeFirst = true).toList()
+        // One check that passed and a second that gave up was how a half-done task ended: the run goes back to work
+        // every time the screen says it is not done, up to the bound, and the bound ends a screen that never shows it.
+        assertEquals(3, checks)
+        assertEquals(3, model.inputs.count { input -> input.any { it is InputItem.UserText && it.text.startsWith("The screen does not show") } })
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    @Test fun aFinishTheScreenBacksUpIsTakenAtOnce() = runTest {
+        var checks = 0
+        val model = FakeModelClient(listOf(tap(), finish()))
+        val events = rig(model, finishCheck = { checks++; false }).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(1, checks)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    @Test fun aFinishOnASignInScreenLeavesTheUserThere() = runTest {
+        // The run stopped at a wall: the user signs in on that screen, so the chat must not take it from them.
+        val wall = ScreenSnapshot(
+            "com.app", 1080, 2400,
+            listOf(
+                UiNode(
+                    windowId = 0, path = listOf(0), className = "android.widget.EditText", text = "비밀번호",
+                    contentDescription = null, hint = null, viewId = null, bounds = Bounds(0, 0, 500, 80),
+                    editable = true, password = true,
+                ),
+            ),
+        )
+        val model = FakeModelClient(listOf(finish()))
+        val events = rig(model, dev = FakeDeviceController(listOf(wall))).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(AgentEvent.Finished("완료", stayInApp = false, loginWall = true), events.last())
     }
 
     @Test fun modelCallRestartsWhenScreenChangesWhileItThinks() = runTest {

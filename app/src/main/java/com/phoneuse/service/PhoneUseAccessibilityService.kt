@@ -143,6 +143,9 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         com.phoneuse.virtual.PairingWatch.onEvent(this, e)
         // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
         if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
+        // The user's own touch while a task works: hold it there for a moment, then let it go on by itself from the
+        // screen they left (only events of the app's own controls; the agent's actions are excluded there).
+        overlay?.onUserInteraction(e.packageName?.toString(), type)
         // IdleWaiter keeps only the event types that mean the app's screen changed.
         idleWaiter.onEvent(e.packageName, type, e.windowId, e.className)
     }

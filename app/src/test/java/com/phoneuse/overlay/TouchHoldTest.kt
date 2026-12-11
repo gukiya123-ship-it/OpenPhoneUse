@@ -56,7 +56,21 @@ class TouchHoldTest {
         assertFalse(hold.due(5_000))
     }
 
-    @Test fun theGraceIsLongEnoughForASecondTapAndShortEnoughNotToLeaveTheTaskWaiting() {
-        assertTrue(TouchHold.GRACE_MS in 1_000L..1_500L)
+    @Test fun aTouchThatKeepsComingKeepsTheRunWaitingAndItGoesOnAfterTheLastOne() {
+        val hold = TouchHold(graceMs = 1_800)
+        // A scroll the user is making sends a few of these, each one counting from itself.
+        assertTrue(hold.touch(0))
+        assertFalse(hold.touch(300))
+        assertFalse(hold.touch(900))
+        // The grace counts from the last touch, not the first: the run does not act between them.
+        assertFalse(hold.due(1_800))
+        assertTrue(hold.due(2_700))
+        assertFalse(hold.due(9_000))
+    }
+
+    @Test fun theGraceIsLongEnoughForASecondTapOrAScrollAndShortEnoughNotToLeaveTheTaskWaiting() {
+        // A scroll the user is still making keeps resetting the hold; once their hand is off, the run goes on
+        // within about two seconds on the screen they left.
+        assertTrue(TouchHold.GRACE_MS in 1_500L..2_500L)
     }
 }

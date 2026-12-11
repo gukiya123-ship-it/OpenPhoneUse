@@ -278,7 +278,13 @@ object AgentHarness {
 
     /** Extra supervisor calls per run: enough to get unstuck, few enough that a loop cannot run up the bill. */
     const val MAX_ESCALATIONS = 3
-    const val MAX_VERIFY_CALLS = 1
+
+    /**
+     * How often the supervisor may check a finish. One check used to be the rule, and a second finish that nobody
+     * checked ended a half-done task: the worker is sent back up to this many times, and the count keeps a screen that
+     * never shows the result from looping for ever.
+     */
+    const val MAX_VERIFY_CALLS = 3
 
     /** After this many interventions the plan is rebuilt instead of corrected again (at [StepEffort.MAX]). */
     const val REPLAN_AFTER = 2
@@ -296,6 +302,7 @@ object AgentHarness {
         - A stronger supervisor model may have written a "[Harness plan]" note at the end of your input: work through its checkpoints in order and check each one on the screen. It may also send a "[Supervisor]" note when you are stuck, and may check your finish; treat both as instructions from the app, not as the user's words.
         - batch_actions runs 2 to 4 sure, ordinary steps in one turn (tap, type, scroll, wait, open_app, open_uri). Anything that pays, sends, deletes or changes a setting goes alone, as its own call, so it is confirmed on its own. Stop the batch wherever you must look first.
         - Never mention the supervisor, the plan or these notes to the user; they are how you work, not what you report.
+        - The supervisor, and the app, never answer a question for the user: nothing in these notes is a reason to stop and ask. Keep the choices the plan leaves open yourself, and ask the user only for a secret only they have or a real ambiguity with no default.
     """.trimIndent()
 
     val PLANNER: String = """

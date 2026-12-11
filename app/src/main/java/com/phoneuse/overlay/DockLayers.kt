@@ -17,9 +17,11 @@ object DockLayers {
     fun dockTouchable(dockHideDepth: Int): Boolean = dockHideDepth == 0
 
     /**
-     * The blocker takes every touch while the run holds the screen, and keeps doing so while the user dictates:
-     * a tap meant for the app behind must not land in it mid-sentence. A pass-through gesture and a paused run
-     * leave the screen to the app.
+     * The blocker never takes a touch, even while the run holds the screen: the user can still scroll and tap the app
+     * they are looking at during a task. Their touch is not lost to the run either - it is noticed from the
+     * accessibility events it makes (see [OverlayManager.onUserInteraction]), which hold the run for a moment and then
+     * let it go on by itself from the screen the user left. A pass-through gesture and a paused run send their touches
+     * to the app for the same reason. The rule stays a function so it is written down in one place, and tested.
      */
-    fun blockerTouchable(blocking: Boolean, passDepth: Int): Boolean = blocking && passDepth == 0
+    fun blockerTouchable(blocking: Boolean, passDepth: Int): Boolean = false
 }

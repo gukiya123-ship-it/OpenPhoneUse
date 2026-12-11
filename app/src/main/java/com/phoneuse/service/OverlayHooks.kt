@@ -14,6 +14,12 @@ interface OverlayHooks {
     fun showTouch(x: Int, y: Int, x2: Int? = null, y2: Int? = null, long: Boolean = false) = Unit
 
     /**
+     * The agent itself acted in the app (typed, pressed a key, used an accessibility action). The accessibility events
+     * just after it are not a user's touch, so they must not hold the run (see OverlayManager.onUserInteraction).
+     */
+    fun markAgentAction() = Unit
+
+    /**
      * Shows the element the agent is acting on — an outline around [bounds] with what it is about to do ([verb])
      * and the element's [label] — so the user can see the step on the app's own screen. Visual only; null bounds
      * clears it.

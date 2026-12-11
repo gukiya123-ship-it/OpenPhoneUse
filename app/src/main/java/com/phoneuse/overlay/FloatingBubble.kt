@@ -60,8 +60,9 @@ import kotlin.math.roundToInt
  *
  * The run's own dock still owns the screen while the agent works, but the button does not go dead with it: it is
  * dimmed yet still opens its sheet while the run operates the phone, so an instruction or a correction typed
- * mid-task goes straight into that run (a run that is paused takes it and carries on). Only while a screen is
- * captured does it step out — no touch and no pixel — so it never lands in the agent's view.
+ * mid-task goes straight into that run (a run that is paused takes it and carries on). The run's blocker takes no
+ * touch (see [DockLayers.blockerTouchable]), so this button's own window is what answers a tap on it. Only while a
+ * screen is captured does it step out — no touch and no pixel — so it never lands in the agent's view.
  */
 class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
@@ -173,22 +174,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     }
 
     /**
-     * Whether a touch at these raw screen coordinates is on the button. While the run works, the touch blocker owns
-     * the screen and passes a tap here to [openPanelFromUser] instead of taking it as the user grabbing the phone.
+     * An outside tap during a run: the two buttons fold away (the tap itself is the app's — it is noticed from the
+     * accessibility events the app's controls send, see OverlayManager.onUserInteraction).
      */
-    fun contains(x: Float, y: Float): Boolean {
-        val p = dotParams ?: return false
-        if (closed || dot == null) return false
-        val size = dp(WINDOW_DP)
-        return x >= p.x && x <= p.x + size && y >= p.y && y <= p.y + size
-    }
-
-    /** A tap on the button went through the run's touch blocker: the same as tapping the button itself. */
-    fun openPanelFromUser() {
-        togglePanel()
-    }
-
-    /** An outside tap during a run: the two buttons fold away (the tap itself is the run's, as before). */
     fun onOutsideTap() {
         if (menu != null) removeMenu()
     }
@@ -338,15 +326,15 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     }
 
     /**
-     * False while the agent owns the screen: the button then lets every touch (the agent's own gestures included)
-     * reach what is behind it. A user's tap is still caught — the run's touch blocker recognizes the button's spot
-     * and opens its sheet (see [contains] and [openPanelFromUser]) — so the button answers without standing in the
-     * agent's way.
+     * False while a screen is captured (it must not land in the agent's view or take its tap). While the run merely
+     * works the button stays tappable: the run's blocker takes no touch at all now (see
+     * [DockLayers.blockerTouchable]), so a tap on the button is the button's own — it opens its sheet, and an
+     * instruction or a correction typed there goes straight into the run that is working.
      */
     private fun applyTouchable() {
         val v = dot ?: return
         val p = dotParams ?: return
-        val hidden = busy || capturing
+        val hidden = capturing
         p.flags = if (hidden) {
             p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         } else {

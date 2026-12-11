@@ -37,7 +37,10 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
                 "ask_user",
-                "Ask the user one short question and wait for the answer. Only when truly blocked (see the rules). " +
+                "Ask the user one short question and wait for the answer, shown over the screen they are on. Only when " +
+                    "truly blocked: a secret or check only they have, a final confirmation for something that cannot be " +
+                    "undone, or a real ambiguity with no sensible default. Never for a progress check, an obvious " +
+                    "default, or a choice that is already visible on the screen. " +
                     "The user answers with one tap on an option button (or by voice/typing), so the options must " +
                     "cover the likely answers.",
                 schema(
