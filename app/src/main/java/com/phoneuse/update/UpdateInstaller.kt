@@ -59,11 +59,19 @@ object UpdateInstaller {
     ): File = withContext(Dispatchers.IO) {
         val apk = release.apk ?: throw IOException(tr("This release has no APK", "이 버전에는 APK가 없어요"))
         val dir = folder(context).apply { mkdirs() }
-        // One downloaded APK is all this folder ever holds; an older one would only take space.
-        dir.listFiles()?.forEach { it.delete() }
-
         val file = File(dir, "${safeName(release.tag)}.apk")
         val part = File(dir, "${file.name}.part")
+        // The same release, already downloaded whole and still this app's own signed build: reused as it is. Starting
+        // the same download again would only cost the user data and time (and a second install prompt).
+        val complete = file.isFile && file.length() > 0 && (apk.size <= 0 || file.length() == apk.size)
+        if (complete && reusable(context, release, file)) {
+            // An older version's file is only taking space.
+            dir.listFiles()?.forEach { if (it.name != file.name) it.delete() }
+            return@withContext file
+        }
+        // One downloaded APK is all this folder holds; the .part is rewritten by the download below.
+        dir.listFiles()?.forEach { if (it.name != part.name) it.delete() }
+
         val request = Request.Builder()
             .url(apk.url)
             .header("User-Agent", UpdateChecker.USER_AGENT)
@@ -105,6 +113,13 @@ object UpdateInstaller {
         verify(context, release, file)
         file
     }
+
+    /** Whether [file] is a whole, installable download of [release]: this app's package, a newer build, same key. */
+    private fun reusable(context: Context, release: AppRelease, file: File): Boolean =
+        runCatching {
+            verify(context, release, file)
+            true
+        }.getOrDefault(false)
 
     /** The archive is this app's own package, a build above the installed one, and signed with the same key. */
     private fun verify(context: Context, release: AppRelease, file: File) {

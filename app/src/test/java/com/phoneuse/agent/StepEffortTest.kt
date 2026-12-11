@@ -1,10 +1,13 @@
 package com.phoneuse.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The per-step reasoning policy: a fast worker never runs below MEDIUM, recovery and a planned start at HIGH, and the
- * step after a payment at MAX, all kept inside what the provider takes. */
+/** The per-step reasoning policy: an ordinary step runs at the user's own level (LOW stays LOW through a long message or
+ * one still screen), a real block raises it, recovery and a planned start at HIGH for the levels above LOW, and the step
+ * after a payment at MAX, all kept inside what the provider takes. */
 class StepEffortTest {
 
     @Test fun anUnknownOrBlankSettingReadsAsMedium() {
@@ -19,15 +22,38 @@ class StepEffortTest {
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM))
     }
 
-    @Test fun theSpeedSettingIsStillRaisedWhereAStepNeedsIt() {
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.LOW, recovering = true))
+    @Test fun theSpeedSettingStaysFastUntilTheRunIsReallyBlocked() {
+        // A long message and one still screen are not a reason to leave the user's fastest level.
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, complex = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, recovering = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, planning = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, simple = true))
+        // Two failures or two unchanged screens in a row are: the step thinks harder, then returns to LOW.
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.LOW, blocked = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, blocked = false))
+        // The check after a risky step is above the setting, as before.
         assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.LOW, risky = true))
+        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.LOW, risky = true, blocked = true))
     }
 
-    @Test fun recoveryAndAPlannedStartThinkHarder() {
+    @Test fun blockedMeansTwoInARowEitherWay() {
+        assertTrue(StepEffort.blocked(StepEffort.BLOCKED_FAILURES, 0))
+        assertTrue(StepEffort.blocked(0, StepEffort.BLOCKED_UNCHANGED))
+        assertFalse(StepEffort.blocked(1, 1))
+        assertFalse(StepEffort.blocked(0, 0))
+    }
+
+    @Test fun recoveryAndAPlannedStartThinkHarderAboveLow() {
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, recovering = true))
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, planning = true))
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, complex = true))
+        // A block does not lower the levels that already think harder than HIGH.
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, blocked = true))
+    }
+
+    @Test fun anObviousStepComesDownToLowAboveMedium() {
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.MEDIUM, simple = true))
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.HIGH, simple = true))
     }
 
     @Test fun theSettingAboveHighIsKept() {

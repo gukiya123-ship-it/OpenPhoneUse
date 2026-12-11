@@ -45,6 +45,7 @@ import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuSwitch
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.update.AppRelease
+import com.phoneuse.update.AutoUpdater
 import com.phoneuse.update.ReleaseNotes
 import com.phoneuse.update.SemVer
 import com.phoneuse.update.UpdateChecker
@@ -91,6 +92,8 @@ fun UpdateCard(
 
     fun check(quiet: Boolean = false) {
         if (state is UpdateState.Checking) return
+        // The user asked for this one: a build the automatic check is keeping quiet is offered again from now.
+        if (!quiet) AutoUpdater.forgetOffer(context)
         state = UpdateState.Checking
         scope.launch {
             state = when (val outcome = UpdateChecker(http, current).check()) {

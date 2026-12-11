@@ -577,7 +577,8 @@ class AccessibilityDeviceController(
         val d = displayBounds(s)
         val b = node.bounds.clippedTo(d.width(), d.height())
         if (!tap(b.centerX, b.centerY)) return false
-        delay(200)
+        // Focus lands with the tap on a warmed-up IME; the long fallback wait only slowed every keystroke.
+        delay(120)
         val focused = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val ownWindow = focused.packageName?.toString() == AccessibilityTreeReader.OWN_PACKAGE
         if (focused.isPassword || !focused.isEditable || ownWindow) return false

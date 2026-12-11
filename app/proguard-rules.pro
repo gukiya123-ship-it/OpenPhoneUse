@@ -25,3 +25,30 @@
 # rename or drop them; the model configs are read through their getters from C++.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -dontwarn com.k2fsa.sherpa.onnx.**
+
+# kotlinx.serialization: a serializer is found by reflection through its class's Companion and the generated
+# `$$serializer`, which no static reference names.
+-keepclassmembers class **$$serializer { *; }
+-keepclasseswithmembers class * {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+
+# okhttp: the platform class (TLS provider, Android version) is chosen at runtime by name; okio sits under it.
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keepclassmembers class okhttp3.internal.platform.** { *; }
+
+# retrofit: only the annotations on its interfaces are read, at runtime, so they must survive shrinking.
+-dontwarn retrofit2.**
+-keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations, AnnotationDefault
+-keep,allowobfuscation,allowshrinking interface retrofit2.Call
+-keep,allowobfuscation,allowshrinking class retrofit2.Response
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation
+
+# Compose: the compiler keeps the @Composable entry points and its own runtime rules ship with the libraries; the
+# annotations below are the only ones read back at runtime.
+-keepattributes *Annotation*, RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
+-dontwarn androidx.compose.**

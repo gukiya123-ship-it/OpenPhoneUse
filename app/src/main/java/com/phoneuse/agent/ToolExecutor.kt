@@ -298,6 +298,9 @@ class ToolExecutor(
     private var localSteps = 0
     private var lastLocalAt = 0L
 
+    /** Ad pages closed by the app itself in this run (see [AdTab]); past [MAX_AD_TABS] the model handles them. */
+    private var adTabs = 0
+
     /** Whether another [LocalUiStep] click may be taken now. */
     private fun localStepAllowed(now: Long): Boolean =
         localSteps < MAX_LOCAL_STEPS && (localSteps == 0 || now - lastLocalAt >= LOCAL_STEP_COOLDOWN_MS)
@@ -1222,9 +1225,10 @@ class ToolExecutor(
         }
         clock.settled(sinceMs(waitStart), how)
         val readStart = System.nanoTime()
+        val before = baseline?.packageName
         var screen = readTree()
         var cleared = 0
-        while (cleared < 2) {
+        while (cleared < MAX_CLEARS) {
             val popup = screen.popup
             if (popup != null) {
                 if (!device.click(popup.close, false)) break
@@ -1238,16 +1242,34 @@ class ToolExecutor(
             // A step the screen itself makes unambiguous, with no model call: a permission grant over the app being
             // operated, or an intro page's one way on (see [LocalUiStep]). Never on a screen that says anything about
             // money, a send or a deletion, and bounded per run.
-            val local = LocalUiStep.find(screen) ?: break
-            if (!localStepAllowed(System.currentTimeMillis())) break
-            if (!device.click(local.node, false)) break
-            localSteps++
-            lastLocalAt = System.currentTimeMillis()
-            cleared++
-            lastRead = null
-            device.settleAfterAction(screen.text, SettleKind.ACTION)
-            seenInterruptions = device.interruptions()
-            screen = readTree()
+            val local = LocalUiStep.find(screen)
+            if (local != null) {
+                if (!localStepAllowed(System.currentTimeMillis())) break
+                if (!device.click(local.node, false)) break
+                localSteps++
+                lastLocalAt = System.currentTimeMillis()
+                cleared++
+                lastRead = null
+                device.settleAfterAction(screen.text, SettleKind.ACTION)
+                seenInterruptions = device.interruptions()
+                screen = readTree()
+                continue
+            }
+            // An ad or redirect that opened a page of its own (a browser tab, a store page) while we acted: one back
+            // returns to the task, so the model never spends a step on the ad (see [AdTab]). Bounded per run.
+            if (afterTool != null && adTabs < MAX_AD_TABS &&
+                AdTab.opened(screen.packageName, screen.text, before, afterTool in OPENER_TOOLS) &&
+                device.globalAction(GlobalAction.BACK)
+            ) {
+                adTabs++
+                cleared++
+                lastRead = null
+                device.settleAfterAction(screen.text, SettleKind.ACTION)
+                seenInterruptions = device.interruptions()
+                screen = readTree()
+                continue
+            }
+            break
         }
         clock.read(sinceMs(readStart), screen.text.length)
         if (remaining > 0) watch = ScreenWatch(screen.text.hashCode(), remaining, ScreenJournal.fingerprint(screen))
@@ -1479,6 +1501,15 @@ class ToolExecutor(
         /** Steps of the app's own (see [LocalUiStep]) in one run; past this the model handles such screens. */
         private const val MAX_LOCAL_STEPS = 4
 
+        /** Screens the app clears by itself (a popup, a local step, an ad tab) before giving the screen to the model. */
+        private const val MAX_CLEARS = 3
+
+        /** Ad pages closed by a back press in one run (see [AdTab]). */
+        private const val MAX_AD_TABS = 6
+
+        /** The tools that open an app or a link on purpose: their screens are never closed by themselves. */
+        private val OPENER_TOOLS = setOf("open_app", "open_uri", "open_route")
+
         /** The least time between two such steps, so a screen read wrongly is not clicked over and over. */
         private const val LOCAL_STEP_COOLDOWN_MS = 15_000L
 
@@ -1593,7 +1624,7 @@ class ToolExecutor(
         /** wait_for: how long it may wait, and how often the live tree is read while it does. */
         private const val DEFAULT_WAIT_FOR_MS = 8000
         private const val MAX_WAIT_FOR_MS = 30000
-        private const val POLL_MS = 250L
+        private const val POLL_MS = 120L
 
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0

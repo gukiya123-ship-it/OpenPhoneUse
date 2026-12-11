@@ -68,6 +68,17 @@ class AutoUpdaterTest {
         assertFalse(AutoUpdater.due(auto = false, lastCheckAt = 0, now = 1_000))
     }
 
+    /** A build offered once is not downloaded and shown again on every launch: the device remembers it for 12 hours. */
+    @Test fun anOfferedBuildStaysQuietAcrossRestarts() {
+        val now = 1_700_000_000_000L
+        assertTrue(AutoUpdater.shouldOffer("0.0.46", null, 0L, now))
+        assertTrue(AutoUpdater.shouldOffer("0.0.46", "", 0L, now))
+        assertFalse(AutoUpdater.shouldOffer("0.0.46", "0.0.46", now, now + 60_000))
+        // Twelve hours later, or with a newer build, it is offered again; a manual check forgets it outright.
+        assertTrue(AutoUpdater.shouldOffer("0.0.46", "0.0.46", now, now + AutoUpdater.OFFER_COOLDOWN_MS))
+        assertTrue(AutoUpdater.shouldOffer("0.0.47", "0.0.46", now, now + 1_000))
+    }
+
     /** The default a fresh install starts with (Settings \"자동 업데이트\"): automatic update is on. */
     @Test fun automaticUpdateIsOnByDefault() {
         assertTrue(com.phoneuse.app.SettingsStore.DEFAULT_AUTO_UPDATE)

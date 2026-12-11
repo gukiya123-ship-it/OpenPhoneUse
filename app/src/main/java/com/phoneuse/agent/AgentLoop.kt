@@ -484,10 +484,12 @@ class AgentLoop(
             var resumes = 0
             // What this step needs (see StepEffort): ordinary work at MEDIUM, recovery and a planned start at HIGH,
             // the step after a payment or send at MAX; all inside what the provider takes ([StepEffort.clamp]).
+            // A LOW run keeps its speed until it is really blocked (two failures or two still screens in a row).
             val wanted = StepEffort.of(
                 effort, planning = step == 1 && harness?.plan != null,
                 recovering = consecutiveFailures > 0 || unchanged > 0 || restarts > 0 || resumes > 0,
                 complex = message.length >= TaskComplexity.LONG_CHARS, risky = executor.takeRisk() != null,
+                blocked = StepEffort.blocked(consecutiveFailures, unchanged),
                 // A mechanical step that came back OK onto a short screen needs no thought to act on.
                 simple = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
                     SimpleStep.of(lastTool, lastOutput, current),

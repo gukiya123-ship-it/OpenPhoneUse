@@ -25,6 +25,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The rules that keep it from being a nuisance:
  * - one check per app version per session: a version this process already handled (offered, downloading, waiting for
  *   the install permission) is not handled again, and a check that fails is not retried on every resume;
+ * - a build that was offered once stays quiet across restarts: the version and the time are kept on the device, and
+ *   the same build is not downloaded and shown again for [OFFER_COOLDOWN_MS] (a restart, a decline or leaving the
+ *   install screen does not bring it back); "설정 > 정보 > 업데이트 확인" forgets it at once, on purpose;
  * - a resume asks again, but at most once every [RECHECK_MS]: coming back to the app after the update was published
  *   finds it without a restart, while flicking between apps does not turn into a stream of GitHub calls;
  * - Android installs nothing silently for an ordinary app: the app downloads and opens the system's own "설치"
@@ -42,6 +45,13 @@ object AutoUpdater {
 
     /** How long after a check that found nothing (or failed) the next resume may ask GitHub again. */
     const val RECHECK_MS = 120_000L
+
+    /** How long a build that was already offered stays quiet, so a restart does not download and show it again. */
+    const val OFFER_COOLDOWN_MS = 12 * 60 * 60 * 1000L
+
+    private const val PREFS = "auto_updates"
+    private const val KEY_OFFERED_VERSION = "offered_version"
+    private const val KEY_OFFERED_AT = "offered_at"
 
     sealed interface State {
         data object Idle : State
@@ -95,14 +105,20 @@ object AutoUpdater {
                 val current = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
                 _state.value = State.Checking
                 when (val outcome = UpdateChecker(http, current).check()) {
-                    is UpdateChecker.Outcome.Available ->
-                        // Only the release this process actually offers is remembered: a second resume finds the
-                        // same tag handled and stays quiet instead of downloading it again.
-                        if (session.claim(outcome.release.version.toString())) {
-                            download(app, http, outcome.release)
-                        } else {
+                    is UpdateChecker.Outcome.Available -> {
+                        val version = outcome.release.version.toString()
+                        val now = System.currentTimeMillis()
+                        val prefs = prefs(app)
+                        val offered = prefs.getString(KEY_OFFERED_VERSION, null)
+                        val offeredAt = prefs.getLong(KEY_OFFERED_AT, 0L)
+                        if (!shouldOffer(version, offered, offeredAt, now) || !session.claim(version)) {
+                            // Same build, already offered recently: silent across restarts, not downloaded again.
                             _state.value = State.Idle
+                        } else {
+                            prefs.edit().putString(KEY_OFFERED_VERSION, version).putLong(KEY_OFFERED_AT, now).apply()
+                            download(app, http, outcome.release)
                         }
+                    }
                     // Nothing to install, or the check failed: stay silent, and let a resume [RECHECK_MS] later ask again.
                     else -> {
                         session.settled()
@@ -152,6 +168,22 @@ object AutoUpdater {
     /** Whether the app should ask GitHub now: the setting is on, and the last check is older than [recheckMs]. */
     fun due(auto: Boolean, lastCheckAt: Long, now: Long, recheckMs: Long = RECHECK_MS): Boolean =
         auto && (lastCheckAt <= 0L || now - lastCheckAt >= recheckMs)
+
+    /**
+     * Whether [version] may be offered again: never offered on this device, a different version, or
+     * [OFFER_COOLDOWN_MS] after the last offer. Restarts read this from the device, so a declined install does not
+     * come back every launch.
+     */
+    fun shouldOffer(version: String, offeredVersion: String?, offeredAt: Long, now: Long): Boolean =
+        offeredAt <= 0L || offeredVersion.isNullOrBlank() || offeredVersion != version.trim() ||
+            now - offeredAt >= OFFER_COOLDOWN_MS
+
+    /** A manual "업데이트 확인" forgets the cooldown, so the next check may offer the build again. */
+    fun forgetOffer(context: Context) {
+        prefs(context.applicationContext).edit().remove(KEY_OFFERED_VERSION).remove(KEY_OFFERED_AT).apply()
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private suspend fun download(context: Context, http: OkHttpClient, release: AppRelease) {
         val declared = release.apk?.size ?: 0L

@@ -10,10 +10,12 @@ package com.phoneuse.agent
  *
  * - an ordinary step (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at
  *   the level the user chose: a user who picked [LOW] gets a real [LOW] for the fastest run, with no floor raising
- *   it back to [MEDIUM];
+ *   it back to [MEDIUM], through the whole run as long as nothing is blocked;
  * - a step whose next move is plainly simple ([SimpleStep]: a mechanical step came back OK and the screen it left
  *   has only a handful of controls) runs at [LOW], the fastest level, so the step a user is watching answers sooner;
  *   a user who chose [HIGH] or more never comes down to it, and the step after it goes back up;
+ * - at [LOW] nothing raises the step but a real block ([blocked]: two failures or two unchanged screens in a row) or
+ *   the check after a risky step: a long message or one unchanged screen never costs the user their fast run;
  * - a step that has to recover (the step before failed, changed nothing, was stopped or came back to a known screen),
  *   the first step of a request worth a plan, and any choice between similar candidates run at [HIGH];
  * - the step after a payment, a send, a deletion or a security change runs at [MAX]: it is the step that checks that
@@ -54,12 +56,24 @@ object StepEffort {
     /** [setting] as one of the five names. */
     fun normalize(setting: String?): String = ORDER[rank(setting)]
 
+    /** Failures in a row that mean the run is blocked, not just taking a step it has not seen before. */
+    const val BLOCKED_FAILURES = 2
+
+    /** Steps in a row that changed nothing, from which the run is blocked in the same way. */
+    const val BLOCKED_UNCHANGED = 2
+
+    /** Whether the run is really stuck, so even [LOW] is worth raising: two failures or two still screens in a row. */
+    fun blocked(failures: Int, unchanged: Int): Boolean =
+        failures >= BLOCKED_FAILURES || unchanged >= BLOCKED_UNCHANGED
+
     /**
      * The worker's budget for one step. [setting] is the user's choice and is used as given: [LOW] runs ordinary
-     * steps at low; the harder levels are raised only where a step needs them and then drop back. [planning] the
+     * steps at low, and keeps them there however long the message or however many single unchanged screens, until
+     * [blocked]; the harder levels are raised only where a step needs them and then drop back. [planning] the
      * first step of a request worth a plan, [recovering] a step after one that failed, changed nothing, was stopped or
      * came back to a screen already seen, [complex] a request long enough to need thought, [risky] the step right
-     * after a payment, send or deletion, [simple] a step whose next move is obvious (see [SimpleStep]).
+     * after a payment, send or deletion, [simple] a step whose next move is obvious (see [SimpleStep]), [blocked]
+     * the run really is stuck (two failures or two unchanged screens in a row).
      */
     fun of(
         setting: String,
@@ -68,14 +82,20 @@ object StepEffort {
         complex: Boolean = false,
         risky: Boolean = false,
         simple: Boolean = false,
+        blocked: Boolean = false,
     ): String {
         val base = normalize(setting)
+        val low = rank(base) <= rank(LOW)
         return when {
             risky -> MAX
             rank(base) >= rank(HIGH) -> base
+            // Two failures or two still screens in a row: even the fastest setting is worth one harder step.
+            blocked -> HIGH
+            // The user's fastest setting stays fastest through a long message or one still screen.
+            low -> base
             planning || recovering || complex -> HIGH
             // Only a step the user's own budget already puts below HIGH comes down to LOW.
-            simple && rank(base) < rank(HIGH) -> LOW
+            simple -> LOW
             else -> base
         }
     }
