@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 38
-        versionName = "0.0.38"
+        versionCode = 39
+        versionName = "0.0.39"
     }
 
     // The release key stays outside the repository: in ~/.openphoneuse/keystore.properties on the maintainer's

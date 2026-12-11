@@ -3,6 +3,7 @@ package com.phoneuse.agent
 import android.content.Context
 import com.phoneuse.files.FileTools
 import com.phoneuse.model.ToolSpec
+import com.phoneuse.pc.PcRemote
 import com.phoneuse.screen.CompressedScreen
 import kotlinx.serialization.json.JsonObject
 
@@ -84,4 +85,6 @@ class ToolDeps internal constructor(
     val jev: JevJudge? = null,
     /** Settings "실행 중 배운 내용 바로 활용": what the run learns from a screen is used, not held as a guess. */
     val learnLive: Boolean = true,
+    /** The user's PC remote agent (Settings › PC 원격제어) for the pc_aside tools; null = not set up. */
+    val pc: PcRemote? = null,
 )

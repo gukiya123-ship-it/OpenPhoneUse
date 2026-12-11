@@ -1,5 +1,6 @@
 package com.phoneuse.ui.settings
 
+import com.phoneuse.agent.ScreenshotMode
 import com.phoneuse.i18n.tr
 import com.phoneuse.app.AssistAction
 import com.phoneuse.app.AuthMode
@@ -8,7 +9,6 @@ import com.phoneuse.app.FontSize
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.QuietHours
 import com.phoneuse.app.ReasoningEffort
-import com.phoneuse.app.ScreenContent
 import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
@@ -29,7 +29,11 @@ val VOICE_LABELS get() = listOf(VoiceLanguage.KOREAN to "한국어", VoiceLangua
 
 /** "AI 음성 인식 모델": the models of the transcription endpoint, the default first. */
 val STT_LABELS get() = com.phoneuse.voice.SttModels.ALL.map { it to com.phoneuse.voice.SttModels.label(it) }
-val SCREEN_LABELS get() = listOf(ScreenContent.ALL to tr("Everything", "전부"), ScreenContent.TEXT_ONLY to tr("Text only", "글자만"))
+val SCREEN_LABELS get() = listOf(
+    ScreenshotMode.AUTO to tr("Auto", "자동"),
+    ScreenshotMode.ALWAYS to tr("Always on", "항상 켜짐"),
+    ScreenshotMode.OFF to tr("Off", "끄기"),
+)
 
 /**
  * Settings "상위 지휘 모델": the same model at a higher reasoning level (the default, ""), or another model of the

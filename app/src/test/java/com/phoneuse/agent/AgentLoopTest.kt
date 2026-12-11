@@ -569,6 +569,27 @@ class AgentLoopTest {
         assertTrue(seen.toString(), seen.none { it is AgentEvent.Finished })
     }
 
+    @Test fun aPictureTheModelAskedForItselfIsSentEvenWhenNothingChanged() = runTest {
+        // Auto mode's escape hatch: the model asks to see the screen, and the same unchanged screen still arrives
+        // as a picture (only the newest picture is kept; the earlier one becomes a placeholder).
+        val look = call("get_screen", """{"screenshot":true}""")
+        val plain = call("get_screen", "{}")
+        val model = FakeModelClient(listOf(turn(look), turn(plain), turn(look), finish()))
+        rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
+        fun pictures(i: Int) = model.inputs[i].count { it is InputItem.UserImage }
+        fun replaced(i: Int) = model.inputs[i].count { it is InputItem.UserText && "earlier screenshot omitted" in it.text }
+        assertEquals(1, pictures(0))
+        // The model asked: a new picture, the first one replaced.
+        assertEquals(1, pictures(1))
+        assertEquals(1, replaced(1))
+        // A plain look at the same screen: nothing changed, so no copy is sent.
+        assertEquals(1, pictures(2))
+        assertEquals(1, replaced(2))
+        // Asked again: the picture comes again.
+        assertEquals(1, pictures(3))
+        assertEquals(2, replaced(3))
+    }
+
     @Test fun observeFirstFalseSendsNoScreen() = runTest {
         val model = FakeModelClient(listOf(finish()))
         val r = rig(model)

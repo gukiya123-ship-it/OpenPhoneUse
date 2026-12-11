@@ -128,9 +128,61 @@ class ToolExecutorTest {
 
     @Test fun textOnlySettingKeepsScreenshotsOut() = runTest {
         val sparse = snap("A")
-        val ex = ToolExecutor(FakeDeviceController(listOf(sparse, sparse)), FakeUserGate(), screenshots = false)
+        val ex = ToolExecutor(FakeDeviceController(listOf(sparse, sparse)), FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
         assertNull(ex.observe().screenshot)
         assertTrue(ex.execute(call("screenshot", "{}"), null).output.startsWith("ERROR: screenshots are off"))
+    }
+
+    @Test fun autoModeLeavesARichScreenAsTextAlone() = runTest {
+        // Four named controls: the list carries the screen, so no picture and no capture at all.
+        val device = FakeDeviceController(listOf(base, base))
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val first = ex.observe()
+        assertNull(first.screenshot)
+        val tap = ex.observe()
+        assertNull(tap.screenshot)
+        assertTrue(device.marks.toString(), device.marks.isEmpty())
+    }
+
+    @Test fun autoModeAddsThePictureWhereTheTreeCannotNameTheScreen() = runTest {
+        // Buttons with no name at all (a canvas, a photo, a web view): the picture is what there is to act by.
+        val nameless = snap("", "", "", "", "", "", "", "")
+        val device = FakeDeviceController(listOf(nameless))
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val result = ex.observe()
+        assertNotNull(result.screenshot)
+        assertTrue(result.output, result.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))
+    }
+
+    @Test fun autoModeAddsThePictureAfterTwoStepsThatChangedNothing() = runTest {
+        val device = FakeDeviceController(listOf(base))
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        assertNull(ex.observe().screenshot)
+        assertNull(ex.observe().screenshot)
+        // The third read of the same unchanged screen: the list could not move it, so the picture comes along.
+        val stuck = ex.observe()
+        assertNotNull(stuck.screenshot)
+        assertTrue(stuck.output, stuck.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))
+    }
+
+    @Test fun autoModeHonoursTheModelsOwnRequestForAPicture() = runTest {
+        val device = FakeDeviceController(listOf(base, base))
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        // get_screen with screenshot=true, on a screen the list already carries.
+        val asked = ex.execute(call("get_screen", """{"screenshot":true}"""), null)
+        assertNotNull(asked.screenshot)
+        // The screenshot tool works the same as in Always mode.
+        val shot = ex.execute(call("screenshot", "{}"), asked.screen)
+        assertNotNull(shot.screenshot)
+        assertTrue(shot.output, shot.output.startsWith("OK"))
+    }
+
+    @Test fun offModeSendsNoPictureEvenWhenAskedFor() = runTest {
+        val device = FakeDeviceController(listOf(base))
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
+        assertNull(ex.execute(call("get_screen", """{"screenshot":true}"""), null).screenshot)
+        assertNull(ex.observe(grid = true).screenshot)
+        assertTrue(device.marks.toString(), device.marks.isEmpty())
     }
 
     @Test fun suggestedRunIsTaintedFromItsFirstStep() = runTest {
@@ -313,7 +365,7 @@ class ToolExecutorTest {
             for (tool in listOf("get_screen", "wait", "screenshot")) {
                 if (!images && tool == "screenshot") continue
                 val device = FakeDeviceController(listOf(base, snap("Private panel")))
-                val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
                 val seen = executor.observe().screen
                 device.screenshotResult = null
                 val time = testScheduler.currentTime
@@ -362,7 +414,7 @@ class ToolExecutorTest {
     @Test fun aMaskedObservationCannotAuthorizeActionsUntilAFreshScreenIsShown() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val scroll = call("scroll", """{"direction":"down"}""")
             val batch = call("batch", """{"actions":[{"tool":"scroll","args":{"direction":"down"}}]}""")
             executor.observe()
@@ -395,7 +447,7 @@ class ToolExecutorTest {
                 device.screenshotResult = if (screen === old) null else byteArrayOf(7)
                 screen
             }
-            val result = ToolExecutor(device, FakeUserGate(), screenshots = images).observe()
+            val result = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF).observe()
             assertTrue(result.output, result.output.contains("Current window"))
             assertFalse(result.output.contains("Earlier window"))
             assertEquals(images, result.screenshot != null)
@@ -407,7 +459,7 @@ class ToolExecutorTest {
         for (images in listOf(true, false)) {
             for (batched in listOf(true, false)) {
                 val device = FakeDeviceController(listOf(base, snap("Changed view")))
-                val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
                 val seen = executor.observe().screen
                 device.screenshotResult = null
                 val action = if (batched) call("batch", """{"actions":[{"tool":"scroll","args":{"direction":"down"}}]}""")
@@ -437,7 +489,7 @@ class ToolExecutorTest {
     @Test fun batchStopsOnAProtectedScreenBeforeLookingForTheNextLabel() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base, snap("Private panel")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val seen = executor.observe().screen
             device.snapshotHook = { screen -> screen.also { device.screenshotResult = null } }
             val result = executor.execute(call("batch", """{"actions":[{"tool":"wait","args":{"ms":0}},{"tool":"tap","args":{"target":"Private panel"}}]}"""), seen)
@@ -864,7 +916,7 @@ class ToolExecutorTest {
             call("batch", """{"actions":[$rotate,$tap]}"""),
         )) {
             val dev = FakeDeviceController(listOf(base))
-            val ex = ToolExecutor(dev, FakeUserGate(), screenshots = false)
+            val ex = ToolExecutor(dev, FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
             dev.snapshotHook = { before ->
                 if (dev.gestures.isEmpty()) before else {
                     dev.screenshotResult = null

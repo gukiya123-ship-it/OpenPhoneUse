@@ -55,11 +55,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
+import com.phoneuse.agent.ScreenshotMode
 import com.phoneuse.app.AssistAction
 import com.phoneuse.app.ControlSpeed
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.QuietHours
-import com.phoneuse.app.ScreenContent
 import com.phoneuse.app.UnfoldedLayout
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +97,8 @@ import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.app.cleanKey
+import com.phoneuse.pc.HttpPcRemote
+import com.phoneuse.pc.PcRemoteConfig
 import com.phoneuse.ui.chat.DeleteDialog
 import com.phoneuse.ui.chat.effortLabel
 import com.phoneuse.ui.chat.FAST_MODE_LABEL
@@ -220,6 +222,11 @@ fun SettingsScreen(
     val jevOn by settings.jevAssist.collectAsState(true)
     val jevKey by settings.typesafeApiKey.collectAsState("")
     var jevDialog by remember { mutableStateOf(false) }
+    // Settings "PC 원격제어 (Aside)": the PC agent's address, token and lookup, and the dialog that edits them.
+    val pcUrl by settings.pcRemoteUrl.collectAsState("")
+    val pcToken by settings.pcRemoteToken.collectAsState("")
+    val pcAuto by settings.pcAutoDiscover.collectAsState(false)
+    var pcDialog by remember { mutableStateOf(false) }
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
     val speed by settings.controlSpeed.collectAsState(ControlSpeed.DEFAULT)
@@ -234,7 +241,7 @@ fun SettingsScreen(
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
     val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
     val readAloud by settings.readAloud.collectAsState(false)
-    val screenContent by settings.screenContent.collectAsState(ScreenContent.ALL)
+    val screenshotMode by settings.screenshotMode.collectAsState(ScreenshotMode.DEFAULT)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
     val hotword by settings.hotword.collectAsState(false)
@@ -511,6 +518,21 @@ fun SettingsScreen(
                 }
             }
 
+            Section(tr("PC remote (Aside)", "PC 원격제어 (어사이드)"))
+            Group {
+                // The PC's address is printed whole, so a moved tunnel is visible here before a task fails.
+                SubRow(
+                    tr("PC Aside", "PC 어사이드"),
+                    when {
+                        pcUrl.isNotBlank() -> pcUrl
+                        pcAuto -> tr("Finds the PC address by itself (ntfy) · tap to test", "PC 주소를 ntfy에서 자동으로 찾아요 · 눌러서 연결 확인")
+                        else -> tr("Not set · enter the tunnel address", "설정 안 됨 · 터널 주소를 넣어 주세요")
+                    },
+                    onClick = { pcDialog = true },
+                    first = true,
+                )
+            }
+
             Section(tr("Notifications and routines", "알림과 루틴"))
             Group {
                 SubRow(tr("Notification summary", "알림 요약"), tr("Sorts incoming notifications into replies, money and parcels", "받은 알림을 답장 필요 · 돈 · 택배로 묶어 봐요"), onClick = onOpenDigest, first = true)
@@ -558,7 +580,7 @@ fun SettingsScreen(
 
             Section(tr("Privacy", "개인정보"))
             Group {
-                ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenContent), onClick = { choice = Choice.SCREEN }, first = true)
+                ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenshotMode), onClick = { choice = Choice.SCREEN }, first = true)
                 SwitchRow(UnderstandText.TITLE, UnderstandText.subtitle(account.mode), understand) { v ->
                     scope.launch { UnderstandScheduler.setEnabled(context, v) }
                 }
@@ -763,9 +785,9 @@ fun SettingsScreen(
                 ),
             ) { v -> scope.launch { settings.setSttModel(v) } }
             Choice.SCREEN -> ChoiceDialog(
-                tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenContent, close,
-                note = tr("With ‘Text only’, no screenshots are sent, just the text and structure of the screen. Screens made only of images get harder to handle.", "‘글자만’이면 화면 캡처는 보내지 않고 화면의 글자와 구조만 보내요. 그림으로만 된 화면은 다루기 어려워져요."),
-            ) { v -> scope.launch { settings.setScreenContent(v) } }
+                tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenshotMode, close,
+                note = tr("With ‘Auto’, a screenshot goes only when the element list cannot carry the screen (images, maps, web pages, or a tap that changed nothing); the model can still ask to see the picture. ‘Always on’ sends one at every step, ‘Off’ sends none.", "‘자동’이면 요소 목록만으로 알 수 없는 화면(그림·지도·웹 화면, 누른 뒤 화면이 그대로일 때)에만 캡처를 보내요. 필요할 때 모델이 직접 보기를 요청할 수도 있어요. ‘항상 켜짐’은 매 단계, ‘끄기’는 캡처를 전혀 보내지 않아요."),
+            ) { v -> scope.launch { settings.setScreenshotMode(v) } }
             Choice.SUPERVISOR -> ChoiceDialog(
                 tr("Supervisor model", "상위 지휘 모델"),
                 supervisorOptions(account.mode, model).let { opts ->
@@ -832,6 +854,21 @@ fun SettingsScreen(
     }
     if (styleDialog) {
         StyleDialog(memory.personalization, onSave = { p -> scope.launch { settings.setPersonalization(p) } }, onDismiss = { styleDialog = false })
+    }
+    if (pcDialog) {
+        PcRemoteDialog(
+            initialUrl = pcUrl,
+            initialToken = pcToken,
+            initialAuto = pcAuto,
+            onSave = { url, token, auto ->
+                scope.launch {
+                    settings.setPcRemoteUrl(url)
+                    settings.setPcRemoteToken(token)
+                    settings.setPcAutoDiscover(auto)
+                }
+            },
+            onDismiss = { pcDialog = false },
+        )
     }
     if (jevDialog) {
         JevKeyDialog(
@@ -1022,6 +1059,136 @@ private fun JevKeyDialog(initial: String, onSave: (String) -> Unit, onDismiss: (
                 }
                 TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
             }
+        },
+    )
+}
+
+/**
+ * Settings › PC 원격제어 (Aside): the PC agent's tunnel address and token, with a live test.
+ *
+ * The same agent the PC remote PWA (gukiya123-ship-it/pc-remote) talks to: it publishes its trycloudflare address
+ * to a private ntfy topic, so '자동 찾기' fills the address from there and a moved tunnel keeps working. The test
+ * reads /health and shows the PC's name, the agent version and whether Aside is installed there.
+ */
+@Composable
+private fun PcRemoteDialog(
+    initialUrl: String,
+    initialToken: String,
+    initialAuto: Boolean,
+    onSave: (url: String, token: String, auto: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = pu
+    val scope = rememberCoroutineScope()
+    var url by rememberSaveable { mutableStateOf(initialUrl) }
+    var token by rememberSaveable { mutableStateOf(initialToken) }
+    var auto by rememberSaveable { mutableStateOf(initialAuto) }
+    var shown by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var statusOk by remember { mutableStateOf(false) }
+
+    fun probe(fillAddress: Boolean) {
+        if (busy) return
+        busy = true
+        status = null
+        scope.launch {
+            val config = PcRemoteConfig(url = url.trim(), token = token.trim(), autoDiscover = auto)
+            val remote = HttpPcRemote(config)
+            val result = remote.health()
+            statusOk = result.isSuccess
+            status = result.fold(
+                onSuccess = { h ->
+                    if (fillAddress && url.isBlank()) url = remote.endpoint
+                    tr("Connected", "연결됨") + " · " + h.summary()
+                },
+                onFailure = { e -> tr("Couldn't connect", "연결하지 못했어요") + " · " + (e.message ?: e.toString()) },
+            )
+            busy = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("PC remote (Aside)", "PC 원격제어 (어사이드)"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "The PC remote app's agent (pc-agent.py) runs Aside on the PC. Daisy can then send PC work — open a file, sort a folder, use a program — while you keep using the phone.",
+                        "PC 원격제어 앱의 에이전트(pc-agent.py)가 PC에서 어사이드를 실행해요. 그러면 데이지가 파일 열기, 폴더 정리, 프로그램 조작 같은 PC 일을 맡아 하는 동안 폰은 그대로 쓸 수 있어요.",
+                    ),
+                    fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                )
+                Text(tr("Address", "주소 찾기"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.textSub)
+                Segmented(
+                    listOf(true to tr("Find it by itself (ntfy)", "자동으로 찾기 (ntfy)"), false to tr("Type the address", "주소 직접 입력")),
+                    auto,
+                    { auto = it },
+                )
+                DialogField(
+                    url,
+                    { url = it.take(300) },
+                    tr("https://….trycloudflare.com", "https://….trycloudflare.com"),
+                    48.dp,
+                    singleLine = true,
+                    label = tr("PC address", "PC 주소"),
+                )
+                Text(tr("Token", "토큰"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.textSub)
+                DialogField(
+                    if (shown) token else token.map { if (it == ' ') ' ' else '•' }.joinToString(""),
+                    { token = it },
+                    tr("Empty = the agent's default token", "비우면 에이전트 기본 토큰"),
+                    48.dp,
+                    singleLine = true,
+                    label = tr("PC token", "PC 토큰"),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (shown) tr("Hide", "가리기") else tr("Show", "보기"),
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { shown = !shown }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        fontSize = 13.sp, color = c.textSub,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        tr("Test connection", "연결 테스트"),
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { probe(fillAddress = true) }
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        fontSize = 13.sp, color = if (busy) c.textSub else c.accentText, fontWeight = FontWeight.SemiBold,
+                    )
+                    if (busy) {
+                        Spacer(Modifier.width(8.dp))
+                        CircularProgressIndicator(Modifier.size(14.dp), color = c.accentText, strokeWidth = 2.dp)
+                    }
+                }
+                status?.let {
+                    Text(
+                        it,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = if (statusOk) c.success else c.danger,
+                    )
+                }
+                Text(
+                    tr(
+                        "The test only reads the agent's /health. Nothing is started on the PC.",
+                        "테스트는 에이전트의 /health만 읽어요. PC에서 아무것도 실행하지 않아요.",
+                    ),
+                    fontSize = 11.5.sp, lineHeight = 16.sp, color = c.textSub,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(url.trim().trimEnd('/'), cleanKey(token), auto)
+                onDismiss()
+            }) { Text(tr("Save", "저장"), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
         },
     )
 }

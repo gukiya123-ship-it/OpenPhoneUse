@@ -650,11 +650,15 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             // Settings "지휘 하네스": a supervisor plans a long task once, corrects the worker and checks the finish.
             val harnessOn = settings.harnessOn.first()
+            // Settings "모델에 보내는 화면 내용": auto sends the picture only where the element list cannot carry the
+            // screen, always sends it every step, off never (see [ScreenshotMode]).
+            val screenshotMode = settings.screenshotMode.first()
             val supervisorModelSetting = settings.supervisorModel.first()
             val commanderLevel = settings.supervisorEffort.first().wire
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
                 harness = harnessOn,
+                screenshots = screenshotMode,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
@@ -701,7 +705,7 @@ class AgentRunner(
                 val typeSafeKey = settings.typesafeApiKey.first()
                 val ciKey = settings.providerKey(AuthMode.COMPATIBLE).first()
                 val ciBase = settings.compatibleBaseUrl.first()
-                val shots = settings.screenContent.first() == ScreenContent.ALL
+                val shots = screenshotMode.sendsScreenshots
                 when {
                     !settings.jevAssist.first() || source == Source.ROUTINE -> null
                     // A separate TypeSafe key speaks TypeSafe's own shape (images and boxes included).
@@ -747,6 +751,14 @@ class AgentRunner(
                 },
             )
             val gate = PauseGate().also { st.pauseGate = it }
+            // Settings "PC 원격제어": the PC agent for the pc_aside tools. Offered only when an address is typed or
+            // the ntfy lookup is on, so a user without a PC never sees the tools.
+            val pcConfig = com.phoneuse.pc.PcRemoteConfig(
+                url = settings.pcRemoteUrl.first(),
+                token = settings.pcRemoteToken.first(),
+                autoDiscover = settings.pcAutoDiscover.first(),
+            )
+            val pcRemote = if (pcConfig.usable) com.phoneuse.pc.HttpPcRemote(pcConfig) else null
             val loop = AgentLoop(
                 model,
                 ToolExecutor(
@@ -779,12 +791,13 @@ class AgentRunner(
                     historyTainted = historyTainted,
                     // The switch never widens a routine run: nobody wrote this request just now.
                     confirmSend = settings.confirmSend.first() || source == Source.ROUTINE,
-                    screenshots = settings.screenContent.first() == ScreenContent.ALL,
+                    screenshotMode = screenshotMode,
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     inlineRisk = settings.riskJudge.first(),
                     jev = jevJudge,
                     learnLive = settings.learnLive.first(),
+                    pc = pcRemote,
                     // A step that did nothing or failed here is a hint for the next run in this app (see NegativeMemory).
                     onAvoid = if (policy.appTips) {
                         { lesson -> avoidNotes.add(lesson) }

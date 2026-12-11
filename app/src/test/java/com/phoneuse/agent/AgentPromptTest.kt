@@ -132,6 +132,27 @@ class AgentPromptTest {
         assertTrue("thorough" in long)
     }
 
+    @Test fun screenshotModeShapesThePrompt() {
+        // Always (the default) is what the fixed "every screen comes twice" rule describes: no extra block.
+        val always = AgentPrompt.build(Personalization(), memoryOn = false, autoRemember = false)
+        assertFalse(AgentPrompt.AUTO_SCREENSHOT in always)
+        assertFalse(AgentPrompt.NO_SCREENSHOT in always)
+        // Auto: the picture comes only where the list is thin, and the model may ask for it.
+        val auto = AgentPrompt.build(
+            Personalization(), memoryOn = false, autoRemember = false, screenshots = ScreenshotMode.AUTO,
+        )
+        assertTrue(AgentPrompt.AUTO_SCREENSHOT in auto)
+        assertFalse(AgentPrompt.NO_SCREENSHOT in auto)
+        // Off: no picture at all.
+        val off = AgentPrompt.build(
+            Personalization(), memoryOn = false, autoRemember = false, screenshots = ScreenshotMode.OFF,
+        )
+        assertTrue(AgentPrompt.NO_SCREENSHOT in off)
+        assertFalse(AgentPrompt.AUTO_SCREENSHOT in off)
+        // The instructions themselves stay the same in every mode (the prompt cache).
+        assertTrue(AgentPrompt.INSTRUCTIONS in auto && AgentPrompt.INSTRUCTIONS in off)
+    }
+
     @Test fun aboutIsCappedAt500Chars() {
         val p = Personalization(about = "가".repeat(900))
         val prompt = AgentPrompt.build(p, memoryOn = true, autoRemember = true)

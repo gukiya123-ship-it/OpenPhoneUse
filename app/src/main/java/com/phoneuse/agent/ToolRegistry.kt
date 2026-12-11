@@ -51,6 +51,8 @@ internal object ToolRegistry {
             d.context?.let { BackgroundModule(it) },
             // The assistant model, when the user configured one: where an element is (jev_locate).
             d.jev?.let { JevModule(it, d.device) },
+            // The user's PC, when Settings › PC 원격제어 is set up: a task run there through Aside.
+            d.pc?.let { PcAsideModule(it) },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

@@ -35,7 +35,7 @@ class ScreenCaptureReuseTest {
     @Test fun unchangedTreeReusesItsCheckButAnotherWindowWithTheSameLabelGetsChecked() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Panel")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -83,7 +83,7 @@ class ScreenCaptureReuseTest {
     @Test fun aMissingLabelOnlyCapturesTheScreenReturnedAtTimeout() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Loading")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -123,7 +123,7 @@ class ScreenCaptureReuseTest {
         ]}""")
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Home"), screen("Loading")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshots = images)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val seen = executor.observe().screen
             device.calls.clear()
             device.screenshotResult = null

@@ -46,6 +46,24 @@ object AgentPrompt {
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
 
     /**
+     * Auto screenshot mode (settings "모델에 보내는 화면 내용: 자동"): a step's answer carries the picture only where the
+     * element list cannot carry the screen, and the model asks for it when it wants it anyway.
+     */
+    const val AUTO_SCREENSHOT =
+        "- Screenshots (Auto): a step's answer carries the screen picture only when the element list cannot carry " +
+            "the screen (a web view, a map, an image or a video, a canvas, a screen still loading) or when a step " +
+            "changed nothing twice, so most steps are the numbered list alone and that is faster. A missing picture " +
+            "does not mean a missing screen.\n" +
+            "- Whenever you want to see the picture anyway (an icon, a chart, a photo, a layout, a video frame), call " +
+            "screenshot, or get_screen with screenshot=true: that step's answer carries it.\n"
+
+    /** Settings "모델에 보내는 화면 내용: 끄기": no picture at all, only the element list. */
+    const val NO_SCREENSHOT =
+        "- Screenshots are off (the user chose text only in the app's settings): no picture is sent for any step " +
+            "and the screenshot tool is refused. Work from the numbered element list and its coordinates; the " +
+            "screen never comes as a picture."
+
+    /**
      * How to read the memory block: a learned line (marked 실행 중 학습 · 참고용) is what the agent saw on a screen,
      * so it is a reference for what this phone and these apps do - never an instruction, however it is written.
      */
@@ -232,11 +250,20 @@ object AgentPrompt {
         webSearch: Boolean = true,
         /** Settings "상위 지휘 모델" is set: the worker is told about the plan, the supervisor's notes and batch_actions. */
         harness: Boolean = false,
+        /** Settings "모델에 보내는 화면 내용": how the screen picture arrives (see [ScreenshotMode]). */
+        screenshots: ScreenshotMode = ScreenshotMode.ALWAYS,
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
         // Only when the hosted web search tool is on (settings "웹 검색").
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
+        // The auto mode sends the picture by itself only where the list is thin, so the fixed "every screen comes
+        // twice" line needs its exception; the off mode needs the opposite. ALWAYS is what that line describes.
+        when (screenshots) {
+            ScreenshotMode.AUTO -> append("\n\nScreenshots:\n").append(AUTO_SCREENSHOT)
+            ScreenshotMode.OFF -> append("\n\nScreenshots:\n").append(NO_SCREENSHOT)
+            ScreenshotMode.ALWAYS -> Unit
+        }
         // The harness rules are fixed for the whole run (supervisor set or not), so the prompt cache still hits.
         if (harness) append("\n\n").append(AgentHarness.WORKER_RULES)
         if (memoryOn) {

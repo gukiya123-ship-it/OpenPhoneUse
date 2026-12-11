@@ -27,6 +27,7 @@ import com.phoneuse.phone.PlaceSearch
 import com.phoneuse.phone.RecipientResolver
 import com.phoneuse.phone.SmsSource
 import com.phoneuse.phone.SmsTool
+import com.phoneuse.pc.PcRemote
 import com.phoneuse.routine.ReminderScheduler
 import com.phoneuse.screen.ScreenSnapshot
 import kotlinx.serialization.json.JsonObject
@@ -72,6 +73,8 @@ class ToolSpecsPinTest {
         connectors = connector,
         messaging = MessagingAccess(NotificationTool(stub<NotificationSource>()), SmsTool(stub<SmsSource>())),
         routines = RoutineAccess(null, null),
+        // Settings › PC 원격제어: the three pc_aside tools join the list only when a PC is set up.
+        pc = stub<PcRemote>(),
     )
 
     private fun hash(specs: List<ToolSpec>): String {
@@ -114,9 +117,10 @@ class ToolSpecsPinTest {
             "notifications_recent", "dismiss_notifications", "sms_search", "send_sms",
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
+            "pc_aside", "pc_aside_status", "pc_aside_stop",
             "mcp__notion__search",
         )
         const val BARE_HASH = "b609cdd55b3c2d8c6f5284325b869db363784d9b5e1deb07bab0f8743215d341"
-        const val FULL_HASH = "0fdf109e5487e9048459f51c49aae1e978021ea32c7d737bd80070d0b0882a0b"
+        const val FULL_HASH = "201b2d978d34bef81c20044e38896946d54838491ff5a6f880c0e897ccbe9a50"
     }
 }

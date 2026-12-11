@@ -653,7 +653,7 @@ class AgentLoop(
                 result.screenshot?.let {
                     // The screen is the one the model is already looking at: another copy only costs time and tokens.
                     // An explicit screenshot is always added: the model asked to look again (a video, a canvas).
-                    val unchanged = call.name != "screenshot" && result.screen != null && previousPrint != null &&
+                    val unchanged = !asksForPicture(call) && result.screen != null && previousPrint != null &&
                         ScreenJournal.fingerprint(result.screen) == previousPrint
                     if (!unchanged) addImage(input, it)
                     // What the step saw, for the chat's step thumbnails (memory only, never stored).
@@ -827,6 +827,18 @@ class AgentLoop(
     private fun head(s: String, max: Int): String {
         val cut = s.take(max)
         return if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut.dropLast(1) else cut
+    }
+
+    /** Whether [call] itself asked to see the picture (the screenshot tool, or get_screen with screenshot/grid). */
+    private fun asksForPicture(call: InputItem.FunctionCall): Boolean {
+        if (call.name == "screenshot") return true
+        if (call.name != "get_screen") return false
+        val args = try {
+            Json.parseToJsonElement(call.argumentsJson) as? JsonObject
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        return runCatching { args.bool("screenshot") == true || args.bool("grid") == true }.getOrDefault(false)
     }
 
     /** Runs [call] (a delegate) on [helper], showing each helper action as a progress line. */

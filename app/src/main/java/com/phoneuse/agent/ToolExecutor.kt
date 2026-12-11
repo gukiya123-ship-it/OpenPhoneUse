@@ -80,8 +80,11 @@ class ToolExecutor(
      * DELETE asks unless the user asked for that deletion ([deleteSkips]).
      */
     confirmSend: Boolean = true,
-    /** Settings "모델에 보내는 화면 내용: 글자만": false keeps screenshots out of the run (the screen tree still goes). */
-    private val screenshots: Boolean = true,
+    /**
+     * Settings "모델에 보내는 화면 내용" (see [ScreenshotMode]): [ScreenshotMode.ALWAYS] attaches the picture to every
+     * step, [ScreenshotMode.AUTO] only where the element list cannot carry the screen, [ScreenshotMode.OFF] never.
+     */
+    private val screenshotMode: ScreenshotMode = ScreenshotMode.ALWAYS,
     /**
      * An earlier run of this conversation read third-party text (ChatRepository.thirdPartySeen): its
      * history may carry that text, so remember only guesses, user_authorized is ignored, the confirm setting
@@ -102,6 +105,8 @@ class ToolExecutor(
     private val jev: JevJudge? = null,
     /** Settings "실행 중 배운 내용 바로 활용" (see MemoryModule): learned facts are used without waiting for approval. */
     private val learnLive: Boolean = true,
+    /** The user's PC remote agent (Settings › PC 원격제어); null = not set up, so its tools are not offered. */
+    private val pc: com.phoneuse.pc.PcRemote? = null,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
     /**
@@ -250,6 +255,7 @@ class ToolExecutor(
             userGaveContact = ::userGaveContact,
             jev = jev,
             learnLive = learnLive,
+            pc = pc,
         ),
     )
 
@@ -313,9 +319,9 @@ class ToolExecutor(
         lastFingerprint = null
     }
 
-    suspend fun observe(grid: Boolean = false): ToolResult {
+    suspend fun observe(grid: Boolean = false, asked: Boolean = false): ToolResult {
         markThirdParty()
-        return screenResult("", refresh(), grid = grid)
+        return screenResult("", refresh(), grid = grid, asked = asked)
     }
 
     /** Taps in a row that changed nothing on the same app; drives the candidate-box fallback ([CandidateBoxes]). */
@@ -411,7 +417,8 @@ class ToolExecutor(
             return when (name) {
                 "list_apps" -> listApps(args.str("query"))
                 "screenshot" -> screenshotTool(args.bool("grid") == true)
-                "get_screen" -> observe(args.bool("grid") == true)
+                // screenshot=true (or a grid) is the model asking for the picture at this step (Auto mode honours it).
+                "get_screen" -> observe(args.bool("grid") == true, asked = args.bool("screenshot") == true)
                 "wait_for" -> waitFor(args)
                 "batch" -> batch(args, current ?: return error("no screen"))
                 // The short batch: checked against the safety rules first, then run as a batch with the stop-on-jump guard.
@@ -1135,7 +1142,7 @@ class ToolExecutor(
     }
 
     private suspend fun screenshotTool(grid: Boolean = false): ToolResult {
-        if (!screenshots) return error("screenshots are off in settings (text only); use get_screen")
+        if (!screenshotMode.sendsScreenshots) return error("screenshots are off in settings (text only); use get_screen")
         val (screen, shot) = checkedScreen(readNow(), if (grid) Capture.GRID else Capture.PLAIN)
         val note = if (grid) "\n\n" + GridLines.note(screen.displayWidth, screen.displayHeight) else ""
         return ToolResult("OK\n\n# Screen\n${screen.text}$note", screen, shot, null)
@@ -1268,6 +1275,8 @@ class ToolExecutor(
         delta: String? = null,
         grid: Boolean = false,
         previous: CompressedScreen? = null,
+        /** The model asked to see the picture at this step (screenshot, get_screen screenshot=true). */
+        asked: Boolean = false,
     ): ToolResult {
         val treePrefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
         val tail = if (delta == null) "" else "\n\n$delta"
@@ -1277,23 +1286,26 @@ class ToolExecutor(
         unchangedStreak = if (print == lastFingerprint) unchangedStreak + 1 else 0
         lastFingerprint = print
         val boxes = if (CandidateBoxes.needed(screen, unchangedStreak)) CandidateBoxes.of(screen) else emptyList()
+        // Auto mode sends the picture only where the list cannot carry the screen (see [ScreenshotPolicy]);
+        // Always sends it every step and Off never does.
+        val shot = ScreenshotPolicy.attach(screenshotMode, screen, unchangedStreak, requested = asked || grid)
         // The boxes go before the tree, so the tree stays the last thing in the item (older screens are then cut to
         // their digest as usual, and the boxes of an old screen go with it, see AgentLoop.elideScreen).
-        val boxHead = CandidateBoxes.note(screen, boxes, withGrid = screenshots)?.let { it + "\n\n" }.orEmpty()
+        val boxHead = CandidateBoxes.note(screen, boxes, withGrid = shot)?.let { it + "\n\n" }.orEmpty()
         return try {
             val (visible, image) = checkedScreen(
                 screen,
                 when {
-                    // The pixel grid is a picture; with screenshots off the boxes are still given as text points.
-                    grid || (boxes.isNotEmpty() && screenshots) -> Capture.GRID
-                    screenshots -> Capture.MARKED
-                    else -> Capture.PROBE
+                    !shot -> Capture.PROBE
+                    // The pixel grid is the picture of a screen whose list cannot place a tap; the boxes ride along.
+                    grid || boxes.isNotEmpty() -> Capture.GRID
+                    else -> Capture.MARKED
                 },
             )
             val shortened = if (grid) null else ScreenDiff.shorten(previous?.text, visible.text)
             val body = shortened ?: visible.text
             val diffNote = if (shortened == null) "" else "\n\n" + ScreenDiff.NOTE
-            val gridNote = if (grid || (boxes.isNotEmpty() && screenshots)) {
+            val gridNote = if (shot && (grid || boxes.isNotEmpty())) {
                 "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight)
             } else {
                 ""

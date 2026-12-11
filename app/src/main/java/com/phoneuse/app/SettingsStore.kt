@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
+import com.phoneuse.agent.ScreenshotMode
 import com.phoneuse.security.KeystoreSecretBox
 import com.phoneuse.security.SecretBox
 import com.phoneuse.voice.SttModels
@@ -71,9 +72,6 @@ enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f)
 
 /** Settings "펼친 화면에서": the result pane beside the chat, or the chat alone. */
 enum class UnfoldedLayout { SIDE_BY_SIDE, CHAT_ONLY }
-
-/** Settings "모델에 보내는 화면 내용": the screen tree and screenshots, or the tree (text) only. */
-enum class ScreenContent { ALL, TEXT_ONLY }
 
 /** Settings "음성으로 말하기": the speech recognizer's language; [tag] null = the system's. */
 enum class VoiceLanguage(val tag: String?) { KOREAN("ko-KR"), ENGLISH("en-US"), SYSTEM(null) }
@@ -361,7 +359,40 @@ class SettingsStore internal constructor(
 
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
-    val screenContent: Flow<ScreenContent> = store.data.map { prefs -> enumOf(prefs[SCREEN_CONTENT], ScreenContent.ALL) }
+    /**
+     * Settings "모델에 보내는 화면 내용": the adaptive screenshot mode (see [ScreenshotMode]). A value saved by an
+     * older build is read as its nearest mode: "ALL" (every step) as [ScreenshotMode.ALWAYS], "TEXT_ONLY" as
+     * [ScreenshotMode.OFF]; a fresh install gets [ScreenshotMode.AUTO].
+     */
+    val screenshotMode: Flow<ScreenshotMode> = store.data.map { prefs -> screenshotModeOf(prefs[SCREEN_CONTENT]) }
+
+    /**
+     * Settings "PC 원격제어 (Aside)": the PC agent's tunnel address (`https://….trycloudflare.com`). Empty means the
+     * address is found in the agent's ntfy topic ([pcAutoDiscover]).
+     */
+    val pcRemoteUrl: Flow<String> = store.data.map { prefs -> prefs[PC_REMOTE_URL]?.trim().orEmpty() }
+
+    /** Settings "PC 원격제어": the agent's Bearer token, sealed like the other secrets; empty = its built-in default. */
+    val pcRemoteToken: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_PC_REMOTE_TOKEN).orEmpty() }
+
+    /**
+     * Settings "PC 원격제어": read the PC's address from the ntfy topic, also when the tunnel moves. Off until the
+     * user sets the PC up: the tools it adds change every message's tool list, and a phone without a PC gains nothing.
+     */
+    val pcAutoDiscover: Flow<Boolean> = store.data.map { it[PC_AUTO_DISCOVER] ?: false }
+
+    suspend fun setPcRemoteUrl(v: String) {
+        val url = v.trim().take(300)
+        store.edit { prefs -> if (url.isEmpty()) prefs.remove(PC_REMOTE_URL) else prefs[PC_REMOTE_URL] = url }
+    }
+
+    suspend fun setPcRemoteToken(v: String) {
+        writeSecret(KEY_PC_REMOTE_TOKEN, cleanKey(v).ifEmpty { null })
+    }
+
+    suspend fun setPcAutoDiscover(v: Boolean) {
+        store.edit { it[PC_AUTO_DISCOVER] = v }
+    }
 
     val notificationsAsked: Flow<Boolean> = store.data.map { it[NOTIF_ASKED] ?: false }
 
@@ -612,7 +643,7 @@ class SettingsStore internal constructor(
         store.edit { it[READ_ALOUD] = v }
     }
 
-    suspend fun setScreenContent(v: ScreenContent) {
+    suspend fun setScreenshotMode(v: ScreenshotMode) {
         store.edit { it[SCREEN_CONTENT] = v.name }
     }
 
@@ -671,6 +702,9 @@ class SettingsStore internal constructor(
 
         /** TypeSafe AI's key for the assistant model (Jev); sealed and also kept in plain as a fallback. */
         const val KEY_TYPESAFE = "typesafe_api_key"
+
+        /** The PC remote agent's Bearer token (Settings › PC 원격제어); sealed with a plain fallback. */
+        const val KEY_PC_REMOTE_TOKEN = "pc_remote_token"
         /** Sign in with ChatGPT plan usage: the sign-in, each account's registration and this install's host id. */
         const val KEY_PLAN_TOKENS = "chatgpt_plan_tokens"
         const val KEY_PLAN_REGISTRATIONS = "chatgpt_plan_registrations"
@@ -735,6 +769,11 @@ class SettingsStore internal constructor(
         private val POLISH_ON = booleanPreferencesKey("voice_polish")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
+        private val PC_REMOTE_URL = stringPreferencesKey("pc_remote_url")
+        private val PC_AUTO_DISCOVER = booleanPreferencesKey("pc_remote_auto_discover")
+        /** What the old "모델에 보내는 화면 내용" switch (everything / text only) stored under the same key. */
+        private const val LEGACY_SCREEN_ALL = "ALL"
+        private const val LEGACY_SCREEN_TEXT_ONLY = "TEXT_ONLY"
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
         private val HOTWORD = booleanPreferencesKey("hotword")
         private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
@@ -750,6 +789,14 @@ class SettingsStore internal constructor(
         private inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default
 
+        /** The stored screenshot setting, including the two names the old on/off switch wrote. */
+        private fun screenshotModeOf(name: String?): ScreenshotMode = when (name) {
+            ScreenshotMode.AUTO.name -> ScreenshotMode.AUTO
+            ScreenshotMode.ALWAYS.name, LEGACY_SCREEN_ALL -> ScreenshotMode.ALWAYS
+            ScreenshotMode.OFF.name, LEGACY_SCREEN_TEXT_ONLY -> ScreenshotMode.OFF
+            else -> ScreenshotMode.DEFAULT
+        }
+
         private fun secretKey(name: String) = stringPreferencesKey("secret_$name")
 
         /** The plain fallback of a key ([writeSecret]): `plain_api_key`, `plain_gemini_api_key` and so on. */
@@ -762,6 +809,7 @@ class SettingsStore internal constructor(
         private val PLAIN_FALLBACK = setOf(
             KEY_API,
             KEY_TYPESAFE,
+            KEY_PC_REMOTE_TOKEN,
             ModelProviders.KEY_CLAUDE,
             ModelProviders.KEY_XAI,
             ModelProviders.KEY_GEMINI,
