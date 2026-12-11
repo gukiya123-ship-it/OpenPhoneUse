@@ -51,6 +51,31 @@ private val batchActions = buildJsonObject {
     }
 }
 
+/** The step shape of batch_actions: the same {tool, args} objects, but only the ordinary tools and a few of them. */
+private val batchActionSteps = buildJsonObject {
+    put("type", "array")
+    put("minItems", 2)
+    put("maxItems", 4)
+    put(
+        "description",
+        "2 to 4 steps run in order. Allowed tools: ${BatchAction.TOOLS.sorted().joinToString(", ")}. " +
+            "A step names its element with args.index (on the screen you saw) or args.target (its visible label, " +
+            "which may be on a screen you have not seen yet). Steps that pay, send, delete or change a setting go " +
+            "alone instead (tap, type_text with submit, ... as their own call).",
+    )
+    putJsonObject("items") {
+        put("type", "object")
+        putJsonObject("properties") {
+            putJsonObject("tool") { put("type", "string") }
+            putJsonObject("args") { put("type", "object") }
+        }
+        putJsonArray("required") {
+            add(JsonPrimitive("tool"))
+            add(JsonPrimitive("args"))
+        }
+    }
+}
+
 internal object ScreenToolSpecs {
     val all: List<ToolSpec> = listOf(
         ToolSpec(
@@ -234,6 +259,14 @@ internal object ScreenToolSpecs {
             "batch",
             "Run several steps, across several screens, in one call. Every call you save is seconds saved.",
             schema(required = listOf("actions"), props = mapOf("actions" to batchActions)),
+        ),
+        ToolSpec(
+            "batch_actions",
+            "Run 2 to 4 steps you are sure of in one turn: type in several fields, then tap a button, or scroll and " +
+                "tap. Faster than one call per step. Anything that pays, sends, deletes or changes a setting does not " +
+                "belong here; send it alone so it is confirmed by itself. The batch stops by itself when a step lands " +
+                "on another app or an empty screen, and returns the screen it reached.",
+            schema(required = listOf("actions"), props = mapOf("actions" to batchActionSteps)),
         ),
         ToolSpec(
             "delegate",

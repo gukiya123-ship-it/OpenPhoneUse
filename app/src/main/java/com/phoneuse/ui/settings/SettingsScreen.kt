@@ -208,6 +208,10 @@ fun SettingsScreen(
     // A shorter retention that would delete conversations at once: (days, how many) until confirmed.
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val modelAuto by settings.modelAuto.collectAsState(true)
+    val supervisor by settings.supervisorModel.collectAsState("")
+    val supervisorEffort by settings.supervisorEffort.collectAsState(ReasoningEffort.HIGH)
+    val harnessOn by settings.harnessOn.collectAsState(true)
+    val autoUpdate by settings.autoUpdate.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
     val riskJudge by settings.riskJudge.collectAsState(true)
     val learnLive by settings.learnLive.collectAsState(true)
@@ -289,6 +293,26 @@ fun SettingsScreen(
                 ValueRow(tr("Model", "모델 선택"), modelValue, onClick = onOpenModelSheet, first = true)
                 if (ModelProviders.supportsFast(account.mode)) SwitchRow(FAST_MODE_LABEL, tr("Faster answers, uses your plan or credits faster", "답이 빨라지고 요금제나 크레딧을 더 빨리 써요"), fast) { v -> scope.launch { settings.setFastMode(v) } }
                 ValueRow(REASONING_EFFORT_LABEL, effortLabel(effort), onClick = onOpenEffortSheet)
+                SwitchRow(
+                    tr("Supervisor harness", "지휘 하네스"),
+                    tr(
+                        "A stronger model plans a long task once, steps in when the fast model gets stuck, and checks the finish",
+                        "강한 모델이 긴 작업을 한 번 계획하고, 빠른 모델이 헤매면 개입하고, 마무리를 검증해요",
+                    ),
+                    harnessOn,
+                ) { v -> scope.launch { settings.setHarnessOn(v) } }
+                ValueRow(
+                    tr("Supervisor model", "상위 지휘 모델"),
+                    if (supervisor.isBlank()) tr("Same model, higher reasoning", "같은 모델 · 추론만 높임") else supervisor,
+                    onClick = { choice = Choice.SUPERVISOR },
+                    enabled = harnessOn,
+                )
+                ValueRow(
+                    tr("Supervisor reasoning", "지휘관 추론 수준"),
+                    SUPERVISOR_EFFORT_LABELS.first { it.first == supervisorEffort }.second,
+                    onClick = { choice = Choice.SUPERVISOR_EFFORT },
+                    enabled = harnessOn,
+                )
                 SwitchRow(tr("Web search", "웹 검색"), tr("Looks things up on the web when needed and shows sources", "필요하면 웹에서 찾아보고 출처를 보여줘요"), webSearch) { v -> scope.launch { settings.setWebSearch(v) } }
                 SubRow(tr("Tone and name", "말투와 호칭"), styleSummary(memory.personalization), onClick = { styleDialog = true })
                 SubRow(
@@ -568,7 +592,14 @@ fun SettingsScreen(
             Group {
                 // The version, the update button and what it is doing, as one block; the update card carries the
                 // version number, so there is no separate "버전" row above it any more.
-                UpdateCard(http = http, scope = scope, resumeTick = resumeTick, first = true)
+                UpdateCard(
+                    http = http,
+                    scope = scope,
+                    resumeTick = resumeTick,
+                    first = true,
+                    autoUpdate = autoUpdate,
+                    onAutoUpdate = { v -> scope.launch { settings.setAutoUpdate(v) } },
+                )
                 SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
         }
@@ -723,6 +754,29 @@ fun SettingsScreen(
                 tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenContent, close,
                 note = tr("With ‘Text only’, no screenshots are sent, just the text and structure of the screen. Screens made only of images get harder to handle.", "‘글자만’이면 화면 캡처는 보내지 않고 화면의 글자와 구조만 보내요. 그림으로만 된 화면은 다루기 어려워져요."),
             ) { v -> scope.launch { settings.setScreenContent(v) } }
+            Choice.SUPERVISOR -> ChoiceDialog(
+                tr("Supervisor model", "상위 지휘 모델"),
+                supervisorOptions(account.mode, model).let { opts ->
+                    // A model saved for another provider is still shown (and can be kept).
+                    if (supervisor.isNotBlank() && opts.none { it.first == supervisor }) {
+                        opts + (supervisor to supervisor)
+                    } else {
+                        opts
+                    }
+                },
+                supervisor, close,
+                note = tr(
+                    "The strong model that plans a long task once, steps in when the fast model is stuck and checks the finish. ‘Same model’ needs no other subscription: it only asks that model for more reasoning.",
+                    "긴 작업을 한 번 계획하고, 빠른 모델이 막히면 개입하며, 마무리를 확인하는 강한 모델이에요. ‘같은 모델’은 다른 구독 없이 그 모델에 더 깊은 추론만 요청해요.",
+                ),
+            ) { v -> scope.launch { settings.setSupervisorModel(v) } }
+            Choice.SUPERVISOR_EFFORT -> ChoiceDialog(
+                tr("Supervisor reasoning", "지휘관 추론 수준"), SUPERVISOR_EFFORT_LABELS, supervisorEffort, close,
+                note = tr(
+                    "How hard the supervisor thinks. The plan and the final check run at the chosen level; getting the worker unstuck runs one level higher (XHIGH at least), and re-planning after repeated failures runs at MAX.",
+                    "지휘 모델이 얼마나 깊게 생각할지예요. 계획과 최종 검증은 고른 수준으로, 구출은 한 단계 높게(XHIGH 이상), 반복 실패 뒤 재계획은 MAX로 돌려요.",
+                ),
+            ) { v -> scope.launch { settings.setSupervisorEffort(v) } }
         }
     }
     shorten?.let { (days, count) ->
@@ -1472,6 +1526,8 @@ private fun ValueRow(
     sub: String? = null,
     dot: Color? = null,
     mono: Boolean = false,
+    /** False while the setting it belongs to is off: still shown, not tappable. */
+    enabled: Boolean = true,
 ) {
     val c = pu
     RowDivider(first)
@@ -1479,12 +1535,12 @@ private fun ValueRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
+            Text(title, fontSize = 15.sp, color = if (enabled) c.text else c.textSub)
             if (sub != null) Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))

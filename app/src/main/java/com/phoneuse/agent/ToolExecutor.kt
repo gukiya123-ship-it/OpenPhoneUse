@@ -15,6 +15,7 @@ import com.phoneuse.risk.RiskCategory
 import com.phoneuse.risk.RiskGuard
 import com.phoneuse.risk.RiskMatch
 import com.phoneuse.screen.Bounds
+import com.phoneuse.screen.CandidateBoxes
 import com.phoneuse.screen.CompressedScreen
 import com.phoneuse.screen.GridLines
 import com.phoneuse.screen.ScreenSnapshot
@@ -26,6 +27,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlin.math.hypot
 
 data class ToolResult(
@@ -102,6 +104,11 @@ class ToolExecutor(
     private val learnLive: Boolean = true,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
+    /**
+     * Where a step that did nothing or failed in an app is kept as a hint for the next run there (see
+     * [NegativeMemory]); null = not kept.
+     */
+    private val onAvoid: (suspend (NegativeMemory.Lesson) -> Unit)? = null,
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -277,6 +284,16 @@ class ToolExecutor(
     /** The pending [ScreenWatch] of the last screen read, if that read ended early; clears it. */
     fun takeWatch(): ScreenWatch? = watch.also { watch = null }
 
+    /**
+     * The risk category of the last confirmation this run asked for (payment, send, delete, security). The loop spends
+     * its most reasoning on the step right after [takeRisk] returns one: that step checks the risky action did what it
+     * should and no more (see [StepEffort.of]).
+     */
+    @Volatile private var lastRisk: RiskCategory? = null
+
+    /** The last confirmation's category, cleared (the loop reads it once per step). */
+    fun takeRisk(): RiskCategory? = lastRisk.also { lastRisk = null }
+
     fun playingOrInCall(): Boolean = device.playingOrInCall()
 
     /** The live screen's hash (see [DeviceController.screenHash]). */
@@ -292,12 +309,20 @@ class ToolExecutor(
         lastTriedStep = null
         lastTriedScreen = null
         sameTried = 0
+        unchangedStreak = 0
+        lastFingerprint = null
     }
 
     suspend fun observe(grid: Boolean = false): ToolResult {
         markThirdParty()
         return screenResult("", refresh(), grid = grid)
     }
+
+    /** Taps in a row that changed nothing on the same app; drives the candidate-box fallback ([CandidateBoxes]). */
+    private var unchangedStreak = 0
+
+    /** The screen of the last step, for the change counts of the candidate-box fallback. */
+    private var lastFingerprint: Int? = null
 
     /**
      * [current] may be null; a tool that needs the screen then observes first. [fromHelper]: the delegate helper
@@ -309,6 +334,8 @@ class ToolExecutor(
             executeInner(call, current).let {
                 // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
                 if (call.name !in userText) markThirdParty()
+                // A step that did nothing or failed is what the next run in this app should not repeat.
+                if (onAvoid != null && call.name in INTERACTION_TOOLS && it.finishedSummary == null) recordAvoid(call, it)
                 it.copy(deviceTool = call.name in DEVICE_TOOLS)
             }
         } finally {
@@ -387,6 +414,8 @@ class ToolExecutor(
                 "get_screen" -> observe(args.bool("grid") == true)
                 "wait_for" -> waitFor(args)
                 "batch" -> batch(args, current ?: return error("no screen"))
+                // The short batch: checked against the safety rules first, then run as a batch with the stop-on-jump guard.
+                "batch_actions" -> batchActions(args, current ?: return error("no screen"))
                 in BATCH_TOOLS -> {
                     // The settle compares against the live screen the step acted on, when it read one.
                     val result = runStep(name, args, current) ?: return cancelled()
@@ -681,6 +710,12 @@ class ToolExecutor(
             val step = action["args"] as? JsonObject
             tool in COORDINATE_GESTURES || (step != null && SPOT_KEYS.any { it in step })
         }
+        "batch_actions" -> (args["actions"] as? JsonArray).orEmpty().any { a ->
+            val action = a as? JsonObject ?: return@any false
+            val tool = (action["tool"] as? JsonPrimitive)?.content
+            val step = action["args"] as? JsonObject
+            tool in COORDINATE_GESTURES || (step != null && SPOT_KEYS.any { it in step })
+        }
         else -> SPOT_KEYS.any { it in args }
     }
 
@@ -867,6 +902,8 @@ class ToolExecutor(
         // The model's own declaration may add risk or clear a weak keyword hit; without one the keywords decide alone.
         val judgment = if (inlineRisk && RiskJudge.judges(tool, screen.packageName)) RiskJudge.fromArgs(args) else null
         val cat = RiskCombine.combine(match, judgment) ?: return null
+        // The step after this one has to check what happened: it thinks hardest (see AgentLoop's StepEffort).
+        if (cat in HIGH_RISK) lastRisk = cat
         // A step on the way to the payment (a price button, a menu option, a cart line, "주문표") is not the payment:
         // only the button or dialog that really pays asks. A point has no label of its own, so the text its verdict
         // named is read with the dialog's (see RiskGuard.finalPayment).
@@ -885,6 +922,8 @@ class ToolExecutor(
     }
 
     private suspend fun confirmOnScreen(before: CompressedScreen, category: RiskCategory, summary: String): Boolean {
+        // The step after this one checks that the risky action did exactly what it should: it gets the most reasoning.
+        if (category in HIGH_RISK) lastRisk = category
         val session = device.interruptions()
         if (!confirming.confirm(category, summary)) return false
         if (device.interruptions() != session) throw ScreenInterruptedException()
@@ -922,7 +961,24 @@ class ToolExecutor(
 
     // ---- batch --------------------------------------------------------------------------------
 
-    private suspend fun batch(args: JsonObject, current: CompressedScreen): ToolResult {
+    /**
+     * batch_actions: 2 to 4 sure steps ([BatchAction]) carried out as a batch. The plan is checked before the screen
+     * moves, so a step that pays or sends is never run alongside others; the run stops by itself where the screen
+     * jumped somewhere else, and the model gets that screen.
+     */
+    private suspend fun batchActions(args: JsonObject, current: CompressedScreen): ToolResult {
+        val actions = args["actions"] as? JsonArray
+        return when (val plan = BatchAction.plan(actions, current)) {
+            is BatchAction.Plan.Refused -> error(plan.reason)
+            is BatchAction.Plan.Run -> batch(
+                buildJsonObject { put("actions", JsonArray(plan.steps)) },
+                current,
+                guard = true,
+            )
+        }
+    }
+
+    private suspend fun batch(args: JsonObject, current: CompressedScreen, guard: Boolean = false): ToolResult {
         val actions = args["actions"] as? JsonArray ?: throw ArgException("actions must be an array")
         if (actions.isEmpty()) throw ArgException("actions is empty")
         // A gesture's coordinates refer to the initial screen. Reject a malformed batch before moving it.
@@ -943,6 +999,8 @@ class ToolExecutor(
             val obj = action as? JsonObject ?: throw ArgException("action $n must be an object")
             val tool = obj.requireStr("tool")
             var stepArgs = obj["args"] as? JsonObject ?: JsonObject(emptyMap())
+            // The screen this step starts from, for the stop-on-jump guard of a short batch.
+            val atStart = working
             // The helper only sees the text tree. It cannot use the visual transform tools indirectly via batch.
             if (tool !in BATCH_TOOLS || (helperCall && tool in TWO_FINGER_TOOLS)) {
                 lines += "$n. $tool: ERROR: not allowed in batch"
@@ -994,6 +1052,13 @@ class ToolExecutor(
                 lines += "$n. $tool: $result"
                 acted = tool
                 actedOn?.let { working = it }
+                // A short batch stops where the step landed somewhere else (an ad, a crash, a login wall): the
+                // steps after it were chosen for a screen that is gone.
+                if (guard && BatchAction.jumped(atStart, actedOn ?: working, tool)) {
+                    lines += "$n. STOPPED: the screen jumped somewhere else, so the rest of the batch was not run; act on the screen below."
+                    finalScreen = actedOn ?: working
+                    break
+                }
             } catch (e: ScreenInterruptedException) {
                 lines += "$n. $tool: STOPPED: $INTERRUPTED"
                 break
@@ -1204,13 +1269,23 @@ class ToolExecutor(
         grid: Boolean = false,
         previous: CompressedScreen? = null,
     ): ToolResult {
-        val prefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
+        val treePrefix = if (head.isEmpty()) "# Screen\n" else "$head\n\n# Screen\n"
         val tail = if (delta == null) "" else "\n\n$delta"
+        // Two taps that changed nothing (or a tree with almost no labelled control): the tree cannot say what to tap,
+        // so this answer carries numbered candidate regions and the picture carries the pixel grid.
+        val print = ScreenJournal.fingerprint(screen)
+        unchangedStreak = if (print == lastFingerprint) unchangedStreak + 1 else 0
+        lastFingerprint = print
+        val boxes = if (CandidateBoxes.needed(screen, unchangedStreak)) CandidateBoxes.of(screen) else emptyList()
+        // The boxes go before the tree, so the tree stays the last thing in the item (older screens are then cut to
+        // their digest as usual, and the boxes of an old screen go with it, see AgentLoop.elideScreen).
+        val boxHead = CandidateBoxes.note(screen, boxes, withGrid = screenshots)?.let { it + "\n\n" }.orEmpty()
         return try {
             val (visible, image) = checkedScreen(
                 screen,
                 when {
-                    grid -> Capture.GRID
+                    // The pixel grid is a picture; with screenshots off the boxes are still given as text points.
+                    grid || (boxes.isNotEmpty() && screenshots) -> Capture.GRID
                     screenshots -> Capture.MARKED
                     else -> Capture.PROBE
                 },
@@ -1218,10 +1293,15 @@ class ToolExecutor(
             val shortened = if (grid) null else ScreenDiff.shorten(previous?.text, visible.text)
             val body = shortened ?: visible.text
             val diffNote = if (shortened == null) "" else "\n\n" + ScreenDiff.NOTE
-            val gridNote = if (grid) "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight) else ""
+            val gridNote = if (grid || (boxes.isNotEmpty() && screenshots)) {
+                "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight)
+            } else {
+                ""
+            }
+            val prefix = if (head.isEmpty()) boxHead + treePrefix else "$head\n\n" + boxHead + "# Screen\n"
             ToolResult(prefix + body + diffNote + gridNote + tail, visible, image, null)
         } catch (e: WithheldScreen) {
-            withheldResult(prefix, e.screen)
+            withheldResult(treePrefix, e.screen)
         }
     }
 
@@ -1302,6 +1382,32 @@ class ToolExecutor(
     }
 
     private fun error(reason: String) = ToolResult("ERROR: $reason", null, null, null)
+
+    /**
+     * Keeps a step that did nothing or failed as an avoid hint for this app (see [NegativeMemory]). The step's words
+     * come from the control it aimed at, never from what was typed; a failure to record never touches the run.
+     */
+    private suspend fun recordAvoid(call: InputItem.FunctionCall, result: ToolResult) {
+        val sink = onAvoid ?: return
+        val pkg = result.screen?.packageName ?: lastRead?.screen?.packageName ?: return
+        val lesson = NegativeMemory.lesson(pkg, describeStep(call, result.screen), result.output) ?: return
+        try {
+            sink(lesson)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A hint is for next time; losing it never fails this step.
+        }
+    }
+
+    /** "tap: 검색" — the step in words, for a stored hint ([NegativeMemory]). */
+    private fun describeStep(call: InputItem.FunctionCall, screen: CompressedScreen?): String {
+        val args = runCatching { Json.parseToJsonElement(call.argumentsJson) as? JsonObject }.getOrNull()
+        val index = (args?.get("index") as? JsonPrimitive)?.content?.toIntOrNull()
+        val label = index?.let { screen?.fullLabels?.get(it) }
+            ?: (args?.get("target") as? JsonPrimitive)?.content
+        return if (label.isNullOrBlank()) call.name else "${call.name}: ${label.take(40)}"
+    }
 
     private fun cancelled() = ToolResult("CANCELLED by user", null, null, null)
 
@@ -1457,10 +1563,10 @@ class ToolExecutor(
         private const val STALE = "the screen changed since you read it, so element numbers are stale; choose again on the screen below."
         private val TWO_FINGER_TOOLS = setOf("rotate", "two_finger_swipe")
         private val COORDINATE_GESTURES = setOf("swipe", "pinch", "drag") + TWO_FINGER_TOOLS
-        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "scroll_until", "batch", "wait_for") + COORDINATE_GESTURES
+        private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "scroll_until", "batch", "batch_actions", "wait_for") + COORDINATE_GESTURES
         /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
-            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions",
             "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route",
         )
         /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
@@ -1505,5 +1611,11 @@ class ToolExecutor(
         private val BATCH_TOOLS = setOf(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
         )
+
+        /** Steps whose failure says something about the app's screen (a hint for the next run, [NegativeMemory]). */
+        private val INTERACTION_TOOLS = setOf("tap", "long_press", "scroll", "scroll_until", "type_text", "swipe", "batch", "batch_actions")
+
+        /** Confirmations after which the next step thinks hardest (the risky action has to be checked, not repeated). */
+        private val HIGH_RISK = setOf(RiskCategory.MONEY, RiskCategory.SEND, RiskCategory.DELETE, RiskCategory.SECURITY)
     }
 }

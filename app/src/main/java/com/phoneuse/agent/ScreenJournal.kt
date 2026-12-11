@@ -32,6 +32,9 @@ class ScreenJournal {
         /** The first characters of a [delta] line, so the loop can drop it along with a screen it cuts down. */
         const val DELTA_MARK = "Δ "
 
+        /** The [delta] of a step that left the screen exactly as it was; the harness reads a run of them as being stuck. */
+        const val DELTA_UNCHANGED = "Δ unchanged"
+
         private const val MAX_NAMED = 4
         private const val DIGEST_LABELS = 8
         private const val DIGEST_LABEL_CHARS = 24
@@ -39,9 +42,13 @@ class ScreenJournal {
         fun fingerprint(screen: CompressedScreen): Int =
             (screen.packageName + "\n" + screen.text.replace(Regex("[0-9]"), "")).hashCode()
 
-        /** [output] (a tool result) with [note] just before its screen tree, or at the end when it has none. */
+        /**
+         * [output] (a tool result) with [note] just before its screen tree, or at the end when it has none. A candidate
+         * box block goes after the note and before the tree, so the tree stays the last thing in the item.
+         */
         fun withNote(output: String, note: String): String {
-            val at = output.lastIndexOf(SCREEN_HEADER)
+            val boxes = output.lastIndexOf(com.phoneuse.screen.CandidateBoxes.MARK)
+            val at = if (boxes >= 0) boxes else output.lastIndexOf(SCREEN_HEADER)
             return if (at < 0) "$output\n$note" else output.substring(0, at) + note + "\n\n" + output.substring(at)
         }
 
@@ -54,7 +61,7 @@ class ScreenJournal {
             val sameApp = from.packageName == after.packageName
             return when {
                 sameApp && fingerprint(from) == fingerprint(after) ->
-                    "Δ unchanged: the screen is exactly as it was before your last action, so that action did nothing. " +
+                    "$DELTA_UNCHANGED: the screen is exactly as it was before your last action, so that action did nothing. " +
                         "Do not send it again — change the step (another element, a scroll, back) or take another route."
                 !sameApp -> "Δ screen changed: now in ${after.packageName}."
                 else -> "Δ screen changed: the same app shows a new screen."

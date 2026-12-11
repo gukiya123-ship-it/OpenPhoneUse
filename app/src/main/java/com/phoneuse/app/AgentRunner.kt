@@ -68,6 +68,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import com.phoneuse.agent.FastPath
 import com.phoneuse.agent.PauseGate
+import com.phoneuse.agent.DeepLinks
+import com.phoneuse.agent.StepEffort
+import com.phoneuse.agent.TaskComplexity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -162,6 +165,9 @@ class AgentRunner(
 
     /** Routes that already worked in an app, on this phone (see [FastPath]); offered to a later task in that app. */
     private val fastPaths = FastPathStore(context)
+
+    /** Steps that did nothing or failed in an app, so the next run there does not repeat them (see [NegativeMemory]). */
+    private val avoidNotes = AvoidNoteStore(context)
 
     /** The app guides saved on the phone (playbooks/): offered with the remembered tips when a run reaches an app. */
     private val playbooks = com.phoneuse.playbook.PlaybookStore.of(context.filesDir)
@@ -642,7 +648,14 @@ class AgentRunner(
             // Built from settings only (not from where the message came from): a card run's instructions and
             // tools match a typed run's, and remember is refused there instead. Toggling memory, web search
             // or a connector failing still changes them, and costs that message its cache hit.
-            val instructions = AgentPrompt.build(personalization, policy.inject, policy.offerRemember, settings.webSearch.first())
+            // Settings "지휘 하네스": a supervisor plans a long task once, corrects the worker and checks the finish.
+            val harnessOn = settings.harnessOn.first()
+            val supervisorModelSetting = settings.supervisorModel.first()
+            val commanderLevel = settings.supervisorEffort.first().wire
+            val instructions = AgentPrompt.build(
+                personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
+                harness = harnessOn,
+            )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
                 com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
@@ -772,6 +785,12 @@ class AgentRunner(
                     inlineRisk = settings.riskJudge.first(),
                     jev = jevJudge,
                     learnLive = settings.learnLive.first(),
+                    // A step that did nothing or failed here is a hint for the next run in this app (see NegativeMemory).
+                    onAvoid = if (policy.appTips) {
+                        { lesson -> avoidNotes.add(lesson) }
+                    } else {
+                        null
+                    },
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
@@ -799,6 +818,39 @@ class AgentRunner(
                     val raised = EffortPolicy.raise(options.effort)
                     if (raised == options.effort) null else backend.client(options.copy(effort = raised), http)
                 },
+                // Every step asks for what it needs (StepEffort): MEDIUM for ordinary work, HIGH to recover, MAX after
+                // a payment or send. One client per level, made once per run.
+                effort = options.effort,
+                clientForLevel = { level -> backend.client(options.copy(effort = level), http) },
+                effortCap = ModelProviders.effortCap(settings.authMode.first()),
+                // The supervisor (Settings "지휘 하네스"): the model the user chose for it, or the same model at a
+                // higher reasoning level, so a run of a fast model still has a commander behind it.
+                supervisorFor = if (harnessOn) {
+                    { level ->
+                        try {
+                            backend.client(
+                                options.copy(
+                                    model = supervisorModelSetting.ifBlank { options.model },
+                                    effort = level,
+                                    webSearch = false,
+                                    promptCacheKey = options.promptCacheKey?.let { "$it-supervisor" },
+                                    verbosity = null,
+                                ),
+                                http,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "supervisor unavailable: ${e.javaClass.simpleName}")
+                            null
+                        }
+                    }
+                } else {
+                    null
+                },
+                supervisorEffort = commanderLevel,
+                // A direct route the worker can start with instead of hunting menus (see DeepLinks).
+                startNote = DeepLinks.note(DeepLinks.match(text)),
                 learn = st.learnings,
                 progress = st.runProgress,
             )
@@ -926,7 +978,9 @@ class AgentRunner(
         val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
         val guide = runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
         val related = relatedNote(label ?: pkg, text)
-        return listOfNotNull(tip, fast, guide, related).joinToString("\n\n").takeIf { it.isNotEmpty() }
+        // Steps that did nothing here before: the worker is told before it repeats them.
+        val avoid = avoidNotes.note(pkg)
+        return listOfNotNull(tip, fast, avoid, guide, related).joinToString("\n\n").takeIf { it.isNotEmpty() }
     }
 
     /** The top few memories tied to [subject] and this task, compact; null when nothing matches. */

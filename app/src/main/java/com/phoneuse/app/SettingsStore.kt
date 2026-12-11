@@ -132,9 +132,62 @@ class SettingsStore internal constructor(
      */
     val helperModel: Flow<Boolean> = store.data.map { it[HELPER] ?: true }
 
+    /**
+     * Settings "상위 지휘 모델": the stronger model that plans, corrects and verifies this app's runs (see
+     * [com.phoneuse.agent.HarnessSession]); empty = off and the worker recovers by itself.
+     */
+    val supervisorModel: Flow<String> = store.data.map { it[SUPERVISOR_MODEL]?.trim().orEmpty() }
+
+    suspend fun setSupervisorModel(v: String) {
+        store.edit { prefs ->
+            val id = v.trim()
+            if (id.isEmpty()) prefs.remove(SUPERVISOR_MODEL) else prefs[SUPERVISOR_MODEL] = id.take(80)
+        }
+    }
+
     /** The model a routine run should use. */
     val routineModel: Flow<String> = store.data.map { prefs ->
         ModelProviders.routineModel(prefs, modeOf(prefs), light = prefs[ROUTINE_LIGHT] == true)
+    }
+
+    /**
+     * The commander's reasoning level (Settings "지휘관 추론 수준"): the floor of every supervisor call (plan,
+     * correction, verification). HIGH by default; EXTRA_HIGH and MAX are the user's choice.
+     */
+    val supervisorEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
+        when (prefs[SUPERVISOR_EFFORT]?.let { s -> ReasoningEffort.entries.firstOrNull { it.name == s } }) {
+            ReasoningEffort.EXTRA_HIGH -> ReasoningEffort.EXTRA_HIGH
+            ReasoningEffort.MAX -> ReasoningEffort.MAX
+            else -> ReasoningEffort.HIGH
+        }
+    }
+
+    /**
+     * Settings "지휘 하네스": the supervisor plans long tasks, gets the worker unstuck and checks its finish; on by
+     * default, because the whole point of a fast worker is the stronger model behind it.
+     */
+    val harnessOn: Flow<Boolean> = store.data.map { it[HARNESS_ON] ?: true }
+
+    suspend fun setHarnessOn(v: Boolean) {
+        store.edit { it[HARNESS_ON] = v }
+    }
+
+    /**
+     * Settings "자동 업데이트": when the app starts it asks GitHub for this fork's newest release, downloads a newer
+     * build and opens the system install screen by itself (see com.phoneuse.update.AutoUpdater); on by default.
+     */
+    val autoUpdate: Flow<Boolean> = store.data.map { it[AUTO_UPDATE] ?: DEFAULT_AUTO_UPDATE }
+
+    suspend fun setAutoUpdate(v: Boolean) {
+        store.edit { it[AUTO_UPDATE] = v }
+    }
+
+    suspend fun setSupervisorEffort(v: ReasoningEffort) {
+        val level = when (v) {
+            ReasoningEffort.EXTRA_HIGH, ReasoningEffort.MAX -> v
+            else -> ReasoningEffort.HIGH
+        }
+        store.edit { it[SUPERVISOR_EFFORT] = level.name }
     }
 
     /** The API key of [mode] (Claude, Grok, Gemini or OpenAI); empty when none is saved. */
@@ -618,6 +671,10 @@ class SettingsStore internal constructor(
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
         private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
+        private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
+        private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")
+        private val HARNESS_ON = booleanPreferencesKey("harness_on")
+        private val AUTO_UPDATE = booleanPreferencesKey("auto_update")
         private val REASONING = stringPreferencesKey("reasoning_effort")
         private val THEME = stringPreferencesKey("theme_mode")
         private val WEB_SEARCH = booleanPreferencesKey("web_search")
@@ -631,6 +688,9 @@ class SettingsStore internal constructor(
         private val POLITE = booleanPreferencesKey("polite")
         private val ANSWER_LENGTH = stringPreferencesKey("answer_length")
         private val ABOUT_ME = stringPreferencesKey("about_me")
+
+        /** 자동 업데이트 starts on: the user asked for updates to install themselves unless turned off. */
+        const val DEFAULT_AUTO_UPDATE = true
 
         /** "대화 기록 보관" choices in days; 0 = forever. */
         val RETENTION_OPTIONS = listOf(30, 90, 365, 0)

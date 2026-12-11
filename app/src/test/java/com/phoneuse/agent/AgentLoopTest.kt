@@ -724,7 +724,7 @@ class AgentLoopTest {
         val digest = "# Screen\n[earlier screen: com.app · A | B | C | D]"
         assertEquals(third.toString(), 2, third.count { it.endsWith(digest) })
         // The newest one is the last tool result, and the result line before a cut screen stays.
-        assertTrue(third.last().startsWith("OK\n\nSeen before") && third.last().contains("# Screen\napp: com.app"))
+        assertTrue(third.last(), third.last().startsWith("OK\n\nSeen before") && third.last().contains("# Screen\napp: com.app"))
         assertTrue(third.any { it.startsWith("OK\n\nSeen before") && it.endsWith(digest) })
         // What an earlier request sent is not changed afterwards.
         assertEquals(1, texts(model.inputs[0]).count { "# Screen\napp: com.app" in it })

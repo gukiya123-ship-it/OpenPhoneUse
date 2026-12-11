@@ -2,15 +2,18 @@ package com.phoneuse.ui.settings
 
 import com.phoneuse.i18n.tr
 import com.phoneuse.app.AssistAction
+import com.phoneuse.app.AuthMode
 import com.phoneuse.app.ControlSpeed
 import com.phoneuse.app.FontSize
+import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.QuietHours
+import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.ScreenContent
 import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
 /** The settings that open a choice dialog. */
-enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN }
+enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT }
 
 val RETENTION_LABELS get() = listOf(30 to tr("30 days", "30일"), 90 to tr("90 days", "90일"), 365 to tr("1 year", "1년"), 0 to tr("Forever", "무기한"))
 val ASSIST_LABELS get() = listOf(AssistAction.SUGGEST to tr("Ideas for this screen", "이 화면으로 할 일"), AssistAction.TYPE to tr("Talk right away", "바로 말하기"))
@@ -27,6 +30,24 @@ val VOICE_LABELS get() = listOf(VoiceLanguage.KOREAN to "한국어", VoiceLangua
 /** "AI 음성 인식 모델": the models of the transcription endpoint, the default first. */
 val STT_LABELS get() = com.phoneuse.voice.SttModels.ALL.map { it to com.phoneuse.voice.SttModels.label(it) }
 val SCREEN_LABELS get() = listOf(ScreenContent.ALL to tr("Everything", "전부"), ScreenContent.TEXT_ONLY to tr("Text only", "글자만"))
+
+/**
+ * Settings "상위 지휘 모델": the same model at a higher reasoning level (the default, ""), or another model of the
+ * provider. Asking the worker's own model for more reasoning keeps the harness free of a second subscription.
+ */
+fun supervisorOptions(mode: AuthMode, current: String, baseUrl: String = ""): List<Pair<String, String>> {
+    val ids = (ModelProviders.presets(mode, baseUrl) + listOfNotNull(ModelProviders.defaultModel(mode).takeIf { it.isNotBlank() }))
+        .filter { it.isNotBlank() }
+        .distinct()
+    return listOf("" to tr("Same model, higher reasoning", "같은 모델 · 추론만 높임")) + ids.map { it to it }
+}
+
+/** Settings "지휘관 추론 수준": the offered levels, cheapest first (see CommanderEffort). */
+val SUPERVISOR_EFFORT_LABELS get() = listOf(
+    ReasoningEffort.HIGH to tr("High · plan and check", "높음 · 계획과 검증"),
+    ReasoningEffort.EXTRA_HIGH to tr("Extra high · also unstick", "아주 높음 · 구출까지"),
+    ReasoningEffort.MAX to tr("Max · also re-plan", "최대 · 재수립까지"),
+)
 
 /** "오늘 요약 받기" times (minutes of the day); -1 = off. */
 val SUMMARY_OPTIONS = listOf(-1, 7 * 60, 8 * 60, 12 * 60, 18 * 60, 20 * 60, 21 * 60, 22 * 60)

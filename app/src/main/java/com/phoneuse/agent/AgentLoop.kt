@@ -180,8 +180,42 @@ class AgentLoop(
      * what the settings chose.
      */
     private val escalate: (suspend () -> ModelClient?)? = null,
+    /**
+     * The supervisor model at a reasoning level (Settings "지휘 하네스"): it plans a complex task once, is called back
+     * when the worker is stuck and checks its finish (see [HarnessSession]). Null = no harness; the worker recovers by
+     * itself with the effort raise of [StepEffort].
+     */
+    private val supervisorFor: ((String) -> ModelClient?)? = null,
+    /** Settings "지휘관 추론 수준": what the supervisor's plan, correction and verification calls run at. */
+    private val supervisorEffort: String = CommanderEffort.DEFAULT,
+    /** The highest reasoning level the chosen provider accepts ([StepEffort.clamp]); null = all five. */
+    private val effortCap: String? = null,
+    /**
+     * The fixed notes of this run that go at the end of its context (a direct route for the request, what to avoid in
+     * the app): part of the dynamic tail, so the cached prefix in front of them never moves (see [PromptCacheLayout]).
+     */
+    private val startNote: String? = null,
+    /** The user's reasoning setting (Settings "추론 강도"); each step is raised from it by [StepEffort.of]. */
+    private val effort: String = StepEffort.HIGH,
+    /**
+     * The client for one reasoning level, so an ordinary step can run cheaper than a recovering one; null = the single
+     * [model] the run started with (tests and providers that take one effort only).
+     */
+    private val clientForLevel: ((String) -> ModelClient?)? = null,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
+
+    /** Prompt cache use of this run, logged at its end (see [PromptCacheLayout.CacheTracker]). */
+    private val cache = PromptCacheLayout.CacheTracker()
+
+    /** The harness's own line for the run log (its calls and tokens), set once the harness ran. */
+    private var harnessLine: String? = null
+
+    /** One client per reasoning level, made once per run (a step must not build a new HTTP client). */
+    private val clients = HashMap<String, ModelClient>()
+
+    /** The client of the step about to run ([clientForLevel]); null = [activeModel]. */
+    private var stepModel: ModelClient? = null
 
     /** The client the next call goes to: [model], raised once by [escalate] when the run starts going in circles. */
     private var activeModel: ModelClient = model
@@ -230,6 +264,8 @@ class AgentLoop(
             AgentEvent.Failed(tr("Error: ${e.message}", "오류: ${e.message}"))
         } finally {
             steering.close()
+            cache.line()?.let { TRACE.info(it) }
+            harnessLine?.let { TRACE.info(it) }
         }
         emit(failure)
     }
@@ -287,6 +323,8 @@ class AgentLoop(
         var consecutiveFailures = 0
         var unchanged = 0
         var escalated = false
+        // The level a one-time escalation raised the run to (Settings "추론 강도" + one); null = not raised.
+        var effortFloor: String? = null
         var finishAsked = false
         val stuckNoted = HashSet<String>()
         // Sign-in walls: noted once per screen to the model (how to get past) and to the user (what the run does about
@@ -323,6 +361,21 @@ class AgentLoop(
 
         // Where each step's items start in the input (for compaction: the last few steps are kept whole).
         val stepStarts = ArrayList<Int>()
+
+        // The harness (see HarnessSession): one plan for a request worth one, a correction when the worker is stuck,
+        // and one check of its finish. Without a supervisor this is null and nothing changes.
+        val harness = supervisorFor?.let {
+            HarnessSession(it, message, TaskComplexity.of(message), commander = supervisorEffort, cap = effortCap)
+        }
+
+        // The run's fixed dynamic notes go last, after the conversation and the first screen, and stay there.
+        startNote?.let { PromptCacheLayout.append(input, it) }
+
+        if (harness != null && harness.wantsPlan) {
+            emit(AgentEvent.Acting(tr("Making a plan", "계획 세우는 중")))
+            harness.makePlan(current)?.note()?.let { PromptCacheLayout.append(input, it) }
+            harnessLine = harness.summaryLine()
+        }
 
         /**
          * Cuts down everything before the last [keepSteps] steps: the model's older reasoning is dropped, and older
@@ -390,6 +443,15 @@ class AgentLoop(
             addSteering(input)
             if (step >= maxSteps) throw Fail(tr("Step limit exceeded", "단계 한도 초과"), reason = StopReason.STEP_LIMIT)
             step++
+            // The worker is stuck (two steps of evidence): the supervisor gets one call to say what to do instead.
+            if (harness != null && harness.escalationDue(step)) {
+                val note = harness.escalate(step, current)
+                harnessLine = harness.summaryLine()
+                if (note != null) {
+                    emit(AgentEvent.Acting(tr("Supervisor is stepping in", "상위 모델이 개입")))
+                    PromptCacheLayout.append(input, note)
+                }
+            }
             progress?.step(step)
             emit(AgentEvent.Thinking)
             trimToBudget()
@@ -397,6 +459,26 @@ class AgentLoop(
             val started = System.nanoTime()
             var restarts = 0
             var resumes = 0
+            // What this step needs (see StepEffort): ordinary work at MEDIUM, recovery and a planned start at HIGH,
+            // the step after a payment or send at MAX; all inside what the provider takes ([StepEffort.clamp]).
+            val wanted = StepEffort.of(
+                effort, planning = step == 1 && harness?.plan != null,
+                recovering = consecutiveFailures > 0 || unchanged > 0 || restarts > 0 || resumes > 0,
+                complex = message.length >= TaskComplexity.LONG_CHARS, risky = executor.takeRisk() != null,
+            )
+            // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest.
+            val stepEffort = StepEffort.clamp(effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted, effortCap)
+            stepModel = clientForLevel?.let { factory ->
+                clients.getOrPut(stepEffort) {
+                    try {
+                        factory(stepEffort) ?: activeModel
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        activeModel
+                    }
+                }
+            }
             var turn: ModelTurn
             while (true) {
                 val next = try {
@@ -431,10 +513,14 @@ class AgentLoop(
             // Attached photos go with the first model call only; later steps carry the model's own reading of them.
             if (step == 1) dropAttachedImages(input)
             val millis = (System.nanoTime() - started) / 1_000_000
-            turn.usage?.let { emit(AgentEvent.Usage(step, it.inputTokens, it.outputTokens, millis, it.cachedTokens)) }
+            turn.usage?.let {
+                emit(AgentEvent.Usage(step, it.inputTokens, it.outputTokens, millis, it.cachedTokens))
+                cache.add(it)
+            }
             val timing = StepTimings(
                 step, millis, turn.firstByteMs, turn.firstOutputMs, turn.usage?.inputTokens,
-                instructions.length + textSize(input), restarts = restarts,
+                instructions.length + textSize(input), restarts = restarts, effort = stepEffort,
+                cachedTokens = turn.usage?.cachedTokens ?: 0,
             )
             executor.clock.reset()
             val toolsStarted = System.nanoTime()
@@ -599,6 +685,8 @@ class AgentLoop(
                 consecutiveFailures = if (failedStep) consecutiveFailures + 1 else 0
                 val sameScreen = result.screen != null && previousPrint != null && ScreenJournal.fingerprint(result.screen) == previousPrint
                 unchanged = if (sameScreen) unchanged + 1 else 0
+                // The supervisor is told what the steps did, so its correction fits the worker's actual trouble.
+                if (call.name in ToolExecutor.DEVICE_TOOLS) harness?.observe(description, result.output, sameScreen)
                 val riskyStep = call.name in RiskJudge.JUDGED_TOOLS && call.argumentsJson.contains("\"risk\"")
                 if (!escalated && escalate != null && EffortPolicy.escalate(consecutiveFailures, unchanged, riskyStep)) {
                     escalated = true
@@ -609,7 +697,11 @@ class AgentLoop(
                     } catch (e: Exception) {
                         null
                     }
-                    if (raised != null) activeModel = raised
+                    if (raised != null) {
+                        activeModel = raised
+                        // The raised level is the floor from here on, so a per-step client never drops below it.
+                        effortFloor = EffortPolicy.raise(effort)
+                    }
                 }
                 if (failedStep && consecutiveFailures >= EffortPolicy.FAILURES && onStuck != null && stepPackage != null &&
                     stuckNoted.add(stepPackage)
@@ -660,6 +752,21 @@ class AgentLoop(
                         }
                         if (doubt) {
                             input += InputItem.UserText(FINISH_DOUBT)
+                            continue
+                        }
+                    }
+                    // The supervisor checks the finish of a long device task once: a wrong "done" costs an extra
+                    // step here, while a missed verification costs the user a task that was never carried out.
+                    if (harness != null && result.finishedOk && worked && harness.verifyDue()) {
+                        val verdict = harness.verify(result.finishedSummary, result.screen ?: current)
+                        harnessLine = harness.summaryLine()
+                        if (verdict != null && !verdict.ok) {
+                            emit(AgentEvent.Acting(tr("Supervisor is checking the result", "상위 모델이 결과를 검증")))
+                            PromptCacheLayout.append(
+                                input,
+                                "[Supervisor] The task is NOT finished yet: " + verdict.reason.orEmpty() +
+                                    "\nFix that, check the end state on the screen, then call finish again with the real result.",
+                            )
                             continue
                         }
                     }
@@ -742,7 +849,7 @@ class AgentLoop(
         val body = if (at >= 0) text.substring(0, at) else text
         val tree = screen.text
         if (tree.isEmpty() || !body.endsWith(tree)) return item
-        val cut = body.dropLast(tree.length) + ScreenJournal.digest(screen)
+        val cut = body.dropLast(tree.length).replace(CANDIDATE_BLOCK, "") + ScreenJournal.digest(screen)
         return when (item) {
             is InputItem.FunctionOutput -> item.copy(output = cut)
             is InputItem.UserText -> item.copy(text = cut)
@@ -813,8 +920,11 @@ class AgentLoop(
         val watcher = watch?.let { w ->
             launch {
                 withTimeoutOrNull(w.windowMs) {
+                    // Check at once (a tap's new page is often already there), then at growing intervals.
+                    var iteration = 0
                     while (true) {
-                        delay(Speculation.POLL_MS)
+                        val wait = Speculation.pollDelay(iteration++)
+                        if (wait > 0) delay(wait)
                         val d = differs(w) ?: break
                         if (d) {
                             changed.set(true)
@@ -855,7 +965,7 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) { activeModel.next(instructions, input, tools, onTextDelta, onSearch) }
+        ModelRetry.call(onRetry, random) { (stepModel ?: activeModel).next(instructions, input, tools, onTextDelta, onSearch) }
     } catch (e: ModelException) {
         val status = e.status
         when {
@@ -1005,6 +1115,9 @@ class AgentLoop(
         /** Sent when the user paused the run and resumed it: what the agent was about to do may not apply any more. */
         const val RESUMED = "# The user took the phone and gave it back (see the screen below): check it again before acting\n"
 
+        /** The candidate-box block of a screen whose tree is too poor to say what to tap (see [com.phoneuse.screen.CandidateBoxes]). */
+        val CANDIDATE_BLOCK = Regex("\\[Candidate boxes][\\s\\S]*?\\n\\n")
+
         /** Starts the note sent when the screen changed while the model was deciding (see [Speculation]). */
         const val SCREEN_CHANGED = "# Screen changed while you were deciding (act on this one)\n"
 
@@ -1048,7 +1161,7 @@ class AgentLoop(
                 "whether to continue."
 
         /** Actions that make up an app tip: the ones that change the screen. */
-        val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch")
+        val TIP_ACTIONS = setOf("tap", "long_press", "type_text", "scroll", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions")
 
         /** Actions that work inside an app, as opposed to only opening one. */
         val WORK_TOOLS = TIP_ACTIONS - setOf("open_app", "open_uri") + "delegate"

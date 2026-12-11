@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.phoneuse.BuildConfig
 import com.phoneuse.i18n.tr
 import com.phoneuse.ui.theme.MonoStyle
+import com.phoneuse.ui.theme.PuSwitch
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.update.AppRelease
 import com.phoneuse.update.ReleaseNotes
@@ -76,6 +77,9 @@ fun UpdateCard(
     resumeTick: Int = 0,
     first: Boolean = false,
     modifier: Modifier = Modifier,
+    /** Settings "자동 업데이트" (on by default): the app updates itself when it starts, without this card. */
+    autoUpdate: Boolean = true,
+    onAutoUpdate: (Boolean) -> Unit = {},
 ) {
     val c = pu
     val context = LocalContext.current
@@ -240,6 +244,28 @@ fun UpdateCard(
                 ) {
                     Box(Modifier.fillMaxWidth(fraction).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Aqua))
                 }
+            }
+
+            // The one switch: off means an update is only installed when this button is pressed.
+            Row(
+                Modifier.padding(top = 8.dp).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Update automatically", "자동 업데이트"), fontSize = 13.5.sp, color = c.text)
+                    Text(
+                        tr(
+                            "Checks when the app opens, downloads the new build and opens the install screen by itself",
+                            "앱을 열 때 새 빌드를 확인해 내려받고 설치 화면까지 알아서 열어요",
+                        ),
+                        fontSize = 11.5.sp,
+                        color = c.textSub,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                PuSwitch(autoUpdate, onAutoUpdate, label = tr("Update automatically", "자동 업데이트"))
             }
 
             Row(Modifier.padding(top = 10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

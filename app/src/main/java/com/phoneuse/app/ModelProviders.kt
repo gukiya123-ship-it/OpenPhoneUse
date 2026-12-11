@@ -112,6 +112,17 @@ object ModelProviders {
     /** Fast mode is OpenAI's priority tier: the ChatGPT plan and an API key can ask for it, other providers have none. */
     fun supportsFast(mode: AuthMode): Boolean = mode == AuthMode.CHATGPT || mode == AuthMode.API_KEY
 
+    /**
+     * The highest reasoning level this provider's API takes, so a request never carries a level it would reject:
+     * Claude has all five (low, medium, high, xhigh, max), and the OpenAI plan and API key publish `high` as their
+     * ceiling. A compatible server (Cheaper Inference) keeps all five: the settings offer them, and a client that is
+     * refused a level lowers it by itself (see EffortPolicy.atMost). Null = no ceiling.
+     */
+    fun effortCap(mode: AuthMode): String? = when (mode) {
+        AuthMode.CHATGPT, AuthMode.API_KEY -> "high"
+        AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> null
+    }
+
     /** Hosted web search is OpenAI's and Claude's. */
     fun supportsWebSearch(mode: AuthMode): Boolean = mode == AuthMode.CHATGPT || mode == AuthMode.API_KEY || mode == AuthMode.CLAUDE
 

@@ -98,13 +98,13 @@ class ToolSpecsPinTest {
     private companion object {
         val BARE_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
-            "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
+            "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
         )
         val FULL_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
-            "screenshot", "drag", "wait_for", "wait", "batch", "delegate", "get_screen",
+            "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user",
             "remember", "forget", "recall", "search_conversations",
@@ -116,7 +116,7 @@ class ToolSpecsPinTest {
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "05f762f1d7118fc806208bc5c51b20f0c671d964c0c943cda86fa0c8e02b8c43"
-        const val FULL_HASH = "9881788ea2cee5e580156be199577745fbad9ce4b37cb8b27f768837d133e85d"
+        const val BARE_HASH = "4f16e1ab471b43ce02f47ffe8a934e8d52be66bbee3301ea9b7630fe2ba19d36"
+        const val FULL_HASH = "75438e978e3cb1359d1380209b9a21e4de5c69ef355fd8d51b62d7027c968100"
     }
 }

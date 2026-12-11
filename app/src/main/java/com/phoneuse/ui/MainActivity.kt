@@ -73,6 +73,8 @@ import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.voice.HotwordService
+import com.phoneuse.ui.settings.AutoUpdateBanner
+import com.phoneuse.update.AutoUpdater
 import com.phoneuse.ui.chat.ChatPaneLayout
 import com.phoneuse.ui.chat.ChatPaneState
 import com.phoneuse.ui.cards.CardStateStore
@@ -206,9 +208,20 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             PhoneUseTheme(dark, fontSize.scale) {
-                // Card state by card, above every layout: a card keeps its selection when it moves between
-                // the chat, the unfolded result pane and flex mode.
-                AppRoot(theme, resumeTick, openRequest, nudgeRequest, { nudgeRequest = null }, screenRequest, { screenRequest = null }, promptRequest, { promptRequest = null }) { openRequest = null }
+                // Settings "자동 업데이트" (on by default): the app asks GitHub once per version and, when there is a
+                // newer build, downloads it and opens the system install screen without a trip to Settings.
+                LaunchedEffect(Unit) { AutoUpdater.start(this@MainActivity, AppGraph.http) }
+                Box(Modifier.fillMaxSize()) {
+                    // Card state by card, above every layout: a card keeps its selection when it moves between
+                    // the chat, the unfolded result pane and flex mode.
+                    AppRoot(theme, resumeTick, openRequest, nudgeRequest, { nudgeRequest = null }, screenRequest, { screenRequest = null }, promptRequest, { promptRequest = null }) { openRequest = null }
+                    // The update's one line at the top edge; it draws nothing when there is nothing to say.
+                    AutoUpdateBanner(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars),
+                    )
+                }
             }
         }
     }
@@ -236,6 +249,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         lastResumedAt = SystemClock.elapsedRealtime()
         resumeTick++
+        // Back from the system's "install unknown apps" screen: the downloaded update goes on by itself.
+        AutoUpdater.onResume(this)
     }
 
     override fun onStop() {

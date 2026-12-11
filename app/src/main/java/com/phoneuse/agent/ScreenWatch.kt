@@ -25,6 +25,25 @@ object Speculation {
     /** Live screen checks while the model thinks, at most this often. */
     const val POLL_MS = 80L
 
+    /**
+     * The first checks of a step come sooner than [POLL_MS]: a button press that opens a page does so at once, and
+     * waiting the full interval to notice it only delays the next model call (the call is cancelled and sent again as
+     * soon as the change is seen). The wait then grows back to [POLL_MS], so a screen that stays still costs no more
+     * reads than before.
+     */
+    const val FIRST_POLL_MS = 25L
+
+    /**
+     * How long to wait before check number [iteration] of this step: 0 checks at once (the change of a tap is often
+     * already there), then [FIRST_POLL_MS], twice that, and so on up to [POLL_MS].
+     */
+    fun pollDelay(iteration: Int): Long {
+        if (iteration <= 0) return 0L
+        var delay = FIRST_POLL_MS
+        repeat(iteration - 1) { delay *= 2 }
+        return delay.coerceAtMost(POLL_MS)
+    }
+
     /** Restarts per step; after that the step waits like before. */
     const val MAX_RESTARTS = 2
 }

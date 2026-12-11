@@ -223,11 +223,15 @@ object AgentPrompt {
         memoryOn: Boolean,
         autoRemember: Boolean,
         webSearch: Boolean = true,
+        /** Settings "상위 지휘 모델" is set: the worker is told about the plan, the supervisor's notes and batch_actions. */
+        harness: Boolean = false,
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
         // Only when the hosted web search tool is on (settings "웹 검색").
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
+        // The harness rules are fixed for the whole run (supervisor set or not), so the prompt cache still hits.
+        if (harness) append("\n\n").append(AgentHarness.WORKER_RULES)
         if (memoryOn) {
             append("\n\n").append(MEMORY_RULES)
             if (autoRemember) {

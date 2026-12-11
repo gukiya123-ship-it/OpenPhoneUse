@@ -24,6 +24,13 @@ data class StepTimings(
     val screenChars: Int = 0,
     /** Model calls cancelled and sent again because the screen changed meanwhile (see [Speculation]). */
     val restarts: Int = 0,
+    /** The reasoning level this step ran at (see [StepEffort]); null when the run does not pick one per step. */
+    val effort: String? = null,
+    /**
+     * Input tokens served from the provider's prompt cache (part of [inputTokens]); 0 when the provider sent none.
+     * The share across the run is logged when it ends (see [PromptCacheLayout.CacheTracker]).
+     */
+    val cachedTokens: Int = 0,
 ) {
     /** One line, e.g. `step=3 model=2140ms ttfb=310ms out=1650ms in=8123tok/23000ch | tap 820ms settle=410ms(quiet) read=95ms screen=3412ch`. */
     fun format(): String = buildString {
@@ -32,8 +39,13 @@ data class StepTimings(
         firstOutputMs?.let { append(" out=").append(it).append("ms") }
         if (restarts > 0) append(" restarts=").append(restarts)
         append(" in=")
-        inputTokens?.let { append(it).append("tok/") }
+        inputTokens?.let {
+            append(it).append("tok")
+            if (cachedTokens > 0) append('(').append(cachedTokens).append(" cached)")
+            append('/')
+        }
         append(inputChars).append("ch")
+        effort?.let { append(" effort=").append(it) }
         if (tools.isNotEmpty()) {
             append(" | ").append(tools.joinToString("+")).append(' ').append(toolMs).append("ms")
             append(" settle=").append(settleMs).append("ms")
