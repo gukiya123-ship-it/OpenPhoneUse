@@ -37,9 +37,10 @@ object VoicePolish {
 
     /**
      * How long the cleanup may take before the words as heard are used. It sits between the stop button and the text
-     * appearing in the field, so it is short: a request that needs longer is not worth the wait.
+     * appearing in the field, so it is short: on the user's phone a clean take comes back in two to three seconds, and
+     * a request that needs longer than this is not worth the wait.
      */
-    const val TIMEOUT_MS = 4_000L
+    const val TIMEOUT_MS = 4_500L
 
     /** A dictation longer than this is left as it is: the request would take longer than the words are worth. */
     const val MAX_CHARS = 600
