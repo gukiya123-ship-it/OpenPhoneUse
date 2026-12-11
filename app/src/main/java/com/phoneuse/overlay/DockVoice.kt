@@ -45,6 +45,8 @@ class DockVoice(
     private val scope: CoroutineScope,
     /** Where the finished words go: the dock's instruction field. */
     private val onSpeech: (String) -> Unit,
+    /** A long take's tidied sentence, to replace the words the dock's field already holds. */
+    private val onRefinedSpeech: (spoken: String, polished: String) -> Unit = { _, _ -> },
     /** False when the app may not record: only the app's own screens can ask for the microphone. */
     private val hasMic: () -> Boolean = { true },
     /** The dictation language, read when the mic opens (the same choice the chat's 🎤 uses). */
@@ -54,6 +56,7 @@ class DockVoice(
         onPartial: (String) -> Unit,
         onInterrupted: (String) -> Unit,
         onAudioActivity: () -> Unit,
+        onRefined: (spoken: String, polished: String) -> Unit,
     ) -> DockDictation,
 ) {
     private val _state = MutableStateFlow(VoiceState())
@@ -92,6 +95,7 @@ class DockVoice(
             { text -> VoiceBridge.update(id, text) },
             { heard -> VoiceBridge.deliver(id, heard) },
             { VoiceBridge.heardAudio(id) },
+            { spoken, polished -> onRefinedSpeech(spoken, polished) },
         )
         dictation = d
         _state.value = VoiceState(phase = VoicePhase.STARTING)
@@ -175,8 +179,9 @@ fun voiceDictation(
     onPartial: (String) -> Unit,
     onInterrupted: (String) -> Unit,
     onAudioActivity: () -> Unit,
+    onRefined: (spoken: String, polished: String) -> Unit = { _, _ -> },
 ): DockDictation = object : DockDictation {
-    private val inner = VoiceRecognizer(context, onText, onPartial, onInterrupted, onAudioActivity)
+    private val inner = VoiceRecognizer(context, onText, onPartial, onInterrupted, onAudioActivity, onRefined = onRefined)
     override val state: StateFlow<VoiceState> get() = inner.state
     override fun start(languageTag: String) = inner.start(languageTag)
     override fun stop() = inner.stop()

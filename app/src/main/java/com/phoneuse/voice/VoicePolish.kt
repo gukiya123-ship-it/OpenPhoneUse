@@ -45,6 +45,13 @@ object VoicePolish {
     /** A dictation longer than this is left as it is: the request would take longer than the words are worth. */
     const val MAX_CHARS = 600
 
+    /**
+     * Words up to this length go straight in: a short take ("응", "카톡 열어줘") is already what the user meant, and
+     * the round trip would only put a pause between the stop and the words. Longer ones are shown as recognised and
+     * tidied in the background, so the field is never waiting on the model.
+     */
+    const val SHORT_MAX = 20
+
     /** Fillers that make even a one-word take worth a look ("어…", "음"). */
     private val FILLERS = listOf("어", "음", "그", "저기", "약간", "뭐", "uh", "um", "er", "ah", "hmm")
 
@@ -61,6 +68,9 @@ object VoicePolish {
      * Whether [text] is worth a request: two words or more, a long single word, or a filler on its own. A short word
      * ("응", "카톡") is already what the user meant, and the round trip would only delay it.
      */
+    /** True when [text] is long enough that cleaning it is worth a background request (see [SHORT_MAX]). */
+    fun needsModel(text: String): Boolean = text.trim().length > SHORT_MAX && shouldPolish(text)
+
     fun shouldPolish(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.length < 2 || trimmed.length > MAX_CHARS) return false

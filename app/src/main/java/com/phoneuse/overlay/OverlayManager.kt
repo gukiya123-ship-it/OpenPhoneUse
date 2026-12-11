@@ -96,6 +96,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var blocker: View? = null
     private var border: ComposeView? = null
     private var dock: ComposeView? = null
+    /** The call's small button at the very top, so a call stays reachable while the assistant works. */
+    private var callPill: ComposeView? = null
     private var blockerParams: WindowManager.LayoutParams? = null
     private var borderParams: WindowManager.LayoutParams? = null
     private var dockParams: WindowManager.LayoutParams? = null
@@ -128,13 +130,14 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private val dockVoice = DockVoice(
         scope = voiceScope,
         onSpeech = { words -> panelDraft?.appendSpeech(words) },
+        onRefinedSpeech = { spoken, polished -> panelDraft?.refineSpeech(spoken, polished) },
         hasMic = {
             service.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
                 android.content.pm.PackageManager.PERMISSION_GRANTED
         },
         language = { speechLanguageTag(AppGraph.voiceLanguageNow(), java.util.Locale.getDefault()) },
-        makeDictation = { onText, onPartial, onInterrupted, onAudioActivity ->
-            voiceDictation(service, onText, onPartial, onInterrupted, onAudioActivity)
+        makeDictation = { onText, onPartial, onInterrupted, onAudioActivity, onRefined ->
+            voiceDictation(service, onText, onPartial, onInterrupted, onAudioActivity, onRefined)
         },
     )
 
@@ -323,6 +326,34 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             fitDockAboveNavBar()
         }
 
+        // The call stays one tap away while the assistant works in another app: a small pill at the very top of the
+        // screen (under the status bar) with the microphone and the end of the call. It draws nothing when no call
+        // is on, so it costs no touch target then.
+        val cp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dpToPx(4).toInt()
+            fitInsetsTypes = WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()
+            title = "PhoneUse call"
+        }
+        val pillView = composeView {
+            val call by com.phoneuse.voice.CallSession.state.collectAsState()
+            com.phoneuse.ui.voice.CallPill(
+                state = call,
+                onMute = { com.phoneuse.voice.CallSession.toggleMute() },
+                onEnd = { com.phoneuse.voice.CallSession.stop() },
+            )
+        }
+        wm.addView(pillView, cp)
+        callPill = pillView
+
         displayManager.registerDisplayListener(displayListener, main)
         applyState()
     }
@@ -333,8 +364,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         cardWatch?.cancel()
         cardWatch = null
         displayManager.unregisterDisplayListener(displayListener)
-        for (v in listOfNotNull(dock, border, blocker)) runCatching { wm.removeView(v) }
+        for (v in listOfNotNull(dock, border, blocker, callPill)) runCatching { wm.removeView(v) }
         dock = null
+        callPill = null
         border = null
         blocker = null
         blockerParams = null

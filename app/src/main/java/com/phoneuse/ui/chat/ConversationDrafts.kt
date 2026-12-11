@@ -63,6 +63,12 @@ internal class PanelDraft(conversationId: Long?) {
     private var closed = false
     var value by mutableStateOf(TextFieldValue())
 
+    /** The dock's field, cleaned in place after a long take (see [refineSpeech]). */
+    fun refineSpeech(spoken: String, polished: String) {
+        if (closed) return
+        value = value.refineSpeech(spoken, polished)
+    }
+
     fun appendSpeech(words: String) {
         if (closed) {
             // The speech result may have been posted to the main thread just before the panel closed.
@@ -88,6 +94,19 @@ internal class PanelDraft(conversationId: Long?) {
 }
 
 internal fun TextFieldValue.appendSpeech(speech: String): TextFieldValue = appendText(speech.trim())
+
+/**
+ * [this] with the take [spoken] (already appended) replaced by [polished] — only when the caret still sits at the end
+ * and nothing followed the take. Text the user typed after it, an edit inside it, or a sent message (an empty field)
+ * leaves the draft untouched: their words are theirs, the model's sentence is only a cleaning.
+ */
+internal fun TextFieldValue.refineSpeech(spoken: String, polished: String): TextFieldValue {
+    if (spoken.isBlank() || polished.isBlank() || polished == spoken) return this
+    if (!text.endsWith(spoken)) return this
+    if (selection.start != text.length || selection.end != text.length) return this
+    val replaced = text.dropLast(spoken.length) + polished
+    return TextFieldValue(replaced, TextRange(replaced.length))
+}
 
 private fun TextFieldValue.appendText(words: String): TextFieldValue {
     if (words.isEmpty()) return this

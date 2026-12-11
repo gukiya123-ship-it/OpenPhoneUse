@@ -55,6 +55,9 @@ object Notifier {
 
         /** The "최근 인증번호" tile's card: the code, readable at a glance, with no model call behind it. */
         OTP("phoneuse_otp", NotificationManager.IMPORTANCE_HIGH, "Verification codes", "인증번호"),
+
+        /** A live call (voice/CallService): the foreground service that keeps the microphone while the app is away. */
+        CALL("phoneuse_call", NotificationManager.IMPORTANCE_LOW, "Voice call", "음성 통화", quietable = false),
         ;
 
         val label: String get() = tr(en, ko)

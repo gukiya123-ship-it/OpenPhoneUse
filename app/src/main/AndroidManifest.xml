@@ -179,6 +179,12 @@
 
         <!-- Keeps a task's process running (and unfrozen) while it works: an active media session over an
              inaudible loop, for as long as the run and the background display need it. -->
+        <!-- A call: the microphone and the voice stay up while the assistant works in another app. -->
+        <service
+            android:name=".voice.CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".service.KeepAliveService"
             android:exported="false"

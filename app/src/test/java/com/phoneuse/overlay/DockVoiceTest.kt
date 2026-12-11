@@ -35,7 +35,7 @@ class DockVoiceTest {
         onSpeech = { spoken += it },
         hasMic = { mic },
         language = { language },
-        makeDictation = { onText, onPartial, onInterrupted, onAudioActivity ->
+        makeDictation = { onText, onPartial, onInterrupted, onAudioActivity, _ ->
             FakeDictation(onText, onPartial, onInterrupted, onAudioActivity).also { fake = it }
         },
     )

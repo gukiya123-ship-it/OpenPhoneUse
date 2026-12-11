@@ -108,6 +108,8 @@ fun rememberVoiceInput(
     onExternalUi: (Boolean) -> Unit = {},
     onAudioActivity: () -> Unit = {},
     canStart: () -> Boolean = { true },
+    /** A long take's cleaned sentence, to replace the words already in the field (see VoiceRecognizer). */
+    onRefined: (spoken: String, polished: String) -> Unit = { _, _ -> },
 ): VoiceInput {
     val context = LocalContext.current
     val view = LocalView.current
@@ -118,6 +120,7 @@ fun rememberVoiceInput(
     val latestExternalUi by rememberUpdatedState(onExternalUi)
     val latestAudioActivity by rememberUpdatedState(onAudioActivity)
     val latestCanStart by rememberUpdatedState(canStart)
+    val latestRefined by rememberUpdatedState(onRefined)
     val recognizer = remember(context) {
         VoiceRecognizer(
             context,
@@ -125,6 +128,7 @@ fun rememberVoiceInput(
             onPartial = { latestPartial(it) },
             onInterrupted = { latestInterrupted(it) },
             onAudioActivity = { latestAudioActivity() },
+            onRefined = { spoken, polished -> latestRefined(spoken, polished) },
         )
     }
     DisposableEffect(recognizer) { onDispose { recognizer.destroy() } }
@@ -212,8 +216,17 @@ fun rememberVoiceInput(
 
 /** Chat dictation commits one segment on completion or when the input goes offscreen. */
 @Composable
-fun rememberDraftVoiceInput(onAppendSpeech: (String) -> Unit, enabled: Boolean = true): VoiceInput {
-    val voice = rememberVoiceInput(onText = onAppendSpeech, onInterrupted = onAppendSpeech, canStart = { enabled })
+fun rememberDraftVoiceInput(
+    onAppendSpeech: (String) -> Unit,
+    enabled: Boolean = true,
+    onRefineSpeech: (spoken: String, polished: String) -> Unit = { _, _ -> },
+): VoiceInput {
+    val voice = rememberVoiceInput(
+        onText = onAppendSpeech,
+        onInterrupted = onAppendSpeech,
+        canStart = { enabled },
+        onRefined = onRefineSpeech,
+    )
     val lifecycle = (LocalActivity.current as? LifecycleOwner)?.lifecycle
     DisposableEffect(voice, lifecycle) {
         // Preserve recognised words before the activity saves its draft, including on rotation.

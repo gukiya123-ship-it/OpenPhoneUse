@@ -41,6 +41,12 @@ class VoiceRecognizer(
     private val onInterrupted: (String) -> Unit,
     private val onAudioActivity: () -> Unit,
     /**
+     * A long take's tidied sentence, after the words themselves already reached [onText]: the field shows it at once
+     * and this replaces it in the background (see [finish]). Never called for a short take, and never after the words
+     * were edited away.
+     */
+    private val onRefined: (spoken: String, polished: String) -> Unit = { _, _ -> },
+    /**
      * Settings › AI speech recognition, read each time the mic opens: with a saved key the take goes to
      * [CheaperSttClient] (16 kHz AudioRecord → `/audio/transcriptions`), otherwise Android's recognizer runs.
      */
@@ -356,28 +362,27 @@ class VoiceRecognizer(
             emit(VoiceEvent.Failed(VoiceError.NO_MATCH))
             return
         }
-        // The words are polished once, before they reach the input field; the panel stays up meanwhile, so the text
-        // appears where the user is looking rather than after it has closed. An unanswered or slow server (see
-        // VoicePolish.TIMEOUT_MS) leaves the words as recognised, and the panel closes the moment they are in.
+        // The words reach the input field at once — the panel stays up until they are in, so they appear where the
+        // user is looking rather than after it has closed. A take longer than VoicePolish.SHORT_MAX is tidied
+        // afterwards, in the background: the field shows the words as recognised first and swaps them for the cleaned
+        // sentence when it comes back (an unanswered or slow server leaves them as they are).
+        val words = VoicePolish.stripSpeakerLabels(text)
         val id = session
-        sttTakeJob = sttScope.launch {
-            val words = polishNow(text)
-            // Cancelled or restarted while the model read the sentence: the take was dropped on purpose.
-            if (id != session) return@launch
+        emit(VoiceEvent.Final(results))
+        onText(words)
+        if (!VoicePolish.needsModel(words)) {
             sttTakeJob = null
-            emit(VoiceEvent.Final(results))
-            onText(words)
+            return
+        }
+        sttTakeJob = sttScope.launch {
+            val cleaned = runCatching { cleanedOrText(words) }.getOrNull() ?: return@launch
+            val polished = VoicePolish.stripSpeakerLabels(cleaned)
+            // Cancelled, restarted or a new take while the model read the sentence: the words were replaced already.
+            if (id != session || polished == words || polished.isBlank()) return@launch
+            onRefined(words, polished)
         }
     }
 
-    /**
-     * [text] as it should reach the input field: cleaned up when the setting and key allow it, unchanged otherwise —
-     * and with any speaker label taken off on every way out, including when no cleanup runs at all.
-     */
-    private suspend fun polishNow(text: String): String {
-        val cleaned = runCatching { cleanedOrText(text) }.getOrNull() ?: text
-        return VoicePolish.stripSpeakerLabels(cleaned)
-    }
 
     /** The cleanup itself: the words as recognised when the setting, the key or the server do not allow it. */
     private suspend fun cleanedOrText(text: String): String {

@@ -123,6 +123,11 @@ fun ChatScreen(
      * must not add it twice (the keyboard's inset is still its own).
      */
     reserveNavBar: Boolean = true,
+    /** Starts a call with the assistant (the 📞 beside 새 대화); [callActive] marks the one already on. */
+    onCall: () -> Unit = {},
+    callActive: Boolean = false,
+    /** A long dictation's tidied sentence, replacing the words the composer already holds when untouched. */
+    onRefineSpeech: (spoken: String, polished: String) -> Unit = { _, _ -> },
 ) {
     val c = pu
     val messages by vm.messages.collectAsState()
@@ -210,7 +215,7 @@ fun ChatScreen(
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
-            TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() })
+            TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive)
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -347,6 +352,7 @@ fun ChatScreen(
                 attachOpen = attachOpen,
                 onAttach = { attachOpen = !attachOpen },
                 hasAttachments = pending.isNotEmpty(),
+                onRefineSpeech = onRefineSpeech,
             )
         }
     }
@@ -360,6 +366,8 @@ private fun TopBar(
     onMenu: () -> Unit,
     onModelChip: () -> Unit,
     onNewChat: () -> Unit,
+    onCall: () -> Unit = {},
+    callActive: Boolean = false,
 ) {
     val c = pu
     Row(
@@ -397,6 +405,13 @@ private fun TopBar(
                 Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(14.dp))
             }
         }
+        // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
+        IconBtn(
+            PuIcons.Phone,
+            if (callActive) tr("Call in progress · open the call", "통화 중 · 통화 화면 열기") else tr("Call Daisy", "데이지와 통화"),
+            onCall,
+            tint = if (callActive) pu.accent else pu.text,
+        )
         IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat)
     }
 }

@@ -24,8 +24,11 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 43
-        versionName = "0.0.43"
+        versionCode = 44
+        versionName = "0.0.44"
+        // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
+        // are not packaged and the download stays a download rather than a wait.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     // The release key stays outside the repository: in ~/.openphoneuse/keystore.properties on the maintainer's
@@ -129,6 +132,9 @@ dependencies {
     // Claude (Anthropic API key). Its Jackson Kotlin module needs kotlin-reflect at the compiler's version.
     implementation(libs.anthropic.java)
     implementation(libs.kotlin.reflect)
+    // On-device neural TTS for call mode (Supertonic 3 through sherpa-onnx). The archive carries the arm64 native
+    // libraries only (app/libs/sherpa-onnx-2.0.4-arm64.aar, cut from the upstream 2.0.4 release).
+    implementation(files("libs/sherpa-onnx-2.0.4-arm64.aar"))
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

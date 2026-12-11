@@ -79,10 +79,12 @@ fun Composer(
     attachOpen: Boolean = false,
     onAttach: (() -> Unit)? = null,
     hasAttachments: Boolean = false,
+    /** A long take's tidied sentence replaces the words the field already holds (only when they are untouched). */
+    onRefineSpeech: (spoken: String, polished: String) -> Unit = { _, _ -> },
 ) {
     val c = pu
     val voice = key(conversationId) {
-        rememberDraftVoiceInput(onAppendSpeech, enabled = showMic)
+        rememberDraftVoiceInput(onAppendSpeech, enabled = showMic, onRefineSpeech = onRefineSpeech)
     }
     val listening = voice.state.active
     // A confirmation hides the mic. Keep the words that were already visible.

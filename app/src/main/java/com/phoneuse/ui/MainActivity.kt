@@ -50,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +77,12 @@ import com.phoneuse.app.ModelProviders
 import com.phoneuse.app.ReasoningEffort
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.voice.CallPhase
+import com.phoneuse.voice.CallService
+import com.phoneuse.voice.CallSession
 import com.phoneuse.voice.HotwordService
+import com.phoneuse.voice.SupertonicVoices
+import com.phoneuse.ui.voice.CallScreen
 import com.phoneuse.ui.settings.AutoUpdateBanner
 import com.phoneuse.update.AutoUpdater
 import com.phoneuse.ui.chat.ChatPaneLayout
@@ -91,6 +97,7 @@ import com.phoneuse.ui.chat.ChatViewModel
 import com.phoneuse.ui.chat.ConversationDraft
 import com.phoneuse.ui.chat.ConversationDrafts
 import com.phoneuse.ui.chat.appendSpeech
+import com.phoneuse.ui.chat.refineSpeech
 import com.phoneuse.ui.chat.rememberAttachActions
 import com.phoneuse.ui.chat.rememberConversationDraft
 import com.phoneuse.ui.chat.DrawerContent
@@ -110,6 +117,8 @@ import com.phoneuse.memory.MemoryKind
 import com.phoneuse.notify.AppScreen
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import com.phoneuse.agent.Personalization
 import com.phoneuse.ui.digest.DigestScreen
 import com.phoneuse.ui.usage.UsageScreen
@@ -214,16 +223,61 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             PhoneUseTheme(dark, fontSize.scale) {
+                // The call: its state drives the screen below, and the microphone is asked for before it starts.
+                val call by CallSession.state.collectAsState()
+                val callModel by SupertonicVoices.model.collectAsState()
+                val micForCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    if (!granted) {
+                        Toast.makeText(this@MainActivity, tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"), Toast.LENGTH_SHORT).show()
+                    } else if (!CallService.launch(this@MainActivity)) {
+                        Toast.makeText(this@MainActivity, tr("The call could not start", "통화를 시작하지 못했어요"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+                // The call screen folds away on Back or its ⌄ and the call keeps going; the chat's 📞 brings it back.
+                var callOpen by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(call.active) { if (call.active) callOpen = true }
+                val startCall = {
+                    if (!call.active) {
+                        val granted = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            callOpen = true
+                            if (!CallService.launch(this@MainActivity)) {
+                                Toast.makeText(this@MainActivity, tr("The call could not start", "통화를 시작하지 못했어요"), Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            micForCall.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }
                 Box(Modifier.fillMaxSize()) {
                     // Card state by card, above every layout: a card keeps its selection when it moves between
                     // the chat, the unfolded result pane and flex mode.
-                    AppRoot(theme, resumeTick, openRequest, nudgeRequest, { nudgeRequest = null }, screenRequest, { screenRequest = null }, promptRequest, { promptRequest = null }) { openRequest = null }
+                    AppRoot(
+                        theme, resumeTick, openRequest, nudgeRequest, { nudgeRequest = null }, screenRequest, { screenRequest = null },
+                        promptRequest, { promptRequest = null }, { openRequest = null },
+                        onCall = { if (call.active) callOpen = true else startCall() },
+                        callActive = call.active,
+                    )
                     // The update's one line at the top edge; it draws nothing when there is nothing to say.
                     AutoUpdateBanner(
                         Modifier
                             .align(Alignment.TopCenter)
                             .windowInsetsPadding(WindowInsets.statusBars),
                     )
+                    // A call covers the app: the orb, the words, the voice and the two buttons. Back closes it.
+                    if (call.phase != CallPhase.IDLE && callOpen) {
+                        // Back folds the screen, it does not hang up: an accidental Back must not end a conversation.
+                        androidx.activity.compose.BackHandler(enabled = true) { callOpen = false }
+                        CallScreen(
+                            state = call,
+                            model = callModel,
+                            onMute = { CallSession.toggleMute() },
+                            onEnd = { CallSession.stop() },
+                            modifier = Modifier.fillMaxSize(),
+                            onMinimize = { callOpen = false },
+                        )
+                    }
                 }
             }
         }
@@ -371,6 +425,8 @@ private fun AppRoot(
     promptRequest: WidgetPrompt?,
     onPromptHandled: () -> Unit,
     onOpenHandled: () -> Unit,
+    onCall: () -> Unit = {},
+    callActive: Boolean = false,
 ) {
     val c = pu
     val settings = AppGraph.settings
@@ -690,6 +746,7 @@ private fun AppRoot(
                 input = ownerDraft.value,
                 onInput = { ownerDraft.value = it },
                 onAppendSpeech = { ownerDraft.value = ownerDraft.value.appendSpeech(it) },
+                onRefineSpeech = { spoken, polished -> ownerDraft.value = ownerDraft.value.refineSpeech(spoken, polished) },
                 modifier = modifier,
                 memoryIds = memoryIds,
                 onForgetMemory = { memoryId -> memoryAction { AppGraph.memories.delete(memoryId) } },
@@ -717,6 +774,8 @@ private fun AppRoot(
                 paneState = chatPaneState,
                 onOpenDigest = { go(Screen.DIGEST) },
                 reserveNavBar = reserveNavBar,
+                onCall = onCall,
+                callActive = callActive,
             )
         }
     }

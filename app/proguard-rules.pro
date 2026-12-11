@@ -20,3 +20,8 @@
 -dontwarn com.google.auto.value.**
 -dontwarn java.lang.reflect.AnnotatedParameterizedType
 -dontwarn java.lang.reflect.AnnotatedType
+
+# sherpa-onnx: the native side calls into these classes by the names the JNI registration holds, so R8 must not
+# rename or drop them; the model configs are read through their getters from C++.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

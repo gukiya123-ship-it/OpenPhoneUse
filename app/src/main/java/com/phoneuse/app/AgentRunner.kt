@@ -1382,7 +1382,10 @@ class AgentRunner(
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
-                if (settings.readAloud.first()) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                // A call speaks the reply itself (Supertonic 3 with its own barge-in); reading it twice would echo.
+                if (settings.readAloud.first() && !com.phoneuse.voice.CallSession.active) {
+                    ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                }
             }
         }
         var returned = false
