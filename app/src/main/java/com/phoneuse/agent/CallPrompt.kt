@@ -1,0 +1,55 @@
+package com.phoneuse.agent
+
+import com.phoneuse.chat.ChatMessage
+import com.phoneuse.chat.MessageRole
+import com.phoneuse.model.InputItem
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * What a call's plain turn is sent with: under a kilobyte of instructions and the last few turns, instead of the
+ * agent's ~27 KB instruction set with its tools. This is the whole of the difference in a request — the shorter the
+ * prefix, the sooner the first word comes back, and a spoken answer is one or three sentences that no tool can make
+ * better.
+ *
+ * Everything that needs the phone, an app, or facts read now is routed to the agent before it gets here
+ * (see `CallRoute`), so this prompt never has to describe tools; it says how to sound, not what to operate.
+ */
+object CallPrompt {
+    /**
+     * The clock is in the prompt: "지금 몇 시야" and "오늘이 무슨 요일이야" are the kind of small question the call
+     * should answer at once, and without it the model would guess from its training date.
+     */
+    fun instructions(now: ZonedDateTime = ZonedDateTime.now()): String {
+        val stamp = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd (E) HH:mm", Locale.KOREAN))
+        return """
+            너는 데이지, 이 폰에서 사용자를 돕는 개인 비서야. 지금은 사용자와 통화 중이라 네 말이 소리로 읽혀.
+            - 보통 1~3문장으로 짧게, 말하듯이 답해. 목록·마크다운·이모지·기호 나열은 쓰지 마.
+            - 사용자가 아는 것을 묻거나 잡담을 하면 그냥 대답해. 확인이 필요하면 짧게 되물어.
+            - 모르는 것은 아는 척하지 말고 짧게 모른다고 해.
+            - 반말로 친근하게, 사용자를 '너'나 이름 없이 부르고 과하게 아는 척하지 마.
+            지금 시각: $stamp
+        """.trimIndent()
+    }
+
+    /**
+     * The last [count] turns of the conversation as input, each cut to [PER_TURN] characters: enough for "그거 어떻게
+     * 됐어" to make sense, short enough that the request stays small. Cards, steps and citations are left out — a call
+     * hears words.
+     */
+    fun turns(earlier: List<ChatMessage>, count: Int = 6): List<InputItem> {
+        if (count <= 0) return emptyList()
+        val kept = earlier.filter { it.text.isNotBlank() }.takeLast(count)
+        return kept.map { message ->
+            val text = if (message.text.length <= PER_TURN) message.text else message.text.take(PER_TURN) + "…"
+            when (message.role) {
+                MessageRole.USER -> InputItem.UserText(text)
+                MessageRole.ASSISTANT -> InputItem.AssistantText(text)
+            }
+        }
+    }
+
+    /** How much of one earlier message the call's request carries. */
+    const val PER_TURN = 300
+}

@@ -23,7 +23,9 @@ import java.io.ByteArrayOutputStream
  * under the gate's threshold (`VOICE_COMMUNICATION` did exactly that and the call heard nothing). Where that source
  * cannot be opened the call falls back to `VOICE_COMMUNICATION`, then the bare microphone. The take is lifted by
  * [CallGain] so a quiet sentence still reaches the recogniser at a level it works well with; no noise suppressor is
- * switched on, because on this route it is one more thing that eats the first syllable.
+ * switched on, because on this route it is one more thing that eats the first syllable. Before it is uploaded the take
+ * loses the dead air in front of and behind the words ([CallTrim]), so less of the call's silence is sent to be
+ * decoded.
  *
  * Runs on its own thread; [stop] ends it and releases the microphone and the call's audio route.
  */
@@ -166,7 +168,11 @@ class CallEar(
                         val pcm = take.toByteArray()
                         take.reset()
                         // A very short blip that still counted (the tail of a cough): not worth a request.
-                        if (vad.heard && pcm.size >= sampleRate / 8) onUtterance(SttAudio.wav(pcm, sampleRate))
+                        if (vad.heard && pcm.size >= sampleRate / 8) {
+                            // The dead air in front of and behind the words is not uploaded: the file is smaller and
+                            // the recogniser answers sooner (see [CallTrim]).
+                            onUtterance(SttAudio.wav(CallTrim.pcm(pcm, sampleRate), sampleRate))
+                        }
                     }
                 }
             }

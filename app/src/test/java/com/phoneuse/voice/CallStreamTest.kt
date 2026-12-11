@@ -79,4 +79,44 @@ class CallStreamTest {
         assertEquals(emptyList<String>(), CallStream.take("짧은 글", 99).first)
         assertEquals("", CallStream.tail("짧은 글", 99))
     }
+
+    @Test
+    fun `the opening piece leaves at a space once enough has arrived`() {
+        // The first sentence is still being written, and waiting for its full stop is the silence a call is losing.
+        val text = "가격은 3만원이고 배송은 내일 도착해요"
+        val (pieces, next) = CallStream.take(text, 0, first = true)
+        assertEquals(listOf("가격은 3만원이고 배송은"), pieces)
+        assertEquals(text.indexOf("내일"), next)
+        // The rest of the sentence follows as one piece when it ends.
+        val (rest, _) = CallStream.take(text + " 내일이에요.", next, first = false)
+        assertEquals(listOf("내일 도착해요 내일이에요."), rest)
+    }
+
+    @Test
+    fun `a comma cuts a long sentence before its end is written`() {
+        // No full stop yet: the piece leaves at the comma, so the voice starts while the sentence is still coming.
+        val text = "배송은 내일 도착하는데, 취소는 안 돼요"
+        val (pieces, next) = CallStream.take(text, 0)
+        assertEquals(listOf("배송은 내일 도착하는데,"), pieces)
+        assertEquals(text.indexOf("취소"), next)
+        // Once the sentence ends, the rest is one piece.
+        val (rest, _) = CallStream.take(text + ".", next)
+        assertEquals(listOf("취소는 안 돼요."), rest)
+    }
+
+    @Test
+    fun `nothing leaves before the minimum, so a fragment is never a piece`() {
+        assertTrue(CallStream.take("짧은 말, 그리고", 0, first = true).first.isEmpty())
+        assertTrue(CallStream.take("응, 그래", 0, first = true).first.isEmpty())
+    }
+
+    @Test
+    fun `only the first piece may leave at a space`() {
+        // A finished sentence, then a long one still being written: its words wait for a mark or a comma.
+        val text = "네. 그리고 내일 오전에 다시 확인해서 알려줄게요"
+        val (pieces, next) = CallStream.take(text, 0, first = true)
+        assertEquals(listOf("네."), pieces)
+        assertEquals(3, next)
+        assertTrue(CallStream.take(text, next, first = false).first.isEmpty())
+    }
 }

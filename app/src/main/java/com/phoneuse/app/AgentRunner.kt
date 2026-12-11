@@ -17,6 +17,7 @@ import com.phoneuse.agent.StopReason
 import com.phoneuse.agent.ToolExecutor
 import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AgentPrompt
+import com.phoneuse.agent.CallPrompt
 import com.phoneuse.agent.EffortPolicy
 import com.phoneuse.agent.FinishCheck
 import com.phoneuse.agent.JevJudge
@@ -57,6 +58,7 @@ import com.phoneuse.model.ModelException
 import com.phoneuse.phone.AndroidMessaging
 import com.phoneuse.phone.AndroidPhone
 import com.phoneuse.phone.RunTrigger
+import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelOptions
 import com.phoneuse.model.OpenAiResponsesClient
 import com.phoneuse.service.PhoneUseAccessibilityService
@@ -538,6 +540,130 @@ class AgentRunner(
             return true
         }
         return send(conversationId, said, source, suggested = suggested)
+    }
+
+    /**
+     * A call's turn that needs no phone, answered on the light path: the short call prompt, the last few turns, no
+     * tools and low effort ([com.phoneuse.agent.CallPrompt]), so the first word comes back in a fraction of the time a
+     * full run spends reading its 27 KB instruction set and thirty tools before it says anything.
+     *
+     * The turn is a run in every way the rest of the app can see: it holds the run slot ([running]), streams its text
+     * into [streamingText] exactly as a run's deltas do (so the call reads it sentence by sentence as it is written),
+     * and stores the user's sentence and the reply in the conversation, so the chat keeps the whole call as context.
+     *
+     * False when the ordinary path should take the sentence instead: a run already holds the slot, or the slot could
+     * not be taken. The caller then sends it the usual way.
+     */
+    fun speak(conversationId: Long?, text: String): Boolean {
+        val said = text.trim()
+        if (said.isEmpty()) return false
+        if (job?.isActive == true) return false
+        var launched: Job? = null
+        val token = runSlot.claim {
+            finishing = false
+            runSource = Source.APP
+            _paused.value = false
+            _currentTask.value = said
+            // The mailbox is closed on purpose: a sentence that arrives mid-turn waits for the slot and goes on as
+            // the conversation's next message, instead of being read into a turn that cannot act on it.
+            steering = SteeringQueue().also { it.close() }
+            val quick = scope.launch(start = CoroutineStart.LAZY) { quickTurn(conversationId, said) }
+            job = quick
+            launched = quick
+            quick
+        } ?: return false
+        token.invokeOnCompletion {
+            runSlot.release(token) {
+                rawStream = ""
+                _streamingText.value = ""
+            }
+        }
+        launched?.start()
+        return true
+    }
+
+    /**
+     * One call turn without the agent: the sentence stored, a bare model call, the reply stored. A failure is said
+     * out loud instead of left as silence — the call is waiting on an answer either way, and a turn that fell back to
+     * the agent here would make the user wait twice.
+     */
+    private suspend fun quickTurn(conversationId: Long?, said: String) {
+        var id: Long? = null
+        try {
+            id = conversationId ?: chats.createConversation(Attachment.title(said, emptyList(), TITLE_CHARS))
+            _activeConversation.value = id
+            var stored = chats.addMessage(id, MessageRole.USER, said)
+            if (stored == ChatRepository.NO_MESSAGE) {
+                // The conversation was deleted in the moment the call spoke: the turn moves to a new one.
+                id = chats.createConversation(Attachment.title(said, emptyList(), TITLE_CHARS))
+                _activeConversation.value = id
+                stored = chats.addMessage(id, MessageRole.USER, said)
+            }
+            // The turns before this sentence, so a call that started in the middle of a chat keeps following it.
+            val earlier = runCatching {
+                chats.messages(id).first().filter { it.id != stored }
+            }.getOrDefault(emptyList())
+            val backend = resolveBackend()
+            if (backend == null) {
+                sayQuick(id, tr("지금은 답할 수 없어요. 설정에서 로그인이나 키를 확인해 주세요.", "지금은 답할 수 없어요. 설정에서 로그인이나 키를 확인해 주세요."))
+                return
+            }
+            val options = ModelOptions(
+                model = settings.model.first(),
+                fast = settings.fastMode.first(),
+                // A spoken answer wants the first word, not a plan: the low level and no tools.
+                effort = "low",
+                webSearch = false,
+                promptCacheKey = "phoneuse-call-$id",
+                verbosity = null,
+            )
+            val client = backend.client(options, http)
+            rawStream = ""
+            _streamingText.value = ""
+            val turn = client.next(
+                instructions = CallPrompt.instructions(),
+                input = CallPrompt.turns(earlier, CALL_TURNS) + InputItem.UserText(said),
+                tools = emptyList(),
+                onTextDelta = { delta ->
+                    rawStream += delta
+                    _streamingText.value = WebSearch.stripMarks(rawStream)
+                },
+            )
+            val answer = WebSearch.stripMarks(turn.text ?: rawStream).trim()
+            if (answer.isNotEmpty()) chats.addMessage(id, MessageRole.ASSISTANT, answer)
+            turn.usage?.let { u ->
+                guarded("usage log") { usage.record(RequestKind.CHAT, inputTokens = u.inputTokens, outputTokens = u.outputTokens) }
+                guarded("token stats") {
+                    AppGraph.tokens.record(options.model, said, u.inputTokens, u.cachedTokens, u.outputTokens)
+                }
+            }
+        } catch (e: CancellationException) {
+            // A call that ended mid-turn: nothing is said or stored.
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "call turn failed", e)
+            val at = id ?: _activeConversation.value
+            val line = if ((e as? ModelException)?.code == ModelException.PLAN_USAGE_LIMIT) {
+                tr("지금은 사용량 한도에 걸렸어요. 잠시 뒤에 다시 말해 주세요.", "지금은 사용량 한도에 걸렸어요. 잠시 뒤에 다시 말해 주세요.")
+            } else {
+                tr("잠깐 연결이 안 됐어요. 다시 말해 주세요.", "잠깐 연결이 안 됐어요. 다시 말해 주세요.")
+            }
+            if (at != null) sayQuick(at, line)
+        }
+    }
+
+    /** Stores what a failed call turn says, so the chat and the voice agree on it. */
+    private suspend fun sayQuick(conversationId: Long, line: String) {
+        try {
+            chats.addMessage(conversationId, MessageRole.ASSISTANT, line)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "storing the call turn's line failed", e)
+        }
+        // Streamed as the turn's text too: the call reads the stream, and nothing else would reach the user's ears.
+        rawStream = line
+        _streamingText.value = line
     }
 
     /**
@@ -1561,6 +1687,9 @@ class AgentRunner(
         const val RESULT_LINGER_MS = 2000L
         const val TITLE_CHARS = 30
         const val TIPS_PER_APP = 3
+
+        /** How many earlier turns a call's plain answer is given (see [quickTurn]); each is cut to 300 characters. */
+        const val CALL_TURNS = 6
 
         /** Step thumbnails kept for the chat (the newest); each is a small sampled bitmap. */
         const val MAX_SHOTS = 12

@@ -42,7 +42,7 @@ class CallVadTest {
         assertTrue(vad.heard)
         // And the sentence goes off on a short pause, so the reply starts as soon as the user stops.
         val ended = feed(vad, 40, 60.0)
-        assertEquals(27, ended.indexOf(CallVad.Event.UTTERANCE_END)) // 550 ms after the last word
+        assertEquals(17, ended.indexOf(CallVad.Event.UTTERANCE_END)) // 350 ms after the last word
     }
 
     @Test
@@ -50,7 +50,7 @@ class CallVadTest {
         val vad = CallVad()
         feed(vad, 30, 700.0) // 600 ms of speech
         val events = feed(vad, 60, 100.0) // 1.2 s of quiet
-        assertEquals(27, events.indexOf(CallVad.Event.UTTERANCE_END)) // 550 ms after the last word
+        assertEquals(17, events.indexOf(CallVad.Event.UTTERANCE_END)) // 350 ms after the last word
         assertTrue(vad.heard)
     }
 

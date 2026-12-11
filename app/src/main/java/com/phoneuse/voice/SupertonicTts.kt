@@ -302,6 +302,10 @@ object SupertonicVoices {
  * goes straight into an [AudioTrack], so the first words are heard while the rest is still being made. [stop] cuts
  * both the generation and the sound at once — the barge-in of the call mode leans on that.
  *
+ * One track is opened per call and kept for every sentence of it: opening and closing an [AudioTrack] for each piece
+ * cost a start-up and a drain each time, which a listener hears as the reply stopping between sentences. The track is
+ * flushed only when the user talks over it or mutes the call, and released when the call ends.
+ *
  * Building the engine loads about 145 MB of ONNX files and can take a few seconds, so it is done off the main thread,
  * once per call, and only after the model is on disk.
  */
@@ -343,8 +347,58 @@ class SupertonicSpeaker(private val context: Context) {
     fun speak(text: String, language: String = "ko"): Boolean {
         val tts = engine.tts ?: return false
         if (text.isBlank()) return false
-        playing.stop.set(false)
         val rate = tts.sampleRate().takeIf { it > 0 } ?: 44_100
+        // The session's track: the first sentence opens it, every sentence after it writes into the same one.
+        val track = output(rate) ?: return false
+        playing.stop.set(false)
+        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+            runCatching { track.play() }
+        }
+        // Read before the first write: the head counts from the track's own beginning, and this sentence's frames are
+        // what the wait below is about.
+        val startHead = track.playbackHeadPosition.toLong()
+        var written = 0L
+        try {
+            val config = GenerationConfig(
+                silenceScale = 0.2f,
+                speed = 1.0f,
+                sid = 0,
+                // Three diffusion steps instead of five: about 40% less synthesis time per sentence, and on a phone
+                // call the difference between the next sentence being ready in time and a gap before it.
+                numSteps = NUM_STEPS,
+                extra = mapOf("lang" to language),
+            )
+            tts.generateWithConfigAndCallback(text, config) { samples ->
+                if (playing.stop.get()) {
+                    1 // a non-zero return ends the generation where it stands
+                } else {
+                    val n = track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+                    if (n > 0) written += n
+                    0
+                }
+            }
+            // The writes queue faster than the sound plays: wait for the last frame, cut short by a stop.
+            val limit = System.nanoTime() + (written * 1_000_000_000L / rate) + 2_000_000_000L
+            while (!playing.stop.get() && track.playbackHeadPosition.toLong() - startHead < written && System.nanoTime() < limit) {
+                Thread.sleep(20)
+            }
+            return true
+        } catch (e: Throwable) {
+            Log.w("Supertonic", "speaking failed", e)
+            return false
+        }
+    }
+
+    /**
+     * The session's output track, opened on first use and kept until [release]. A track the system took away (an audio
+     * route change, a call another app ended) is opened again here rather than left silent for the rest of the call.
+     */
+    private fun output(rate: Int): AudioTrack? {
+        playing.track?.let { existing ->
+            if (existing.state == AudioTrack.STATE_INITIALIZED) return existing
+            runCatching { existing.release() }
+            playing.track = null
+        }
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
         val track = try {
             AudioTrack.Builder()
@@ -366,43 +420,10 @@ class SupertonicSpeaker(private val context: Context) {
                 .build()
         } catch (e: Throwable) {
             Log.w("Supertonic", "audio output could not open", e)
-            return false
+            return null
         }
         playing.track = track
-        var written = 0L
-        try {
-            track.play()
-            val config = GenerationConfig(
-                silenceScale = 0.2f,
-                speed = 1.0f,
-                sid = 0,
-                numSteps = 5,
-                extra = mapOf("lang" to language),
-            )
-            tts.generateWithConfigAndCallback(text, config) { samples ->
-                if (playing.stop.get()) {
-                    1 // a non-zero return ends the generation where it stands
-                } else {
-                    val n = track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                    if (n > 0) written += n
-                    0
-                }
-            }
-            // The writes queue faster than the sound plays: wait for the last frame, cut short by a stop.
-            val limit = System.nanoTime() + (written * 1_000_000_000L / rate) + 2_000_000_000L
-            while (!playing.stop.get() && track.playbackHeadPosition.toLong() < written && System.nanoTime() < limit) {
-                Thread.sleep(20)
-            }
-            true
-        } catch (e: Throwable) {
-            Log.w("Supertonic", "speaking failed", e)
-            return false
-        } finally {
-            playing.track = null
-            runCatching { track.stop() }
-            runCatching { track.release() }
-        }
-        return true
+        return track
     }
 
     /** Cuts the sound and the generation in progress (the user started talking). */
@@ -410,14 +431,25 @@ class SupertonicSpeaker(private val context: Context) {
         playing.stop.set(true)
         playing.track?.let { track ->
             runCatching { track.pause() }
+            // The queued sentences of the interrupted reply go with it; the next sentence starts from an empty queue.
             runCatching { track.flush() }
         }
     }
 
     fun release() {
         stop()
+        playing.track?.let { track ->
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+        playing.track = null
         runCatching { engine.tts?.free() }
         engine.tts = null
+    }
+
+    private companion object {
+        /** Diffusion steps per sentence: 3 reads as the same voice as 5, and is ready noticeably sooner. */
+        const val NUM_STEPS = 3
     }
 }
 

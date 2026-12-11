@@ -83,6 +83,12 @@ data class CallState(
  *
  * Speech recognition goes straight to the server model with no [VoicePolish] pass: in a call a second of cleanup is
  * a second of silence, and the sentence is only an instruction, not text the user will keep.
+ *
+ * A sentence that only wants an answer — small talk, a question about what was said, the time — does not go near the
+ * agent's instruction set: [CallRoute] tells it from an instruction that works the phone, and a plain turn takes the
+ * light path ([AgentRunner.speak]: a kilobyte of prompt, a few turns, no tools, low effort) so the first word is heard
+ * about a second after the user stops. Anything that opens an app, changes a setting, sends something or needs facts
+ * read now goes to the agent exactly as before.
  */
 object CallSession {
     private val _state = MutableStateFlow(CallState())
@@ -265,6 +271,27 @@ object CallSession {
                 }
                 val conversation = conversationNow()
                 val after = lastReplyId(conversation)
+                // A plain question or remark goes the short way (see CallRoute): the call prompt and a few turns,
+                // instead of the agent's instruction set and tools, so the first word arrives in about a second.
+                // Everything that needs the phone, an app or current facts takes the agent as before.
+                val route = CallRoute.way(
+                    said,
+                    busy = AppGraph.runner.running.value,
+                    waitingOnCard = AppGraph.runner.chatGate.card.value != null,
+                )
+                if (route == CallRoute.Way.TALK && AppGraph.runner.speak(conversation, said)) {
+                    // The quick turn gets its conversation id a moment after it starts; wait for it rather than skip
+                    // the reply, exactly as a new conversation's run is waited for below.
+                    var quick = AppGraph.runner.activeConversation.value
+                    var waited = 0L
+                    while (quick == null && waited < CONVERSATION_WAIT_MS && currentCoroutineContext().isActive) {
+                        delay(100)
+                        waited += 100
+                        quick = AppGraph.runner.activeConversation.value
+                    }
+                    if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language)
+                    continue
+                }
                 if (!AppGraph.runner.sendOrSteer(conversation, said, Source.APP)) {
                     say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
                     continue
@@ -354,7 +381,9 @@ object CallSession {
                         consumed = 0
                     }
                     if (text.length > consumed) {
-                        val (pieces, next) = CallStream.take(text, consumed)
+                        // The opening piece may leave at a comma or a space as soon as enough has arrived, so the first
+                        // words are heard while the first sentence is still being written.
+                        val (pieces, next) = CallStream.take(text, consumed, first = consumed == 0)
                         for (piece in pieces) queue.trySend(piece)
                         consumed = next
                     }

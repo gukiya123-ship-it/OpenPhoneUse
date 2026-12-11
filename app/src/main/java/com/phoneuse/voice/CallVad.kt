@@ -33,7 +33,7 @@ class CallVad(
     private val startMs: Long = 160,
     private val bargeMs: Long = 300,
     /** Quiet after the last word that ends the sentence; a call's reply starts as soon as the user stops. */
-    private val endSilenceMs: Long = 550,
+    private val endSilenceMs: Long = 350,
     private val minSpeechMs: Long = 260,
     private val maxMs: Long = 30_000,
     private val frameMs: Long = 20,
