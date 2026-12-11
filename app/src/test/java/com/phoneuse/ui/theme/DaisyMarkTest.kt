@@ -38,7 +38,7 @@ class DaisyMarkTest {
         assertEquals(DaisyMark.INK, DaisyMark.BACKDROP)
         // The app's buttons and switches keep the brand aqua they had.
         assertEquals(DaisyBrand.AQUA, LightPu.accent)
-        assertEquals(Color(0xFF00CEC8), DaisyBrand.AQUA)
+        assertEquals(Color(0xFF45C4C0), DaisyBrand.AQUA)
     }
 
     @Test fun thePetalsCarryNoOutline() {

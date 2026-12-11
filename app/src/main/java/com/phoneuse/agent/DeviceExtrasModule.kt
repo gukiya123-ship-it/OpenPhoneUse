@@ -66,24 +66,11 @@ internal class DeviceExtrasModule(private val context: Context) : ToolModule {
                 ),
             ),
         ),
-        ToolSpec(
-            "background_screenshot",
-            "Capture the screen through a mirrored VirtualDisplay instead of the accessibility screenshot: it works " +
-                "while another app is in front and on a surface the element tree does not describe. The user allows it " +
-                "once with the system's own dialog.",
-            schema(props = mapOf("max_edge" to prop("integer", "Longest side of the picture in pixels (default 1280)."))),
-        ),
-        ToolSpec(
-            "list_displays",
-            "The displays this phone has: [{id, name, width, height, state, default}]. A second display is a monitor " +
-                "or a cast; background_screenshot mirrors the built-in one.",
-            schema(),
-        ),
     )
 
     /** The phone's own state and the user's own clipboard, not text someone sent. */
     override val userText: Set<String> = setOf(
-        "clipboard_read", "clipboard_write", "app_usage_stats", "open_settings", "list_displays",
+        "clipboard_read", "clipboard_write", "app_usage_stats", "open_settings",
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
@@ -95,8 +82,6 @@ internal class DeviceExtrasModule(private val context: Context) : ToolModule {
         }
         "app_usage_stats" -> ToolResult(usage(args.int("hours") ?: 24, args.int("limit") ?: 15), null, null, null)
         "open_settings" -> ToolResult(openSettings(args.str("page") ?: "settings"), null, null, null)
-        "background_screenshot" -> backgroundScreenshot(args.int("max_edge") ?: 1280)
-        "list_displays" -> ToolResult(displays(), null, null, null)
         else -> ToolResult(tr("ERROR: unknown tool ", "ERROR: 알 수 없는 도구 ") + name, null, null, null)
     }
 
@@ -187,51 +172,6 @@ internal class DeviceExtrasModule(private val context: Context) : ToolModule {
         context.packageManager.getApplicationLabel(info).toString()
     } catch (e: Exception) {
         packageName
-    }
-
-    // ---- background capture -------------------------------------------------------------------
-
-    /**
-     * The mirrored VirtualDisplay's picture (see [com.phoneuse.service.VirtualDisplaySupport]). Without the user's
-     * one-time consent the system dialog is opened and the call says so; the next call has the picture.
-     */
-    private suspend fun backgroundScreenshot(maxEdge: Int): ToolResult {
-        if (com.phoneuse.service.VirtualDisplaySupport.projection == null) {
-            val started = try {
-                com.phoneuse.service.ProjectionPermissionActivity.start(context)
-                true
-            } catch (e: Exception) {
-                false
-            }
-            return ToolResult(
-                if (started) {
-                    tr(
-                        "The user must allow screen capture once: the system dialog is open. Call background_screenshot again after they allow it.",
-                        "화면 캡처를 한 번 허용해야 해요. 시스템 창을 띄웠으니 허용한 뒤 background_screenshot을 다시 부르세요.",
-                    )
-                } else {
-                    tr("ERROR: the capture permission dialog could not be opened", "ERROR: 화면 캡처 허용 창을 열지 못했어요")
-                },
-                null, null, null,
-            )
-        }
-        val jpeg = com.phoneuse.service.VirtualDisplaySupport.captureJpeg(context, maxEdge.coerceIn(320, 2048))
-            ?: return ToolResult(
-                tr("ERROR: the mirrored display gave no picture", "ERROR: 미러링된 화면에서 그림을 받지 못했어요"),
-                null, null, null,
-            )
-        return ToolResult(
-            tr("OK: the screen as a mirrored VirtualDisplay (no element numbers on it).", "OK: 가상 디스플레이로 미러링한 화면이에요 (요소 번호는 없어요)."),
-            null, jpeg, null,
-        )
-    }
-
-    private fun displays(): String {
-        val list = com.phoneuse.service.VirtualDisplaySupport.displays(context)
-        if (list.isEmpty()) return tr("No display was reported.", "표시된 화면이 없어요.")
-        return list.joinToString("\n") { d ->
-            "${d.id} | ${d.name} | ${d.width}x${d.height} | state ${d.state}" + if (d.isDefault) " | default" else ""
-        }
     }
 
     // ---- settings -----------------------------------------------------------------------------

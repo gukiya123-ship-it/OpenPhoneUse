@@ -27,7 +27,9 @@ class StepEffortTest {
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, complex = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, recovering = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, planning = true))
-        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, simple = true))
+        // A plainly simple step goes below LOW now: the fastest thought, or none at all for a scroll.
+        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.LOW, simple = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.LOW, simple = true, trivial = true))
         // Two failures or two unchanged screens in a row are: the step thinks harder, then returns to LOW.
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.LOW, blocked = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, blocked = false))
@@ -52,7 +54,7 @@ class StepEffortTest {
     }
 
     @Test fun anObviousStepComesDownToLowAboveMedium() {
-        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.MEDIUM, simple = true))
+        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.MEDIUM, simple = true))
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.HIGH, simple = true))
     }
 

@@ -12,8 +12,10 @@ class DockLayersTest {
         assertTrue(DockLayers.dockTouchable(dockHideDepth = 0))
     }
 
-    @Test fun aGestureUnderTheDockHidesItAndLetsTheTouchThrough() {
-        assertFalse(DockLayers.dockOpaque(dockHideDepth = 1, captureDepth = 0))
+    @Test fun aGestureUnderTheDockLetsTheTouchThroughWithoutHidingIt() {
+        // No blink: the dock stays drawn where it is (no alpha change, no re-layout); only the window stops taking
+        // touches for the length of that one gesture, so the app under it gets the tap.
+        assertTrue(DockLayers.dockOpaque(dockHideDepth = 1, captureDepth = 0))
         assertFalse(DockLayers.dockTouchable(dockHideDepth = 1))
     }
 

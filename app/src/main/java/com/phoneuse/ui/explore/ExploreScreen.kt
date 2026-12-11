@@ -162,6 +162,51 @@ object ExploreCatalog {
                 card("danggeun:price", tr("What do used iPhones go for?", "근처 아이폰 15 매물 시세 봐줘"), tr("Asking prices around you, compared", "주변 시세를 비교해요")),
             ),
         ),
+        AppGroup(
+            id = "naverpay",
+            label = tr("Naver Pay", "네이버페이"),
+            cards = listOf(
+                card("naverpay:point", tr("How many points do I have?", "네이버페이 포인트 얼마 있는지 봐줘"), tr("Points and cash, one line", "포인트와 캐시를 한 줄로 보여 줘요")),
+                card("naverpay:attendance", tr("Do today's attendance check", "네이버페이 출석 체크 해 줘"), tr("The daily check, done", "오늘 출석 체크를 대신 눌러요")),
+                card("naverpay:pay", tr("Get my payment barcode ready", "네이버페이 결제 바코드 띄워 줘"), tr("The barcode, ready to show", "결제할 바코드를 띄워 둬요")),
+            ),
+        ),
+        AppGroup(
+            id = "toss",
+            label = tr("Toss", "토스"),
+            cards = listOf(
+                card("toss:balance", tr("How much is in my account?", "토스 잔액 얼마인지 확인해 줘"), tr("Balance and recent spending", "잔액과 최근 쓴 돈을 봐요")),
+                card("toss:send", tr("Send money — I'll say who and how much", "토스로 송금할 준비만 해 줘"), tr("The transfer filled in, the password is yours", "보낼 곳과 금액만 채워 두고 비밀번호는 직접 넣어요")),
+                card("toss:card", tr("Where did this month's card go?", "이번 달 카드 쓴 곳 정리해 줘"), tr("Spending by place, this month", "이번 달 결제처를 정리해요")),
+            ),
+        ),
+        AppGroup(
+            id = "melon",
+            label = tr("Melon", "멜론"),
+            cards = listOf(
+                card("melon:chart", tr("Play today's chart", "멜론 최신 차트 틀어 줘"), tr("The top songs, playing now", "오늘 차트를 바로 재생해요")),
+                card("melon:my", tr("Play my playlist", "내 플레이리스트 틀어 줘"), tr("Your own list, from the first song", "내 목록을 처음부터 틀어요")),
+                card("melon:commute", tr("Something calm for the commute", "출근길에 들을 잔잔한 노래 틀어 줘"), tr("A quiet list for the way", "이동하는 동안 들을 곡을 골라요")),
+            ),
+        ),
+        AppGroup(
+            id = "instagram",
+            label = tr("Instagram", "인스타그램"),
+            cards = listOf(
+                card("instagram:dm", tr("Sum up the DMs I haven't read", "안 읽은 인스타 DM 정리해 줘"), tr("Unread messages, shortest first", "안 읽은 메시지를 짧게 정리해요")),
+                card("instagram:post", tr("Post this photo with a caption", "이 사진 인스타에 올릴 문구랑 같이 준비해 줘"), tr("The caption drafted, you press share", "문구를 써 두고 올리기는 직접 눌러요")),
+                card("instagram:save", tr("Save this post's place and price", "이 게시물 장소랑 가격 저장해 줘"), tr("Where and how much, kept", "장소와 가격을 적어 둬요")),
+            ),
+        ),
+        AppGroup(
+            id = "calendar",
+            label = tr("Calendar and alarm", "캘린더·알람"),
+            cards = listOf(
+                card("calendar:tomorrow", tr("What's tomorrow look like?", "내일 일정 정리해 줘"), tr("Tomorrow, in time order, with the gaps", "내일 일정을 시간순으로 보여 줘요")),
+                card("calendar:add", tr("Put this on my calendar", "이 일정 캘린더에 넣어 줘"), tr("The event and a reminder, drafted", "일정과 알림을 초안으로 잡아요")),
+                card("calendar:alarm", tr("Wake me at seven tomorrow", "내일 아침 7시 알람 맞춰 줘"), tr("The alarm, set and shown", "알람을 맞추고 확인해요")),
+            ),
+        ),
     )
 
     /** One everyday situation: its name on a chip, and the errands that fit it, whatever app they run in. */
@@ -267,10 +312,49 @@ object ExploreCatalog {
 private fun cardIcon(card: ExploreCatalog.Card): ImageVector =
     if (card.routine) PuIcons.Bolt else PuIcons.Spark
 
+/** One rounded category of the ideas page: a name and the app groups and situations it gathers. */
+private data class IdeaCategory(val id: String, val label: String, val groups: List<String>, val situations: List<String>)
+
+private val CATEGORIES = listOf(
+    IdeaCategory("pick", "🍀 추천", emptyList(), emptyList()),
+    IdeaCategory("benefit", "🧡 혜택", listOf("coupang", "baemin", "naverpay", "toss"), listOf("food")),
+    IdeaCategory("relation", "💐 관계", listOf("kakao", "kakaot", "instagram"), emptyList()),
+    IdeaCategory("life", "🏠 생활", listOf("navermap", "danggeun", "youtube", "melon", "calendar"), listOf("daily", "transit", "used")),
+    IdeaCategory("work", "💼 일", emptyList(), listOf("plans")),
+)
+
+/** The package of the app a card works in, when the card names one of the 30 Korean apps. */
+private val EXTRA_APPS = listOf(
+    "네이버페이" to ("com.naverfin.payapp" to "네이버페이"),
+    "멜론" to ("com.iloen.melon" to "멜론"),
+    "인스타그램" to ("com.instagram.android" to "인스타그램"),
+    "캘린더" to ("com.google.android.calendar" to "캘린더"),
+    "알람" to ("com.google.android.deskclock" to "시계"),
+)
+
+private fun packageOf(card: ExploreCatalog.Card): String? {
+    val words = (card.title + " " + card.prompt).lowercase()
+    EXTRA_APPS.firstOrNull { it.first in words }?.let { return it.second.first }
+    return com.phoneuse.playbook.KoreaApps.apps.firstOrNull { app ->
+        app.names.any { it.isNotBlank() && it in words }
+    }?.packageName
+}
+
+/** The three app icons a card wears: the apps of its request, or the category's own. */
+private fun iconsFor(card: ExploreCatalog.Card, category: IdeaCategory): List<Pair<String, String>> {
+    val own = packageOf(card)?.let { pkg ->
+        com.phoneuse.playbook.KoreaApps.apps.firstOrNull { it.packageName == pkg }?.let { it.packageName to it.label }
+    }
+    val extra = EXTRA_APPS.map { it.second }
+    val pool = extra + com.phoneuse.playbook.KoreaApps.apps.map { it.packageName to it.label }
+    return (listOfNotNull(own) + pool).distinctBy { it.first }.take(3)
+}
+
 /**
- * Board Ideas: the Daisy avatar and a hello, "지금 바로" quick actions, "추천 자동화" routine templates, and
- * the user's recent tasks. A tap on a card runs it — the composer is only where a template's blank waits for the
- * user — so nothing here is a dead end or a second button away.
+ * 아이디어, board Ideas: one page of things this phone can be asked to do, in the same soft cards as the rest of the
+ * app. A category chip narrows the page, every card carries the real icons of the apps it works in and one charcoal
+ * 부탁하기 pill that runs the request, and the routes already saved for one tap sit above them, ready to run again
+ * without a model call.
  */
 @Composable
 fun ExploreScreen(
@@ -279,7 +363,10 @@ fun ExploreScreen(
     onRecent: (Long) -> Unit,
     onOpenRoutines: () -> Unit,
     onOpenSettings: () -> Unit,
+    onMenu: () -> Unit = {},
     modifier: Modifier = Modifier,
+    macros: List<com.phoneuse.macro.Macro> = emptyList(),
+    onMacro: (com.phoneuse.macro.Macro) -> Unit = {},
 ) {
     val c = pu
     val now = ExploreCatalog.now()
@@ -287,164 +374,222 @@ fun ExploreScreen(
     val recent = ExploreCatalog.recent(conversations)
     val groups = ExploreCatalog.apps()
     val situations = ExploreCatalog.situations()
-    // The page whose chip is picked (a situation or an app); ALL shows everything in the order below.
-    var selected by rememberSaveable { mutableStateOf(ExploreCatalog.ALL) }
-    val open = groups.firstOrNull { it.id == selected }
-    val openSituation = situations.firstOrNull { it.id == selected }
     val zone = java.time.ZoneId.systemDefault()
+    var selectedCategory by rememberSaveable { mutableStateOf(CATEGORIES.first().id) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val category = CATEGORIES.firstOrNull { it.id == selectedCategory } ?: CATEGORIES.first()
+
+    // The page's cards: everything for 추천, else the picked category's apps and situations in their own order.
+    val ideas: List<ExploreCatalog.Card> = if (category.id == "pick") {
+        situations.flatMap { it.cards }.take(6) + groups.flatMap { it.cards }.take(2)
+    } else {
+        situations.filter { it.id in category.situations }.flatMap { it.cards } +
+            groups.filter { it.id in category.groups }.flatMap { it.cards }
+    }
+    val shown = if (showAll) ideas else ideas.take(4)
+
     LazyColumn(
         modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                DaisyAvatar(size = 42.dp)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(
-                        DaisyBrand.exploreTitle(),
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = c.text,
-                    )
-                    Text(DaisyBrand.exploreSubtitle(), fontSize = 13.sp, color = c.textSub)
+            com.phoneuse.ui.theme.DaisyTopBar(
+                onLeft = onMenu,
+                leftLabel = tr("Menu", "메뉴"),
+                right = {
+                    com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Gear, tr("Settings", "설정"), onOpenSettings)
+                },
+            )
+        }
+
+        item(key = "hero") {
+            com.phoneuse.ui.theme.DaisyCard(padding = 20.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr("Leave it to Daisy", "데이지에게 맡겨 보세요"),
+                            fontSize = 21.sp,
+                            lineHeight = 27.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.4).sp,
+                            color = c.text,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            tr("Open the app, find it, tap it — say it once and it is done.", "앱 열고 찾아서 누르는 일, 말 한 번이면 끝나요."),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = c.textSub,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    DaisyAvatar(size = 46.dp)
                 }
-                IconBtn(PuIcons.Gear, tr("Settings", "설정"), onOpenSettings)
             }
         }
 
-        // 앱별: one chip per app this phone is used through, so an idea can be found by the app it happens in.
-        item(key = "apps") {
+        item(key = "categories") {
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AppChip(tr("All", "전체"), selected == ExploreCatalog.ALL) { selected = ExploreCatalog.ALL }
-                for (situation in situations) {
-                    AppChip(situation.label, selected == situation.id) { selected = situation.id }
-                }
-                for (group in groups) {
-                    AppChip(group.label, selected == group.id) { selected = group.id }
-                }
-            }
-        }
-
-        if (openSituation != null) {
-            item(key = "situation-label") {
-                SectionLabel(tr("${openSituation.label} · one tap each", "${openSituation.label} · 한 번 누르면 실행"), Modifier.padding(top = 6.dp))
-            }
-            items(openSituation.cards, key = { it.id }) { card -> AutomationCard(card) { onCard(card) } }
-        } else if (open != null) {
-            item(key = "app-label") {
-                SectionLabel(tr("${open.label} · things to ask", "${open.label}에서 자주 하는 일"), Modifier.padding(top = 6.dp))
-            }
-            items(open.cards, key = { it.id }) { card -> AutomationCard(card) { onCard(card) } }
-        } else {
-        item(key = "now-label") { SectionLabel(tr("Try it now", "지금 바로")) }
-        for (row in now.chunked(2)) {
-            item(key = "now:" + row.first().id) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (card in row) NowCard(card, Modifier.weight(1f).fillMaxHeight()) { onCard(card) }
-                    // An odd last card keeps the column width of the others.
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                for (cat in CATEGORIES) {
+                    com.phoneuse.ui.theme.DaisyChip(cat.label, selected = cat.id == category.id) {
+                        selectedCategory = cat.id
+                        showAll = false
+                    }
                 }
             }
         }
 
-        item(key = "automation-label") {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SectionLabel(tr("Routines to try", "추천 자동화"), Modifier.weight(1f))
+        item(key = "ideas-title") {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    tr("All routines", "루틴 전체"),
+                    tr("What Daisy is good at", "데이지가 잘 하는 일"),
+                    Modifier.weight(1f),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.2).sp,
+                    color = c.text,
+                )
+                Text(
+                    tr("See all ›", "더보기 ›"),
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(role = Role.Button, onClick = onOpenRoutines)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .clickable(role = Role.Button) { showAll = !showAll }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = c.accentText,
                 )
             }
         }
-        items(automations, key = { it.id }) { card ->
+
+        items(shown, key = { it.id }) { card ->
+            IdeaCard(
+                card = card,
+                category = category,
+                macros = macros.filter { it.title.contains(card.title.take(6)) || (packageOf(card) != null && it.packageName == packageOf(card)) },
+                onRun = { onCard(card) },
+                onMacro = onMacro,
+            )
+        }
+
+        if (macros.isNotEmpty()) {
+            item(key = "macros-title") {
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("One tap again", "한 번 더, 원탭"), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
+                    Text(tr("saved routes", "저장된 순서"), fontSize = 12.sp, color = c.textSub)
+                }
+            }
+            items(macros.take(6), key = { "macro:" + it.id }) { macro ->
+                MacroRow(macro) { onMacro(macro) }
+            }
+        }
+
+        item(key = "automation-title") {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("Routines to try", "추천 자동화"), Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Text(
+                    tr("All routines ›", "루틴 전체 ›"),
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button, onClick = onOpenRoutines)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.accentText,
+                )
+            }
+        }
+        items(automations.take(3), key = { it.id }) { card ->
             AutomationCard(card) { onCard(card) }
         }
 
         if (recent.isNotEmpty()) {
-            item(key = "recent-label") { SectionLabel(tr("Recent tasks", "최근 작업"), Modifier.padding(top = 8.dp)) }
-            items(recent, key = { "recent:" + it.id }) { conv ->
+            item(key = "recent-title") {
+                Text(tr("Recent tasks", "최근 작업"), Modifier.padding(start = 4.dp, top = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
+            }
+            items(recent.take(3), key = { "recent:" + it.id }) { conv ->
                 RecentRow(conv, zone = zone) { onRecent(conv.id) }
             }
-        }
         }
     }
 }
 
-/** One app's chip: picked, it turns aqua and the page below shows only that app's ideas. */
+/** A card of the ideas page: what to ask, the apps' real icons and one charcoal 부탁하기 pill. */
 @Composable
-private fun AppChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun IdeaCard(
+    card: ExploreCatalog.Card,
+    category: IdeaCategory,
+    macros: List<com.phoneuse.macro.Macro>,
+    onRun: () -> Unit,
+    onMacro: (com.phoneuse.macro.Macro) -> Unit,
+) {
     val c = pu
-    val shape = RoundedCornerShape(14.dp)
-    Text(
-        label,
-        Modifier
-            .clip(shape)
-            .background(if (selected) c.accentSoft else c.surface)
-            .border(1.dp, if (selected) c.accentBorder else c.line, shape)
-            .clickable(role = Role.Tab, onClickLabel = tr("Show $label", "$label 아이디어 보기"), onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        fontSize = 13.sp,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (selected) c.accentText else c.textSub,
-        maxLines = 1,
-    )
-}
-
-@Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.3.sp,
-        color = pu.textSub,
-    )
-}
-
-/** 바로 해보기 card: an aqua icon tile and the sentence it will ask. */
-@Composable
-private fun NowCard(card: ExploreCatalog.Card, modifier: Modifier, onClick: () -> Unit) {
-    val c = pu
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier
-            .heightIn(min = 92.dp)
-            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape)
-            .clickable(role = Role.Button, onClickLabel = tr("Run it now", "바로 실행"), onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(c.accentSoft),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(PuIcons.Spark, null, tint = c.accentText, modifier = Modifier.size(16.dp))
+    com.phoneuse.ui.theme.DaisyCard(padding = 0.dp) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                val pkg = packageOf(card)
+                if (pkg != null) {
+                    com.phoneuse.ui.theme.AppIconTile(pkg, card.title, size = 42.dp)
+                } else {
+                    Box(
+                        Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(c.accentSoft),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(cardIcon(card), null, tint = c.accentText, modifier = Modifier.size(20.dp)) }
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(card.title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                    Text(card.detail, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for ((pkg, label) in iconsFor(card, category)) {
+                        com.phoneuse.ui.theme.AppIconTile(pkg, label, size = 22.dp)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                val shape = RoundedCornerShape(com.phoneuse.ui.theme.DaisyStyle.Pill)
+                Text(
+                    tr("Ask", "부탁하기"),
+                    Modifier
+                        .clip(shape)
+                        .background(c.primary)
+                        .clickable(role = Role.Button, onClickLabel = tr("Ask Daisy", "데이지에게 부탁하기"), onClick = onRun)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.onPrimary,
+                )
+            }
+            if (macros.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (m in macros.take(2)) {
+                        com.phoneuse.ui.theme.DaisyChip("⚡ " + m.shortTitle(14)) { onMacro(m) }
+                    }
+                }
+            }
         }
-        Text(card.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-        Text(
-            card.detail,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = c.textSub,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+    }
+}
+
+/** A saved route as one row: the app's icon, its name, how fast it ran, and one tap to run it again. */
+@Composable
+private fun MacroRow(macro: com.phoneuse.macro.Macro, onRun: () -> Unit) {
+    val c = pu
+    com.phoneuse.ui.theme.DaisyCard(padded = false, onClick = onRun) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.phoneuse.ui.theme.AppIconTile(macro.packageName, macro.appLabel.ifBlank { macro.title }, size = 38.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text("⚡ " + macro.shortTitle(22), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (macro.runs > 0) tr("${macro.runs} runs · one tap, no AI", "${macro.runs}번 실행 · AI 없이 원탭") else tr("One tap, no AI call", "AI 없이 원탭"),
+                    fontSize = 11.5.sp, color = c.textSub,
+                )
+            }
+            Text(tr("Run", "실행"), Modifier.clip(RoundedCornerShape(com.phoneuse.ui.theme.DaisyStyle.Pill)).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 7.dp), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+        }
     }
 }
 
@@ -452,29 +597,17 @@ private fun NowCard(card: ExploreCatalog.Card, modifier: Modifier, onClick: () -
 @Composable
 private fun AutomationCard(card: ExploreCatalog.Card, onClick: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(18.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(c.sunken),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(cardIcon(card), null, tint = c.text2, modifier = Modifier.size(17.dp))
+    com.phoneuse.ui.theme.DaisyCard(padded = false, onClick = onClick) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(c.sunken), contentAlignment = Alignment.Center) {
+                Icon(cardIcon(card), null, tint = c.text2, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(card.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(card.detail, fontSize = 12.sp, lineHeight = 16.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(16.dp))
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(card.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(card.detail, fontSize = 12.sp, lineHeight = 16.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -482,28 +615,19 @@ private fun AutomationCard(card: ExploreCatalog.Card, onClick: () -> Unit) {
 @Composable
 private fun RecentRow(conv: Conversation, zone: ZoneId, onClick: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(PuIcons.Chat, null, tint = c.accentText, modifier = Modifier.size(18.dp))
-        Text(
-            conv.title.ifBlank { tr("New chat", "새 대화") },
-            Modifier.weight(1f).padding(horizontal = 10.dp),
-            fontSize = 14.sp,
-            color = c.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(dayLabel(conv.updatedAt, zone), fontSize = 12.sp, color = c.textSub, style = com.phoneuse.ui.theme.MonoStyle)
+    com.phoneuse.ui.theme.DaisyCard(padded = false, radius = 16.dp, onClick = onClick) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(PuIcons.Chat, null, tint = c.accentText, modifier = Modifier.size(18.dp))
+            Text(
+                conv.title.ifBlank { tr("New chat", "새 대화") },
+                Modifier.weight(1f).padding(horizontal = 10.dp),
+                fontSize = 14.sp,
+                color = c.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(dayLabel(conv.updatedAt, zone), fontSize = 12.sp, color = c.textSub, style = com.phoneuse.ui.theme.MonoStyle)
+        }
     }
 }
 

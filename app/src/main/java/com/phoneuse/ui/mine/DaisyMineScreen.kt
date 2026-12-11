@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -170,7 +171,11 @@ fun DaisyMineScreen(
     onOpenMemory: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenUpdate: () -> Unit,
+    onMenu: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** The routes saved for one tap: the hub is where the user looks for what Daisy has learned to do. */
+    macros: List<com.phoneuse.macro.Macro> = emptyList(),
+    onMacro: (com.phoneuse.macro.Macro) -> Unit = {},
 ) {
     val tokenVersion by tokens.version.collectAsState()
     val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.summary() }
@@ -180,6 +185,39 @@ fun DaisyMineScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "topbar") {
+            com.phoneuse.ui.theme.DaisyTopBar(
+                onLeft = onMenu,
+                leftLabel = tr("Menu", "메뉴"),
+                right = {
+                    com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Gear, tr("Settings", "설정"), onOpenSettings)
+                },
+            )
+        }
+        if (macros.isNotEmpty()) {
+            item(key = "macros-title") {
+                SectionLabel(tr("ONE TAP", "원탭 실행"))
+            }
+            items(macros.take(4), key = { "macro:" + it.id }) { macro ->
+                Card {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) { onMacro(macro) }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.phoneuse.ui.theme.AppIconTile(macro.packageName, macro.appLabel.ifBlank { macro.title }, size = 36.dp)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text("⚡ " + macro.shortTitle(22), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (macro.runs > 0) tr("${macro.runs} runs · no AI call", "${macro.runs}번 실행 · AI 없이") else tr("One tap, no AI call", "AI 없이 원탭"),
+                                fontSize = 11.5.sp, color = c.textSub,
+                            )
+                        }
+                        Text(tr("Run", "실행"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+                    }
+                }
+            }
+        }
         item(key = "profile") {
             Card {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {

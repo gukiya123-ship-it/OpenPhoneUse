@@ -1,6 +1,7 @@
 package com.phoneuse.overlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -24,14 +25,14 @@ class DaisyBubbleTest {
         assertTrue("the old phone mark is still drawn", !source.contains("PuIcons.Phone"))
     }
 
-    @Test fun theAquaWorkingLightIsStillThere() {
-        // The edge light of commit aedcb09 is untouched: a working run turns, a paused one holds, an idle one is dark.
+    @Test fun theButtonTurnsItsPetalsAndDrawsNoOuterRing() {
+        // The brief: no ring turning around the button; only the seven petals move, clear against the face.
         assertEquals(BubbleGlowMode.SWEEP, BubbleGlow.mode(running = true, paused = false))
         assertEquals(BubbleGlowMode.HELD, BubbleGlow.mode(running = true, paused = true))
         assertEquals(BubbleGlowMode.NONE, BubbleGlow.mode(running = false, paused = false))
-        assertTrue(BubbleGlow.turns(BubbleGlowMode.SWEEP))
         val source = source("src/main/java/com/phoneuse/overlay/FloatingBubble.kt")
-        assertTrue(source.contains("BubbleEdgeGlow(glow, c.accent"))
+        assertFalse("the outer ring is still drawn", source.contains("BubbleEdgeGlow("))
+        assertTrue(source.contains("DaisyLogo(size = 27.dp, description = null, spinning = running)"))
     }
 
     @Test fun theButtonStillCallsPausesAndStops() {

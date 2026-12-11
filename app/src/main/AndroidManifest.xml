@@ -43,8 +43,6 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <!-- Background capture (VirtualDisplaySupport): a foreground service of this type may hold a MediaProjection. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- In-app voice input (SpeechRecognizer without the system dialog). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -254,18 +252,6 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-
-        <!-- Background screen reading: the consent dialog, and the foreground service that keeps the projection. -->
-        <activity
-            android:name=".service.ProjectionPermissionActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-        <service
-            android:name=".service.ProjectionService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
 
         <receiver
             android:name=".routine.ReminderReceiver"

@@ -65,6 +65,8 @@ data class CallState(
     val muted: Boolean = false,
     /** "Supertonic 3" or the phone's own voice, once something has been said. */
     val tts: String = "",
+    /** True while this call runs over the Gemini Live API (the model's own voice, a half-second turn). */
+    val live: Boolean = false,
     val error: String? = null,
 ) {
     val active: Boolean get() = phase != CallPhase.IDLE && phase != CallPhase.ERROR
@@ -113,6 +115,10 @@ object CallSession {
 
     @Volatile
     private var voice: CallVoice? = null
+
+    /** The Live API call, when a Gemini Live key is saved; null in the app's own voice mode. */
+    @Volatile
+    private var liveCall: GeminiLiveCall? = null
 
     /** True while the wake word service was put down for this call, so it is picked up again when the call ends. */
     @Volatile
@@ -168,8 +174,18 @@ object CallSession {
         if (muted) {
             voice?.stop()
             ear?.playing = false
+            liveCall?.stopSpeaking()
         }
+        liveCall?.setMuted(muted)
         _state.update { it.copy(muted = muted) }
+    }
+
+    /** Stops the reply being spoken (the bar's 정지 button); the call keeps listening. */
+    fun stopSpeaking() {
+        voice?.stop()
+        ear?.playing = false
+        liveCall?.stopSpeaking()
+        if (active) _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
     }
 
     /** Ends the call now: the microphone closes, the sound stops, nothing else is sent. */
@@ -185,6 +201,8 @@ object CallSession {
 
     private fun release() {
         active = false
+        liveCall?.close()
+        liveCall = null
         voice?.release()
         voice = null
         ear?.stop()
@@ -207,6 +225,17 @@ object CallSession {
     }
 
     private suspend fun run(context: Context, scope: CoroutineScope) {
+        // A saved Gemini Live key takes the call over the Live API: the model's own voice over one WebSocket, with a
+        // half-second turn instead of a recognise-then-synthesise round. No key: the app's own voice, exactly as before.
+        val liveKey = runCatching { com.phoneuse.app.AppGraph.settings.liveApiKey.first() }.getOrDefault("")
+        if (liveKey.isNotBlank()) {
+            if (!hasMic(context)) {
+                fail(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
+                return
+            }
+            runLive(liveKey)
+            return
+        }
         val stt = runCatching { AppGraph.sttConfigNow() }.getOrNull()
         if (stt == null || !stt.usable) {
             fail(tr("A call needs Settings › AI speech recognition with a key", "통화하려면 설정 › AI 음성 인식에 키가 있어야 해요"))
@@ -319,6 +348,32 @@ object CallSession {
             utterances.close()
             mic.stop()
             if (ear === mic) ear = null
+        }
+    }
+
+    /**
+     * A call over the Gemini Live API: one WebSocket, the microphone up and the model's own voice down. The bar shows
+     * the recognised words straight from the stream; a sentence that asks for something on the phone is handed to the
+     * agent and the call stays open, so the user hears Daisy say it is doing it while the app works.
+     */
+    private suspend fun runLive(key: String) {
+        _state.value = CallState(phase = CallPhase.STARTING, live = true)
+        val call = GeminiLiveCall(
+            context = appContext ?: return,
+            apiKey = key,
+            onPhase = { phase -> _state.update { it.copy(phase = phase) } },
+            onHeard = { words -> _state.update { it.copy(heard = words) } },
+            onSpoken = { words -> _state.update { it.copy(reply = words) } },
+            onLevel = { level -> _state.update { it.copy(level = level) } },
+            onError = { message -> fail(message) },
+        )
+        liveCall = call
+        call.start()
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            call.close()
+            if (liveCall === call) liveCall = null
         }
     }
 

@@ -19,6 +19,8 @@ class CompressedScreen(
     val listContinues: Boolean = false,
     /** This observation was redacted after capture failed. Screen actions need a fresh visible observation. */
     val captureBlocked: Boolean = false,
+    /** A spinner or loading line is on the screen: a tap right now lands on a page that is still changing. */
+    val busy: Boolean = false,
     /**
      * The ad, promo or update popup over the screen, when one was found (see [PopupGuard]): the header names its
      * close control by index, and that element's line is tagged "popup-close".
@@ -35,6 +37,13 @@ class CompressedScreen(
 
 object TreeCompressor {
     private const val MAX_LABEL = 80
+
+    /**
+     * The most elements one screen sends. A long list repeats its row layout, and the model needs the rows it can act
+     * on rather than every label below the fold: past this the lines cost tokens and add nothing (the header already
+     * says the list goes on).
+     */
+    const val MAX_ELEMENTS = 140
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
     /** In the header when an ad or promo popup covers the screen, with the element that closes it. */
@@ -48,7 +57,7 @@ object TreeCompressor {
         val label = truncate(fullLabel)
     }
 
-    fun compress(s: ScreenSnapshot, maxElements: Int = 300): CompressedScreen {
+    fun compress(s: ScreenSnapshot, maxElements: Int = MAX_ELEMENTS): CompressedScreen {
         val entries = ArrayList<Entry>()
         val absorbed: MutableSet<UiNode> = Collections.newSetFromMap(IdentityHashMap())
         for (root in s.roots) collect(root, s, entries, absorbed)
@@ -89,7 +98,7 @@ object TreeCompressor {
         if (omitted > 0) sb.append("\n... ($omitted more elements omitted)")
         return CompressedScreen(
             sb.toString(), elements, labels, s.packageName, fullLabels, s.displayWidth, s.displayHeight, s.density,
-            continues, popup = popup,
+            continues, popup = popup, busy = ScreenBusy.isBusy(s),
         )
     }
 
@@ -122,6 +131,17 @@ object TreeCompressor {
     private fun ownText(n: UiNode): String? =
         n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription?.takeIf { it.isNotBlank() }
 
+    /**
+     * Whether a text is worth a line of its own: decoration (a divider, a bullet, a spacer glyph) says nothing about
+     * the screen, and a one-character label is a counter or an icon's alt text. Actionable nodes are always kept.
+     */
+    private fun useful(raw: String): Boolean {
+        val t = raw.trim()
+        if (t.isEmpty()) return false
+        // A divider, a bullet or a spacer glyph says nothing about the screen; a real one-letter label does.
+        return t.any { it.isLetterOrDigit() }
+    }
+
     /** On screen = not under a window above, bounds non-empty and intersecting (0,0,displayWidth,displayHeight). */
     private fun visible(n: UiNode, s: ScreenSnapshot): Boolean {
         if (n.covered) return false
@@ -137,7 +157,7 @@ object TreeCompressor {
         absorbed: MutableSet<UiNode>,
     ) {
         if (visible(n, s) && n !in absorbed) {
-            val own = ownText(n)
+            val own = ownText(n)?.takeIf { useful(it) }
             if (n.isActionable) {
                 var label = own ?: n.hint?.takeIf { it.isNotBlank() }
                 if (label == null) {

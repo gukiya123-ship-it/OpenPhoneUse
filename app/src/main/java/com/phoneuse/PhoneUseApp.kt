@@ -25,6 +25,10 @@ class PhoneUseApp : Application() {
             osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }
         AppGraph.init(this)
+        // The one-tap routes: the store under the app's own files, read by the buttons and written by a run's finish.
+        com.phoneuse.macro.MacroStore.install(filesDir)
+        // The model server's TLS + HTTP/2 connection is opened at launch, not while the user waits for a first word.
+        com.phoneuse.app.HttpPrewarm.warm(AppGraph.http)
         // Settings "백그라운드 실행": with it on the process is kept up from launch, before any task asks for it.
         appScope.launch {
             val standing = runCatching { AppGraph.settings.backgroundKeepAlive.first() }.getOrDefault(false)

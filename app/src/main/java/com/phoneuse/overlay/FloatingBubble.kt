@@ -42,7 +42,6 @@ import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
-import com.phoneuse.virtual.BackgroundDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -419,9 +418,6 @@ private fun BubbleDot(
     val c = pu
     val running by AppGraph.runner.running.collectAsState()
     val paused by AppGraph.runner.paused.collectAsState()
-    val bgActive by BackgroundDisplay.active.collectAsState()
-    val bgPrefer by BackgroundDisplay.preferBackgroundFlow.collectAsState()
-    val bgMode = bgActive && bgPrefer
     val glow = BubbleGlow.mode(running, paused)
     Box(
         Modifier
@@ -460,23 +456,19 @@ private fun BubbleDot(
             // window. [BubbleLogic.mark] is the one answer to what the button shows.
             when (BubbleLogic.mark()) {
                 // While a task runs the petals turn (a slow wave, each petal its own moment); idle, the flower is still.
-                BubbleMark.DAISY -> DaisyLogo(size = 26.dp, description = null, spinning = running || bgMode)
+                BubbleMark.DAISY -> DaisyLogo(size = 27.dp, description = null, spinning = running)
             }
-            if (running || bgMode) {
+            if (running) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 5.dp, end = 5.dp)
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (bgMode) c.success else c.accent)
+                        .background(c.accent)
                         .border(1.5.dp, c.surface, CircleShape),
                 )
             }
-        }
-        // Above the body, so the light reads even while the button itself is dimmed; nothing is drawn when idle.
-        Box(Modifier.padding(2.dp).fillMaxSize().clip(CircleShape)) {
-            BubbleEdgeGlow(glow, c.accent, c.onPrimary)
         }
     }
 }

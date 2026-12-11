@@ -17,17 +17,19 @@ import kotlin.math.abs
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 250L
-    const val SWIPE_MS_MIN = 220L
-    const val SWIPE_MS_MAX = 280L
+    const val SWIPE_MS = 270L
+    const val SWIPE_MS_MIN = 240L
+    const val SWIPE_MS_MAX = 320L
 
     /**
-     * Share of the scrollable box one swipe moves: half the screen and a little more, so a list crosses in two
-     * flicks rather than four, with the other half still on screen either side of it.
+     * Share of the scrollable box one swipe moves: a little over half the screen, so a long list crosses in one or
+     * two flicks, with the other half still on screen either side of it. The reach is longer than a page's third
+     * because the finger's own glide carries it further, and the glide is drawn as a decelerating curve
+     * (the controller's [line] strokes), not a jump.
      */
-    const val STEP_MIN = 0.50f
-    const val STEP_MAX = 0.60f
-    const val STEP = 0.55f
+    const val STEP_MIN = 0.58f
+    const val STEP_MAX = 0.68f
+    const val STEP = 0.63f
 
     /** The middle of the screen an element is brought into, away from the bars and the very edges. */
     const val SAFE_TOP = 0.10f
@@ -47,11 +49,11 @@ object SmoothScroll {
      * viewport) over 220-280 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
      * screen still overlaps between two reads, so an item that was visible is never carried past unseen.
      */
-    const val SCAN_STEP_MIN = 0.50f
-    const val SCAN_STEP_MAX = 0.60f
-    const val SCAN_STEP = 0.55f
-    const val SCAN_MS_MIN = 220L
-    const val SCAN_MS_MAX = 280L
+    const val SCAN_STEP_MIN = 0.58f
+    const val SCAN_STEP_MAX = 0.68f
+    const val SCAN_STEP = 0.63f
+    const val SCAN_MS_MIN = 240L
+    const val SCAN_MS_MAX = 320L
 
     /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
     const val LANE_MIN = 0.30f

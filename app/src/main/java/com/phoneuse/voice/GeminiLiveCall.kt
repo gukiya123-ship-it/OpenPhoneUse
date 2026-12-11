@@ -1,0 +1,354 @@
+package com.phoneuse.voice
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.util.Base64
+import android.util.Log
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.Source
+import com.phoneuse.i18n.tr
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+
+/**
+ * A call over the Gemini Live API: one WebSocket carries the microphone up and the model's own voice down, so the
+ * answer starts while the user is still finishing their sentence — the half-second turn the native voice cannot do.
+ *
+ * The key is the user's own from Google AI Studio (Settings › 화면과 음성 › Gemini Live API 키). Without one the call
+ * runs on the app's own voice and recognizer exactly as before ([CallSession]), so this class is only ever built when
+ * a key is there.
+ *
+ * What it keeps apart: [onHeard] the user's recognised words (to show in the status bar and to decide whether the
+ * sentence is an instruction for the phone), [onSpoken] the model's own words, [onPhase] what the bar says. A sentence
+ * that asks the phone to do something is handed to the same agent the chat uses ([onInstruction]); the call itself
+ * stays open, so the user hears "하고 있어요" while the app does it.
+ */
+class GeminiLiveCall(
+    private val context: Context,
+    private val apiKey: String,
+    private val model: String = DEFAULT_MODEL,
+    private val onPhase: (CallPhase) -> Unit,
+    private val onHeard: (String) -> Unit,
+    private val onSpoken: (String) -> Unit,
+    private val onLevel: (Float) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val closed = AtomicBoolean(false)
+    private var socket: WebSocket? = null
+    private var mic: AudioRecord? = null
+    private var out: AudioTrack? = null
+    private var micJob: Job? = null
+
+    @Volatile
+    private var ready = false
+
+    @Volatile
+    private var muted = false
+
+    @Volatile
+    private var speaking = false
+
+    private val input = StringBuilder()
+    private val output = StringBuilder()
+
+    /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
+    fun start() {
+        val request = Request.Builder()
+            .url("$ENDPOINT?key=$apiKey")
+            .build()
+        socket = AppGraph.http.newBuilder()
+            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+            .newWebSocket(request, listener)
+        scope.launch { openMicrophone() }
+    }
+
+    fun setMuted(value: Boolean) {
+        muted = value
+    }
+
+    /** Cuts the reply being spoken; the next turn is heard from the first word. */
+    fun stopSpeaking() {
+        speaking = false
+        runCatching { out?.pause(); out?.flush() }
+    }
+
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        ready = false
+        micJob?.cancel()
+        runCatching { mic?.stop() }
+        runCatching { mic?.release() }
+        mic = null
+        runCatching { out?.stop() }
+        runCatching { out?.release() }
+        out = null
+        runCatching { socket?.close(1000, "call ended") }
+        socket = null
+        scope.cancel()
+    }
+
+    private val listener = object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send(setup().toString())
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handle(bytes.utf8())
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (closed.get()) return
+            Log.w(TAG, "live call failed", t)
+            onError(
+                if (response?.code == 401 || response?.code == 403) {
+                    tr("The Gemini Live key was refused. Check it in Settings.", "Gemini Live 키가 거절됐어요. 설정에서 확인해 주세요.")
+                } else {
+                    tr("The live call dropped. Say it again, or use the app's own voice.", "실시간 통화가 끊겼어요. 다시 말하거나 앱 음성으로 통화해 주세요.")
+                },
+            )
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            ready = false
+        }
+    }
+
+    private fun setup(): JsonObject = buildJsonObject {
+        put(
+            "setup",
+            buildJsonObject {
+                put("model", "models/$model")
+                put(
+                    "generationConfig",
+                    buildJsonObject {
+                        put(
+                            "responseModalities",
+                            kotlinx.serialization.json.buildJsonArray {
+                                add(kotlinx.serialization.json.JsonPrimitive("AUDIO"))
+                            },
+                        )
+                        put(
+                            "speechConfig",
+                            buildJsonObject {
+                                put(
+                                    "voiceConfig",
+                                    buildJsonObject {
+                                        put(
+                                            "prebuiltVoiceConfig",
+                                            buildJsonObject { put("voiceName", "Aoede") },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                        put("inputAudioTranscription", buildJsonObject {})
+                        put("outputAudioTranscription", buildJsonObject {})
+                    },
+                )
+                put(
+                    "systemInstruction",
+                    buildJsonObject {
+                        put(
+                            "parts",
+                            kotlinx.serialization.json.buildJsonArray {
+                                add(
+                                    kotlinx.serialization.json.buildJsonObject {
+                                        put(
+                                            "text",
+                                            "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
+                                                "Answer in Korean in one or two short spoken sentences, warm and plain. " +
+                                                "When the user asks you to do something on the phone, say in one short " +
+                                                "line that you are doing it; the app carries it out.",
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    private fun handle(raw: String) {
+        val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        if (root.containsKey("setupComplete")) {
+            ready = true
+            onPhase(CallPhase.LISTENING)
+            return
+        }
+        if (root.containsKey("error")) {
+            val message = root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+            if (message != null) onError(message)
+            return
+        }
+        val content = root["serverContent"]?.jsonObject ?: return
+        content["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let { text ->
+            input.append(text)
+            onHeard(input.toString().trim())
+        }
+        content["outputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let { text ->
+            output.append(text)
+            onSpoken(output.toString().trim())
+        }
+        if (content["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
+            speaking = false
+            runCatching { out?.pause(); out?.flush() }
+        }
+        content["modelTurn"]?.jsonObject?.get("parts")?.jsonArray?.forEach { part ->
+            val inline = part.jsonObject["inlineData"]?.jsonObject ?: return@forEach
+            val data = inline["data"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+            val pcm = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull() ?: return@forEach
+            speak(pcm)
+        }
+        if (content["turnComplete"] != null) {
+            onPhase(CallPhase.LISTENING)
+            val said = input.toString().trim()
+            input.clear()
+            if (said.isNotEmpty()) route(said)
+        }
+    }
+
+    /** A finished sentence: an instruction goes to the agent; a question was already answered by the live voice. */
+    private fun route(said: String) {
+        val way = CallRoute.way(
+            said,
+            busy = AppGraph.runner.running.value,
+            waitingOnCard = AppGraph.runner.chatGate.card.value != null,
+        )
+        if (way != CallRoute.Way.AGENT) return
+        val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
+        runCatching { AppGraph.runner.sendOrSteer(conversation, said, Source.APP) }
+    }
+
+    private fun speak(pcm: ByteArray) {
+        if (closed.get()) return
+        val track = out ?: createTrack().also { out = it }
+        speaking = true
+        onPhase(CallPhase.SPEAKING)
+        runCatching { track.play() }
+        runCatching { track.write(pcm, 0, pcm.size) }
+    }
+
+    private fun createTrack(): AudioTrack = AudioTrack.Builder()
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+        .setAudioFormat(
+            AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(OUT_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build(),
+        )
+        .setBufferSizeInBytes(AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2)
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .build()
+
+    private suspend fun openMicrophone() = withContext(Dispatchers.Default) {
+        val min = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val record = runCatching {
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(IN_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build(),
+                )
+                .setBufferSizeInBytes(maxOf(min, CHUNK * 4))
+                .build()
+        }.getOrNull()
+        if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+            onError(tr("The microphone is held by another app.", "다른 앱이 마이크를 쓰고 있어요."))
+            return@withContext
+        }
+        mic = record
+        runCatching { record.startRecording() }
+        val buffer = ByteArray(CHUNK)
+        micJob = scope.launch {
+            while (isActive && !closed.get()) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read <= 0) continue
+                onLevel(levelOf(buffer, read))
+                if (muted || !ready) continue
+                val frame = buffer.copyOf(read)
+                val payload = buildJsonObject {
+                    put(
+                        "realtimeInput",
+                        buildJsonObject {
+                            put(
+                                "audio",
+                                buildJsonObject {
+                                    put("data", Base64.encodeToString(frame, Base64.NO_WRAP))
+                                    put("mimeType", "audio/pcm;rate=$IN_RATE")
+                                },
+                            )
+                        },
+                    )
+                }
+                socket?.send(payload.toString())
+            }
+        }
+    }
+
+    /** The microphone's loudness, 0..1, for the bar's wave. */
+    private fun levelOf(bytes: ByteArray, length: Int): Float {
+        var sum = 0.0
+        var i = 0
+        while (i + 1 < length) {
+            val sample = ((bytes[i + 1].toInt() shl 8) or (bytes[i].toInt() and 0xff)).toShort().toInt()
+            sum += sample.toDouble() * sample
+            i += 2
+        }
+        val rms = sqrt(sum / (length / 2).coerceAtLeast(1))
+        return (rms / 6000.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    companion object {
+        private const val TAG = "GeminiLive"
+        private const val ENDPOINT =
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        /** The live model of this build; a key made for an older one still works through the alias. */
+        const val DEFAULT_MODEL = "gemini-3.1-flash-live-preview"
+        private const val IN_RATE = 16_000
+        private const val OUT_RATE = 24_000
+        /** 20 ms of 16 kHz mono PCM: small enough that the model starts answering before the sentence ends. */
+        private const val CHUNK = 640
+    }
+}

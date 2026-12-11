@@ -287,12 +287,26 @@ private fun CallButton(label: String, icon: androidx.compose.ui.graphics.vector.
  * Draws nothing when there is no call.
  */
 @Composable
-fun CallPill(state: CallState, onMute: () -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
+fun CallPill(
+    state: CallState,
+    onMute: () -> Unit,
+    onEnd: () -> Unit,
+    modifier: Modifier = Modifier,
+    onStop: () -> Unit = {},
+) {
     if (!state.active) return
     val c = pu
     val shape = RoundedCornerShape(24.dp)
+    val line = when {
+        state.muted -> tr("Muted", "음소거됨")
+        state.phase == CallPhase.THINKING -> tr("Thinking", "생각 중")
+        state.phase == CallPhase.SPEAKING -> tr("Speaking", "말하는 중")
+        else -> tr("Listening", "듣는 중")
+    }
+    val words = (if (state.phase == CallPhase.SPEAKING) state.reply else state.heard).trim()
     Row(
         modifier
+            .widthIn(max = 330.dp)
             .clip(shape)
             .background(c.surface.copy(alpha = 0.97f))
             .border(1.dp, if (state.muted) c.inputBorder else c.accentBorder, shape)
@@ -308,12 +322,41 @@ fun CallPill(state: CallState, onMute: () -> Unit, onEnd: () -> Unit, modifier: 
                 bars = 6,
             )
         }
+        Column(Modifier.padding(end = 4.dp)) {
+            Text(
+                if (state.live) tr("$line · Live", "$line · 실시간") else line,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (state.muted) c.textSub else c.accentText,
+                maxLines = 1,
+            )
+            if (words.isNotEmpty()) {
+                Text(
+                    words,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    color = c.text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         IconBtn(
             icon = PuIcons.Mic,
             label = if (state.muted) tr("Unmute the call", "통화 마이크 켜기") else tr("Mute the call", "통화 음소거"),
             onClick = onMute,
             tint = if (state.muted) c.textSub else c.accent,
             iconSize = 17.dp,
+            size = 34.dp,
+        )
+        // 정지: the reply stops, the call keeps listening, so the user can talk over Daisy.
+        IconBtn(
+            icon = PuIcons.Pause,
+            label = tr("Stop the reply", "답변 멈추기"),
+            onClick = onStop,
+            tint = c.text2,
+            iconSize = 16.dp,
             size = 34.dp,
         )
         IconBtn(

@@ -73,7 +73,9 @@ import com.phoneuse.today.TodaySummary
 import com.phoneuse.today.TodayTile
 import com.phoneuse.ui.home.runNudgeAction
 import com.phoneuse.ui.theme.FastTag
+import com.phoneuse.ui.theme.DaisyTopBar
 import com.phoneuse.ui.theme.IconBtn
+import com.phoneuse.ui.theme.RoundGlassButton
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.ui.fold.FoldLayoutPolicy
@@ -370,50 +372,26 @@ private fun TopBar(
     callActive: Boolean = false,
 ) {
     val c = pu
-    Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (showMenuButton) IconBtn(PuIcons.Menu, tr("Conversations", "대화 목록"), onMenu) else Spacer(Modifier.width(44.dp))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            // The app's own mark sits at the top of the main screen, beside the model it is talking as.
-            com.phoneuse.ui.theme.DaisyLogo(size = 22.dp, description = null)
-            Spacer(Modifier.width(8.dp))
-            val chipShape = RoundedCornerShape(20.dp)
-            Row(
-                Modifier
-                    .height(36.dp)
-                    .clip(chipShape)
-                    .background(c.surface)
-                    .border(1.dp, c.line, chipShape)
-                    .clickable(role = Role.Button, onClick = onModelChip)
-                    .semantics { contentDescription = tr("Model: ${modelDisplayName(model)}${if (fast) ", fast mode" else ""}. Change", "모델: ${modelDisplayName(model)}${if (fast) ", 빠른 모드" else ""}. 바꾸기") }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    modelChipName(model),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+    DaisyTopBar(
+        onLeft = onMenu,
+        leftLabel = tr("Conversations", "대화 목록"),
+        leftIcon = PuIcons.Menu,
+        // The pill is the app's identity and, on the chat, the way to the model sheet.
+        onCenter = onModelChip,
+        centerLabel = null,
+        right = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
+                RoundGlassButton(
+                    PuIcons.Phone,
+                    if (callActive) tr("Call in progress · open the call", "통화 중 · 통화 화면 열기") else tr("Call Daisy", "데이지와 통화"),
+                    onCall,
+                    tint = if (callActive) c.accentText else c.text,
                 )
-                if (fast) FastTag()
-                Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(14.dp))
+                RoundGlassButton(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat)
             }
-        }
-        // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
-        IconBtn(
-            PuIcons.Phone,
-            if (callActive) tr("Call in progress · open the call", "통화 중 · 통화 화면 열기") else tr("Call Daisy", "데이지와 통화"),
-            onCall,
-            tint = if (callActive) pu.accent else pu.text,
-        )
-        IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat)
-    }
+        },
+    )
 }
 
 /** Board UnfoldedSplit: "● 다른 앱 조작 중 [■ 중단]" in place of the top bar. */

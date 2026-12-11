@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -177,6 +178,18 @@ private fun AnswerText(text: String) {
     var menu by remember { mutableStateOf(false) }
     val speaking by ReadAloud.speaking.collectAsState()
     Box(Modifier.fillMaxWidth()) {
+        // Daisy's answer is a soft white card on the page, the same radius and hairline as every other card, so a
+        // reply and the cards under it read as one product rather than plain text floating between the user's bubbles.
+        val answerShape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .shadow(8.dp, answerShape, ambientColor = c.text.copy(alpha = 0.04f), spotColor = c.text.copy(alpha = 0.05f))
+                .clip(answerShape)
+                .background(c.surface)
+                .border(1.dp, c.lineSoft, answerShape)
+                .padding(horizontal = 15.dp, vertical = 13.dp),
+        ) {
         MarkdownText(
             text,
             Modifier
@@ -192,6 +205,7 @@ private fun AnswerText(text: String) {
                     },
                 ),
         )
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
             DropdownMenuItem(text = { Text(tr("Copy", "복사"), color = c.text) }, onClick = {
                 menu = false

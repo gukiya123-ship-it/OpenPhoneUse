@@ -39,7 +39,8 @@ import kotlin.math.sin
  */
 object DaisyBrand {
     /** The brand aqua (#00CEC8) the app keeps for its buttons, switches and the working light. */
-    val AQUA = Color(0xFF00CEC8)
+    // The pastel aqua of this design: the point colour of the whole app (#45C4C0).
+    val AQUA = Color(0xFF45C4C0)
 
     /** The name the app shows for itself, in the launcher's language. */
     fun name(): String = tr("Daisy", "데이지")
@@ -220,7 +221,7 @@ internal object DaisyPetals {
     const val LEAN = 0.34f
 
     /** How narrow a petal looks when it is turned furthest away (share of its width). */
-    const val NARROW = 0.30f
+    const val NARROW = 0.55f
 
     /** The angle a petal's middle points at, counterclockwise from 3 o'clock, in degrees: a seventh of a turn each. */
     fun middle(index: Int): Float = (index + 0.5f) * 360f / DaisyMark.PETAL_COUNT

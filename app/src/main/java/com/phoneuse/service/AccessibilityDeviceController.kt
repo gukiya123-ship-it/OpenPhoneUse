@@ -503,30 +503,38 @@ class AccessibilityDeviceController(
                 .addStroke(GestureDescription.StrokeDescription(path, 0, totalMs))
                 .build()
         }
-        // Smooth ease-out with a brief settle at the end so Android's VelocityTracker does not fling violently.
-        val settleMs = (totalMs * 0.18).toLong().coerceIn(50L, 140L)
+        // Smooth ease-out: the finger covers half the distance in the first two fifths of the time and then settles,
+        // so the list glides to a stop instead of jumping, and VelocityTracker never reads a hard stop as a fling.
+        val settleMs = (totalMs * 0.12).toLong().coerceIn(40L, 110L)
         val moveMs = totalMs - settleMs
-        val firstMs = (moveMs * 0.48).toLong().coerceAtLeast(1L)
-        val secondMs = (moveMs - firstMs).coerceAtLeast(1L)
-        val midX = x1 + (x2 - x1) * 0.58f
-        val midY = y1 + (y2 - y1) * 0.58f
+        val firstMs = (moveMs * 0.42).toLong().coerceAtLeast(1L)
+        val secondMs = (moveMs * 0.33).toLong().coerceAtLeast(1L)
+        val thirdMs = (moveMs - firstMs - secondMs).coerceAtLeast(1L)
+        fun at(share: Float) = (x1 + (x2 - x1) * share).toFloat() to (y1 + (y2 - y1) * share).toFloat()
+        val (q1x, q1y) = at(0.55f)
+        val (q2x, q2y) = at(0.82f)
 
         val p1 = Path().apply {
             moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(midX, midY)
+            lineTo(q1x, q1y)
         }
         val p2 = Path().apply {
-            moveTo(midX, midY)
-            lineTo(x2.toFloat(), y2.toFloat())
+            moveTo(q1x, q1y)
+            lineTo(q2x, q2y)
         }
         val p3 = Path().apply {
+            moveTo(q2x, q2y)
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+        val p4 = Path().apply {
             moveTo(x2.toFloat(), y2.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
         }
         val s1 = GestureDescription.StrokeDescription(p1, 0, firstMs, true)
         val s2 = s1.continueStroke(p2, firstMs, secondMs, true)
-        val s3 = s2.continueStroke(p3, firstMs + secondMs, settleMs, false)
-        return GestureDescription.Builder().addStroke(s3).build()
+        val s3 = s2.continueStroke(p3, firstMs + secondMs, thirdMs, true)
+        val s4 = s3.continueStroke(p4, firstMs + secondMs + thirdMs, settleMs, false)
+        return GestureDescription.Builder().addStroke(s4).build()
     }
 
     /**

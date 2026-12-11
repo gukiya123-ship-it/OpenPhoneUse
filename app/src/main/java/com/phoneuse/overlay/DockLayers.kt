@@ -7,13 +7,17 @@ package com.phoneuse.overlay
 object DockLayers {
 
     /**
-     * The dock's card stays drawn unless a gesture has to pass under it or a capture must not see it. Its own
-     * 🎤 never hides it: the listening panel is drawn in the same card stack, above the keyboard with the
-     * working card on top of it.
+     * The dock's card stays drawn through a gesture that passes under it and through its own 🎤: only a capture must
+     * not see it. A tap aimed at the app under the dock is let through by making the window untouchable for that
+     * gesture ([dockTouchable]), never by fading the dock out and back — that blink, with its re-layout, was the
+     * input bar shaking while Daisy worked.
      */
-    fun dockOpaque(dockHideDepth: Int, captureDepth: Int): Boolean = dockHideDepth == 0 && captureDepth == 0
+    fun dockOpaque(dockHideDepth: Int, captureDepth: Int): Boolean = captureDepth == 0
 
-    /** A gesture aimed under the dock (a bottom bar's button) must reach the app, not the dock's card. */
+    /**
+     * A gesture aimed under the dock (a bottom bar's button) must reach the app, not the dock's card: the window only
+     * stops taking touches for that one gesture, and keeps its place and its drawing.
+     */
     fun dockTouchable(dockHideDepth: Int): Boolean = dockHideDepth == 0
 
     /**

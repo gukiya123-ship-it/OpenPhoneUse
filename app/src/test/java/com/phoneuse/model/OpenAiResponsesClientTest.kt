@@ -499,11 +499,11 @@ class OpenAiResponsesClientTest {
     }
 
     @Test fun aBadRequestThatOnlyMentionsReasoningKeepsReasoningCarry() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unsupported value: 'reasoning.effort' does not support 'minimal'","param":"reasoning.effort"}}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"message":"Unsupported value: 'reasoning.effort' does not support 'hyper'","param":"reasoning.effort"}}"""))
         server.enqueue(ok())
         val a = auth("/rs2/")
         try {
-            optionsClient(ModelOptions("m-effort", false, "minimal"), a).next("i", emptyList(), emptyList())
+            optionsClient(ModelOptions("m-effort", false, "hyper"), a).next("i", emptyList(), emptyList())
             fail("expected ModelException")
         } catch (e: ModelException) {
             assertEquals(400, e.status)

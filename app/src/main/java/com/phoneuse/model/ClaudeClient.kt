@@ -18,6 +18,8 @@ import com.anthropic.models.messages.ThinkingConfigAdaptive
 import com.anthropic.models.messages.Tool
 import com.anthropic.models.messages.WebSearchTool20260209
 import com.anthropic.models.models.ModelListParams
+import com.phoneuse.agent.EffortPolicy
+import com.phoneuse.agent.StepEffort
 import com.phoneuse.i18n.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -210,7 +212,15 @@ class ClaudeClient(
             .messages(messages.map { mapper.readValue(it.toString(), MessageParam::class.java) })
             .cacheControl(cache)
         if (modelKey() !in noThinking) builder.thinking(ThinkingConfigAdaptive.builder().build())
-        if (modelKey() !in noEffort) builder.outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(options.effort)).build())
+        // Claude's own ladder starts at low: the app's two fast steps below it are sent as low, and "none" omits it.
+        val claudeEffort = when (options.effort) {
+            EffortPolicy.NONE -> null
+            StepEffort.MINIMAL -> StepEffort.LOW
+            else -> options.effort
+        }
+        if (modelKey() !in noEffort && claudeEffort != null) {
+            builder.outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(claudeEffort)).build())
+        }
         tools.forEachIndexed { i, spec ->
             val last = i == tools.lastIndex && !options.webSearch
             builder.addTool(

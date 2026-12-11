@@ -29,6 +29,12 @@ package com.phoneuse.agent
  * ([EffortPolicy.LADDER]).
  */
 object StepEffort {
+    /** No thinking at all: the provider is asked with no reasoning setting (a scroll or a tap on a plain list). */
+    const val NONE = "none"
+
+    /** The shortest thought a provider takes; below [LOW], for a step whose next move is obvious. */
+    const val MINIMAL = "minimal"
+
     const val LOW = "low"
     const val MEDIUM = "medium"
     const val HIGH = "high"
@@ -83,6 +89,8 @@ object StepEffort {
         risky: Boolean = false,
         simple: Boolean = false,
         blocked: Boolean = false,
+        /** A simple step of the plainest kind (a scroll through a list): no thinking at all. */
+        trivial: Boolean = false,
     ): String {
         val base = normalize(setting)
         val low = rank(base) <= rank(LOW)
@@ -92,10 +100,9 @@ object StepEffort {
             // Two failures or two still screens in a row: even the fastest setting is worth one harder step.
             blocked -> HIGH
             // The user's fastest setting stays fastest through a long message or one still screen.
+            simple -> if (trivial) NONE else MINIMAL
             low -> base
             planning || recovering || complex -> HIGH
-            // Only a step the user's own budget already puts below HIGH comes down to LOW.
-            simple -> LOW
             else -> base
         }
     }

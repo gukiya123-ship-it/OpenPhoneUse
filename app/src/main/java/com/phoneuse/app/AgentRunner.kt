@@ -371,10 +371,13 @@ class AgentRunner(
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
             scope.launch(start = CoroutineStart.LAZY) {
-                // A command the phone can carry out by itself is done before the model is asked (see LocalFastStart):
-                // the slot is held, so this takes the place of the run instead of racing it.
-                if (!fastStart(conversationId, text, source, suggested, files)) {
-                    run(conversationId, text, source, o, files, routine, suggested)
+                // A saved route the one-tap button asked for is replayed by the phone, with no model call at all.
+                if (!macroStart(conversationId, text, source, suggested, files)) {
+                    // A command the phone can carry out by itself is done before the model is asked (see LocalFastStart):
+                    // the slot is held, so this takes the place of the run instead of racing it.
+                    if (!fastStart(conversationId, text, source, suggested, files)) {
+                        run(conversationId, text, source, o, files, routine, suggested)
+                    }
                 }
             }.also { job = it }
         }
@@ -413,6 +416,64 @@ class AgentRunner(
         }
         launched.start()
         return true
+    }
+
+    /**
+     * A saved route the user started with one tap: played by the phone alone, with no model call ([MacroPlayer]).
+     * True when it ran; false when the screen is not the one the route was recorded on or a step failed — the
+     * request then goes to the agent exactly as a typed one, so the button never leaves the user with nothing.
+     */
+    private suspend fun macroStart(
+        conversationId: Long?,
+        text: String,
+        source: Source,
+        suggested: Boolean,
+        attachments: List<Attachment>,
+    ): Boolean {
+        // A card-generated sentence is the same user request (the one-tap button writes it), so it may run a route.
+        if ((source != Source.APP && source != Source.CARD) || suggested || attachments.isNotEmpty()) return false
+        val id = com.phoneuse.macro.MacroLaunch.take(text) ?: return false
+        val store = com.phoneuse.macro.MacroStore.current()
+        val macro = store.byId(id) ?: return false
+        val played = try {
+            com.phoneuse.macro.MacroPlayer.play(LiveDeviceController, macro)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "macro replay failed", e)
+            com.phoneuse.macro.MacroPlayer.Result(false, e.message.orEmpty())
+        }
+        if (!played.ok) return false
+        store.markRun(macro, System.currentTimeMillis())
+        val answer = answerForMacro(macro, played.ms)
+        try {
+            val id2 = conversationId
+                ?: chats.createConversation(Attachment.title(text, emptyList(), TITLE_CHARS))
+                    .also { _activeConversation.value = it }
+            _activeConversation.value = id2
+            chats.addMessage(id2, MessageRole.USER, text)
+            chats.addMessage(id2, MessageRole.ASSISTANT, answer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "storing the macro answer failed", e)
+        }
+        return true
+    }
+
+    private fun answerForMacro(macro: com.phoneuse.macro.Macro, ms: Long): String {
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            // A haptic tick is the shortest "I did it" while the user watches the screen.
+            runCatching {
+                val v = context.getSystemService(android.os.Vibrator::class.java)
+                v?.vibrate(android.os.VibrationEffect.createOneShot(18, 80))
+            }
+        }
+        val seconds = "%.1f".format(java.util.Locale.US, ms / 1000.0)
+        return tr(
+            "Done in $seconds s with the saved route — no AI call this time.",
+            "저장해 둔 순서대로 ${seconds}초에 끝냈어요. 이번엔 AI를 부르지 않았어요.",
+        )
     }
 
     /**
@@ -796,6 +857,8 @@ class AgentRunner(
     ) {
         st.runJob = currentCoroutineContext()[Job]
         st.learnings = RunLearnings()
+        // A run's first model call should find the connection already open (see HttpPrewarm).
+        com.phoneuse.app.HttpPrewarm.warm(http)
         // What this run does, kept as it goes: if it ends without finish, the reply says how far it got.
         st.runProgress = RunProgress { pkg ->
             try {
@@ -904,21 +967,7 @@ class AgentRunner(
                 screenshots = screenshotMode,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
-            val bgId = if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)) {
-                com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
-            } else {
-                null
-            }
-            val backgroundNote = if (bgId != null) {
-                "Background display mode is ON (displayId=$bgId). The user is actively using another app on their main screen. " +
-                    "Run any app actions ONLY on the background display with background_open_app, background_screenshot, " +
-                    "background_tap, background_long_press, background_swipe, background_text, and background_key. " +
-                    "Do NOT use foreground screen tools (open_app, get_screen, screenshot, tap, swipe, press_key) unless the user explicitly asks to act on the main screen. " +
-                    "Always end with finish(stay_in_app=true)."
-            } else {
-                null
-            }
-            val combinedNote = listOfNotNull(memoryNote, backgroundNote).joinToString("\n\n").ifBlank { null }
+            val combinedNote = memoryNote
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)

@@ -84,7 +84,7 @@ class ExploreCatalogTest {
         val groups = ExploreCatalog.apps()
         // The chips the screen shows: the everyday Korean apps, one page each.
         assertEquals(
-            listOf("kakao", "kakaot", "baemin", "coupang", "navermap", "youtube", "danggeun"),
+            listOf("kakao", "kakaot", "baemin", "coupang", "navermap", "youtube", "danggeun", "naverpay", "toss", "melon", "instagram", "calendar"),
             groups.map { it.id },
         )
         assertEquals(groups.size, groups.map { it.id }.toSet().size)
@@ -141,8 +141,9 @@ class ExploreCatalogTest {
     }
 
     @Test fun theIdeasTabStillHasItsApps() {
-        // The app pages the last build added stay exactly as they were.
-        assertEquals(7, ExploreCatalog.apps().size)
+        // The app pages the last build added stay, and the Korean services of this one (pay, bank, music, social,
+        // calendar) are added beside them.
+        assertEquals(12, ExploreCatalog.apps().size)
         assertEquals(ExploreCatalog.ALL, "all")
     }
 

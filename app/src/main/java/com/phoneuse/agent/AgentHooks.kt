@@ -62,13 +62,19 @@ object EffortPolicy {
     fun escalate(consecutiveFailures: Int, unchangedSteps: Int, riskyStep: Boolean): Boolean =
         riskyStep || consecutiveFailures >= FAILURES || unchangedSteps >= STUCK_STEPS
 
-    /** The five steps in order, as a provider is asked for them (Settings "추론 강도"). */
-    val LADDER = listOf("low", "medium", "high", "xhigh", "max")
+    /** No reasoning setting at all: the provider is asked with the field left out (see StepEffort.NONE). */
+    const val NONE = "none"
 
-    /** Where [effort] sits on [LADDER]; null when a backend's own value is not one of the five. */
+    /** The ladder, cheapest first, as a provider is asked for it (Settings "추론 강도"). */
+    val LADDER = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+    /**
+     * Where [effort] sits on [LADDER]; null when a backend's own value is not one of them. "middle" is the middle of
+     * the three steps older builds used, and the two levels below LOW are the app's own fast steps ([StepEffort]).
+     */
     fun step(effort: String): Int? = when (val e = effort.lowercase()) {
         // The middle of the older three steps.
-        "middle" -> 1
+        "middle" -> 3
         else -> LADDER.indexOf(e).takeIf { it >= 0 }
     }
 
@@ -78,14 +84,21 @@ object EffortPolicy {
         return LADDER[minOf(at + 1, LADDER.lastIndex)]
     }
 
+    /** The levels a provider is asked to step down through: the app's own fast steps below low are not its. */
+    private val PROVIDER_LADDER = listOf("low", "medium", "high", "xhigh", "max")
+
     /**
      * [effort] lowered to [cap] when it sits above it: a backend that refused xhigh or max the first time is asked
      * for at most the step it did take, so thinking stays on instead of being dropped from the request.
      */
-    /** The step one below [effort]; null at the bottom (the backend takes no effort at all). */
+    /**
+     * The step one below [effort] as a provider takes it; null at the bottom (the backend takes no effort at all).
+     * The app's fast steps ([StepEffort.MINIMAL]/[StepEffort.NONE]) are not offered to a provider, so they step down
+     * to null instead of to a name it would only reject again.
+     */
     fun down(effort: String): String? {
-        val at = step(effort) ?: return null
-        return if (at == 0) null else LADDER[at - 1]
+        val at = PROVIDER_LADDER.indexOf(effort.lowercase())
+        return if (at <= 0) null else PROVIDER_LADDER[at - 1]
     }
 
     fun atMost(effort: String, cap: String): String {

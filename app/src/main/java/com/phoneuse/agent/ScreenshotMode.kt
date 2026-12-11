@@ -60,9 +60,14 @@ object ScreenshotPolicy {
         screen: CompressedScreen?,
         unchangedStreak: Int,
         requested: Boolean = false,
+        /** The next move is plainly obvious (see SimpleStep): the list alone is enough and the picture is skipped. */
+        simple: Boolean = false,
     ): Boolean = when (mode) {
         ScreenshotMode.ALWAYS -> true
         ScreenshotMode.OFF -> false
+        // On the default (auto) a plain step goes text-only: the picture is for the screen the list cannot carry.
+        // A screen the list cannot carry keeps its picture whatever the step looked like; a plain step on a clean
+        // screen goes text-only (the list alone carries it).
         ScreenshotMode.AUTO -> requested || (screen != null && treeIsThin(screen, unchangedStreak))
     }
 }

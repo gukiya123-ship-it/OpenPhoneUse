@@ -98,7 +98,7 @@ class ChatCompletionsClient(
             if (effortKey() !in noStreamOptions) {
                 put("stream_options", buildJsonObject { put("include_usage", true) })
             }
-            effort?.let { put("reasoning_effort", it) }
+            effort?.takeIf { it != EffortPolicy.NONE }.let { if (it != null) put("reasoning_effort", it) }
         }.toString()
 
     private fun messages(instructions: String, input: List<InputItem>): JsonArray = buildJsonArray {

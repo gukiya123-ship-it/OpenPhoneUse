@@ -332,6 +332,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             com.phoneuse.ui.voice.CallPill(
                 state = call,
                 onMute = { com.phoneuse.voice.CallSession.toggleMute() },
+                onStop = { com.phoneuse.voice.CallSession.stopSpeaking() },
                 onEnd = { com.phoneuse.voice.CallSession.stop() },
             )
         }
@@ -438,7 +439,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         try {
             // Not cancellable: the increment and the finally below must stay balanced.
             withContext(NonCancellableMain) {
-                dropInputFocus()
+                // The field keeps its focus and the keyboard: a tap Daisy makes elsewhere on the screen must not pull
+                // the caret out of the user's hands. Only the dock's touch flag changes, for this gesture.
                 hidesDock = starts.any { (x, y) -> isInDock(x, y) }
                 passDepth++
                 if (hidesDock) dockHideDepth++

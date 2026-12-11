@@ -150,7 +150,7 @@ class OpenAiResponsesClient(
             put("stream", true)
             // Lets update_plan and data lookups go along with an action; the agent loop runs at most one phone action per turn.
             if (!off("parallel_tool_calls")) put("parallel_tool_calls", true)
-            if (!off("reasoning") && effort != null) put("reasoning", buildJsonObject { put("effort", effort) })
+            if (!off("reasoning") && effort != null && effort != EffortPolicy.NONE) put("reasoning", buildJsonObject { put("effort", effort) })
             if (!off("prompt_cache_key")) options.promptCacheKey?.let { put("prompt_cache_key", it) }
             if (!off("text")) verbosity?.let { v -> put("text", buildJsonObject { put("verbosity", v) }) }
             if (options.fast && !off("service_tier")) put("service_tier", "priority")

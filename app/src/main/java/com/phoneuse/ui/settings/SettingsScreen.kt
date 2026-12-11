@@ -247,6 +247,8 @@ fun SettingsScreen(
     val sttOn by settings.sttEnabled.collectAsState(true)
     val sttModel by settings.sttModel.collectAsState(com.phoneuse.voice.SttModels.DEFAULT)
     val voicePolish by settings.voicePolish.collectAsState(SettingsStore.DEFAULT_VOICE_POLISH)
+    val liveKey by settings.liveApiKey.collectAsState("")
+    var liveDialog by remember { mutableStateOf(false) }
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
     val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
     val readAloud by settings.readAloud.collectAsState(false)
@@ -393,39 +395,6 @@ fun SettingsScreen(
                 )
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
-                // A second screen the phone drives while the user keeps theirs: apps run there through the shell user.
-                var backgroundOn by remember { mutableStateOf(com.phoneuse.virtual.BackgroundDisplay.isOn(context)) }
-                var backgroundNote by remember { mutableStateOf<String?>(null) }
-                SwitchRow(
-                    tr("Background display", "백그라운드 화면"),
-                    tr(
-                        "Runs apps on a second screen so the one in your hand keeps working · one wireless debugging pairing",
-                        "내가 쓰는 화면은 그대로 두고 앱을 두 번째 화면에서 돌려요 · 무선 디버깅 페어링 한 번이면 돼요",
-                    ),
-                    backgroundOn,
-                ) { v ->
-                    scope.launch {
-                        if (v) {
-                            val result = com.phoneuse.virtual.BackgroundDisplay.enable(context)
-                            backgroundOn = result.isSuccess
-                            if (result.isSuccess) com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
-                            backgroundNote = result.exceptionOrNull()?.message
-                        } else {
-                            com.phoneuse.virtual.BackgroundDisplay.disable(context)
-                            backgroundOn = false
-                            backgroundNote = null
-                        }
-                    }
-                }
-                backgroundNote?.let { note ->
-                    SubRow(tr("Background display", "백그라운드 화면"), note, onClick = { backgroundNote = null })
-                }
-                // The one-step wireless debugging setup the shell user (and so the background display) needs.
-                SubRow(
-                    tr("Connect wireless debugging", "무선 디버깅 연결"),
-                    tr("Pairs this phone with itself from Developer options, no cable, no other app", "개발자 옵션의 페어링 코드로 케이블·다른 앱 없이 연결"),
-                    onClick = { pairingOpen = true },
-                )
                 // The user's own switch: keeps the process up between tasks, not only while one works.
                 val keepAliveOn by settings.backgroundKeepAlive.collectAsState(false)
                 SwitchRow(
@@ -567,6 +536,15 @@ fun SettingsScreen(
                     voicePolish,
                 ) { v -> scope.launch { settings.setVoicePolish(v) } }
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+                SubRow(
+                    tr("Gemini Live API key", "Gemini Live API 키"),
+                    if (liveKey.isNotBlank()) {
+                        tr("Saved · calls answer in about half a second", "저장됨 · 통화가 0.5초대에 답해요")
+                    } else {
+                        tr("Optional · a Google AI Studio key turns calls real-time", "선택 · 구글 AI 스튜디오 키를 넣으면 통화가 실시간이 돼요")
+                    },
+                    onClick = { liveDialog = true },
+                )
             }
 
             Section(tr("Privacy", "개인정보"))
@@ -910,6 +888,13 @@ fun SettingsScreen(
             onDismiss = { pcDialog = false },
         )
     }
+    if (liveDialog) {
+        LiveKeyDialog(
+            initial = liveKey,
+            onSave = { v -> scope.launch { settings.setLiveApiKey(v) } },
+            onDismiss = { liveDialog = false },
+        )
+    }
     if (jevDialog) {
         JevKeyDialog(
             initial = jevKey,
@@ -1041,6 +1026,64 @@ private fun StyleDialog(initial: Personalization, onSave: (Personalization) -> U
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
+        },
+    )
+}
+
+/**
+ * Settings › 화면과 음성 › Gemini Live API 키: the user's own Google AI Studio key. With it, a call runs over one
+ * WebSocket in the model's own voice (a half-second turn); without it, the app's own voice is used as before.
+ */
+@Composable
+private fun LiveKeyDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val c = pu
+    var text by rememberSaveable { mutableStateOf(initial) }
+    var shown by rememberSaveable { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("Gemini Live API key", "Gemini Live API 키"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "Optional. A free key from Google AI Studio (aistudio.google.com) makes a call real-time: the model's own voice over one connection, answering in about half a second. Without it the call keeps the app's own voice and recognizer. The key is stored encrypted on this device.",
+                        "선택이에요. 구글 AI 스튜디오(aistudio.google.com)에서 무료 키를 만들면 통화가 실시간이 돼요. 한 연결로 모델 목소리가 바로 오고 0.5초대에 답해요. 키가 없으면 지금처럼 앱 자체 음성·인식으로 통화해요. 키는 기기 안에 암호화해서 저장해요.",
+                    ),
+                    fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                )
+                DialogField(
+                    if (shown) text else text.map { if (it == ' ') ' ' else '•' }.joinToString(""),
+                    { text = it },
+                    "AIza…",
+                    48.dp,
+                    singleLine = true,
+                    label = tr("Gemini Live API key", "Gemini Live API 키"),
+                )
+                Text(
+                    if (shown) tr("Hide", "가리기") else tr("Show", "보기"),
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { shown = !shown }.padding(horizontal = 4.dp, vertical = 6.dp),
+                    fontSize = 13.sp, color = c.textSub,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(cleanKey(text))
+                onDismiss()
+            }) { Text(tr("Save", "저장"), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        },
+        dismissButton = {
+            Row {
+                if (initial.isNotBlank()) {
+                    TextButton(onClick = {
+                        onSave("")
+                        onDismiss()
+                    }) { Text(tr("Clear", "지우기"), color = c.danger, fontSize = 15.sp) }
+                }
+                TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
+            }
         },
     )
 }

@@ -360,11 +360,39 @@ class ToolExecutor(
                 if (call.name !in userText) markThirdParty()
                 // A step that did nothing or failed is what the next run in this app should not repeat.
                 if (onAvoid != null && call.name in INTERACTION_TOOLS && it.finishedSummary == null) recordAvoid(call, it)
+                recordMacroStep(call, current, it)
                 it.copy(deviceTool = call.name in DEVICE_TOOLS)
             }
         } finally {
             helperCall = false
         }
+    }
+
+    /**
+     * Keeps a successful step for the one-tap route of this run (see [com.phoneuse.macro.MacroRecorderHub]). Only a
+     * step the phone really carried out counts: an error, a STOPPED or a read says nothing about the route, and a
+     * step of the delegate helper is not the user's own route.
+     */
+    private fun recordMacroStep(call: InputItem.FunctionCall, before: CompressedScreen?, result: ToolResult) {
+        if (helperCall) return
+        if (call.name !in MACRO_TOOLS) return
+        if (result.finishedSummary != null) return
+        val head = result.output.trimStart()
+        if (head.startsWith("ERROR") || head.startsWith("STOPPED") || head.startsWith("CANCELLED")) return
+        val args = runCatching { parseArgs(call.argumentsJson) }.getOrNull() ?: return
+        com.phoneuse.macro.MacroRecorderHub.note(
+            tool = call.name,
+            index = args.int("index"),
+            text = args.str("text"),
+            direction = args.str("direction"),
+            argsX = args.int("x"),
+            argsY = args.int("y"),
+            key = args.str("key"),
+            // open_app's "name" is a label or a package; the screen it opened names the package for certain.
+            packageName = if (call.name == "open_app") result.screen?.packageName ?: args.str("name") else null,
+            pre = before ?: actedOn,
+            lastScroll = device.lastScroll(),
+        )
     }
 
     private suspend fun executeInner(call: InputItem.FunctionCall, current: CompressedScreen?): ToolResult =
@@ -486,6 +514,31 @@ class ToolExecutor(
         (live ?: requireVisible(readNow())).also { actedOn = it }
 
     /**
+     * A screen that is still loading is waited out before any step acts on it: a tap during the spinner lands on the
+     * page that is leaving or on nothing at all, which reads as a miss and costs the run a step.
+     */
+    private suspend fun awaitStable(screen: CompressedScreen): CompressedScreen {
+        if (!screen.busy) return screen
+        @Suppress("SwallowedException") // a failed re-read keeps the screen already in hand
+        val fresh = try {
+            device.waitForIdle(BUSY_WAIT_MS)
+            requireVisible(readNow())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            screen
+        }
+        return fresh
+    }
+
+    /** A tap point off the display would be dispatched at the edge and hit something else: refused instead. */
+    private fun checkInside(t: Target, screen: CompressedScreen) {
+        if (t.x < 0 || t.y < 0 || t.x >= screen.displayWidth || t.y >= screen.displayHeight) {
+            throw StepFail("the point (${t.x},${t.y}) is outside the screen")
+        }
+    }
+
+    /**
      * Runs one screen-changing tool. Returns its result line, or null when the user declined. [live] is a screen read
      * just now (batch steps after the first); without it a step that names an element reads the live screen
      * first and acts on the same element there (see [liveIndex]), so every check judges what is there now.
@@ -502,6 +555,9 @@ class ToolExecutor(
                 val seen = need(screenOrNull)
                 val now = liveScreen(live)
                 val t = liveTarget(args, seen, now)
+                checkInside(t, now)
+                // A point on a page that never stops loading is a guess at a moving target (the tap is refused).
+                if (now.busy && t.index == null) throw StepFail("the screen is still loading; wait a moment")
                 // A point, or an element with no label, is also judged by what is around it.
                 val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
                 if (allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null) == Gate.DENIED) return null
@@ -1341,7 +1397,11 @@ class ToolExecutor(
         val boxes = if (CandidateBoxes.needed(screen, unchangedStreak)) CandidateBoxes.of(screen) else emptyList()
         // Auto mode sends the picture only where the list cannot carry the screen (see [ScreenshotPolicy]);
         // Always sends it every step and Off never does.
-        val shot = ScreenshotPolicy.attach(screenshotMode, screen, unchangedStreak, requested = asked || grid)
+        val shot = ScreenshotPolicy.attach(
+            screenshotMode, screen, unchangedStreak, requested = asked || grid,
+            // A short, still screen is a plain step: the numbered list carries it and the picture is skipped.
+            simple = unchangedStreak == 0 && screen.elements.values.count { it.isActionable } in 1..SimpleStep.MAX_ACTIONS,
+        )
         // The boxes go before the tree, so the tree stays the last thing in the item (older screens are then cut to
         // their digest as usual, and the boxes of an old screen go with it, see AgentLoop.elideScreen).
         val boxHead = CandidateBoxes.note(screen, boxes, withGrid = shot)?.let { it + "\n\n" }.orEmpty()
@@ -1651,11 +1711,6 @@ class ToolExecutor(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions",
             "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "system_shortcut",
         )
-        /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
-        val BACKGROUND_TOOLS: Set<String> = setOf(
-            "background_mode", "background_open_app", "background_tap", "background_long_press",
-            "background_swipe", "background_text", "background_key", "background_screenshot",
-        )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
 
@@ -1685,6 +1740,12 @@ class ToolExecutor(
 
         /** The third identical attempt on the same unchanged screen is refused. */
         private const val REPEAT_LIMIT = 3
+
+        /** How long a step waits for a loading screen before acting; shorter and the page is still moving. */
+        private const val BUSY_WAIT_MS = 700L
+
+        /** Steps that make up a recorded route (see com.phoneuse.macro.MacroRecorderHub). */
+        private val MACRO_TOOLS = setOf("tap", "type_text", "scroll", "press_key", "open_app")
 
         /** Told to the model instead of running the step that keeps failing to move the screen. */
         private const val REPEAT_STOPPED =

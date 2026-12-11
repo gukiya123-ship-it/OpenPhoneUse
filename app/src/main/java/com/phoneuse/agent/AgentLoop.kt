@@ -303,6 +303,9 @@ class AgentLoop(
         val input = ArrayList<InputItem>(history)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
         input += InputItem.UserText(message, images)
+        // This run's route is kept from its first successful step: a request that finishes becomes one-tap again
+        // (see MacroRecorderHub), and a run that does not finish leaves nothing behind.
+        com.phoneuse.macro.MacroRecorderHub.cancel()
         // Where the newest full screen tree is in the input and that screen; older ones are cut to a one-line digest.
         // Only results that carry a screen (ToolResult.screen) count, never text that merely looks like one.
         var screenAt = -1
@@ -493,6 +496,9 @@ class AgentLoop(
                 // A mechanical step that came back OK onto a short screen needs no thought to act on.
                 simple = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
                     SimpleStep.of(lastTool, lastOutput, current),
+                // A scroll through a plain list is the plainest step there is: no thinking at all.
+                trivial = lastTool == "scroll" && consecutiveFailures == 0 && unchanged == 0 &&
+                    SimpleStep.of(lastTool, lastOutput, current),
             )
             // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest.
             val stepEffort = StepEffort.clamp(effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted, effortCap)
@@ -630,7 +636,7 @@ class AgentLoop(
                     deviceUsed = true
                 }
                 if (call.name in WORK_TOOLS) worked = true
-                if ((call.name in ToolExecutor.DEVICE_TOOLS || call.name in ToolExecutor.BACKGROUND_TOOLS) && call.name !in READ_ONLY_TOOLS) acted = true
+                if (call.name in ToolExecutor.DEVICE_TOOLS && call.name !in READ_ONLY_TOOLS) acted = true
                 // finish is reported once, by the Finished event below; a card shows itself.
                 val description = describe(call, current)
                 val tipDescription = if (Lang.korean) description else describe(call, current, korean = true)
@@ -820,6 +826,16 @@ class AgentLoop(
                         }
                     }
                     reportTimings()
+                    // A request that finished on the phone is a route the user can ask for again in one tap.
+                    if (result.finishedOk && acted) {
+                        val macro = com.phoneuse.macro.MacroRecorderHub.commit(message)
+                        if (macro != null && com.phoneuse.macro.MacroStore.current().all().size >= com.phoneuse.macro.MacroStore.MAX_MACROS) {
+                            com.phoneuse.macro.MacroStore.current().all().lastOrNull()?.let {
+                                com.phoneuse.macro.MacroStore.current().delete(it.id)
+                            }
+                        }
+                        if (macro != null) com.phoneuse.macro.MacroStore.current().save(macro)
+                    }
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
                     // not something the user stays to watch, so after working in an app only live media or a call keeps it.
                     val stayHonoured = result.stayInApp && (!worked || executor.playingOrInCall())
@@ -1223,7 +1239,7 @@ class AgentLoop(
         val QUIET_TOOLS = setOf("finish", "show_card", "remember", "forget", "delegate")
 
         /** Device tools that only look at the screen; the rest act on the phone. */
-        private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait", "background_screenshot", "background_status", "background_displays")
+        private val READ_ONLY_TOOLS = setOf("get_screen", "screenshot", "wait")
 
         /** Tools whose result is a scrolled screen: a much bigger move than asked for is a jump worth a note. */
         private val SCROLL_TOOLS = setOf("scroll", "swipe")

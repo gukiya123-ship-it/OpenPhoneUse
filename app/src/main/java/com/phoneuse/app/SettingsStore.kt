@@ -252,6 +252,12 @@ class SettingsStore internal constructor(
     /** The TypeSafe AI API key (Settings › Jev 보조 판단); empty when none is saved. */
     val typesafeApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_TYPESAFE) ?: "" }
 
+    /**
+     * Settings › 화면과 음성 › Gemini Live API 키: the user's own Google AI Studio key. With it a call runs over the
+     * Live API (a WebSocket, the model's own voice, a half-second turn); empty, the call keeps the app's own voice.
+     */
+    val liveApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_LIVE) ?: "" }
+
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
     val personalization: Flow<Personalization> = store.data.map { prefs ->
         Personalization(
@@ -586,6 +592,10 @@ class SettingsStore internal constructor(
         writeSecret(KEY_TYPESAFE, cleanKey(v).ifEmpty { null })
     }
 
+    suspend fun setLiveApiKey(v: String) {
+        writeSecret(KEY_LIVE, cleanKey(v).ifEmpty { null })
+    }
+
     suspend fun setPersonalization(v: Personalization) {
         store.edit {
             it[CALL_NAME] = v.callName.trim().take(30)
@@ -730,6 +740,7 @@ class SettingsStore internal constructor(
 
         /** TypeSafe AI's key for the assistant model (Jev); sealed and also kept in plain as a fallback. */
         const val KEY_TYPESAFE = "typesafe_api_key"
+        const val KEY_LIVE = "gemini_live_api_key"
 
         /** The PC remote agent's Bearer token (Settings › PC 원격제어); sealed with a plain fallback. */
         const val KEY_PC_REMOTE_TOKEN = "pc_remote_token"
@@ -840,6 +851,7 @@ class SettingsStore internal constructor(
         private val PLAIN_FALLBACK = setOf(
             KEY_API,
             KEY_TYPESAFE,
+            KEY_LIVE,
             KEY_PC_REMOTE_TOKEN,
             ModelProviders.KEY_CLAUDE,
             ModelProviders.KEY_XAI,

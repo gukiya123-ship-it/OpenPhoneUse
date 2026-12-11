@@ -710,6 +710,9 @@ private fun AppRoot(
     // so back never jumps past the screen the user came from.
     BackHandler(enabled = history.isNotEmpty() || (screen.tab != null && screen != Screen.CHAT)) { backTo() }
     val routineList by remember { com.phoneuse.routine.RoutineSystem.get(context).store.routines }.collectAsState()
+    // The routes saved for one tap, read again whenever one is saved, run or deleted.
+    val macroTick by com.phoneuse.macro.MacroStore.current().changes.collectAsState()
+    val macros = remember(macroTick) { com.phoneuse.macro.MacroStore.current().all() }
 
     val draftState = rememberConversationDraft(current)
     // A home-screen widget's prompt: started like text from the composer (typed) or a card button (chips, tiles),
@@ -855,6 +858,11 @@ private fun AppRoot(
                 scope.launch { drawerState.close() }
             },
             routinesOn = routineList.count { it.enabled },
+            onTab = { tab ->
+                openTab(tab)
+                scope.launch { drawerState.close() }
+            },
+            currentTab = screen.tab ?: MainTab.CHAT,
         )
 
         @Composable
@@ -892,6 +900,26 @@ private fun AppRoot(
             onOpenNudges = { go(Screen.NUDGES) },
             onExport = { com.phoneuse.chat.ChatExport.saveToDownloads(context, AppGraph.chats) },
             countExpired = { days -> AppGraph.expiredConversations(days) },
+        )
+
+        // Every tab's menu is this same drawer: the four places the app is entered from, and the conversations.
+        @Composable
+        fun withDrawer(content: @Composable () -> Unit) = ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = drawerState.isOpen,
+            scrimColor = c.scrim,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerState = drawerState,
+                    modifier = Modifier.width(318.dp),
+                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                    drawerContainerColor = c.surface,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
+                    drawer(Modifier.fillMaxWidth())
+                }
+            },
+            content = content,
         )
 
         // Tabs and pushed screens cross over in about a sixth of a second: a short slide in the direction the user
@@ -999,7 +1027,8 @@ private fun AppRoot(
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
-            Screen.EXPLORE -> Column(Modifier.fillMaxSize().background(c.bg)) {
+            Screen.EXPLORE -> withDrawer {
+                Column(Modifier.fillMaxSize().background(c.bg)) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets),
                     contentAlignment = Alignment.TopCenter,
@@ -1023,12 +1052,17 @@ private fun AppRoot(
                         },
                         onOpenRoutines = { go(Screen.ROUTINES) },
                         onOpenSettings = { go(Screen.SETTINGS) },
+                        onMenu = { scope.launch { drawerState.open() } },
                         modifier = Modifier.widthIn(max = 640.dp),
+                        macros = macros,
+                        onMacro = { macro -> openTab(MainTab.CHAT); runMacro(macro, vm, draftState) },
                     )
                 }
-                DaisyBottomBar(selected = MainTab.EXPLORE, onSelect = { openTab(it) })
+                    DaisyBottomBar(selected = MainTab.EXPLORE, onSelect = { openTab(it) })
+                }
             }
-            Screen.MINE -> Column(Modifier.fillMaxSize().background(c.bg)) {
+            Screen.MINE -> withDrawer {
+                Column(Modifier.fillMaxSize().background(c.bg)) {
                 Box(
                     Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets),
                     contentAlignment = Alignment.TopCenter,
@@ -1066,31 +1100,17 @@ private fun AppRoot(
                         onOpenMemory = { go(Screen.MEMORY) },
                         onOpenSettings = { go(Screen.SETTINGS) },
                         onOpenUpdate = { go(Screen.SETTINGS) },
+                        onMenu = { scope.launch { drawerState.open() } },
                         modifier = Modifier.widthIn(max = 640.dp),
+                        macros = macros,
+                        onMacro = { macro -> openTab(MainTab.CHAT); runMacro(macro, vm, draftState) },
                     )
                 }
-                DaisyBottomBar(selected = MainTab.MINE, onSelect = { openTab(it) })
+                    DaisyBottomBar(selected = MainTab.MINE, onSelect = { openTab(it) })
+                }
             }
             Screen.CHAT -> {
                 val card = resultCard
-                @Composable
-                fun withDrawer(content: @Composable () -> Unit) = ModalNavigationDrawer(
-                    drawerState = drawerState,
-                    gesturesEnabled = drawerState.isOpen,
-                    scrimColor = c.scrim,
-                    drawerContent = {
-                        ModalDrawerSheet(
-                            drawerState = drawerState,
-                            modifier = Modifier.width(318.dp),
-                            drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                            drawerContainerColor = c.surface,
-                            windowInsets = WindowInsets(0, 0, 0, 0),
-                        ) {
-                            drawer(Modifier.fillMaxWidth())
-                        }
-                    },
-                    content = content,
-                )
                 when {
                     fold.mode == FoldMode.TWO_PANE -> Row(Modifier.fillMaxSize()) {
                         Box(Modifier.width(LIST_RAIL).fillMaxHeight().background(c.surface)) {
@@ -1182,5 +1202,24 @@ private fun AppRoot(
             onDismiss = { effortOpen = false },
         )
     }
+    }
+}
+
+/**
+ * One tap on a saved route: the request goes to the chat as an ordinary sentence, with the macro marked as waiting for
+ * it, so the runner replays the route on the phone instead of asking a model (see MacroLaunch). If a task is running,
+ * the sentence waits in the composer like any other.
+ */
+private fun runMacro(
+    macro: com.phoneuse.macro.Macro,
+    vm: com.phoneuse.ui.chat.ChatViewModel,
+    draft: com.phoneuse.ui.chat.ConversationDraft,
+) {
+    com.phoneuse.macro.MacroLaunch.request(macro.id, macro.title)
+    if (!vm.sendPrompt(macro.title)) {
+        draft.value = androidx.compose.ui.text.input.TextFieldValue(
+            macro.title,
+            androidx.compose.ui.text.TextRange(macro.title.length),
+        )
     }
 }

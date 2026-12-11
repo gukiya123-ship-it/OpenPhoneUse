@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.chat.Conversation
+import com.phoneuse.ui.MainTab
 import com.phoneuse.ui.theme.DaisyBrand
 import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.MonoStyle
@@ -69,6 +70,9 @@ fun DrawerContent(
     /** The board's "루틴 n" tool button; [routinesOn] is how many are switched on. */
     onRoutines: (() -> Unit)? = null,
     routinesOn: Int = 0,
+    /** The four places the app is entered from: 채팅, 아이디어, 나의 데이지, 설정 (there is no Space tab). */
+    onTab: ((MainTab) -> Unit)? = null,
+    currentTab: MainTab? = null,
 ) {
     val c = pu
     var confirmDelete by remember { mutableStateOf<Conversation?>(null) }
@@ -111,6 +115,38 @@ fun DrawerContent(
                 Spacer(Modifier.width(6.dp))
                 Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
             }
+        }
+
+
+        if (onTab != null) {
+            // The same four places as the bottom bar and the settings entry, in one quiet list: the drawer is the map
+            // of the app, not only a history of chats.
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp)) {
+                val entries = listOf(
+                    Triple(MainTab.CHAT, PuIcons.Chat, tr("Chat", "채팅")),
+                    Triple(MainTab.EXPLORE, PuIcons.Compass, tr("Ideas", "아이디어")),
+                    Triple(MainTab.MINE, PuIcons.Daisy, tr("My Daisy", "나의 데이지")),
+                )
+                for ((tab, icon, label) in entries) {
+                    val on = tab == (currentTab ?: MainTab.CHAT)
+                    val shape = RoundedCornerShape(14.dp)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(shape)
+                            .background(if (on) c.accentSoft else Color.Transparent)
+                            .clickable(role = Role.Button) { onTab(tab) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(icon, null, tint = if (on) c.accentText else c.textSub, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(label, Modifier.weight(1f), fontSize = 14.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = if (on) c.accentText else c.text)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
         }
 
         if (onRoutines != null) {

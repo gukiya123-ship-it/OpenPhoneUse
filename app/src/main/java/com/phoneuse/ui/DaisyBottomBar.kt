@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -44,8 +45,9 @@ fun tabIcon(tab: MainTab): ImageVector = when (tab) {
 }
 
 /**
- * The bottom bar: three tabs in a quiet surface band under the screen. The open tab is a soft aqua pill, so the
- * one place the user is reads at a glance without a line of primary colour shouting under the content.
+ * The bottom navigation as a floating pill: a soft, almost-white capsule lifted off the page with a faint shadow, the
+ * open tab a mint lozenge inside it. It floats over the page rather than sitting in a band under it, so the content
+ * runs to the bottom edge and the bar reads as one object with the app's other rounded cards.
  */
 @Composable
 fun DaisyBottomBar(
@@ -54,27 +56,35 @@ fun DaisyBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val c = pu
-    Column(modifier.fillMaxWidth().background(c.surface)) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+    Box(
+        modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 10.dp),
+    ) {
+        val shape = RoundedCornerShape(26.dp)
         Row(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .height(62.dp)
+                .shadow(18.dp, shape, ambientColor = c.text.copy(alpha = 0.10f), spotColor = c.text.copy(alpha = 0.12f))
+                .clip(shape)
+                .background(c.surface.copy(alpha = 0.96f))
+                .border(1.dp, c.line, shape)
+                .padding(horizontal = 7.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (tab in DaisyTabs.order) {
                 val on = tab == selected
                 val label = DaisyTabs.label(tab)
-                val shape = RoundedCornerShape(18.dp)
+                val pill = RoundedCornerShape(20.dp)
                 Column(
                     Modifier
                         .weight(1f)
-                        .height(50.dp)
-                        .clip(shape)
+                        .height(48.dp)
+                        .clip(pill)
                         .background(if (on) c.accentSoft else Color.Transparent)
-                        .then(if (on) Modifier.border(1.dp, c.accentBorder, shape) else Modifier)
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(tab) })
                         .semantics {
                             contentDescription = label
@@ -87,14 +97,14 @@ fun DaisyBottomBar(
                         tabIcon(tab),
                         contentDescription = null,
                         tint = if (on) c.accentText else c.textSub,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(20.dp),
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         label,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 10.5.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                         color = if (on) c.accentText else c.textSub,
                         maxLines = 1,
                     )

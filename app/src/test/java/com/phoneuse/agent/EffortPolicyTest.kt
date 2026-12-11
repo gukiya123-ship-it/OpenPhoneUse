@@ -40,7 +40,9 @@ class EffortPolicyTest {
         assertEquals("high", EffortPolicy.down("xhigh"))
         assertEquals("medium", EffortPolicy.down("high"))
         assertEquals("low", EffortPolicy.down("medium"))
+        // The app's two fast steps sit below low; past them the backend takes no effort at all.
         assertNull(EffortPolicy.down("low"))
+        assertNull(EffortPolicy.down("minimal"))
         assertNull(EffortPolicy.down("not a step"))
     }
 

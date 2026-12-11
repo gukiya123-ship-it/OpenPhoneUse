@@ -161,6 +161,13 @@ class AgentPromptTest {
         assertTrue("then start at once without waiting for an answer" in i)
     }
 
+    @Test fun thePromptStaysUnderTenKilobytes() {
+        // The brief's diet: the instructions the model receives on every step stay at or under 10 KB.
+        val bytes = AgentPrompt.INSTRUCTIONS.toByteArray(Charsets.UTF_8).size
+        assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
+        assertTrue("prompt is $bytes bytes", AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true).toByteArray(Charsets.UTF_8).size <= 12 * 1024)
+    }
+
     @Test fun aboutIsCappedAt500Chars() {
         val p = Personalization(about = "가".repeat(900))
         val prompt = AgentPrompt.build(p, memoryOn = true, autoRemember = true)
