@@ -44,6 +44,19 @@ class DeepLinksTest {
         assertNull(DeepLinks.note(emptyList()))
     }
 
+    @Test fun aNamedAppsOwnSearchPageBeatsTheHomeScreen() {
+        val coupang = DeepLinks.match("쿠팡에서 무선 이어폰 최저가 찾아줘")
+        assertTrue(coupang.map { it.uri }.any { it.startsWith("https://www.coupang.com/np/search?q=<words>") })
+        val naverMap = DeepLinks.match("네이버 지도에서 강남역 찾아줘")
+        assertTrue(naverMap.map { it.uri }.any { it.startsWith("nmap://search?query=<words>") })
+        // 네이버 지도 beats plain 네이버: the longer name is the app the request meant.
+        assertTrue(naverMap.none { it.uri.startsWith("https://search.naver.com") })
+        // Naming an app without asking to search does not make one.
+        assertTrue(DeepLinks.match("쿠팡 열어줘").none { it.uri.contains("coupang.com") })
+        // An app with no published search link gets none.
+        assertTrue(DeepLinks.match("카카오톡에서 엄마 찾아줘").none { it.uri.startsWith("kakao") })
+    }
+
     @Test fun theNoteNamesTheUriAndTheTemplateToFill() {
         val note = DeepLinks.note(DeepLinks.match("와이파이 꺼줘"))!!
         assertTrue(note.startsWith("[Direct route]"))

@@ -33,6 +33,12 @@ class PhoneUseApp : Application() {
         // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
         com.phoneuse.virtual.ShellAccess.init(this)
         com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)
+        // The built-in guides for the 30 Korean apps, once per install: the first task in each starts from a guide.
+        appScope.launch {
+            runCatching {
+                com.phoneuse.playbook.KoreaAppPlaybooks.seed(com.phoneuse.playbook.PlaybookStore.of(filesDir), filesDir)
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

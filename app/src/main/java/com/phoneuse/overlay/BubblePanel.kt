@@ -8,6 +8,7 @@ import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -81,6 +83,9 @@ import kotlinx.coroutines.launch
  *
  * With [autoSend] the sheet is opened by holding a button: it listens straight away and sends what was said by
  * itself when the words end, so one hold carries the whole order.
+ *
+ * Above the field sit the [OneTapChips] for [foreground], the app that was in front when the sheet opened: one tap
+ * sends that chip's whole request, so the usual things asked of a chat, shop or map app take no typing at all.
  */
 @Composable
 internal fun BubbleSheet(
@@ -96,6 +101,8 @@ internal fun BubbleSheet(
     voiceSignal: Int = 0,
     /** Held rather than tapped: send what is said as soon as the words end, without a tap on the send button. */
     autoSend: Boolean = false,
+    /** The package of the app that was in front before the sheet opened (null: a home screen or unknown). */
+    foreground: String? = null,
 ) {
     val c = pu
     val runner = AppGraph.runner
@@ -133,6 +140,12 @@ internal fun BubbleSheet(
         // window had to wait for the window manager to hand it focus first).
         runCatching { focus.requestFocus() }
         keyboard?.show()
+    }
+
+    // The chips for the app behind the sheet: fixed locally, in no time, and only while nothing is being typed.
+    val hasLastTask = runner.currentTask.collectAsState().value.isNotBlank()
+    val chips = remember(foreground, hasLastTask) {
+        if (foreground == null) OneTapChips.generic(hasLastTask) else OneTapChips.forPackage(foreground)
     }
 
     /** Listens with the app's own voice sheet and puts what it heard into the field. */
@@ -279,6 +292,18 @@ internal fun BubbleSheet(
                 }
             }
 
+            // What people ask of this kind of app, one tap each: the whole request goes, not just the words.
+            if (chips.isNotEmpty() && text.isEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (chip in chips) {
+                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt) })
+                    }
+                }
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -388,6 +413,23 @@ private fun ClosePill(onClick: () -> Unit) {
         Icon(PuIcons.Close, contentDescription = null, tint = c.text, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
         Text(tr("Close", "닫기"), color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/** A one-tap action chip over the order field: its whole request goes when it is tapped. */
+@Composable
+private fun ActionChip(label: String, onClick: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.chip)
+            .border(1.dp, c.line, RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -179,6 +179,12 @@ object AgentPrompt {
         - If the X only opens the ad or the app store, come back with press_key back and close it with the skip or "나중에" control instead. If the same popup returns after you closed it twice, stop fighting it: take another route to the task, or say in the summary what blocked it.
         - An ad that opened a new tab, page, Play Store, Galaxy Store, or another app: immediately press_key back or close the ad tab to return to the app you were working in, without reading or interacting with the ad page.
 
+        Speed (the same work in fewer calls):
+        - A request inside one app usually starts as one batch: open_app, tap the search box, type the words with submit=true. Naming controls by their visible label in args.target lets the app wait for each one, so you do not have to look between them.
+        - Do the small things the system can do directly with system_shortcut: a dialer filled with a number, a text opened with the words in it, a contact card, a map route, an alarm, a timer, a calendar event's editor, an app's store page. It never sends, calls or saves, so it is safe to use before you know the exact screen.
+        - The Korean apps most used here (카카오톡, 쿠팡, 배민, 네이버 지도, 코레일톡 and 25 more) come with a built-in guide: when an "[Korea app · …]" note appears, use it to find the search box, the send button or the order flow instead of exploring. korea_apps lists them and gives one app's guide.
+        - A step that only confirms what the previous result already showed is a step wasted: when a result came back OK, act on the screen it carries.
+
         How to work (reliability first, then speed):
         - You are judged on whether the task is really done and the answer is really right, not on how few steps or words you used. Take as many steps, searches and checks as the result needs; never cut a task short to save time or tokens.
         - For a task with more than a couple of steps, start with a short plan (what the end state looks like, the steps to get there) and follow it; adjust it when the screen shows something new. With update_plan (when available) keep that plan visible and mark steps done as you go, always sending it together with your next action in one response.

@@ -11,6 +11,9 @@ package com.phoneuse.agent
  * - an ordinary step (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at
  *   the level the user chose: a user who picked [LOW] gets a real [LOW] for the fastest run, with no floor raising
  *   it back to [MEDIUM];
+ * - a step whose next move is plainly simple ([SimpleStep]: a mechanical step came back OK and the screen it left
+ *   has only a handful of controls) runs at [LOW], the fastest level, so the step a user is watching answers sooner;
+ *   a user who chose [HIGH] or more never comes down to it, and the step after it goes back up;
  * - a step that has to recover (the step before failed, changed nothing, was stopped or came back to a known screen),
  *   the first step of a request worth a plan, and any choice between similar candidates run at [HIGH];
  * - the step after a payment, a send, a deletion or a security change runs at [MAX]: it is the step that checks that
@@ -56,7 +59,7 @@ object StepEffort {
      * steps at low; the harder levels are raised only where a step needs them and then drop back. [planning] the
      * first step of a request worth a plan, [recovering] a step after one that failed, changed nothing, was stopped or
      * came back to a screen already seen, [complex] a request long enough to need thought, [risky] the step right
-     * after a payment, send or deletion.
+     * after a payment, send or deletion, [simple] a step whose next move is obvious (see [SimpleStep]).
      */
     fun of(
         setting: String,
@@ -64,12 +67,15 @@ object StepEffort {
         recovering: Boolean = false,
         complex: Boolean = false,
         risky: Boolean = false,
+        simple: Boolean = false,
     ): String {
         val base = normalize(setting)
         return when {
             risky -> MAX
             rank(base) >= rank(HIGH) -> base
             planning || recovering || complex -> HIGH
+            // Only a step the user's own budget already puts below HIGH comes down to LOW.
+            simple && rank(base) < rank(HIGH) -> LOW
             else -> base
         }
     }

@@ -213,7 +213,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             dockShiftPx = dockPrefs.getInt(KEY_SHIFT, 0)
             dockShiftDp.value = dockShiftPx / service.resources.displayMetrics.density
             gravity = Gravity.BOTTOM
-            y = -dockLiftPx
+            // A positive y lifts a bottom-gravity window off the edge; the saved lift has always meant "up".
+            y = dockLiftPx
             @Suppress("DEPRECATION") // the replacement (setFitInsetsTypes) does not cover IME resizing on API 30
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             // The dock stops at the system bars: the home, back and recents buttons (and the gesture bar) stay the
@@ -239,7 +240,10 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 onSubmit = { card ->
                     // The card the field belonged to may already be gone: an answer that arrived elsewhere, the next
                     // question, or the run's end. The words are never dropped for that — they go to the run.
-                    if (!shown || closing) {
+                    // A run that is already folding the dock away (its last words are being written) takes them as
+                    // its next message instead of refusing them: the field must never be left holding text that
+                    // says "send again when the task finishes" while the task has, in fact, finished.
+                    if (!shown) {
                         false
                     } else {
                         draft.submit { text ->
@@ -571,7 +575,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         movedFrom = null
         handoffWindows = HandoffWindows()
         handoffSize = null
-        params.y = 0
+        // Back at the bottom, in the place the user dragged it to (a saved lift is a positive y for Gravity.BOTTOM).
+        params.y = dockLiftPx
         params.x = 0
         dockLift = 0
         params.width = if (id == null) WindowManager.LayoutParams.MATCH_PARENT else WindowManager.LayoutParams.WRAP_CONTENT
@@ -734,9 +739,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val maxShift = (metrics.width() * 0.35f)
         dockShiftPx = (dockShiftPx + dx).coerceIn(-maxShift, maxShift).toInt()
         val maxLift = (metrics.height() - view.height - dpToPx(80)).coerceAtLeast(0f)
-        // Dragging up (a negative dy) lifts the dock off the bottom.
+        // Dragging up (a negative dy) lifts the dock off the bottom; a positive y is what lifts a bottom-gravity window.
         dockLiftPx = (dockLiftPx - dy).coerceIn(0f, maxLift).toInt()
-        params.y = -(dockLiftPx + dockLift)
+        params.y = dockLiftPx + dockLift
         runCatching { wm.updateViewLayout(view, params) }
         // The card's own padding follows the sideways part, so the two move together.
         dockShiftDp.value = dockShiftPx / density
@@ -768,8 +773,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val lift = OverlayGeometry.dockLift(metrics.bounds.height(), nav.bottom, loc[1] + v.height)
         if (lift <= 0) return
         dockLift = lift
-        // With the window at the bottom, a positive y moves it up from that edge.
-        p.y = lift
+        // With the window at the bottom, a positive y moves it up from that edge; the user's own drag adds to it.
+        p.y = dockLiftPx + lift
         update(v, p)
     }
 

@@ -50,6 +50,8 @@ class BubbleAskActivity : ComponentActivity() {
         instance = this
         // Opened by holding the button: listen straight away, without waiting for a tap in the field.
         autoSend = intent.getBooleanExtra(EXTRA_AUTO_SEND, false)
+        // The app behind the sheet, kept from the accessibility events: its chips are ready with the sheet.
+        val foreground = intent.getStringExtra(EXTRA_PACKAGE) ?: ForegroundApp.recent()
         if (intent.getBooleanExtra(EXTRA_VOICE, false)) voiceRequests.value = 1
         setContent {
             // Settings "백그라운드 실행": the order sheet is a screen of the app's own, so the display never sleeps
@@ -75,6 +77,7 @@ class BubbleAskActivity : ComponentActivity() {
                     onHideButton = ::hideButton,
                     voiceSignal = voice,
                     autoSend = autoSend,
+                    foreground = foreground,
                 )
             }
         }
@@ -148,6 +151,9 @@ class BubbleAskActivity : ComponentActivity() {
 
         /** …and sends what was said by itself when the words end, without a second tap. */
         const val EXTRA_AUTO_SEND = "auto_send"
+
+        /** The package of the app that was in front when the sheet opened (its chips depend on it). */
+        const val EXTRA_PACKAGE = "foreground_package"
 
         fun closeIfOpen() {
             instance?.finish()

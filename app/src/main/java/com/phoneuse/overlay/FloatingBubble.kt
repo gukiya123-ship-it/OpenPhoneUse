@@ -283,6 +283,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(BubbleAskActivity.EXTRA_VOICE, voice)
             .putExtra(BubbleAskActivity.EXTRA_AUTO_SEND, autoSend)
+            // The sheet is an activity of this app, so once it is up the app behind it can no longer be read:
+            // the last app window seen is what its chips are picked from.
+            .putExtra(BubbleAskActivity.EXTRA_PACKAGE, ForegroundApp.recent())
         try {
             // An accessibility service is one of the few places that may open an activity from the background.
             service.startActivity(intent)

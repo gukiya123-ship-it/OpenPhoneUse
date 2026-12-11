@@ -49,6 +49,9 @@ internal object ToolRegistry {
             d.context?.let { BrowserModule(it) },
             // A second display the phone drives while the user keeps theirs (needs the shell user).
             d.context?.let { BackgroundModule(it) },
+            // The 30 Korean apps this phone knows by heart, and the system intents that skip an app's UI altogether.
+            KoreaAppModule(),
+            SystemShortcutModule { spec -> ShortcutLauncher.open(d.context, { uri -> d.device.openUri(uri) }, spec) },
             // The assistant model, when the user configured one: where an element is (jev_locate).
             d.jev?.let { JevModule(it, d.device) },
             // The user's PC, when Settings › PC 원격제어 is set up: a task run there through Aside.

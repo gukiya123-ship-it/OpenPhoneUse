@@ -1,5 +1,7 @@
 package com.phoneuse.agent
 
+import com.phoneuse.playbook.KoreaApps
+
 /**
  * The direct route for a request that names a phone setting or a place: an `open_uri` action the worker can send as
  * its first step instead of walking the home screen, the app list, the app's menus and its settings tab.
@@ -47,12 +49,31 @@ object DeepLinks {
         Shortcut(listOf("웹에서", "검색해서", "인터넷", "브라우저", "web"), "https://www.google.com/search?q=<words>", "Web search page"),
     )
 
+    /**
+     * A search inside one named app, for the apps that publish a search link (see [com.phoneuse.playbook.KoreaApps]):
+     * "쿠팡에서 무선 이어폰 최저가 찾아줘" can open 쿠팡's own results instead of its home screen and a search box.
+     * Only when the request names both the app and a search; the app's own name is what picks the row.
+     */
+    private val APP_SEARCH: List<Shortcut> = KoreaApps.apps
+        .filter { it.search != null }
+        .sortedByDescending { app -> app.names.filter { name -> name != app.packageName }.maxOf { it.length } }
+        .map { app ->
+            Shortcut(
+                listOf(app.label.lowercase(), app.englishLabel.lowercase(), app.packageName),
+                app.search!!,
+                "${app.label} search",
+            )
+        }
+
+    /** Words that make a request a search rather than a visit to the app. */
+    private val SEARCH_WORDS = listOf("검색", "찾아", "찾아봐", "알아봐", "최저가", "가격", "비교", "search", "find", "price")
+
     /** The shortcut that opens the Settings home, which every other page makes unnecessary. */
     private const val SETTINGS_HOME = "android.settings.SETTINGS"
 
     /**
-     * The shortcuts [message] asks for, at most [MAX] of them: a settings page by its words, and one search or map
-     * family when the request names one. Empty when it names none.
+     * The shortcuts [message] asks for, at most [MAX] of them: a settings page by its words, and one search, map or
+     * named-app family when the request names one. Empty when it names none.
      */
     fun match(message: String, max: Int = MAX): List<Shortcut> {
         val text = message.lowercase()
@@ -70,6 +91,10 @@ object DeepLinks {
                 hits += t
                 break
             }
+        }
+        // A named app's own search page beats the generic web search, and comes after the settings pages.
+        if (hits.size < max && SEARCH_WORDS.any { it in text }) {
+            APP_SEARCH.firstOrNull { s -> s.keys.any { it in text } && hits.none { it.uri == s.uri } }?.let { hits += it }
         }
         return hits.take(max)
     }

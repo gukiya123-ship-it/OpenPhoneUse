@@ -290,6 +290,18 @@ class ToolExecutor(
 
     private var lastRead: ScreenRead? = null
 
+    /**
+     * Steps the app took by itself on a screen that left no doubt (see [LocalUiStep]): a permission grant over the
+     * operated app, an intro page's one way on. Bounded per run, and paced, so a screen the app reads wrongly cannot
+     * be clicked over and over; past the limit the model decides.
+     */
+    private var localSteps = 0
+    private var lastLocalAt = 0L
+
+    /** Whether another [LocalUiStep] click may be taken now. */
+    private fun localStepAllowed(now: Long): Boolean =
+        localSteps < MAX_LOCAL_STEPS && (localSteps == 0 || now - lastLocalAt >= LOCAL_STEP_COOLDOWN_MS)
+
     /** The pending [ScreenWatch] of the last screen read, if that read ended early; clears it. */
     fun takeWatch(): ScreenWatch? = watch.also { watch = null }
 
@@ -1213,8 +1225,24 @@ class ToolExecutor(
         var screen = readTree()
         var cleared = 0
         while (cleared < 2) {
-            val popup = screen.popup ?: break
-            if (!device.click(popup.close, false)) break
+            val popup = screen.popup
+            if (popup != null) {
+                if (!device.click(popup.close, false)) break
+                cleared++
+                lastRead = null
+                device.settleAfterAction(screen.text, SettleKind.ACTION)
+                seenInterruptions = device.interruptions()
+                screen = readTree()
+                continue
+            }
+            // A step the screen itself makes unambiguous, with no model call: a permission grant over the app being
+            // operated, or an intro page's one way on (see [LocalUiStep]). Never on a screen that says anything about
+            // money, a send or a deletion, and bounded per run.
+            val local = LocalUiStep.find(screen) ?: break
+            if (!localStepAllowed(System.currentTimeMillis())) break
+            if (!device.click(local.node, false)) break
+            localSteps++
+            lastLocalAt = System.currentTimeMillis()
             cleared++
             lastRead = null
             device.settleAfterAction(screen.text, SettleKind.ACTION)
@@ -1448,6 +1476,12 @@ class ToolExecutor(
         /** At most this many tags on a marked screenshot; past it they hide the screen they label. */
         private const val MAX_MARKS = 120
 
+        /** Steps of the app's own (see [LocalUiStep]) in one run; past this the model handles such screens. */
+        private const val MAX_LOCAL_STEPS = 4
+
+        /** The least time between two such steps, so a screen read wrongly is not clicked over and over. */
+        private const val LOCAL_STEP_COOLDOWN_MS = 15_000L
+
         private const val PROTECTED_RETRY_MS = 400L
         private const val CAPTURE_FAILED = "Screen capture failed. Call get_screen to check again before acting."
 
@@ -1582,7 +1616,7 @@ class ToolExecutor(
         /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions",
-            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route",
+            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "system_shortcut",
         )
         /** Tools that operate the secondary background display without touching or blocking the user's main screen. */
         val BACKGROUND_TOOLS: Set<String> = setOf(

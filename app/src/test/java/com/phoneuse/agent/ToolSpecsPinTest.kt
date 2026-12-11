@@ -104,6 +104,7 @@ class ToolSpecsPinTest {
             "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
+            "korea_apps", "system_shortcut",
         )
         val FULL_NAMES = listOf(
             "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
@@ -117,10 +118,11 @@ class ToolSpecsPinTest {
             "notifications_recent", "dismiss_notifications", "sms_search", "send_sms",
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
+            "korea_apps", "system_shortcut",
             "pc_aside", "pc_aside_status", "pc_aside_stop",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "b609cdd55b3c2d8c6f5284325b869db363784d9b5e1deb07bab0f8743215d341"
-        const val FULL_HASH = "201b2d978d34bef81c20044e38896946d54838491ff5a6f880c0e897ccbe9a50"
+        const val BARE_HASH = "9142517e237e04b873e55b31ec1be7ca2d82946d212145f3a566df05cd039550"
+        const val FULL_HASH = "658d52e603d2009fc1ac7cb0111a3b5591a729871290d440847fdc0efdda7132"
     }
 }

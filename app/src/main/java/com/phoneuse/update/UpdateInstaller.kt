@@ -1,6 +1,7 @@
 package com.phoneuse.update
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -145,12 +146,20 @@ object UpdateInstaller {
         }
     }
 
-    /** Opens the system installer on [file]; false when the phone has nothing that can install an APK. */
+    /**
+     * Opens the system installer on [file]; false when the phone has nothing that can install an APK.
+     *
+     * The URI goes in three ways on purpose. The data URI is what the system installer reads; the clip data is what
+     * an installer app ("Install with Options" and the like) reads the incoming file from, and without it the screen
+     * opens with "0 files selected"; EXTRA_STREAM is the older contract for the same thing.
+     */
     fun openInstaller(context: Context, file: File): Boolean {
         val uri = FileProvider.getUriForFile(context, authority(context), file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, APK_TYPE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        intent.clipData = ClipData.newRawUri(file.name, uri)
+        intent.putExtra(Intent.EXTRA_STREAM, uri)
         return try {
             context.startActivity(intent)
             true

@@ -50,12 +50,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -424,26 +427,46 @@ private fun AppRoot(
     }
 
     var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    // Every screen the user walked through, so back goes one step at a time (나의 데이지 → 설정 → 금고 → 설정 → …)
+    // instead of dropping to the chat from wherever it is pressed.
+    val history = rememberSaveable(
+        saver = listSaver<SnapshotStateList<Screen>, String>(
+            save = { list -> list.map { it.name } },
+            restore = { names -> mutableStateListOf<Screen>().apply { addAll(names.map { Screen.valueOf(it) }) } },
+        ),
+    ) { mutableStateListOf<Screen>() }
     // The bottom bar's open tab; a pushed screen (settings, vault, …) keeps the tab it was opened from.
     var tab by rememberSaveable { mutableStateOf(MainTab.CHAT) }
+    /** Opens [next] over the current screen, keeping the current one for back. */
+    fun go(next: Screen) {
+        if (next == screen) return
+        // A screen already in the stack moves to the top instead of appearing twice, so back never loops.
+        history.remove(next)
+        history.add(screen)
+        screen = next
+    }
+    /** Back one step; false when there is nothing behind (a screen opened directly, or the chat itself). */
+    fun goBack(): Boolean {
+        val previous = history.removeLastOrNull() ?: return false
+        screen = previous
+        return true
+    }
+    /** The app's home: the chat, with nothing behind it. */
+    fun goHome() {
+        history.clear()
+        screen = Screen.CHAT
+    }
+    /** A back that always lands somewhere: one step back, or the chat when the screen was opened from outside. */
+    fun backTo() {
+        if (!goBack()) goHome()
+    }
     fun openTab(next: MainTab) {
         tab = next
+        history.clear()
         screen = DaisyTabs.root(next)
     }
     // A screen that is a tab's root (a notification's, the drawer's) moves the bar with it.
     LaunchedEffect(screen) { screen.tab?.let { tab = it } }
-    // Where the memory screen was opened from (the chat's memory chips or settings); back returns there.
-    var memoryFrom by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
-    // Where the digest was opened from (settings or the home tile); back returns there.
-    var digestFrom by rememberSaveable { mutableStateOf(Screen.SETTINGS) }
-    fun openDigest(from: Screen) {
-        digestFrom = from
-        screen = Screen.DIGEST
-    }
-    fun openMemory(from: Screen) {
-        memoryFrom = from
-        screen = Screen.MEMORY
-    }
     // Coming back after a run that operated another app: show that conversation.
     // The chat pane's scroll state; a result notification asks it to show the answer's start.
     val chatPaneState = remember(vm) { ChatPaneState() }
@@ -451,7 +474,7 @@ private fun AppRoot(
         val request = openRequest ?: return@LaunchedEffect
         vm.select(request.id)
         if (request.reveal) chatPaneState.reveal = request.id
-        screen = Screen.CHAT
+        goHome()
         onOpenHandled()
     }
     // A notification's own screen: usage alerts open Usage, the daily summary Today (the home screen), and so on.
@@ -461,17 +484,17 @@ private fun AppRoot(
         when (target) {
             AppScreen.HOME -> {
                 vm.newChat()
-                screen = Screen.CHAT
+                goHome()
             }
-            AppScreen.DIGEST -> openDigest(Screen.CHAT)
-            AppScreen.ROUTINES -> screen = Screen.ROUTINES
+            AppScreen.DIGEST -> go(Screen.DIGEST)
+            AppScreen.ROUTINES -> go(Screen.ROUTINES)
         }
     }
     // A nudge notification: its body shows the home screen (where its card is), a button does what the card's would.
     LaunchedEffect(nudgeRequest) {
         val (id, index) = nudgeRequest ?: return@LaunchedEffect
         onNudgeHandled()
-        screen = Screen.CHAT
+        goHome()
         val action = ProactiveSystem.get(context).log.get(id)?.nudge?.actions?.getOrNull(index)
         if (action == null) {
             // The body was tapped: the user looked, which counts as opened (not toward the back-off).
@@ -624,15 +647,10 @@ private fun AppRoot(
         drawerFocus.clearFocus()
         drawerKeyboard?.hide()
     }
-    BackHandler(enabled = screen == Screen.SETTINGS) { screen = Screen.CHAT }
-    BackHandler(enabled = screen == Screen.USAGE) { screen = Screen.SETTINGS }
-    BackHandler(enabled = screen == Screen.MEMORY) { screen = memoryFrom }
-    BackHandler(enabled = screen == Screen.CONNECTORS) { screen = Screen.SETTINGS }
-    BackHandler(enabled = screen == Screen.DIGEST) { screen = digestFrom }
-    BackHandler(enabled = screen == Screen.ROUTINES) { screen = Screen.CHAT }
-    BackHandler(enabled = screen == Screen.NUDGES) { screen = Screen.SETTINGS }
-    // Explore and the hub both sit on the chat: back returns to it, as tapping its tab does.
-    BackHandler(enabled = screen == Screen.EXPLORE || screen == Screen.MINE) { openTab(MainTab.CHAT) }
+    // Back is one step, always: the screen behind the one on screen (설정 → 나의 데이지 → 채팅), a tab's root to the
+    // chat, and the chat itself to the app's back (no handler). Every pushed screen and sheet has its own path here,
+    // so back never jumps past the screen the user came from.
+    BackHandler(enabled = history.isNotEmpty() || (screen.tab != null && screen != Screen.CHAT)) { backTo() }
     val routineList by remember { com.phoneuse.routine.RoutineSystem.get(context).store.routines }.collectAsState()
 
     val draftState = rememberConversationDraft(current)
@@ -641,7 +659,7 @@ private fun AppRoot(
     LaunchedEffect(promptRequest) {
         val p = promptRequest ?: return@LaunchedEffect
         onPromptHandled()
-        screen = Screen.CHAT
+        goHome()
         val started = when {
             !p.typed -> vm.startCardPrompt(p.text)
             p.conversationId != null -> {
@@ -694,10 +712,10 @@ private fun AppRoot(
                         )
                     }
                 },
-                onOpenMemory = { openMemory(Screen.CHAT) },
+                onOpenMemory = { go(Screen.MEMORY) },
                 layout = layout,
                 paneState = chatPaneState,
-                onOpenDigest = { openDigest(Screen.CHAT) },
+                onOpenDigest = { go(Screen.DIGEST) },
                 reserveNavBar = reserveNavBar,
             )
         }
@@ -764,12 +782,12 @@ private fun AppRoot(
             },
             onDelete = { vm.delete(it) },
             onSettings = {
-                screen = Screen.SETTINGS
+                go(Screen.SETTINGS)
                 scope.launch { drawerState.close() }
             },
             modifier = modifier,
             onRoutines = {
-                screen = Screen.ROUTINES
+                go(Screen.ROUTINES)
                 scope.launch { drawerState.close() }
             },
             routinesOn = routineList.count { it.enabled },
@@ -790,11 +808,11 @@ private fun AppRoot(
             onAccountChanged = { accountVersion++ },
             onOpenModelSheet = { sheetShowEffort = false; sheetOpen = true },
             onOpenEffortSheet = { effortOpen = true },
-            onOpenUsage = { screen = Screen.USAGE },
-            onOpenMemory = { openMemory(Screen.SETTINGS) },
-            onOpenVault = { screen = Screen.VAULT },
+            onOpenUsage = { go(Screen.USAGE) },
+            onOpenMemory = { go(Screen.MEMORY) },
+            onOpenVault = { go(Screen.VAULT) },
             vaultCount = AppGraph.vault.count(),
-            onOpenTokens = { screen = Screen.TOKENS },
+            onOpenTokens = { go(Screen.TOKENS) },
             onDeleteAll = {
                 // The chat leaves the deleted conversation and any run stops; FullWipe deletes everything else
                 // (and the conversations again, in case the screen's own delete raced a new one).
@@ -802,12 +820,12 @@ private fun AppRoot(
                 vm.newChat()
                 com.phoneuse.app.FullWipe.resultText(AppGraph.wipeAll(context))
             },
-            onBack = { screen = Screen.CHAT },
+            onBack = { backTo() },
             modifier = modifier,
-            onOpenConnectors = { screen = Screen.CONNECTORS },
+            onOpenConnectors = { go(Screen.CONNECTORS) },
             connectorsSummary = connectorsSummary,
-            onOpenDigest = { openDigest(Screen.SETTINGS) },
-            onOpenNudges = { screen = Screen.NUDGES },
+            onOpenDigest = { go(Screen.DIGEST) },
+            onOpenNudges = { go(Screen.NUDGES) },
             onExport = { com.phoneuse.chat.ChatExport.saveToDownloads(context, AppGraph.chats) },
             countExpired = { days -> AppGraph.expiredConversations(days) },
         )
@@ -830,12 +848,12 @@ private fun AppRoot(
         when (shown) {
             Screen.ROUTINES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 RoutinesScreen(
-                    onBack = { screen = Screen.CHAT },
+                    onBack = { backTo() },
                     // The sentence goes to a new chat, where make_routine shows the preview card to save.
                     onMakeFromSentence = { text ->
                         val started = vm.startTyped(tr("Make a routine: $text", "루틴 만들어줘: $text"))
                         if (started) {
-                            screen = Screen.CHAT
+                            goHome()
                         } else {
                             Toast.makeText(context, tr("You can do that when the current task finishes", "지금 작업이 끝나면 할 수 있어요"), Toast.LENGTH_SHORT).show()
                         }
@@ -843,20 +861,20 @@ private fun AppRoot(
                     },
                     onOpenConversation = { id ->
                         vm.select(id)
-                        screen = Screen.CHAT
+                        goHome()
                     },
                     resumeTick = resumeTick,
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
             Screen.NUDGES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
-                NudgeSettingsScreen(onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+                NudgeSettingsScreen(onBack = { backTo() }, modifier = Modifier.widthIn(max = 640.dp))
             }
             Screen.CONNECTORS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 ConnectorsScreen(
                     connectors = AppGraph.connectors,
                     resumeTick = resumeTick,
-                    onBack = { screen = Screen.SETTINGS },
+                    onBack = { backTo() },
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
@@ -865,9 +883,9 @@ private fun AppRoot(
             }
             Screen.DIGEST -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 DigestScreen(
-                    onBack = { screen = digestFrom },
+                    onBack = { backTo() },
                     // 답장 쓰기 and the rest start a new conversation, shown in the chat.
-                    onPrompt = { text -> vm.startCardPrompt(text).also { started -> if (started) screen = Screen.CHAT } },
+                    onPrompt = { text -> vm.startCardPrompt(text).also { started -> if (started) goHome() } },
                     resumeTick = resumeTick,
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
@@ -894,18 +912,18 @@ private fun AppRoot(
                         appTips = AppGraph.memories,
                         memoryOn = memoryOn,
                         onMemoryOn = { v -> scope.launch { settings.setMemoryEnabled(v) } },
-                        onBack = { screen = memoryFrom },
+                        onBack = { backTo() },
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }
             }
             Screen.VAULT -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
-                VaultScreen(vault = AppGraph.vault, onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+                VaultScreen(vault = AppGraph.vault, onBack = { backTo() }, modifier = Modifier.widthIn(max = 640.dp))
             }
             Screen.TOKENS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 com.phoneuse.ui.usage.TokenStatsScreen(
                     tokens = AppGraph.tokens,
-                    onBack = { screen = Screen.SETTINGS },
+                    onBack = { backTo() },
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
@@ -913,7 +931,7 @@ private fun AppRoot(
                 UsageScreen(
                     settings = settings,
                     usage = AppGraph.usage,
-                    onBack = { screen = Screen.SETTINGS },
+                    onBack = { backTo() },
                     modifier = Modifier.widthIn(max = 640.dp),
                 )
             }
@@ -936,8 +954,8 @@ private fun AppRoot(
                             vm.select(id)
                             openTab(MainTab.CHAT)
                         },
-                        onOpenRoutines = { screen = Screen.ROUTINES },
-                        onOpenSettings = { screen = Screen.SETTINGS },
+                        onOpenRoutines = { go(Screen.ROUTINES) },
+                        onOpenSettings = { go(Screen.SETTINGS) },
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }
@@ -962,10 +980,10 @@ private fun AppRoot(
                             }
                         },
                         onOpenModel = { sheetOpen = true },
-                        onOpenRoutines = { screen = Screen.ROUTINES },
-                        onOpenMemory = { openMemory(Screen.MINE) },
-                        onOpenSettings = { screen = Screen.SETTINGS },
-                        onOpenUpdate = { screen = Screen.SETTINGS },
+                        onOpenRoutines = { go(Screen.ROUTINES) },
+                        onOpenMemory = { go(Screen.MEMORY) },
+                        onOpenSettings = { go(Screen.SETTINGS) },
+                        onOpenUpdate = { go(Screen.SETTINGS) },
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }

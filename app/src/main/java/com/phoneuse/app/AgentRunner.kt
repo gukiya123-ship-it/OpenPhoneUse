@@ -503,6 +503,13 @@ class AgentRunner(
         val said = text.trim()
         if (said.isEmpty()) return false
         if (steer(said)) return true
+        // The run is still on the phone but its mailbox closed in the moment it decided to finish (or its last
+        // words are being written): the words wait for the run's slot instead of being refused, and go on as the
+        // conversation's next message. This is the moment the dock used to answer "send again when the task
+        // finishes" while nothing was left to wait for.
+        if (job?.isActive == true && queueAfterRun(_activeConversation.value, said, Source.APP, emptyList(), null, false)) {
+            return true
+        }
         return send(_activeConversation.value, said, Source.APP)
     }
 
@@ -821,6 +828,12 @@ class AgentRunner(
                 } else {
                     null
                 },
+                // The built-in guide of the app (its 30 Korean apps, or a guide recorded or written here): always,
+                // whatever the memory setting, and only for the app whose screen the run is on.
+                appGuide = { pkg ->
+                    runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
+                        ?: com.phoneuse.playbook.KoreaApps.note(pkg)
+                },
                 // Pitfalls and related memories when the same app fails twice in a row: what earlier runs learned.
                 onStuck = if (policy.appTips) { pkg, error -> stuckNote(pkg, error) } else null,
                 // Jev's check that a finish is really the end (only while the assistant model is on).
@@ -1001,11 +1014,10 @@ class AgentRunner(
         }
         val tip = AppTips.note(pkg, found)
         val fast = fastPaths.best(pkg, text)?.let { route -> FastPath.note(route) }
-        val guide = runCatching { playbooks.forPackage(pkg)?.note() }.getOrNull()
         val related = relatedNote(label ?: pkg, text)
         // Steps that did nothing here before: the worker is told before it repeats them.
         val avoid = avoidNotes.note(pkg)
-        return listOfNotNull(tip, fast, avoid, guide, related).joinToString("\n\n").takeIf { it.isNotEmpty() }
+        return listOfNotNull(tip, fast, avoid, related).joinToString("\n\n").takeIf { it.isNotEmpty() }
     }
 
     /** The top few memories tied to [subject] and this task, compact; null when nothing matches. */

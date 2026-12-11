@@ -141,6 +141,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         }
         // The system's pairing window: read the code off it and pair by ourselves (Settings › 무선 디버깅 연결).
         com.phoneuse.virtual.PairingWatch.onEvent(this, e)
+        // Which app the user is looking at, for the floating sheet's one-tap chips (no read, no model call).
+        com.phoneuse.overlay.ForegroundApp.onEvent(e)
         // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
         if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
         // The user's own touch while a task works: hold it there for a moment, then let it go on by itself from the

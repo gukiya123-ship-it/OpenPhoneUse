@@ -517,6 +517,7 @@ class ToolExecutorTest {
                 "list_apps", "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "ask_user", "hand_to_user", "finish",
                 "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file",
                 "trash_files", "get_screen", "show_card", "open_route", "delegate", "update_plan",
+                "korea_apps", "system_shortcut",
             ),
             names.toSet(),
         )

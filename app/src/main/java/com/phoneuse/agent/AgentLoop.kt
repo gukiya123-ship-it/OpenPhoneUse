@@ -152,6 +152,12 @@ class AgentLoop(
     private val maxSteps: Int = Int.MAX_VALUE,
     private val instructions: String = AgentPrompt.INSTRUCTIONS,
     private val appTips: (suspend (packageName: String) -> String?)? = null,
+    /**
+     * The built-in guide of an app (see [com.phoneuse.playbook.KoreaApps]), asked once per app the first time the run
+     * sees its screen; null = no guide is injected. It is separate from [appTips] so the knowledge travels with the
+     * app rather than with the user's memory setting, and it costs no model call.
+     */
+    private val appGuide: ((String) -> String?)? = null,
     /** Receives each step's [StepTimings] (logged to logcat by the app); null = not measured. */
     private val onTimings: ((StepTimings) -> Unit)? = null,
     /** The fast helper model behind `delegate`; null = the tool is not offered and the main model does everything. */
@@ -327,6 +333,8 @@ class AgentLoop(
         var worked = false
         // Apps whose tips were already looked up, and the device actions taken in each app (for a new tip).
         val tipped = HashSet<String>()
+        // Apps whose built-in guide was already added this run (one note per app, never repeated).
+        val guided = HashSet<String>()
         val actions = LinkedHashMap<String, MutableList<String>>()
         // Adaptive reasoning and pitfalls: failures in a row, steps that changed nothing, apps already given a note,
         // and whether the effort was already raised (once per run).
@@ -367,6 +375,7 @@ class AgentLoop(
             addOutput(InputItem.UserText(observed.output), observed.screen)
             observed.screenshot?.let { addImage(input, it) }
             addTips(input, observed.screen, tipped)
+            addGuide(input, observed.screen, guided)
             noteWall(current)
         }
 
@@ -440,6 +449,9 @@ class AgentLoop(
         // The screen of the last step may still change (see Speculation); the next model call watches it.
         var watch: ScreenWatch? = null
         var overflowRetried = false
+        // The last step that ran, and its result: what the next decision is judged by (see [SimpleStep]).
+        var lastTool: String? = null
+        var lastOutput: String? = null
         while (true) {
             // The user took the phone: hold here, then go on from whatever screen they left behind.
             if (pause?.await() == true) {
@@ -476,6 +488,9 @@ class AgentLoop(
                 effort, planning = step == 1 && harness?.plan != null,
                 recovering = consecutiveFailures > 0 || unchanged > 0 || restarts > 0 || resumes > 0,
                 complex = message.length >= TaskComplexity.LONG_CHARS, risky = executor.takeRisk() != null,
+                // A mechanical step that came back OK onto a short screen needs no thought to act on.
+                simple = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
+                    SimpleStep.of(lastTool, lastOutput, current),
             )
             // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest.
             val stepEffort = StepEffort.clamp(effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted, effortCap)
@@ -653,6 +668,9 @@ class AgentLoop(
                 // The user wrote while the run was finishing: it goes on with the new instruction instead.
                 val overridden = result.finishedSummary != null && !steering.closeIfEmpty()
                 val output = if (overridden) NOT_FINISHED else result.output
+                // What the next decision is judged by: a mechanical step that came back clean can be a simple one.
+                lastTool = call.name
+                lastOutput = output
                 val previousPrint = shownScreen?.let { ScreenJournal.fingerprint(it) }
                 input += call
                 addOutput(InputItem.FunctionOutput(call.callId, annotate(output, step, description, result.screen)), result.screen)
@@ -749,6 +767,7 @@ class AgentLoop(
                     if (pkg != null && pkg !in NO_TIP_PACKAGES && stepText != null) actions.getOrPut(pkg) { ArrayList() } += stepText
                 }
                 addTips(input, result.screen, tipped)
+                addGuide(input, result.screen, guided)
                 if (appTips != null && result.finishedSummary != null && result.finishedOk && !overridden) {
                     // The app with the most actions; the later one on a tie.
                     actions.entries.toList().asReversed().maxWithOrNull(compareBy { it.value.size })
@@ -1053,6 +1072,22 @@ class AgentLoop(
             lookup(pkg)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            null
+        } ?: return
+        input += InputItem.UserText(note)
+    }
+
+    /**
+     * Adds the built-in guide of [screen]'s app the first time the run reaches it: one note per app, in the dynamic
+     * tail of the input like a tip, so the cached prefix never moves. A guide that cannot be read is simply absent.
+     */
+    private fun addGuide(input: MutableList<InputItem>, screen: CompressedScreen?, guided: MutableSet<String>) {
+        val lookup = appGuide ?: return
+        val pkg = screen?.packageName ?: return
+        if (pkg in NO_TIP_PACKAGES || !guided.add(pkg)) return
+        val note = try {
+            lookup(pkg)
         } catch (e: Exception) {
             null
         } ?: return
