@@ -37,12 +37,13 @@ object PuIcons {
     // The three bottom tabs.
     val Chat by lazy { stroke("chat", 2f, "M4 5.5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9l-4.5 3.5V16.5H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z") }
     val Compass by lazy { stroke("compass", 2f, circle(12f, 12f, 8.6f), "m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1z") }
-    /** The little daisy of "나의 데이지": five petals around a face, as on the mark. */
+    /** The little daisy of "나의 데이지": seven petals around a face, as on the mark. */
     val Daisy by lazy {
         stroke(
             "daisy", 1.8f,
-            circle(12f, 6.4f, 2.4f), circle(17.4f, 10.6f, 2.4f), circle(15.3f, 17.1f, 2.4f),
-            circle(8.7f, 17.1f, 2.4f), circle(6.6f, 10.6f, 2.4f), circle(12f, 12f, 2.2f),
+            circle(12f, 6.5f, 2.35f), circle(16.3f, 8.57f, 2.35f), circle(17.36f, 13.22f, 2.35f),
+            circle(14.39f, 16.95f, 2.35f), circle(9.61f, 16.95f, 2.35f), circle(6.64f, 13.22f, 2.35f),
+            circle(7.7f, 8.57f, 2.35f), circle(12f, 12f, 2.2f),
         )
     }
     val Plus by lazy { stroke("plus", 2f, "M12 5v14M5 12h14") }

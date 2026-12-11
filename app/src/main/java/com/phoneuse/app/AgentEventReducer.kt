@@ -35,7 +35,7 @@ fun sourcesLine(sources: List<Citation>): String? {
 }
 
 /** How many sites a source line names; the count still covers all of them. */
-private const val SOURCES_SHOWN = 4
+private const val SOURCES_SHOWN = 6
 
 /** Maps one loop event onto the overlay state. Cancellation is not an event; the runner handles it. */
 fun reduce(state: AgentUiState, event: AgentEvent): AgentUiState = when (event) {

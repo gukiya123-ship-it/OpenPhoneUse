@@ -22,14 +22,14 @@ internal class BrowserModule(private val context: Context) : ToolModule {
                 required = listOf("url"),
                 props = mapOf(
                     "url" to prop("string", "Address, e.g. https://m.naver.com."),
-                    "max_chars" to prop("integer", "How much of the page text to return (default 4000, at most 20000)."),
+                    "max_chars" to prop("integer", "How much of the page text to return (default 16000, at most 60000)."),
                 ),
             ),
         ),
         ToolSpec(
             "browser_read_page",
-            "Read the page the browser has open as text, without reloading it.",
-            schema(props = mapOf("max_chars" to prop("integer", "How much text (default 6000, at most 20000)."))),
+            "Read the page the browser has open as text, without reloading it. The app's own browser needs no screen and no taps.",
+            schema(props = mapOf("max_chars" to prop("integer", "How much text (default 16000, at most 60000)."))),
         ),
         ToolSpec(
             "browser_click",
@@ -78,7 +78,7 @@ internal class BrowserModule(private val context: Context) : ToolModule {
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         "browser_open" -> {
             val url = args.str("url") ?: throw ArgException("url required")
-            val max = (args.int("max_chars") ?: 4000).coerceIn(200, 20000)
+            val max = (args.int("max_chars") ?: 16000).coerceIn(200, 60000)
             val loaded = BrowserHub.open(this.context, url)
             if (!loaded) {
                 ToolResult(
@@ -92,7 +92,7 @@ internal class BrowserModule(private val context: Context) : ToolModule {
             }
         }
         "browser_read_page" -> {
-            val max = (args.int("max_chars") ?: 6000).coerceIn(200, 20000)
+            val max = (args.int("max_chars") ?: 16000).coerceIn(200, 60000)
             ToolResult(BrowserHub.readText(this.context, max), null, null, null)
         }
         "browser_click" -> {

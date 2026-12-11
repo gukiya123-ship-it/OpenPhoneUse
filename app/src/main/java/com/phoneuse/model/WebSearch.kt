@@ -20,6 +20,9 @@ object WebSearch {
     val TOOL: JsonObject = buildJsonObject {
         put("type", "web_search")
         put("external_web_access", true)
+        // The largest context the search can bring back: pages are read to the end rather than as a snippet, so a
+        // lookup answers with the source's own numbers and conditions.
+        put("search_context_size", "high")
     }
 
     /** A `web_search_call` output item, or null for any other item. Reads `action.queries`, else `action.query`. */

@@ -16,6 +16,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.IntSize
@@ -127,6 +128,14 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     /** How far (px) the dock was lifted out of the navigation bar (see [fitDockAboveNavBar]); 0 when it clears it. */
     private var dockLift = 0
 
+    /**
+     * Where the user put the dock: how far it was lifted from the bottom and how far it was shifted sideways. Both
+     * survive a restart (the dock keeps the place it was left in), and the grabber on the dock moves them.
+     */
+    private val dockPrefs by lazy { service.getSharedPreferences("overlay_dock", Context.MODE_PRIVATE) }
+    private var dockLiftPx = 0
+    private var dockShiftPx = 0
+
     /** The dock was measured against the navigation bar since the last change of layout: see [fitDockAboveNavBar]. */
     private var navFitDone = false
     private var movedFrom: Bounds? = null
@@ -199,7 +208,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             DOCK_BASE_FLAGS or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
         ).apply {
+            // Loaded here rather than in the field: the prefs live in the service, which exists by now.
+            dockLiftPx = dockPrefs.getInt(KEY_LIFT, 0)
+            dockShiftPx = dockPrefs.getInt(KEY_SHIFT, 0)
+            dockShiftDp.value = dockShiftPx / service.resources.displayMetrics.density
             gravity = Gravity.BOTTOM
+            y = -dockLiftPx
             @Suppress("DEPRECATION") // the replacement (setFitInsetsTypes) does not cover IME resizing on API 30
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             // The dock stops at the system bars: the home, back and recents buttons (and the gesture bar) stay the
@@ -211,6 +225,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         panelDraft = draft
         val dockView = composeView {
             val s by state.collectAsState()
+            val dockShift by dockShiftDp
             val clears by focusClears.collectAsState()
             val voice by dockVoice.state.collectAsState()
             val handoff = s.card as? DockCard.HandOff
@@ -254,6 +269,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 handoffSize = handoffSize,
                 onPause = { onPause() },
                 onResume = { onResume() },
+                dragOffsetX = dockShift.dp,
+                onDockDrag = { dx, dy -> moveDock(dx, dy) },
+                onDockDragEnd = { saveDockPlace() },
             )
         }
         wm.addView(dockView, dp)
@@ -704,6 +722,35 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
      * and lifted by the overlap ([OverlayGeometry.dockLift]); once it clears the bar the measurement is 0 and nothing
      * moves. Main thread.
      */
+    /**
+     * Moves the dock by a drag: sideways the window stays full width and the card slides inside it, upwards the
+     * window is lifted off the bottom. Both stay on screen, and the place is kept for the next run.
+     */
+    private fun moveDock(dx: Float, dy: Float) {
+        val params = dockParams ?: return
+        val view = dock ?: return
+        val metrics = wm.currentWindowMetrics.bounds
+        val density = service.resources.displayMetrics.density
+        val maxShift = (metrics.width() * 0.35f)
+        dockShiftPx = (dockShiftPx + dx).coerceIn(-maxShift, maxShift).toInt()
+        val maxLift = (metrics.height() - view.height - dpToPx(80)).coerceAtLeast(0f)
+        // Dragging up (a negative dy) lifts the dock off the bottom.
+        dockLiftPx = (dockLiftPx - dy).coerceIn(0f, maxLift).toInt()
+        params.y = -(dockLiftPx + dockLift)
+        runCatching { wm.updateViewLayout(view, params) }
+        // The card's own padding follows the sideways part, so the two move together.
+        dockShiftDp.value = dockShiftPx / density
+    }
+
+    /** The sideways part of the dock's place, as the dock's own padding. */
+    private val dockShiftDp = mutableStateOf(0f)
+
+    private fun saveDockPlace() {
+        dockPrefs.edit().putInt(KEY_LIFT, dockLiftPx).putInt(KEY_SHIFT, dockShiftPx).apply()
+    }
+
+    private fun dpToPx(dp: Int): Float = dp * service.resources.displayMetrics.density
+
     private fun fitDockAboveNavBar() {
         if (!shown || navFitDone) return
         val p = dockParams ?: return
@@ -773,6 +820,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private companion object {
         /** A run never holds the screen on longer than this, even if the overlay is never hidden. */
         const val TAG = "PhoneUse"
+        /** Where the user put the dock: its lift from the bottom and its sideways shift (px). */
+        const val KEY_LIFT = "lift"
+        const val KEY_SHIFT = "shift"
         const val APPLY_DELAY_MS = 32L
         /** The longest a gesture waits for the blocker's new flags to reach the screen (a frame that never comes). */
         const val APPLIED_TIMEOUT_MS = 400L

@@ -159,11 +159,11 @@ class RunProgressTest {
         assertEquals(SmoothScroll.STEP_MAX, SmoothScroll.stepFraction(2000, 2400), 0.001f)
     }
 
-    @Test fun aSwipeTakesBetween300And600Ms() {
-        assertEquals(300L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(600L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+    @Test fun aSwipeTakesBetween220And260Ms() {
+        assertEquals(220L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
+        assertEquals(260L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         val mid = SmoothScroll.durationFor(SmoothScroll.STEP)
-        assertTrue("$mid", mid in 300L..600L)
+        assertTrue("$mid", mid in 220L..260L)
     }
 
     @Test fun aDownSwipeMovesTheFingerUpAndStaysInsideTheBox() {
@@ -171,7 +171,7 @@ class RunProgressTest {
         assertEquals("down", s.direction)
         assertTrue(s.y2 < s.y1)
         assertEquals(0.30f, s.fraction, 0.001f)
-        assertTrue(s.ms in 300L..600L)
+        assertTrue(s.ms in 220L..260L)
         assertTrue(s.y1 < viewport.bottom && s.y2 > viewport.top)
     }
 

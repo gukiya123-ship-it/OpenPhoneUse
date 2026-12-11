@@ -31,6 +31,8 @@ class Connectors(
     val store: ConnectorStore,
     private val log: (String) -> Unit = {},
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** The app context, for the connectors that run on this phone (KakaoTalk's notifications). Null in tests. */
+    private val context: android.content.Context? = null,
 ) {
     private val oauth = McpOAuth(http, now)
     private val refreshLock = Mutex()
@@ -44,10 +46,16 @@ class Connectors(
         store.load()
         val servers = store.servers.value.filter { it.enabled }
         val googleOn = store.google.value?.connected == true
-        if (servers.isEmpty() && !googleOn) return null
+        val naverOn = store.naver.value?.usable == true
+        val local = buildList {
+            if (naverOn) add(NaverMailTools { store.naver.value?.let { NaverMail(it) } })
+            // KakaoTalk's messages come from the notification access the app already has.
+            context?.let { add(KakaoTools(it)) }
+        }
+        if (servers.isEmpty() && !googleOn && local.isEmpty()) return null
         val mcp = registry.tools(servers) { server, e -> log("MCP ${server.name}: ${e.message}") }
-        if (mcp.isEmpty() && !googleOn) return null
-        return RunTools(mcp, if (googleOn) googleTools else null)
+        if (mcp.isEmpty() && !googleOn && local.isEmpty()) return null
+        return RunTools(mcp, if (googleOn) googleTools else null, local)
     }
 
     /** Adds a server (by URL, optionally a pasted bearer token) and checks it answers; returns its tool count. */
@@ -145,14 +153,21 @@ class Connectors(
     }
 
     /** One run's view: MCP tools by exposed name, plus the Google tools when connected. */
-    private inner class RunTools(mcp: List<ExposedTool>, private val google: GoogleTools?) : ConnectorTools {
+    private inner class RunTools(
+        mcp: List<ExposedTool>,
+        private val google: GoogleTools?,
+        private val local: List<PhoneConnector> = emptyList(),
+    ) : ConnectorTools {
         private val byName = mcp.associateBy { it.exposedName }
-        override val specs: List<ToolSpec> = mcp.map { it.spec } + google?.specs.orEmpty()
+        private val localByName = local.filter { it.names.isNotEmpty() }
+        override val specs: List<ToolSpec> = mcp.map { it.spec } + google?.specs.orEmpty() + local.flatMap { it.specs }
 
-        override fun handles(name: String): Boolean = name in byName || (google != null && name in google.names)
+        override fun handles(name: String): Boolean =
+            name in byName || (google != null && name in google.names) || localByName.any { name in it.names }
 
         override suspend fun call(name: String, args: JsonObject, gate: UserGate): ToolResult {
             byName[name]?.let { return callMcp(it, args, gate) }
+            localByName.firstOrNull { name in it.names }?.let { return it.call(name, args, gate) }
             return google?.call(name, args, gate) ?: fail("unknown tool $name")
         }
 

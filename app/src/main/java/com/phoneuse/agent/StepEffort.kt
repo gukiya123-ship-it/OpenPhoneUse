@@ -8,9 +8,9 @@ package com.phoneuse.agent
  * The setting is the user's own budget for a step that has to think. On top of it this object decides, per step, what
  * the task at hand needs:
  *
- * - the worker (the fast model that carries out the steps) never goes below [MEDIUM]: on a fast model the difference
- *   between low and medium is small in tokens and large in how often a step has to be redone, so an ordinary step
- *   (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at [MEDIUM];
+ * - an ordinary step (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at
+ *   the level the user chose: a user who picked [LOW] gets a real [LOW] for the fastest run, with no floor raising
+ *   it back to [MEDIUM];
  * - a step that has to recover (the step before failed, changed nothing, was stopped or came back to a known screen),
  *   the first step of a request worth a plan, and any choice between similar candidates run at [HIGH];
  * - the step after a payment, a send, a deletion or a security change runs at [MAX]: it is the step that checks that
@@ -52,10 +52,11 @@ object StepEffort {
     fun normalize(setting: String?): String = ORDER[rank(setting)]
 
     /**
-     * The worker's budget for one step. [setting] is the user's choice (never below [MEDIUM] here: a fast model at low
-     * effort costs more in redone steps than it saves); [planning] the first step of a request worth a plan,
-     * [recovering] a step after one that failed, changed nothing, was stopped or came back to a screen already seen,
-     * [complex] a request long enough to need thought, [risky] the step right after a payment, send or deletion.
+     * The worker's budget for one step. [setting] is the user's choice and is used as given: [LOW] runs ordinary
+     * steps at low; the harder levels are raised only where a step needs them and then drop back. [planning] the
+     * first step of a request worth a plan, [recovering] a step after one that failed, changed nothing, was stopped or
+     * came back to a screen already seen, [complex] a request long enough to need thought, [risky] the step right
+     * after a payment, send or deletion.
      */
     fun of(
         setting: String,
@@ -64,12 +65,12 @@ object StepEffort {
         complex: Boolean = false,
         risky: Boolean = false,
     ): String {
-        val base = atLeast(normalize(setting), MEDIUM)
+        val base = normalize(setting)
         return when {
             risky -> MAX
             rank(base) >= rank(HIGH) -> base
             planning || recovering || complex -> HIGH
-            else -> MEDIUM
+            else -> base
         }
     }
 }

@@ -45,6 +45,10 @@ class ConnectorStore(
     private val _google = MutableStateFlow<GoogleConfig?>(null)
     val google: StateFlow<GoogleConfig?> = _google.asStateFlow()
 
+    /** NAVER Mail's account (id and app password), or null when it was never set up. */
+    private val _naver = MutableStateFlow<NaverConfig?>(null)
+    val naver: StateFlow<NaverConfig?> = _naver.asStateFlow()
+
     suspend fun load() = mutex.withLock { loadLocked() }
 
     private suspend fun loadLocked() {
@@ -53,6 +57,7 @@ class ConnectorStore(
             runCatching { json.decodeFromString(ListSerializer(McpServer.serializer()), it) }.getOrNull()
         }.orEmpty()
         _google.value = read(KEY_GOOGLE)?.let { runCatching { json.decodeFromString(GoogleConfig.serializer(), it) }.getOrNull() }
+        _naver.value = read(KEY_NAVER)?.let { runCatching { json.decodeFromString(NaverConfig.serializer(), it) }.getOrNull() }
         loaded = true
     }
 
@@ -80,8 +85,17 @@ class ConnectorStore(
         _google.value = next
     }
 
+    /** null removes NAVER Mail entirely (its app password with it). */
+    suspend fun updateNaver(change: (NaverConfig?) -> NaverConfig?) = mutex.withLock {
+        loadLocked()
+        val next = change(_naver.value)
+        write(KEY_NAVER, next?.let { json.encodeToString(NaverConfig.serializer(), it) })
+        _naver.value = next
+    }
+
     private companion object {
         const val KEY_SERVERS = "mcp_servers"
         const val KEY_GOOGLE = "google_connector"
+        const val KEY_NAVER = "naver_mail"
     }
 }

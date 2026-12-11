@@ -376,7 +376,7 @@ class VoiceRecognizer(
         val config = runCatching { polish() }.getOrNull() ?: return text
         if (!config.usable) return text
         val raw = runCatching { polishClient.polish(config, text) }.getOrNull()
-        return VoicePolish.result(text, raw)
+        return VoicePolish.stripSpeakerLabels(VoicePolish.result(text, raw))
     }
 
     private fun emit(event: VoiceEvent) {

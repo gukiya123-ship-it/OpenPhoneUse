@@ -84,6 +84,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -179,6 +181,11 @@ fun SettingsScreen(
     onOpenEffortSheet: () -> Unit = {},
     onOpenUsage: () -> Unit,
     onOpenMemory: () -> Unit,
+    /** Settings › 금고, and how many entries it holds. */
+    onOpenVault: () -> Unit = {},
+    vaultCount: Int = 0,
+    /** Settings › 토큰 통계. */
+    onOpenTokens: () -> Unit = {},
     /** Wipes everything; returns the line to show (what failed, if anything). */
     onDeleteAll: suspend () -> String,
     onBack: () -> Unit,
@@ -205,6 +212,8 @@ fun SettingsScreen(
     var styleDialog by remember { mutableStateOf(false) }
     var aboutDialog by remember { mutableStateOf(false) }
     var choice by rememberSaveable { mutableStateOf<Choice?>(null) }
+    // The AI settings are folded into one row; this opens them as their own sheet.
+    var aiSheet by rememberSaveable { mutableStateOf(false) }
     var permissionsOpen by rememberSaveable { mutableStateOf(false) }
     var licensesOpen by rememberSaveable { mutableStateOf(false) }
     var pairingOpen by rememberSaveable { mutableStateOf(false) }
@@ -300,35 +309,17 @@ fun SettingsScreen(
                     modelAuto && account.mode != AuthMode.COMPATIBLE -> tr("Auto · ", "자동 · ") + modelDisplayName(model)
                     else -> modelDisplayName(model)
                 }
-                ValueRow(tr("Model", "모델 선택"), modelValue, onClick = onOpenModelSheet, first = true)
-                if (ModelProviders.supportsFast(account.mode)) SwitchRow(FAST_MODE_LABEL, tr("Faster answers, uses your plan or credits faster", "답이 빨라지고 요금제나 크레딧을 더 빨리 써요"), fast) { v -> scope.launch { settings.setFastMode(v) } }
-                ValueRow(REASONING_EFFORT_LABEL, effortLabel(effort), onClick = onOpenEffortSheet)
-                SwitchRow(
-                    tr("Supervisor harness", "지휘 하네스"),
-                    tr(
-                        "A stronger model plans a long task once, steps in when the fast model gets stuck, and checks the finish",
-                        "강한 모델이 긴 작업을 한 번 계획하고, 빠른 모델이 헤매면 개입하고, 마무리를 검증해요",
-                    ),
-                    harnessOn,
-                ) { v -> scope.launch { settings.setHarnessOn(v) } }
                 ValueRow(
-                    tr("Supervisor model", "상위 지휘 모델"),
-                    if (supervisor.isBlank()) tr("Same model, higher reasoning", "같은 모델 · 추론만 높임") else supervisor,
-                    onClick = { choice = Choice.SUPERVISOR },
-                    enabled = harnessOn,
+                    tr("AI choice", "AI 선택"),
+                    modelValue + " · " + effortLabel(effort),
+                    onClick = { aiSheet = true },
+                    sub = tr("Model, reasoning, supervisor, web search, tone", "모델·추론 강도·지휘 하네스·웹 검색·말투"),
+                    first = true,
                 )
-                ValueRow(
-                    tr("Supervisor reasoning", "지휘관 추론 수준"),
-                    SUPERVISOR_EFFORT_LABELS.first { it.first == supervisorEffort }.second,
-                    onClick = { choice = Choice.SUPERVISOR_EFFORT },
-                    enabled = harnessOn,
-                )
-                SwitchRow(tr("Web search", "웹 검색"), tr("Looks things up on the web when needed and shows sources", "필요하면 웹에서 찾아보고 출처를 보여줘요"), webSearch) { v -> scope.launch { settings.setWebSearch(v) } }
-                SubRow(tr("Tone and name", "말투와 호칭"), styleSummary(memory.personalization), onClick = { styleDialog = true })
                 SubRow(
-                    tr("Tell me about you", "나에 대해 알려주기"),
-                    memory.personalization.about.trim().ifEmpty { tr("Job, where you live, interests", "직업, 사는 곳, 관심사") },
-                    onClick = { aboutDialog = true },
+                    tr("Token usage", "토큰 통계"),
+                    tr("Today and total, by model and by task", "오늘·누적, 모델별·작업별"),
+                    onClick = onOpenTokens,
                 )
             }
 
@@ -581,6 +572,11 @@ fun SettingsScreen(
             Section(tr("Privacy", "개인정보"))
             Group {
                 ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenshotMode), onClick = { choice = Choice.SCREEN }, first = true)
+                SubRow(
+                    tr("Vault", "금고"),
+                    if (vaultCount > 0) tr("$vaultCount saved · sign-ins, cards, secrets", "${vaultCount}개 저장됨 · 로그인·카드·비밀값") else tr("Sign-ins and cards Daisy fills in for you", "데이지가 대신 채워 넣는 로그인·카드"),
+                    onClick = onOpenVault,
+                )
                 SwitchRow(UnderstandText.TITLE, UnderstandText.subtitle(account.mode), understand) { v ->
                     scope.launch { UnderstandScheduler.setEnabled(context, v) }
                 }
@@ -636,6 +632,50 @@ fun SettingsScreen(
                 )
                 SubRow(tr("Open-source licenses", "오픈소스 라이선스"), tr("Libraries bundled in this app", "이 앱에 들어 있는 라이브러리"), onClick = { licensesOpen = true })
             }
+        }
+    }
+
+
+    if (aiSheet) {
+        AiChoiceSheet(onDismiss = { aiSheet = false }) {
+
+        // An OpenAI-compatible server has no default to follow: until one is picked there is nothing to show.
+        val modelValue = when {
+            model.isBlank() -> tr("Choose", "골라 주세요")
+            modelAuto && account.mode != AuthMode.COMPATIBLE -> tr("Auto · ", "자동 · ") + modelDisplayName(model)
+            else -> modelDisplayName(model)
+        }
+        ValueRow(tr("Model", "모델 선택"), modelValue, onClick = onOpenModelSheet, first = true)
+        if (ModelProviders.supportsFast(account.mode)) SwitchRow(FAST_MODE_LABEL, tr("Faster answers, uses your plan or credits faster", "답이 빨라지고 요금제나 크레딧을 더 빨리 써요"), fast) { v -> scope.launch { settings.setFastMode(v) } }
+        ValueRow(REASONING_EFFORT_LABEL, effortLabel(effort), onClick = onOpenEffortSheet)
+        SwitchRow(
+            tr("Supervisor harness", "지휘 하네스"),
+            tr(
+                "A stronger model plans a long task once, steps in when the fast model gets stuck, and checks the finish",
+                "강한 모델이 긴 작업을 한 번 계획하고, 빠른 모델이 헤매면 개입하고, 마무리를 검증해요",
+            ),
+            harnessOn,
+        ) { v -> scope.launch { settings.setHarnessOn(v) } }
+        ValueRow(
+            tr("Supervisor model", "상위 지휘 모델"),
+            if (supervisor.isBlank()) tr("Same model, higher reasoning", "같은 모델 · 추론만 높임") else supervisor,
+            onClick = { choice = Choice.SUPERVISOR },
+            enabled = harnessOn,
+        )
+        ValueRow(
+            tr("Supervisor reasoning", "지휘관 추론 수준"),
+            SUPERVISOR_EFFORT_LABELS.first { it.first == supervisorEffort }.second,
+            onClick = { choice = Choice.SUPERVISOR_EFFORT },
+            enabled = harnessOn,
+        )
+        SwitchRow(tr("Web search", "웹 검색"), tr("Looks things up on the web when needed and shows sources", "필요하면 웹에서 찾아보고 출처를 보여줘요"), webSearch) { v -> scope.launch { settings.setWebSearch(v) } }
+        SubRow(tr("Tone and name", "말투와 호칭"), styleSummary(memory.personalization), onClick = { styleDialog = true })
+        SubRow(
+            tr("Tell me about you", "나에 대해 알려주기"),
+            memory.personalization.about.trim().ifEmpty { tr("Job, where you live, interests", "직업, 사는 곳, 관심사") },
+            onClick = { aboutDialog = true },
+        )
+
         }
     }
 
@@ -1665,6 +1705,41 @@ private fun UsageSummary(onOpenUsage: () -> Unit) {
     }
 }
 
+/**
+ * The AI settings, folded away from the board's top: one row ("AI 선택") opens them here. Everything that shapes the
+ * model — the model itself, fast mode, reasoning, the supervisor, web search, tone and "about me" — is in one sheet.
+ */
+@Composable
+private fun AiChoiceSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val c = pu
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 24.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(c.surface)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(tr("AI choice", "AI 선택"), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.text)
+                TextButton(onClick = onDismiss) { Text(tr("Done", "완료"), color = c.accentText, fontSize = 15.sp) }
+            }
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, bottom = 14.dp),
+            ) {
+                Group { content() }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Section(title: String) {
     Text(
@@ -1960,6 +2035,25 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
 private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> Unit, modifier: Modifier) {
     val c = pu
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var current by remember(permissions) { mutableStateOf(permissions) }
+    var granting by remember { mutableStateOf(false) }
+    // Without the app's own ADB connection the switches can only be turned on in Settings, so the missing pages are
+    // opened one after another; this is the one still to open when the screen comes back.
+    var queue by remember { mutableStateOf<List<PermissionKey>>(emptyList()) }
+    val activity = LocalActivity.current as? LifecycleOwner
+    DisposableEffect(activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && queue.isNotEmpty()) {
+                val next = queue.first()
+                queue = queue.drop(1)
+                current = Permissions.check(context)
+                if (!current.first { it.key == next }.granted) Permissions.open(context, next)
+            }
+        }
+        activity?.lifecycle?.addObserver(observer)
+        onDispose { activity?.lifecycle?.removeObserver(observer) }
+    }
     Column(modifier.fillMaxSize().background(c.bg)) {
         Row(
             Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
@@ -1975,8 +2069,55 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
                 .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
         ) {
+            val missingNow = current.filter { !it.granted }
+            PuButton(
+                if (missingNow.isEmpty()) tr("All permissions are on", "모든 권한이 켜져 있어요")
+                else tr("Turn on all permissions at once", "모든 권한 한 번에 켜기"),
+                {
+                    if (missingNow.isEmpty()) return@PuButton
+                    granting = true
+                    scope.launch {
+                        val still = Permissions.grantAll(context)
+                        granting = false
+                        current = Permissions.check(context)
+                        val shell = com.phoneuse.virtual.ShellAccess.isShellUser()
+                        when {
+                            still == null -> Toast.makeText(context, tr("All permissions turned on", "모든 권한을 켰어요"), Toast.LENGTH_SHORT).show()
+                            shell -> {
+                                Toast.makeText(
+                                    context,
+                                    tr("Granted what the shell can; ${Permissions.status(context, still).title} still needs you", "쉘로 가능한 것만 켰어요. ${Permissions.status(context, still).title}은(는) 직접 켜 주세요"),
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                                Permissions.open(context, still)
+                            }
+                            else -> {
+                                queue = missingNow.map { it.key }.drop(1)
+                                Permissions.open(context, missingNow.first().key)
+                            }
+                        }
+                    }
+                },
+                kind = ButtonKind.PRIMARY,
+                height = 48.dp,
+                radius = 14.dp,
+                fontSize = 15,
+                enabled = missingNow.isNotEmpty(),
+                loading = granting,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                tr(
+                    "With the app's own wireless-debugging connection every switch is turned on at once. Without it, the missing Settings pages open one after another, with the accessibility notice first.",
+                    "앱 자체 무선 디버깅 연결이 있으면 모든 스위치를 한 번에 켜요. 없으면 꺼진 설정 화면을 차례대로 열어 드려요(접근성 고지가 먼저예요).",
+                ),
+                Modifier.padding(horizontal = 4.dp),
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = c.textSub,
+            )
             Group {
-                permissions.forEachIndexed { i, p ->
+                current.forEachIndexed { i, p ->
                     PermissionRow(p, first = i == 0) { Permissions.open(context, p.key) }
                 }
             }

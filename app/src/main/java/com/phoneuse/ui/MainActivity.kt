@@ -21,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +97,7 @@ import com.phoneuse.ui.chat.ModelSheet
 import com.phoneuse.ui.chat.asChatRunner
 import com.phoneuse.ui.settings.AccountInfo
 import com.phoneuse.ui.settings.SettingsScreen
+import com.phoneuse.ui.settings.VaultScreen
 import com.phoneuse.ui.connectors.ConnectorsScreen
 import com.phoneuse.ui.settings.MemorySettings
 import com.phoneuse.ui.memory.MemoryScreen
@@ -790,6 +792,9 @@ private fun AppRoot(
             onOpenEffortSheet = { effortOpen = true },
             onOpenUsage = { screen = Screen.USAGE },
             onOpenMemory = { openMemory(Screen.SETTINGS) },
+            onOpenVault = { screen = Screen.VAULT },
+            vaultCount = AppGraph.vault.count(),
+            onOpenTokens = { screen = Screen.TOKENS },
             onDeleteAll = {
                 // The chat leaves the deleted conversation and any run stops; FullWipe deletes everything else
                 // (and the conversations again, in case the screen's own delete raced a new one).
@@ -807,7 +812,22 @@ private fun AppRoot(
             countExpired = { days -> AppGraph.expiredConversations(days) },
         )
 
-        when (screen) {
+        // Tabs and pushed screens cross over in about a sixth of a second: a short slide in the direction the user
+        // moved, with the fade over it, so the switch reads as one motion and never as a blank frame.
+        androidx.compose.animation.AnimatedContent(
+            targetState = screen,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = (targetState.ordinal - initialState.ordinal) >= 0
+                val width = 28
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(170)) +
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(180)) { w -> if (forward) w / width else -w / width }) togetherWith
+                    (androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
+                        androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(180)) { w -> if (forward) -w / width else w / width })
+            },
+            label = "screen",
+        ) { shown ->
+        when (shown) {
             Screen.ROUTINES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 RoutinesScreen(
                     onBack = { screen = Screen.CHAT },
@@ -878,6 +898,16 @@ private fun AppRoot(
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }
+            }
+            Screen.VAULT -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                VaultScreen(vault = AppGraph.vault, onBack = { screen = Screen.SETTINGS }, modifier = Modifier.widthIn(max = 640.dp))
+            }
+            Screen.TOKENS -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                com.phoneuse.ui.usage.TokenStatsScreen(
+                    tokens = AppGraph.tokens,
+                    onBack = { screen = Screen.SETTINGS },
+                    modifier = Modifier.widthIn(max = 640.dp),
+                )
             }
             Screen.USAGE -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 UsageScreen(
@@ -1026,6 +1056,7 @@ private fun AppRoot(
                     }
                 }
             }
+        }
         }
     }
 

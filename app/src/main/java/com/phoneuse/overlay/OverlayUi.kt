@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -198,6 +199,11 @@ fun DockContent(
     handoffSize: IntSize? = null,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
+    /** How far the user dragged the dock sideways from its place (the window itself stays full width). */
+    dragOffsetX: androidx.compose.ui.unit.Dp = 0.dp,
+    /** A drag on the dock's grabber, in raw pixels; the overlay moves the window by it. */
+    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
+    onDockDragEnd: () -> Unit = {},
 ) {
     val card = state.card
     if (card is DockCard.HandOff) {
@@ -282,9 +288,29 @@ fun DockContent(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 8.dp, end = 8.dp, bottom = 14.dp),
+            .padding(start = 8.dp + dragOffsetX, end = 8.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // The grabber: drag the dock anywhere on the screen; a tap does nothing, so it never gets in the way.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(20.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                        onDragEnd = onDockDragEnd,
+                        onDragCancel = onDockDragEnd,
+                    ) { change, drag ->
+                        change.consume()
+                        onDockDrag(drag.x, drag.y)
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            // The app's mark rides on top of the working bar, so the dock reads as Daisy's while it works.
+            com.phoneuse.ui.theme.DaisyLogo(size = 16.dp, description = null, modifier = Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
+            Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.textSub.copy(alpha = 0.45f)))
+        }
         if (voice != null) {
             DockVoicePanel(
                 state = voice,

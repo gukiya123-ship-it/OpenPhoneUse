@@ -2,78 +2,136 @@ package com.phoneuse.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import javax.imageio.ImageIO
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
-/** The daisy mark's geometry and colours: eight petals, the dark teal outline, the yellow face, and a fit that
- * survives every size from the floating button to a hero. */
+/**
+ * The mark of 2026-12-11: seven flat aqua petals round a cream face, the tilted eyes and the smile, and no outline.
+ * The launcher icon, the monochrome icon and the in-app mark are one drawing, so these tests hold all three to the
+ * same table and the same three colours.
+ */
 class DaisyMarkTest {
 
-    @Test fun theFlowerHasEightPetalsSpreadEvenly() {
-        assertEquals(8, DaisyMark.PETAL_COUNT)
-        assertEquals(0f, DaisyMark.petalAngle(0), 0f)
-        assertEquals(45f, DaisyMark.petalAngle(1), 0f)
-        assertEquals(90f, DaisyMark.petalAngle(2), 0f)
-        assertEquals(180f, DaisyMark.petalAngle(4), 0f)
-        // The eighth petal is a full turn from the first, so no angle repeats.
-        val angles = (0 until DaisyMark.PETAL_COUNT).map { DaisyMark.petalAngle(it) }
-        assertEquals(DaisyMark.PETAL_COUNT, angles.toSet().size)
-        assertEquals(315f, angles.last(), 0f)
+    @Test fun theFlowerHasSevenPetals() {
+        assertEquals(7, DaisyMark.PETAL_COUNT)
+        // The petal edge is a closed table, and its bumps are the petals: exactly seven of them, none repeated.
+        val peaks = DaisyMark.OUTLINE.indices.count { i ->
+            DaisyMark.edge(i) > DaisyMark.edge(i - 1) && DaisyMark.edge(i) >= DaisyMark.edge(i + 1)
+        }
+        assertEquals(DaisyMark.PETAL_COUNT, peaks)
+        // Every 3 degrees of the turn, so the table closes on itself without a seam.
+        assertEquals(0f, 360f % DaisyMark.step(), 0.001f)
+        assertEquals(120, DaisyMark.OUTLINE.size)
     }
 
-    @Test fun thePetalsAreLighterAtTheTopAndDeeperAtTheBottom() {
-        val top = DaisyMark.petalColor(0)
-        val bottom = DaisyMark.petalColor(4)
-        assertEquals(DaisyMark.PETAL_LIGHT, top)
-        assertEquals(DaisyMark.PETAL_DEEP, bottom)
-        assertNotEquals(top, bottom)
-        // The sides sit between the two ends of the brand's aqua range.
-        val side = DaisyMark.petalColor(2)
-        assertNotEquals(DaisyMark.PETAL_LIGHT, side)
-        assertNotEquals(DaisyMark.PETAL_DEEP, side)
+    @Test fun theColoursAreTheOnesTheDrawingAsksFor() {
+        // Seven flat aqua petals (#43EBD9), the cream face (#FCECAE), and the deep teal of the eyes and the smile
+        // (#033241) — the same teal the icon's tile is made of.
+        assertEquals(Color(0xFF43EBD9), DaisyMark.PETAL)
+        assertEquals(Color(0xFFFCECAE), DaisyMark.FACE)
+        assertEquals(Color(0xFF033241), DaisyMark.INK)
+        assertEquals(DaisyMark.INK, DaisyMark.BACKDROP)
+        // The app's buttons and switches keep the brand aqua they had.
+        assertEquals(DaisyBrand.AQUA, LightPu.accent)
+        assertEquals(Color(0xFF00CEC8), DaisyBrand.AQUA)
     }
 
-    @Test fun theColoursAreTheOnesTheDesignAsksFor() {
-        assertEquals(Color(0xFF007974), DaisyMark.OUTLINE)
-        assertEquals(Color(0xFFFCE883), DaisyMark.FACE)
-        assertEquals(Color(0xFF5CE1DB), DaisyMark.PETAL_LIGHT)
-        assertEquals(Color(0xFF00CEC8), DaisyMark.PETAL_DEEP)
-        // The theme keeps the same brand aqua, light and dark alike.
-        assertEquals(DaisyMark.PETAL_DEEP, DaisyBrand.AQUA)
-        assertEquals(LightPu.accent, DarkPu.accent)
-        assertEquals(Color(0xFF00CEC8), LightPu.accent)
-        assertEquals(Color(0xFF00CEC8), DarkPu.accent)
+    @Test fun thePetalsCarryNoOutline() {
+        // The petals are filled and nothing else: the smile is the mark's only stroked path.
+        val source = file("src/main/java/com/phoneuse/ui/theme/Daisy.kt").readText()
+        assertEquals(1, Regex("Stroke\\(").findAll(source).count())
+        assertTrue("the old outline colour is still in the mark", !source.contains("0xFF007974"))
     }
 
     @Test fun theMarkFitsItsCanvasAtEverySize() {
-        assertTrue("the flower's reach, outline included, stays inside the canvas", DaisyMark.fitsCanvas())
-        assertTrue(DaisyMark.outerRadius() <= 0.5f)
-        // The face sits inside the ring of petals and touches their hidden ends.
-        assertTrue(DaisyMark.GEO.faceRadius < DaisyMark.outerRadius())
-        assertTrue(DaisyMark.GEO.petalInner <= DaisyMark.GEO.faceRadius)
-        // A petal is a round-capped bar: its cap needs half its width on each end.
-        assertTrue(DaisyMark.GEO.petalLength >= DaisyMark.GEO.petalWidth)
+        assertTrue("the flower's reach stays inside the canvas", DaisyMark.fitsCanvas())
+        assertTrue(DaisyMark.reach() * DaisyMark.GEO.faceRadius <= 0.5f)
+        // The newest drawing reaches 2.625 face radii out, so the face is a smaller share of the mark than before.
+        assertEquals(2.625f, DaisyMark.reach(), 0.001f)
+        // The face sits entirely inside the ring of petals, so no petal gap needs an outline to read.
+        assertTrue(DaisyMark.OUTLINE.min() > 1f)
     }
 
-    @Test fun theOutlineNeverVanishesOnTheSmallestButton() {
-        // The floating button draws the mark at 26dp, the launcher foreground at full size: both keep a hairline.
-        assertTrue(DaisyMark.strokeWidth(26f) >= 1f)
-        assertTrue(DaisyMark.strokeWidth(432f) > DaisyMark.strokeWidth(26f))
-        assertEquals(1f, DaisyMark.strokeWidth(1f), 0f)
-    }
-
-    @Test fun theFaceHasTwoEyesAndASmileInsideIt() {
+    @Test fun theFaceIsDrawnInsideThePetals() {
         val g = DaisyMark.GEO
-        // Eyes sit above the centre and inside the face, far enough apart not to touch.
-        assertTrue(g.eyeY < 0f)
-        assertTrue(g.eyeX + g.eyeRx < g.faceRadius)
-        assertTrue(g.eyeY - g.eyeRy > -g.faceRadius)
-        // The smile sits below the eyes, inside the face, and curls down (a positive dip).
-        assertTrue(g.smileY > 0f)
-        assertTrue(g.smileDip > 0f)
-        assertTrue(g.smileY + g.smileDip * 2f + g.smileWidth / 2f < g.faceRadius)
-        assertEquals(DaisyMark.EYE, Color(0xFF0E7A73))
+        // Both eyes sit on the cream, apart from each other and from its edge.
+        for ((x, y, r) in listOf(
+            Triple(g.eyeLeftX, g.eyeLeftY, g.eyeLeftR),
+            Triple(g.eyeRightX, g.eyeRightY, g.eyeRightR),
+        )) {
+            assertTrue("an eye leaves the face", hypot(x, y) + r < 1f)
+            assertTrue("an eye is too small to read", r > 0.1f)
+        }
+        assertTrue(g.eyeRightX - g.eyeLeftX > g.eyeLeftR + g.eyeRightR)
+        // The right eye sits higher than the left, as it does in the drawing: the face is tilted.
+        assertTrue(g.eyeRightY < g.eyeLeftY)
+    }
+
+    @Test fun theSmileHangsBelowTheEyesAndStaysOnTheCream() {
+        val g = DaisyMark.GEO
+        val half = g.smileStroke / 2f
+        // The line's lowest point, round half-width included, sits below both eyes.
+        val lowest = g.smileY + g.smileRadius + half
+        assertTrue("the smile is not below the eyes", lowest > g.eyeLeftY && lowest > g.eyeRightY)
+        assertTrue("the smile curls the wrong way", g.smileSweep > 0f && g.smileSweep < 180f)
+        // Every point of the drawn line, its round ends included, stays on the face.
+        var a = g.smileStart
+        while (a <= g.smileStart + g.smileSweep) {
+            val rad = Math.toRadians(a.toDouble())
+            val x = g.smileX + g.smileRadius * cos(rad).toFloat()
+            val y = g.smileY + g.smileRadius * sin(rad).toFloat()
+            assertTrue("the smile leaves the face at $a degrees", hypot(x, y) + half < 1f)
+            a += 2f
+        }
+        assertTrue("the smile climbs to the right", g.smileX > 0f)
+    }
+
+    @Test fun theLauncherIconDrawsTheSameFlower() {
+        val mono = resource("drawable/ic_launcher_monochrome.xml")
+        // One quadratic per sampled edge: the same table the mark is drawn from.
+        assertEquals(DaisyMark.OUTLINE.size, Regex("Q").findAll(mono).count())
+        // The eyes and the smile are punched out of the one flat shape, so the system's tint still shows the face.
+        assertTrue(mono.contains("android:fillType=\"evenOdd\""))
+        assertTrue(mono.contains("android:viewportWidth=\"108\""))
+        assertTrue("the old eight-petal icon is still there", !mono.contains("M45.56,43.2"))
+    }
+
+    @Test fun theStatusBarIconIsTheSameFlower() {
+        val stat = resource("drawable/ic_stat_phoneuse.xml")
+        assertEquals(DaisyMark.OUTLINE.size, Regex("Q").findAll(stat).count())
+        assertTrue(stat.contains("android:fillType=\"evenOdd\""))
+        assertTrue(stat.contains("android:viewportWidth=\"24"))
+    }
+
+    @Test fun theLauncherLayersAreTheIconColours() {
+        for (folder in listOf("drawable-nodpi", "drawable-night-nodpi")) {
+            val background = image("$folder/ic_launcher_background.png")
+            assertEquals(432, background.width)
+            assertEquals(432, background.height)
+            // A single deep teal, edge to edge: no gradient, no second tile colour at night.
+            assertEquals(0x033241, background.getRGB(8, 8) and 0xFFFFFF)
+            assertEquals(0x033241, background.getRGB(424, 424) and 0xFFFFFF)
+
+            val foreground = image("$folder/ic_launcher_foreground.png")
+            assertEquals(432, foreground.width)
+            // The flower's own three colours, and the middle of the icon left transparent for them.
+            val seen = HashSet<Int>()
+            for (y in 0 until 432 step 2) {
+                for (x in 0 until 432 step 2) {
+                    val px = foreground.getRGB(x, y)
+                    if ((px ushr 24) == 0xFF) seen.add(px and 0xFFFFFF)
+                }
+            }
+            assertTrue("the petals are missing", seen.contains(0x43EBD9))
+            assertTrue("the face is missing", seen.contains(0xFCECAE))
+            assertTrue("the eyes and smile are missing", seen.contains(0x033241))
+            assertEquals("the foreground is not transparent around the flower", 0, foreground.getRGB(2, 2) ushr 24)
+        }
     }
 
     @Test fun theBrandNameIsDaisyInBothLanguages() {
@@ -82,4 +140,12 @@ class DaisyMarkTest {
         assertEquals("나의 데이지", DaisyBrand.mineTitle())
         assertEquals("둘러보기", DaisyBrand.exploreTitle())
     }
+
+    private fun resource(path: String): String = file("src/main/res/$path").readText()
+
+    private fun image(path: String) = ImageIO.read(file("src/main/res/$path"))
+
+    private fun file(relative: String): File =
+        listOf(File(relative), File("app/$relative")).firstOrNull { it.isFile }
+            ?: error("not found: $relative (from ${File(".").absolutePath})")
 }

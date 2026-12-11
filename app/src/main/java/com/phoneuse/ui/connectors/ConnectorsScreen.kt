@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.connectors.Connectors
 import com.phoneuse.connectors.GoogleOAuth
+import com.phoneuse.connectors.NaverConfig
 import com.phoneuse.mcp.McpException
 import com.phoneuse.mcp.McpPreset
 import com.phoneuse.mcp.McpServer
@@ -158,6 +159,8 @@ fun ConnectorsScreen(connectors: Connectors, resumeTick: Int, onBack: () -> Unit
     var busy by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var googleDialog by remember { mutableStateOf(false) }
+    var naverDialog by remember { mutableStateOf(false) }
+    val naver by connectors.store.naver.collectAsState()
     var serverDialog by remember { mutableStateOf<String?>(null) }
     var url by remember { mutableStateOf("") }
 
@@ -269,6 +272,14 @@ fun ConnectorsScreen(connectors: Connectors, resumeTick: Int, onBack: () -> Unit
                     primary = google?.connected != true,
                     first = true,
                 ) { googleDialog = true }
+                AccountRow(
+                    letter = "N",
+                    title = tr("NAVER Mail", "네이버 메일"),
+                    sub = naver?.takeIf { it.usable }?.let { tr("Connected", "연결됨") + " · " + it.address }
+                        ?: tr("Read mail · send with an app password", "메일 읽기 · 앱 비밀번호로 보내기"),
+                    button = if (naver?.usable == true) tr("Manage", "관리") else tr("Connect", "연결"),
+                    primary = naver?.usable != true,
+                ) { naverDialog = true }
                 for (preset in McpPreset.entries) {
                     val server = servers.firstOrNull { it.preset == preset.key }
                     val presetUrl = preset.url
@@ -342,6 +353,26 @@ fun ConnectorsScreen(connectors: Connectors, resumeTick: Int, onBack: () -> Unit
         }
     }
 
+    if (naverDialog) {
+        NaverDialog(
+            initialId = naver?.id.orEmpty(),
+            connected = naver?.usable == true,
+            onSave = { id, password ->
+                act("naver") {
+                    connectors.store.updateNaver { NaverConfig(id, password) }
+                    naverDialog = false
+                    Toast.makeText(context, tr("Connected NAVER Mail", "네이버 메일을 연결했어요"), Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDisconnect = {
+                act("naver") {
+                    connectors.store.updateNaver { null }
+                    naverDialog = false
+                }
+            },
+            onDismiss = { naverDialog = false },
+        )
+    }
     if (googleDialog) {
         GoogleDialog(
             connected = google?.connected == true,
@@ -452,6 +483,62 @@ private fun PhoneTile(s: PhoneSource, modifier: Modifier, onClick: () -> Unit) {
             else -> Text(tr("Asks when needed", "쓸 때 물어봐요"), fontSize = 12.sp, color = c.textSub)
         }
     }
+}
+
+/**
+ * NAVER Mail: the id and an application password (NAVER › 내정보 보호 › 2단계 인증 › 애플리케이션 비밀번호). The
+ * mailbox is read over IMAP and mail is sent over SMTP with this same password; nothing else is stored.
+ */
+@Composable
+private fun NaverDialog(
+    initialId: String,
+    connected: Boolean,
+    onSave: (String, String) -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = pu
+    var id by remember { mutableStateOf(initialId) }
+    var password by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("NAVER Mail", "네이버 메일"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "Turn on 2-step verification in NAVER, then create an application password (내정보 보호 › 2단계 인증 › 애플리케이션 비밀번호) and enter it here. Daisy reads the inbox and sends mail with it.",
+                        "네이버에서 2단계 인증을 켠 뒤 애플리케이션 비밀번호(내정보 보호 › 2단계 인증 › 애플리케이션 비밀번호)를 만들어 여기에 넣어 주세요. 데이지가 이 비밀번호로 받은편지함을 읽고 메일을 보내요.",
+                    ),
+                    fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                )
+                Field(id, { id = it.trim() }, tr("NAVER id", "네이버 아이디"), tr("NAVER id", "네이버 아이디"), keyboard = KeyboardType.Email)
+                Field(password, { password = it }, tr("App password", "애플리케이션 비밀번호"), tr("App password", "애플리케이션 비밀번호"), secret = true)
+                if (connected) {
+                    Text(
+                        tr("A password is already saved. Enter a new one to replace it.", "이미 저장된 비밀번호가 있어요. 바꾸려면 새로 넣어 주세요."),
+                        fontSize = 12.sp, color = c.textSub,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(id, password) },
+                enabled = id.isNotBlank() && (password.isNotEmpty() || connected),
+            ) { Text(tr("Save", "저장"), color = c.accentText, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        },
+        dismissButton = {
+            Row {
+                if (connected) {
+                    TextButton(onClick = onDisconnect) { Text(tr("Disconnect", "연결 끊기"), color = c.danger, fontSize = 14.sp) }
+                }
+                TextButton(onClick = onDismiss) { Text(tr("Close", "닫기"), color = c.text, fontSize = 15.sp) }
+            }
+        },
+    )
 }
 
 @Composable

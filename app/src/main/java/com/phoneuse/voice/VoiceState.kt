@@ -123,7 +123,7 @@ fun VoiceState.reduce(event: VoiceEvent): VoiceState = when (event) {
  * returns nothing after a manual stop) joined onto the segments already finalised. Null when nothing was said.
  */
 fun finalText(state: VoiceState, results: List<String>): String? {
-    val last = results.firstOrNull { it.isNotBlank() }?.trim() ?: state.partial
+    val last = results.firstOrNull { it.isNotBlank() }?.let { VoicePolish.stripSpeakerLabels(it.trim()) } ?: state.partial
     return joinSpoken(state.committed, last).takeIf { it.isNotBlank() }
 }
 
@@ -132,8 +132,8 @@ fun finalText(state: VoiceState, results: List<String>): String? {
  * repeats what is already there, or re-sends the whole dictation from its start, adds nothing new.
  */
 fun joinSpoken(heard: String, words: String): String {
-    val a = heard.trim()
-    val b = words.trim()
+    val a = VoicePolish.stripSpeakerLabels(heard.trim())
+    val b = VoicePolish.stripSpeakerLabels(words.trim())
     return when {
         a.isEmpty() -> b
         b.isEmpty() -> a

@@ -107,6 +107,8 @@ class ToolExecutor(
     private val learnLive: Boolean = true,
     /** The user's PC remote agent (Settings › PC 원격제어); null = not set up, so its tools are not offered. */
     private val pc: com.phoneuse.pc.PcRemote? = null,
+    /** Settings › 금고 (the sealed vault on this phone); null in unit tests, so its tools are not offered there. */
+    private val vault: com.phoneuse.vault.VaultStore? = null,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
     /**
@@ -256,6 +258,7 @@ class ToolExecutor(
             jev = jev,
             learnLive = learnLive,
             pc = pc,
+            vault = vault,
         ),
     )
 

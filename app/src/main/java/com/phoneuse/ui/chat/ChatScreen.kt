@@ -358,7 +358,10 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showMenuButton) IconBtn(PuIcons.Menu, tr("Conversations", "대화 목록"), onMenu) else Spacer(Modifier.width(44.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            // The app's own mark sits at the top of the main screen, beside the model it is talking as.
+            com.phoneuse.ui.theme.DaisyLogo(size = 22.dp, description = null)
+            Spacer(Modifier.width(8.dp))
             val chipShape = RoundedCornerShape(20.dp)
             Row(
                 Modifier
@@ -397,7 +400,7 @@ private fun ProgressHeader(onStop: () -> Unit) {
         Modifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 12.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentDot()
+        com.phoneuse.ui.theme.DaisyLogo(size = 22.dp, description = null)
         Spacer(Modifier.width(10.dp))
         Text(tr("Operating another app", "다른 앱 조작 중"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
         Row(

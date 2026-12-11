@@ -8,9 +8,9 @@ import kotlinx.coroutines.delay
  * Scrolling a long list until the wanted item shows up, the way a person flicks through a marketplace feed.
  *
  * The model pays 2-4 seconds for every scroll it sends: one round trip per step. An item ten screens down then
- * costs half a minute and shows a stuttering list. Here the phone does the flicking itself: a smooth swipe, a
- * short wait for the list to finish gliding (120-200 ms), then a local read of the element tree that is matched
- * against the words asked for. The moment the item is there the scrolling stops and its element is returned, so
+ * costs half a minute and shows a stuttering list. Here the phone does the flicking itself at a steady rhythm of
+ * about 0.8-1 second an item: a quick smooth swipe, a short wait for the list to finish gliding, then a local read of
+ * the element tree that is matched against the words asked for. The moment the item is there the scrolling stops and its element is returned, so
  * the model's next call can tap it. Reaching a screen that does not move (two reads in a row) means the list has
  * ended, and the items passed are reported so the model can choose from them or change the query.
  *
@@ -18,8 +18,12 @@ import kotlinx.coroutines.delay
  * callbacks the controller supplies, so the whole search is unit-tested without a phone.
  */
 object ScrollUntil {
-    /** How long the list gets to finish gliding after one swipe before it is read again. */
-    const val SETTLE_MS = 160L
+    /**
+     * How long the list gets to finish gliding after one swipe before it is read again. Together with the scan swipe
+     * (170-220 ms) and the local read this makes one item about 0.8-1 second: continuous, without a stutter between
+     * items and without the long pause a model round trip would add.
+     */
+    const val SETTLE_MS = 650L
 
     /** Swipes a search may take before it gives the screen back. */
     const val DEFAULT_MAX_SWIPES = 12

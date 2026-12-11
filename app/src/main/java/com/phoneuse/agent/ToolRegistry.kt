@@ -53,6 +53,14 @@ internal object ToolRegistry {
             d.jev?.let { JevModule(it, d.device) },
             // The user's PC, when Settings › PC 원격제어 is set up: a task run there through Aside.
             d.pc?.let { PcAsideModule(it) },
+            // Settings › 금고: sign-ins and cards listed by metadata only, filled inside the phone.
+            if (d.vault != null && d.context != null) {
+                val store = d.vault
+                val appContext = d.context
+                VaultModule(store, d.device, VaultAsk { site, user -> com.phoneuse.vault.VaultPrompts.ask(appContext, site, user) })
+            } else {
+                null
+            },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

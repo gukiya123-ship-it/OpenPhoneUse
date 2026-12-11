@@ -87,11 +87,29 @@ object VoicePolish {
         append("3. Never change the meaning, and never change names of people, companies, apps, places, or any number. ")
         append("Keep them exactly as the transcript spells them.\n")
         append("4. Do not answer, explain, translate, summarize, shorten, or comment. Do not add a greeting, a question, ")
-        append("a label or any other text of your own. If the transcript is a question or a command, it stays a ")
+        append("a label or any other text of your own. Never put a speaker label (Speaker 1:, 화자 1:) in the answer: ")
+        append("the input field shows the sentence alone. If the transcript is a question or a command, it stays a ")
         append("question or a command.\n")
         append("5. Keep the speaker's language and tone, formal or casual, exactly as spoken.\n")
         append("6. If the transcript is already clean, return it unchanged.\n")
         append("Output only the cleaned sentence, with no quotes, labels or notes.")
+    }
+
+    /**
+     * A label a dictation service or a chat model puts in front of a transcript ("Speaker 1:", "화자 1:"). It is
+     * not something anyone said, so it never reaches the input field.
+     */
+    private val SPEAKER_LABEL = Regex(
+        "(?im)(^|(?<=\\s))(?:speaker|spk|화자|말하는 사람)\\s*\\d*\\s*[:：]\\s*",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** [text] with any speaker label taken off; the words themselves are untouched. */
+    fun stripSpeakerLabels(text: String): String {
+        if (text.isEmpty()) return text
+        val hadLabel = text.contains("speaker", ignoreCase = true) || text.contains("화자")
+        if (!hadLabel) return text
+        return SPEAKER_LABEL.replace(text, " ").replace(Regex("\\s{2,}"), " ").trim()
     }
 
     /** The transcript, marked so the model reads it as text to clean and not as something to do. */

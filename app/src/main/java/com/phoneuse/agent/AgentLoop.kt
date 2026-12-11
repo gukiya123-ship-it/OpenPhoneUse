@@ -143,7 +143,13 @@ class AgentLoop(
     private val model: ModelClient,
     private val executor: ToolExecutor,
     private val steering: SteeringQueue,
-    private val maxSteps: Int = 400,
+    /**
+     * How many steps one run may take. There is no cap by default ([Int.MAX_VALUE]): a long task runs until it is
+     * finished or the user stops it. The loop still watches for a run that is going in circles (see
+     * [STUCK_REPEAT_STEPS]) and tells the model to change its approach or check with the user, so "no limit" never
+     * means "no way out". Tests pass a small number to check the stop path.
+     */
+    private val maxSteps: Int = Int.MAX_VALUE,
     private val instructions: String = AgentPrompt.INSTRUCTIONS,
     private val appTips: (suspend (packageName: String) -> String?)? = null,
     /** Receives each step's [StepTimings] (logged to logcat by the app); null = not measured. */
@@ -695,6 +701,15 @@ class AgentLoop(
                 consecutiveFailures = if (failedStep) consecutiveFailures + 1 else 0
                 val sameScreen = result.screen != null && previousPrint != null && ScreenJournal.fingerprint(result.screen) == previousPrint
                 unchanged = if (sameScreen) unchanged + 1 else 0
+                // No step cap: a run that circles on one unchanged screen is the one case that could go on forever.
+                // Every [STUCK_REPEAT_STEPS] such steps the model is told plainly and pointed at the user.
+                if (unchanged > 0 && unchanged % STUCK_REPEAT_STEPS == 0) {
+                    input += InputItem.UserText(
+                        "The screen has not changed for $unchanged steps. Stop repeating what is not working: take a " +
+                            "different route (another element, the app's search, a deep link, another app) or call " +
+                            "ask_user to ask the user what to do now.",
+                    )
+                }
                 // The supervisor is told what the steps did, so its correction fits the worker's actual trouble.
                 if (call.name in ToolExecutor.DEVICE_TOOLS) harness?.observe(description, result.output, sameScreen)
                 val riskyStep = call.name in RiskJudge.JUDGED_TOOLS && call.argumentsJson.contains("\"risk\"")
@@ -809,14 +824,32 @@ class AgentLoop(
         }
     }
 
-    /** Adds the user's instructions sent while the run works, as user messages; they count as the user's words. */
+    /**
+     * Adds the user's instructions sent while the run works, as user messages; they count as the user's words.
+     *
+     * Every instruction is also kept for the rest of the run and given back as one list of everything asked so far,
+     * so an instruction sent at step 3 still holds at step 90: the run never treats an earlier addition as done just
+     * because the next one arrived, and it does not finish while something on the list is still open.
+     */
     private fun addSteering(input: MutableList<InputItem>) {
-        for (text in steering.drain()) {
+        val added = steering.drain()
+        if (added.isEmpty()) return
+        for (text in added) {
+            allSteering += text
             executor.userSaid(text)
             progress?.steering(text)
             input += InputItem.UserText(STEERING_PREFIX + text)
         }
+        if (allSteering.size > 1) {
+            input += InputItem.UserText(
+                STEERING_ALSO +
+                    allSteering.mapIndexed { i, t -> "${i + 1}) $t" }.joinToString(" "),
+            )
+        }
     }
+
+    /** Every instruction the user sent while this run was working, in the order it came. */
+    private val allSteering = ArrayList<String>()
 
     /** Characters of text and reasoning in [input] (images not counted), for the trim budget. */
     private fun inputSize(input: List<InputItem>): Int = textSize(input) + input.sumOf {
@@ -1170,8 +1203,8 @@ class AgentLoop(
 
         /**
          * Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. A long task
-         * runs over many steps, so a hiccup at the twentieth step must not end one: these limits are generous and the
-         * step limit ([maxSteps]) is what really bounds a run.
+         * runs over many steps, so a hiccup at the twentieth step must not end one: these limits are generous, and a
+         * run ends only by finishing, by the user stopping it, or by the unchanged-screen guard above.
          */
         private const val MAX_EMPTY_REPLIES = 4
         private const val MAX_CONTINUES = 12
@@ -1181,6 +1214,12 @@ class AgentLoop(
 
         /** Steps spent on the same sign-in screen before the model is told to change the approach or hand over. */
         private const val STUCK_ON_WALL_STEPS = 2
+
+        /**
+         * Steps in a row on an unchanged screen before the model is told again that nothing moves. The run has no
+         * step cap, so this is its guard against circling for ever (and the nudge to ask the user).
+         */
+        private const val STUCK_REPEAT_STEPS = 30
 
         /** A long task's progress line is sent to the user every this many steps. */
         private const val PROGRESS_EVERY_STEPS = 8
@@ -1208,6 +1247,9 @@ class AgentLoop(
         /** Never tipped: this app and the system UI. */
         val NO_TIP_PACKAGES = setOf("com.phoneuse", "com.android.systemui")
         const val STEERING_PREFIX = "User instruction: "
+        /** Sent with a new instruction: the whole list the run must still finish. */
+        const val STEERING_ALSO =
+            "All instructions of this task so far, every one of them still to be done before you finish: "
         const val OMITTED_SCREENSHOT = "[earlier screenshot omitted]"
 
         /** Added instead of an accepted finish when the screen does not show the result (see the finish check). */

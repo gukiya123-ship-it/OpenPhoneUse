@@ -41,20 +41,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * The app's mark where a plain badge is wanted: the daisy in a rounded square, tinted with the brand. Used beside
- * the daisy where a flower would be too soft (nothing yet — [DaisyLogo] and [DaisyAvatar] carry the brand now).
+ * The app's mark where a plain badge is wanted: the daisy on the deep-teal tile of the launcher icon, so the aqua
+ * petals read against it. Kept beside [DaisyLogo] and [DaisyAvatar], which carry the brand today.
  */
 @Composable
 fun BrandMark(size: Dp = 26.dp) {
-    val c = pu
     Box(
         Modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.34f))
-            .background(c.primary),
+            .background(DaisyMark.BACKDROP),
         contentAlignment = Alignment.Center,
     ) {
-        DaisyLogo(size = size * 0.72f)
+        DaisyLogo(size = size * 0.78f)
     }
 }
 

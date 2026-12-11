@@ -93,7 +93,10 @@ object MemorySecrets {
     fun statesRule(text: String): Boolean = ruleWord.containsMatchIn(text)
 
     private val ruleWord = Regex(
-        "앞으로|이제부터|앞으론|항상|매번|될\\s*때마다|할\\s*때마다|말고|대신|부터는|지\\s*마|만\\s*써|좋아해|싫어해",
+        "앞으로|이제부터|앞으론|항상|매번|될\\s*때마다|할\\s*때마다|말고|대신|부터는|지\\s*마|만\\s*써|좋아해|싫어해|" +
+            // A like or a dislike said plainly, and feedback on what was just done: kept so the next task does not
+            // repeat it ("그건 별로야", "이렇게 해 주면 좋겠어", "다음엔 짧게").
+            "별로|싫어|싫다|좋아|좋겠|편해|불편|거슬|귀찮|답답|만족|다음엔|다음\\s*부터|이렇게\\s*해|저렇게\\s*하지",
     )
 
     /** The masked form of one secret character. */

@@ -373,7 +373,9 @@ class OpenAiResponsesClientTest {
         assertEquals(2, on.size)
         val ws = on.map { it.jsonObject }.single { it["type"]!!.jsonPrimitive.content == "web_search" }
         assertEquals("true", ws["external_web_access"]!!.jsonPrimitive.content)
-        assertEquals(2, ws.size)
+        // The largest search context the hosted search can bring back.
+        assertEquals("high", ws["search_context_size"]!!.jsonPrimitive.content)
+        assertEquals(3, ws.size)
         client(webSearch = false).next("i", emptyList(), listOf(tool))
         val off = bodyOf(server.takeRequest())["tools"]!!.jsonArray
         assertTrue(off.none { it.jsonObject["type"]!!.jsonPrimitive.content == "web_search" })

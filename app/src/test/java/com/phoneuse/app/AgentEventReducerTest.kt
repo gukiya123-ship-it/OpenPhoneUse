@@ -87,9 +87,12 @@ class AgentEventReducerTest {
         assertEquals("웹 검색 완료 · 출처 3건 (map.naver.com, cau.ac.kr)", s.lines.last())
     }
 
-    @Test fun aLongSourceListNamesTheFirstFourSitesAndTheFullCount() {
-        val sources = (1..6).map { Citation("site $it", "https://site$it.example/page") }
-        assertEquals("웹 검색 완료 · 출처 6건 (site1.example, site2.example, site3.example, site4.example)", sourcesLine(sources))
+    @Test fun aLongSourceListNamesTheFirstSixSitesAndTheFullCount() {
+        val sources = (1..8).map { Citation("site $it", "https://site$it.example/page") }
+        assertEquals(
+            "웹 검색 완료 · 출처 8건 (site1.example, site2.example, site3.example, site4.example, site5.example, site6.example)",
+            sourcesLine(sources),
+        )
     }
 
     @Test fun noSourcesLeaveTheStateAlone() {

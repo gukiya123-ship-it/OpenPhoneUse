@@ -25,13 +25,14 @@ internal class WebModule(private val context: Context) : ToolModule {
     override val specs: List<ToolSpec> = listOf(
         ToolSpec(
             "web_read",
-            "Fetch a web page and return its readable text (title, headings, paragraphs), cut to max_chars. Use it " +
-                "to look something up without opening a browser tab.",
+            "Fetch a web page and return its readable text (title, summary, headings, paragraphs, list items), cut to " +
+                "max_chars. This is the first way to read anything on the web: it comes back as text in one step, with " +
+                "no browser tab and no taps. Read the two or three best sources of a search in full before answering.",
             schema(
                 required = listOf("url"),
                 props = mapOf(
                     "url" to prop("string", "An http or https address."),
-                    "max_chars" to prop("integer", "How much text to keep (default 6000, at most 20000)."),
+                    "max_chars" to prop("integer", "How much text to keep (default 16000, at most 60000). The whole article usually fits in the default."),
                 ),
             ),
         ),
@@ -74,7 +75,7 @@ internal class WebModule(private val context: Context) : ToolModule {
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         "web_read" -> {
             val url = args.str("url") ?: throw ArgException("url required")
-            val max = (args.int("max_chars") ?: 6000).coerceIn(500, 20000)
+            val max = (args.int("max_chars") ?: 16000).coerceIn(500, 60000)
             ToolResult(readPage(url, max), null, null, null)
         }
         "run_script" -> {
@@ -151,28 +152,54 @@ internal class WebModule(private val context: Context) : ToolModule {
         return out.toByteArray()
     }
 
-    /** The page as text: scripts, styles and tags removed, whitespace squeezed, the title kept at the top. */
+    /**
+     * The page as text: scripts, styles and tags removed, whitespace squeezed, with what makes the body readable kept
+     * — the title, the page's own description, headings marked as headings and list items with a dash, so a long
+     * article comes back as a page someone can read instead of one wall of words.
+     */
     private fun htmlToText(html: String): String {
-        val title = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .find(html)?.groupValues?.get(1)?.let(::unescape)?.trim()
+        fun firstGroup(pattern: String): String? =
+            Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                .find(html)?.groupValues?.get(1)?.let(::unescape)?.trim()?.takeIf { it.isNotEmpty() }
+
+        val title = firstGroup("<title[^>]*>(.*?)</title>")
+        // The page's own summary: what the search result (and the reader) is sold on.
+        val description = firstGroup("<meta[^>]+name=[\"']description[\"'][^>]*content=[\"']([^\"']{20,400})[\"']")
+            ?: firstGroup("<meta[^>]+property=[\"']og:description[\"'][^>]*content=[\"']([^\"']{20,400})[\"']")
         val withoutNoise = html
             .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             .replace(Regex("<noscript[^>]*>.*?</noscript>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")
             .replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), " ")
-            .replace(Regex("</(p|div|li|tr|h[1-6]|br)>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("<h([1-6])[^>]*>", RegexOption.IGNORE_CASE), "\n## ")
+            .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "\n- ")
+            .replace(Regex("<t[dh][^>]*>", RegexOption.IGNORE_CASE), " | ")
+            .replace(Regex("</(p|div|li|tr|h[1-6]|br|table|section|article)>", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
         val text = unescape(withoutNoise.replace(Regex("<[^>]+>"), " "))
+            .replace(Regex("#{3,}"), "##")
             .lineSequence()
             .map { it.replace(Regex("[ \\t\\u00A0]+"), " ").trim() }
-            .filter { it.isNotEmpty() }
+            // A heading marker left alone on its line (an empty <h2>) carries nothing.
+            .filter { it.isNotEmpty() && it != "##" && it != "-" && it != "|" }
             .joinToString("\n")
-        return if (title.isNullOrEmpty()) text else "$title\n\n$text"
+        return buildString {
+            if (!title.isNullOrEmpty()) append(title).append("\n\n")
+            if (!description.isNullOrEmpty() && !description.equals(title, ignoreCase = true)) {
+                append(description).append("\n\n")
+            }
+            append(text)
+        }.trim()
     }
 
     private fun unescape(text: String): String = text
         .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
         .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+        .replace(Regex("&#x([0-9a-fA-F]{1,6});")) { m -> codePoint(m.groupValues[1].toInt(16)) }
+        .replace(Regex("&#(\\d{1,7});")) { m -> codePoint(m.groupValues[1].toIntOrNull() ?: return@replace m.value) }
+
+    /** One numeric character reference as its character; the reference itself when it is not a valid code point. */
+    private fun codePoint(value: Int): String = runCatching { String(Character.toChars(value)) }.getOrNull() ?: ""
 
     /** Which interpreters the phone's own userland offers, and where the sandbox keeps its files. */
     private suspend fun sandboxInfo(): String = withContext(Dispatchers.IO) {
@@ -224,7 +251,7 @@ internal class WebModule(private val context: Context) : ToolModule {
     }
 
     private companion object {
-        const val MAX_BYTES = 2_000_000
+        const val MAX_BYTES = 4_000_000
         const val MAX_OUTPUT = 8000
         const val MAX_SCRIPT = 4000
     }

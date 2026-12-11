@@ -19,6 +19,7 @@ import com.phoneuse.connectors.Connectors
 import com.phoneuse.files.AttachmentStore
 import com.phoneuse.memory.SqliteMemoryStore
 import com.phoneuse.usage.UsageStore
+import com.phoneuse.usage.TokenStore
 import com.phoneuse.ui.chat.ConversationDrafts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,14 @@ object AppGraph {
     lateinit var runner: AgentRunner
         private set
     lateinit var usage: UsageStore
+        private set
+
+    /** Settings › 토큰 통계: tokens per model, day and task (tokens.db). */
+    lateinit var tokens: TokenStore
+        private set
+
+    /** Settings › 금고: sign-ins, cards and named secrets, sealed with the Keystore key. */
+    lateinit var vault: com.phoneuse.vault.VaultStore
         private set
 
     /** MCP servers and the Google connector; settings sealed in SettingsStore's encrypted secrets. */
@@ -205,11 +214,14 @@ object AppGraph {
             }
         }
         usage = UsageStore(app)
+        tokens = TokenStore(app)
+        vault = com.phoneuse.vault.VaultStore(app)
         memories = SqliteMemoryStore(app)
         connectors = Connectors(
             http,
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),
             log = { android.util.Log.w("Connectors", it) },
+            context = app,
         )
         runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors)
         // A run the previous process died in left its question unanswered: say so in that conversation.

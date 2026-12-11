@@ -87,4 +87,6 @@ class ToolDeps internal constructor(
     val learnLive: Boolean = true,
     /** The user's PC remote agent (Settings › PC 원격제어) for the pc_aside tools; null = not set up. */
     val pc: PcRemote? = null,
+    /** Settings › 금고, for the vault tools; null in unit tests and before the store exists. */
+    val vault: com.phoneuse.vault.VaultStore? = null,
 )

@@ -73,6 +73,47 @@ object Permissions {
     }
 
     /**
+     * "모든 권한 한 번에 켜기": with the app's own ADB connection (무선 디버깅 페어링) every switch is turned on from
+     * the shell user at once — accessibility, over other apps, all files, notification access, battery exemption and
+     * the runtime permissions this build declares. Without it nothing can be granted from inside the app, so this
+     * returns what is still missing and the screen opens those pages one by one instead.
+     */
+    suspend fun grantAll(context: Context): PermissionKey? {
+        val pkg = context.packageName
+        val missing = PermissionKey.entries.filter { !status(context, it).granted }
+        if (missing.isEmpty()) return null
+        if (!com.phoneuse.virtual.ShellAccess.isShellUser()) return missing.first()
+        val component = ComponentName(context, PhoneUseAccessibilityService::class.java).flattenToString()
+        val current = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val services = if (current.split(':').any { it.equals(component, ignoreCase = true) }) current else listOf(current, component).filter { it.isNotBlank() }.joinToString(":")
+        val listener = ComponentName(context, PhoneUseNotificationListener::class.java).flattenToString()
+        val listenersNow = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+        val listeners = if (listenersNow.contains(listener)) listenersNow else listOf(listenersNow, listener).filter { it.isNotBlank() }.joinToString(":")
+        val runtime = listOf(
+            android.Manifest.permission.POST_NOTIFICATIONS,
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.READ_CONTACTS,
+            android.Manifest.permission.READ_CALENDAR,
+            android.Manifest.permission.READ_SMS,
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            android.Manifest.permission.READ_MEDIA_IMAGES,
+        )
+        val script = buildString {
+            append("settings put secure enabled_accessibility_services '").append(services).append("'; ")
+            append("settings put secure accessibility_enabled 1; ")
+            append("settings put secure enabled_notification_listeners '").append(listeners).append("'; ")
+            append("appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow; ")
+            append("appops set ").append(pkg).append(" MANAGE_EXTERNAL_STORAGE allow; ")
+            append("dumpsys deviceidle whitelist +").append(pkg).append("; ")
+            for (permission in runtime) append("pm grant ").append(pkg).append(' ').append(permission).append(" 2>/dev/null; ")
+            append("echo done")
+        }
+        com.phoneuse.virtual.ShellAccess.exec(script, 20_000)
+        return PermissionKey.entries.firstOrNull { !status(context, it).granted }
+    }
+
+    /**
      * Opens the system screen for [key]; the first intent that resolves wins. The accessibility screen is reached
      * through Google Play's prominent disclosure first ([AccessibilityRequest]): this returns after putting the
      * notice on screen, and the notice's agree button opens the settings itself.

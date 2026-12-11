@@ -14,9 +14,14 @@ class StepEffortTest {
         assertEquals(StepEffort.MAX, StepEffort.normalize(" MAX "))
     }
 
-    @Test fun anOrdinaryStepNeverDropsBelowMedium() {
-        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW))
+    @Test fun anOrdinaryStepUsesWhatTheUserChose() {
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW))
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM))
+    }
+
+    @Test fun theSpeedSettingIsStillRaisedWhereAStepNeedsIt() {
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.LOW, recovering = true))
+        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.LOW, risky = true))
     }
 
     @Test fun recoveryAndAPlannedStartThinkHarder() {

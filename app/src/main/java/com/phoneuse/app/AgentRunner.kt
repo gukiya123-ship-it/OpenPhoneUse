@@ -798,6 +798,7 @@ class AgentRunner(
                     jev = jevJudge,
                     learnLive = settings.learnLive.first(),
                     pc = pcRemote,
+                    vault = AppGraph.vault,
                     // A step that did nothing or failed here is a hint for the next run in this app (see NegativeMemory).
                     onAvoid = if (policy.appTips) {
                         { lesson -> avoidNotes.add(lesson) }
@@ -915,8 +916,18 @@ class AgentRunner(
                         // And where the answer came from: how many sources, on which sites.
                         sourcesLine(event.sources)?.let { publishSearchStep(st.runSteps, it) }
                     }
-                    is AgentEvent.Usage ->
+                    is AgentEvent.Usage -> {
                         Log.i(TAG, "step=${event.step} in=${event.inputTokens} cached=${event.cachedTokens} out=${event.outputTokens} ms=${event.millis}")
+                        // Settings › 토큰 통계: the provider's own numbers, kept on the phone, by model and by the
+                        // request it belonged to.
+                        AppGraph.tokens.record(
+                            model = options.model,
+                            task = text,
+                            input = event.inputTokens,
+                            cached = event.cachedTokens,
+                            output = event.outputTokens,
+                        )
+                    }
                     is AgentEvent.Finished -> {
                         finishing = true
                         st.reply = WebSearch.stripMarks(event.summary)

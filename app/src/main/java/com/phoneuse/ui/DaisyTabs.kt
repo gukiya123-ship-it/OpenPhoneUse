@@ -18,6 +18,8 @@ internal enum class Screen(val tab: MainTab?) {
     MINE(MainTab.MINE),
     SETTINGS(null),
     USAGE(null),
+    TOKENS(null),
+    VAULT(null),
     MEMORY(null),
     CONNECTORS(null),
     DIGEST(null),

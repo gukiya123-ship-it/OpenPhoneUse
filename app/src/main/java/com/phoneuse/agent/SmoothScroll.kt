@@ -7,17 +7,18 @@ import kotlin.math.abs
 /**
  * How the agent scrolls: like a finger, never like a jump.
  *
- * A list that is moved with a real swipe of 22%-45% of its height, over 300-600 ms with an ease-out and a short
+ * A list that is moved with a real swipe of 22%-45% of its height, over 220-260 ms with an ease-out and a short
  * settle at the end (the controller draws it with three stroke segments, see `line()`), keeps the screen readable
- * while it moves and keeps a form's earlier choice where it was. Nothing here touches Android: the arithmetic is
+ * while it moves and keeps a form's earlier choice where it was. The curve is deliberately quick: it reads as one
+ * smooth glide rather than a jump, and a long list still moves in a couple of swipes. Nothing here touches Android: the arithmetic is
  * shared by the controller (which draws the strokes), the reveal-before-tap step (which brings an element that is
  * off-screen into the safe middle first) and the run's report (which says when a screen moved far more than asked).
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 420L
-    const val SWIPE_MS_MIN = 300L
-    const val SWIPE_MS_MAX = 600L
+    const val SWIPE_MS = 240L
+    const val SWIPE_MS_MIN = 220L
+    const val SWIPE_MS_MAX = 260L
 
     /** Share of the scrollable box one swipe moves: enough to see progress, never a whole page. */
     const val STEP_MIN = 0.22f
@@ -36,13 +37,13 @@ object SmoothScroll {
 
     /**
      * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): a little shorter than a single scroll and quicker, so
-     * the list glides on between reads without the picture stuttering (25%-38% of the viewport, 350-500 ms).
+     * the list glides on between reads without the picture stuttering (25%-38% of the viewport, 170-220 ms).
      */
     const val SCAN_STEP_MIN = 0.25f
     const val SCAN_STEP_MAX = 0.38f
     const val SCAN_STEP = 0.32f
-    const val SCAN_MS_MIN = 350L
-    const val SCAN_MS_MAX = 500L
+    const val SCAN_MS_MIN = 170L
+    const val SCAN_MS_MAX = 220L
 
     /** A smooth swipe to dispatch: where the finger starts and ends, how long it takes, and how it was chosen. */
     data class Stroke(
@@ -76,7 +77,7 @@ object SmoothScroll {
         return (remainingPx.toFloat() / viewportPx).coerceIn(STEP_MIN, STEP_MAX)
     }
 
-    /** How long that move takes: 300 ms for the shortest step, 600 ms for the longest. */
+    /** How long that move takes: 220 ms for the shortest step, 260 ms for the longest. */
     fun durationFor(fraction: Float): Long {
         val share = ((fraction - STEP_MIN) / (STEP_MAX - STEP_MIN)).coerceIn(0f, 1f)
         return (SWIPE_MS_MIN + share * (SWIPE_MS_MAX - SWIPE_MS_MIN)).toLong()
@@ -91,7 +92,7 @@ object SmoothScroll {
         return strokeAt(box, direction, f, durationFor(f))
     }
 
-    /** One swipe of a scan: 25%-38% of [box] over 350-500 ms, for scrolling on between local reads. */
+    /** One swipe of a scan: 25%-38% of [box] over 170-220 ms, for scrolling on between local reads. */
     fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
         val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
         val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
