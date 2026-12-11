@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -71,6 +72,8 @@ fun Composer(
     showMic: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
+    /** The 우선 button while a task runs: the words go in front of it, and the run comes back after them. */
+    onPriority: (() -> Unit)? = null,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     attachOpen: Boolean = false,
@@ -183,8 +186,13 @@ fun Composer(
                             size = ComposerMetrics.IconButton,
                         )
                     }
+                    // While a task runs the words can join it (추가) or go in front of it (우선): the two sit side by
+                    // side, so an urgent task is one tap away and never a Stop first.
                     if (running && hasText) {
-                        IconBtn(PuIcons.Send, tr("Send instruction", "지시 보내기"), onSend, tint = c.text, iconSize = 18.dp, size = ComposerMetrics.SendArrow)
+                        RunChoice(tr("Add", "추가"), tr("Add to the task in progress", "진행 중인 작업에 추가"), primary = false, onClick = onSend)
+                        if (onPriority != null) {
+                            RunChoice(tr("Priority", "우선"), tr("Do this first; the task in progress is held and comes back after it", "이 일을 먼저 해요. 하던 작업은 잠시 멈췄다가 이어서 해요"), primary = true, onClick = onPriority)
+                        }
                     }
                     if (running) StopCircle(onStop) else SendCircle(onSend, enabled = hasText || hasAttachments)
                 }
@@ -213,4 +221,24 @@ private fun AttachButton(open: Boolean, onClick: () -> Unit) {
             modifier = Modifier.size(if (open) 18.dp else 20.dp),
         )
     }
+}
+
+/** 추가 / 우선 while a task runs: a small pill that says which way the words go. */
+@Composable
+private fun RunChoice(label: String, hint: String, primary: Boolean, onClick: () -> Unit) {
+    val c = pu
+    Text(
+        label,
+        Modifier
+            .heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(if (primary) c.primary else c.sunken)
+            .clickable(role = Role.Button, onClickLabel = hint, onClick = onClick)
+            .semantics { contentDescription = hint }
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (primary) c.onPrimary else c.text,
+        maxLines = 1,
+    )
 }

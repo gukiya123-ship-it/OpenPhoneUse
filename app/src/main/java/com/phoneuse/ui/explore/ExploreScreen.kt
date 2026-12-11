@@ -83,7 +83,7 @@ object ExploreCatalog {
         )
     }
 
-    /** The id of the chip that shows everything; every other id is an app's. */
+    /** The id of the chip that shows everything; every other id is an app's or a situation's. */
     const val ALL = "all"
 
     /** One app's page of the screen: its name on a chip, and the errands this phone's owner asks it for. */
@@ -164,6 +164,65 @@ object ExploreCatalog {
         ),
     )
 
+    /** One everyday situation: its name on a chip, and the errands that fit it, whatever app they run in. */
+    data class Situation(val id: String, val label: String, val cards: List<Card>)
+
+    /**
+     * 상황별: the same one-tap ideas grouped the way a day is lived — the morning routine, getting somewhere, food
+     * and groceries, buying and selling second-hand, and the messages and plans that pile up. Every card is a whole
+     * order that runs on its tap and names no blank.
+     */
+    fun situations(): List<Situation> = listOf(
+        Situation(
+            id = "daily",
+            label = tr("Daily routine", "생활 루틴"),
+            cards = listOf(
+                card("daily:morning", tr("Brief me: today's schedule, weather and air", "오늘 일정·날씨·미세먼지 한 번에 알려줘"), tr("One short brief, in time order", "일정과 날씨, 공기질을 한 번에 정리해요")),
+                card("daily:assignments", tr("Line up this week's assignments and exams", "이번 주 남은 과제랑 시험 정리해 줘"), tr("From the school site and the calendar, by date", "학교 사이트와 캘린더에서 날짜순으로 모아요")),
+                card("daily:tonight", tr("Get me ready for tomorrow tonight", "자기 전에 내일 준비할 것 챙겨 줘"), tr("The bag list and the alarm, from tomorrow's plan", "내일 일정으로 준비물과 알람을 맞춰요")),
+                card("daily:focus", tr("Keep notifications quiet for 30 minutes", "30분 동안 알림 조용히 해 줘"), tr("Do Not Disturb for a stretch of focus", "집중하는 동안 방해 금지를 켜요")),
+            ),
+        ),
+        Situation(
+            id = "transit",
+            label = tr("Getting around", "교통·길찾기"),
+            cards = listOf(
+                card("transit:fastest", tr("Fastest way home right now", "지금 집까지 가장 빠른 길 알려줘"), tr("Naver Map's own route and time", "네이버지도 기준 경로와 걸리는 시간")),
+                card("transit:last", tr("When is the last train home?", "집에 가는 막차 시간 확인해 줘"), tr("The last subway and bus tonight", "오늘 밤 마지막 지하철·버스 시간을 봐요")),
+                card("transit:rain", tr("It's raining — call me a taxi", "비 오니까 택시 잡아 줘"), tr("A taxi to home, the fare shown first", "집으로 가는 택시를 요금부터 보여 주고 불러요")),
+                card("transit:parking", tr("Find parking near where I'm going", "갈 곳 근처 주차장 찾아줘"), tr("Lots nearby with space, and the price", "근처 주차장과 요금을 찾아요")),
+            ),
+        ),
+        Situation(
+            id = "food",
+            label = tr("Food and groceries", "배달·장보기"),
+            cards = listOf(
+                card("food:dinner", tr("Pick me a dinner that delivers here", "배달되는 저녁 메뉴 골라 줘"), tr("Open now, delivers here, not what I had lately", "지금 배달되는 곳에서 최근에 안 먹은 걸로")),
+                card("food:cart", tr("Put milk, eggs and water in the cart", "우유·계란·생수 장바구니에 담아 줘"), tr("The cheapest delivery option, paid by me", "가장 싼 배송 상품으로 담아 두고 결제는 내가")),
+                card("food:delivery", tr("Where is my food order?", "주문한 배달 어디쯤인지 확인해 줘"), tr("The rider's progress on the order out", "배달 중인 주문의 진행 상황을 봐요")),
+            ),
+        ),
+        Situation(
+            id = "used",
+            label = tr("Second-hand", "중고거래"),
+            cards = listOf(
+                card("used:price", tr("What should I ask for this used item?", "이 중고 물건 얼마에 올리면 좋을지 알려줘"), tr("Nearby asking prices for the same thing", "주변에 올라온 같은 물건 시세로")),
+                card("used:new", tr("Any new listings in my keywords?", "관심 키워드에 새 매물 올라왔는지 봐줘"), tr("New posts for what I saved, newest first", "저장한 키워드의 새 글을 최신순으로")),
+                card("used:reply", tr("Draft a reply to my buyers", "내 물건 채팅 답장 초안 써 줘"), tr("A polite answer, sent only if I say so", "보내지 않은 초안으로 채워 둬요")),
+            ),
+        ),
+        Situation(
+            id = "plans",
+            label = tr("Messages and plans", "메신저·일정"),
+            cards = listOf(
+                card("plans:unread", tr("Which unread messages need an answer?", "안 읽은 메시지 중 답장 필요한 것만 정리해 줘"), tr("Only the ones waiting on me, by person", "나를 기다리는 것만 사람별로 모아요")),
+                card("plans:week", tr("Put this week's plans on the calendar", "이번 주 약속 캘린더에 정리해 줘"), tr("From the chats, with day, time and place", "대화에서 날짜·시간·장소를 뽑아 등록해요")),
+                card("plans:taken", tr("Promises I made in chats", "카톡에서 내가 한 약속 찾아 줘"), tr("What I said I'd do, and to whom", "내가 하겠다고 한 일과 상대를 모아요")),
+                card("plans:alarm", tr("Set my alarm from tomorrow's first thing", "내일 첫 일정에 맞춰 알람 맞춰 줘"), tr("The alarm, plus when to leave", "알람과 집에서 나설 시간까지")),
+            ),
+        ),
+    )
+
     private fun card(id: String, title: String, detail: String): Card =
         Card(id = "app:$id", title = title, detail = detail, prompt = title)
 
@@ -227,9 +286,11 @@ fun ExploreScreen(
     val automations = ExploreCatalog.automations()
     val recent = ExploreCatalog.recent(conversations)
     val groups = ExploreCatalog.apps()
-    // The app whose page is open; ALL shows everything in the order below.
+    val situations = ExploreCatalog.situations()
+    // The page whose chip is picked (a situation or an app); ALL shows everything in the order below.
     var selected by rememberSaveable { mutableStateOf(ExploreCatalog.ALL) }
     val open = groups.firstOrNull { it.id == selected }
+    val openSituation = situations.firstOrNull { it.id == selected }
     val zone = java.time.ZoneId.systemDefault()
     LazyColumn(
         modifier.fillMaxWidth(),
@@ -261,13 +322,21 @@ fun ExploreScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 AppChip(tr("All", "전체"), selected == ExploreCatalog.ALL) { selected = ExploreCatalog.ALL }
+                for (situation in situations) {
+                    AppChip(situation.label, selected == situation.id) { selected = situation.id }
+                }
                 for (group in groups) {
                     AppChip(group.label, selected == group.id) { selected = group.id }
                 }
             }
         }
 
-        if (open != null) {
+        if (openSituation != null) {
+            item(key = "situation-label") {
+                SectionLabel(tr("${openSituation.label} · one tap each", "${openSituation.label} · 한 번 누르면 실행"), Modifier.padding(top = 6.dp))
+            }
+            items(openSituation.cards, key = { it.id }) { card -> AutomationCard(card) { onCard(card) } }
+        } else if (open != null) {
             item(key = "app-label") {
                 SectionLabel(tr("${open.label} · things to ask", "${open.label}에서 자주 하는 일"), Modifier.padding(top = 6.dp))
             }

@@ -53,10 +53,9 @@ import kotlin.math.roundToInt
 
 /**
  * The floating daisy over every app, drawn by the accessibility service with the same window type as the run
- * overlay. It is the way to give an order without opening the app: a tap opens the two buttons of the daisy — watch the
- * screen the task works on ([FloatingPreview]) and give an order in the chat (an activity of the app's own,
- * [BubbleAskActivity] — typing in it behaves like the chat; holding the row opens it listening and sends what is
- * said by itself). A second tap, or a tap outside it, folds the two buttons away again.
+ * overlay. It is the way to give an order without opening the app: a tap opens the daisy's one button — an order in
+ * the chat (an activity of the app's own, [BubbleAskActivity] — typing in it behaves like the chat; holding the row
+ * opens it listening and sends what is said by itself). A second tap, or a tap outside it, folds it away again.
  *
  * The run's own dock still owns the screen while the agent works, but the button does not go dead with it: it is
  * dimmed yet still opens its sheet while the run operates the phone, so an instruction or a correction typed
@@ -74,11 +73,10 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     private var dot: ComposeView? = null
     private var dotParams: WindowManager.LayoutParams? = null
 
-    /** The two buttons a tap unfolds, and the screen preview one of them opens. */
+    /** The button a tap unfolds. */
     private var menu: ComposeView? = null
     private var menuParams: WindowManager.LayoutParams? = null
     private val menuOwner = OverlayLifecycleOwner()
-    private val preview = FloatingPreview(service)
 
     private var busy = false
     private var capturing = false
@@ -137,7 +135,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         if (closed) return@onMain
         closed = true
         removeMenu()
-        preview.release()
         dot?.let { v -> runCatching { wm.removeView(v) } }
         dot = null
         dotParams = null
@@ -160,7 +157,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             BubbleAskActivity.closeIfOpen()
             removeMenu()
         }
-        preview.setAgentState(busy, capturing)
         // The run's touch blocker is added after these windows: put the menu back on top so its buttons still answer.
         if (busy && !wasBusy) {
             menu?.let { v -> menuParams?.let { p -> raise(v, p) } }
@@ -230,10 +226,6 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
             BubbleMenu(
                 at = at,
                 onDismiss = { removeMenu() },
-                onViewScreen = {
-                    removeMenu()
-                    preview.toggle()
-                },
                 onChat = {
                     removeMenu()
                     openPanel()
@@ -266,7 +258,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
     /**
      * Puts a window back above the run's touch blocker (the windows added last are on top): without this the
-     * blocker would swallow every touch meant for the menu or the preview while a task works.
+     * blocker would swallow every touch meant for the menu while a task works.
      */
     private fun raise(v: android.view.View, p: WindowManager.LayoutParams) {
         runCatching { wm.removeView(v) }
@@ -399,7 +391,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 
         /** The two-button menu's frame and the gap from the button. */
         const val MENU_W_DP = 178
-        const val MENU_H_DP = 116
+        const val MENU_H_DP = 74
         const val MENU_GAP_DP = 6
 
         /** Right edge, a little below the middle: out of the way of what most apps keep at the bottom. */

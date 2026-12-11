@@ -370,13 +370,22 @@ class VoiceRecognizer(
         }
     }
 
-    /** [text] as it should reach the input field: cleaned up when the setting and key allow it, unchanged otherwise. */
+    /**
+     * [text] as it should reach the input field: cleaned up when the setting and key allow it, unchanged otherwise —
+     * and with any speaker label taken off on every way out, including when no cleanup runs at all.
+     */
     private suspend fun polishNow(text: String): String {
+        val cleaned = runCatching { cleanedOrText(text) }.getOrNull() ?: text
+        return VoicePolish.stripSpeakerLabels(cleaned)
+    }
+
+    /** The cleanup itself: the words as recognised when the setting, the key or the server do not allow it. */
+    private suspend fun cleanedOrText(text: String): String {
         if (!VoicePolish.shouldPolish(text)) return text
         val config = runCatching { polish() }.getOrNull() ?: return text
         if (!config.usable) return text
         val raw = runCatching { polishClient.polish(config, text) }.getOrNull()
-        return VoicePolish.stripSpeakerLabels(VoicePolish.result(text, raw))
+        return VoicePolish.result(text, raw)
     }
 
     private fun emit(event: VoiceEvent) {

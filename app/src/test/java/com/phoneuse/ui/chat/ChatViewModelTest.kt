@@ -34,6 +34,7 @@ private class FakeRunner(private val repo: ChatRepository, private val scope: Co
     val fromCard = mutableListOf<Boolean>()
     val attached = mutableListOf<List<Attachment>>()
     val steered = mutableListOf<String>()
+    val prioritized = mutableListOf<String>()
     val answers = mutableListOf<Pair<Long, String>>()
     var stops = 0
 
@@ -73,6 +74,9 @@ private class FakeRunner(private val repo: ChatRepository, private val scope: Co
     }
 
     override fun steer(text: String): Boolean = !refuse && !refuseSteer && steered.add(text)
+
+    override fun prioritize(text: String): Boolean =
+        running.value && !refuse && prioritized.add(text)
 
     override fun stop() {
         stops++
@@ -658,5 +662,30 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertEquals(id, recreated.current.value)
         assertEquals(listOf<Pair<Long?, Long>>(null to id), moves)
+    }
+
+    @Test
+    fun thePriorityButtonHandsTheTextOverInsteadOfSteering() = runTest(UnconfinedTestDispatcher()) {
+        val (_, runner, vm) = setup()
+        vm.send("카톡 정리해 줘")
+        advanceUntilIdle()
+        assertTrue(runner.running.value)
+        // 우선: the run keeps going nowhere — the text becomes an urgent task that runs before it.
+        assertTrue(vm.prioritize("  택시 불러줘 "))
+        assertEquals(listOf("택시 불러줘"), runner.prioritized)
+        // It was not delivered as an addition to the run in progress.
+        assertTrue(runner.steered.isEmpty())
+    }
+
+    @Test
+    fun thePriorityButtonIsNotASendWhenNothingRuns() = runTest(UnconfinedTestDispatcher()) {
+        val (_, runner, vm) = setup()
+        assertFalse(vm.prioritize("택시 불러줘"))
+        assertTrue(runner.prioritized.isEmpty())
+        // Nor an empty line.
+        vm.send("일정 알려줘")
+        advanceUntilIdle()
+        assertFalse(vm.prioritize("   "))
+        assertTrue(runner.prioritized.isEmpty())
     }
 }

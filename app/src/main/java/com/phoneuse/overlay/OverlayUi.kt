@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -206,6 +207,8 @@ fun DockContent(
     focusClears: Int,
     onStop: () -> Unit,
     onSubmit: (DockCard?) -> Boolean,
+    /** The 우선 chip on the working field: the words become an urgent task; the run is held and comes back after it. */
+    onPriority: (String) -> Boolean = { false },
     onCardResult: (id: Long, result: String) -> Unit,
     onInputFocus: (Boolean) -> Unit,
     onVoice: () -> Unit = {},
@@ -287,6 +290,17 @@ fun DockContent(
         focusManager.clearFocus()
         // A paused run goes on with it: the dock folds back to its one line over the app's screen.
         if (state.paused) opened = false
+    }
+
+    // 우선: the words go in front of the run instead of into it; the run is held where it stands and comes back.
+    fun priority() {
+        if (state.card != null || draft.text.isBlank()) return
+        if (!onPriority(draft.text)) {
+            sendRefused = true
+            return
+        }
+        sendRefused = false
+        focusManager.clearFocus()
     }
 
     // A paused run gets its own bar: the state, Resume, Stop, and an instruction field that resumes with it.
@@ -388,6 +402,7 @@ fun DockContent(
                 onInputFocus = onInputFocus,
                 onVoice = onVoice,
                 onSend = { send() },
+                onPriority = { priority() },
                 sendRefused = sendRefused,
                 inputFocus = inputFocus,
                 onNeedKeyboard = { wantKeyboard = true },
@@ -479,6 +494,7 @@ private fun WorkCard(
     onInputFocus: (Boolean) -> Unit,
     onVoice: () -> Unit,
     onSend: () -> Unit,
+    onPriority: () -> Unit,
     sendRefused: Boolean,
     inputFocus: FocusRequester,
     onNeedKeyboard: () -> Unit,
@@ -516,6 +532,7 @@ private fun WorkCard(
                 onSend = onSend,
                 onStop = onStop,
                 onVoice = onVoice,
+                onPriority = onPriority.takeIf { card == null },
                 focusRequester = if (card == null) inputFocus else null,
                 onFocus = { focused ->
                     onInputFocus(focused)
@@ -950,6 +967,8 @@ private fun InputPill(
     onStop: () -> Unit,
     onFocus: (Boolean) -> Unit,
     onVoice: () -> Unit,
+    /** Null while a card is waiting (text then answers the card, it is not an order of its own). */
+    onPriority: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
 ) {
     val c = pu
@@ -986,6 +1005,23 @@ private fun InputPill(
             )
         }
         IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, iconSize = 20.dp, size = 40.dp)
+        // 우선: the same words, but in front of the work in progress (the run is held and comes back after it).
+        if (!stopInPill && text.isNotBlank() && onPriority != null) {
+            Text(
+                tr("Priority", "우선"),
+                Modifier
+                    .heightIn(min = 30.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(c.accentSoft)
+                    .clickable(role = Role.Button, onClickLabel = tr("Send as a priority task", "우선 작업으로 보내기"), onClick = onPriority)
+                    .semantics { contentDescription = tr("Send as a priority task", "우선 작업으로 보내기") }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = c.accentText,
+                maxLines = 1,
+            )
+        }
         if (stopInPill && text.isBlank()) {
             Box(
                 Modifier

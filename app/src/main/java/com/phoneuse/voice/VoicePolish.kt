@@ -97,20 +97,47 @@ object VoicePolish {
 
     /**
      * A label a dictation service or a chat model puts in front of a transcript ("Speaker 1:", "화자 1:"). It is
-     * not something anyone said, so it never reaches the input field.
+     * not something anyone said, so it never reaches the input field. The label comes in many shapes — `[Speaker 0]:`,
+     * `(Speaker 1)`, `Speaker_0:`, `Speaker A:`, `Speaker 1 -`, `SPK 2`, `화자1)` — and every one of them is taken
+     * off. A bare word with no number, colon, dash or bracket ("a Bluetooth speaker") is a word the user said and
+     * stays.
      */
-    private val SPEAKER_LABEL = Regex(
-        "(?im)(^|(?<=\\s))(?:speaker|spk|화자|말하는 사람)\\s*\\d*\\s*[:：]\\s*",
-        RegexOption.IGNORE_CASE,
+    private val SPEAKER_LABELS: List<Regex> = listOf(
+        // A bracketed label, with or without a colon after it: [Speaker 0]:, (Speaker 1), （화자 2）
+        Regex(
+            "[\\[\\(（]\\s*(?:speaker|spk|화자|말하는\\s*사람)\\s*(?:[_\\s-]*[0-9a-z]{1,3})?\\s*[\\]\\)）]\\s*[:：\\-–—]?\\s*",
+            RegexOption.IGNORE_CASE,
+        ),
+        // A label followed by a colon or a dash: Speaker 1:, Speaker_0:, Speaker A:, Speaker 1 -, 화자 1:
+        Regex(
+            "(?:^|(?<=\\s))(?:speaker|spk|화자|말하는\\s*사람)\\s*(?:[_\\s-]*[0-9a-z]{1,3})?\\s*(?::|：|[-–—])\\s*",
+            RegexOption.IGNORE_CASE,
+        ),
+        // A label and its number on their own, no punctuation: Speaker 1, SPK 2, 화자1 (a line of its own)
+        Regex(
+            "(?:^|(?<=\\s))(?:speaker|spk|화자)\\s*[_\\s-]*\\d{1,2}(?=\\s|$)",
+            RegexOption.IGNORE_CASE,
+        ),
+        // The same with a closing bracket only: 화자1), Speaker 2)
+        Regex(
+            "(?:^|(?<=\\s))(?:speaker|spk|화자)\\s*[_\\s-]*\\d{1,2}\\s*[\\)）]",
+            RegexOption.IGNORE_CASE,
+        ),
     )
 
     /** [text] with any speaker label taken off; the words themselves are untouched. */
     fun stripSpeakerLabels(text: String): String {
         if (text.isEmpty()) return text
-        val hadLabel = text.contains("speaker", ignoreCase = true) || text.contains("화자")
+        val hadLabel = text.contains("speaker", ignoreCase = true) || text.contains("spk", ignoreCase = true) ||
+            text.contains("화자") || text.contains("말하는")
         if (!hadLabel) return text
-        return SPEAKER_LABEL.replace(text, " ").replace(Regex("\\s{2,}"), " ").trim()
+        var out = text
+        for (label in SPEAKER_LABELS) out = label.replace(out, " ")
+        return out.replace(Regex("[ \\t]{2,}"), " ").replace(Regex("^[ \\t]+|[ \\t]+$", RegexOption.MULTILINE), "").trim()
     }
+
+    /** Whether [text] still carries a speaker label (by any of the shapes above). */
+    fun hasSpeakerLabel(text: String): Boolean = SPEAKER_LABELS.any { it.containsMatchIn(text) }
 
     /** The transcript, marked so the model reads it as text to clean and not as something to do. */
     fun userMessage(text: String): String = "Transcript:\n\"\"\"\n${text.trim()}\n\"\"\""

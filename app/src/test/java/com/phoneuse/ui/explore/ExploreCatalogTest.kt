@@ -113,6 +113,39 @@ class ExploreCatalogTest {
         }
     }
 
+    @Test fun theEverydaySituationsEachHaveTheirOwnPage() {
+        val situations = ExploreCatalog.situations()
+        // The five situations a day is lived in, each with its own chip.
+        assertEquals(listOf("daily", "transit", "food", "used", "plans"), situations.map { it.id })
+        for (situation in situations) {
+            assertTrue(situation.label.isNotBlank())
+            assertTrue("${situation.label} needs ideas", situation.cards.size >= 3)
+            assertEquals(situation.cards.size, situation.cards.map { it.id }.toSet().size)
+            for (card in situation.cards) {
+                assertTrue(card.title.isNotBlank())
+                assertTrue(card.detail.isNotBlank())
+                assertFalse(card.routine)
+                // A whole order: its tap runs it, and it names no blank only the user could fill.
+                assertEquals(card.title, ExploreCatalog.Tap.RUN, ExploreCatalog.tapAction(card))
+                assertFalse(card.prompt, ExploreCatalog.needsComposer(card.prompt))
+            }
+        }
+        // No situation offers the same order twice, nor one the app pages or the two first sections already offer.
+        val prompts = situations.flatMap { it.cards }.map { it.prompt }
+        assertEquals(prompts.size, prompts.toSet().size)
+        val elsewhere = (ExploreCatalog.now() + ExploreCatalog.automations()).flatMap { listOf(it.prompt) } +
+            ExploreCatalog.apps().flatMap { it.cards }.map { it.prompt }
+        for (prompt in prompts) assertFalse(prompt, prompt in elsewhere)
+        // The chips stay one list of ids: a situation's id never shadows an app's.
+        assertTrue(situations.none { s -> ExploreCatalog.apps().any { it.id == s.id } })
+    }
+
+    @Test fun theIdeasTabStillHasItsApps() {
+        // The app pages the last build added stay exactly as they were.
+        assertEquals(7, ExploreCatalog.apps().size)
+        assertEquals(ExploreCatalog.ALL, "all")
+    }
+
     @Test fun recentTasksAreNewestFirstOnePerTopicAndLimited() {
         val conversations = listOf(
             Conversation(5, "택배 조회", 500),

@@ -48,6 +48,9 @@ interface ChatRunner {
         attachments: List<Attachment> = emptyList(),
     ): Boolean
     fun steer(text: String): Boolean
+
+    /** The user's urgent task while a run is going: that run is held and comes back after it. False if nothing runs. */
+    fun prioritize(text: String): Boolean = false
     fun stop()
 
     /** Stops the run and returns once it has fully ended (its last writes done). */
@@ -76,6 +79,7 @@ fun AgentRunner.asChatRunner(): ChatRunner {
         override fun send(conversationId: Long?, text: String, fromCard: Boolean, attachments: List<Attachment>) =
             (if (fromCard) Source.CARD else Source.APP).let { source -> runner.send(conversationId, text, source, source.allowed(attachments)) }
         override fun steer(text: String) = runner.steer(text)
+        override fun prioritize(text: String) = runner.prioritize(text, runner.activeConversation.value)
         override fun stop() = runner.stop()
         override suspend fun stopAndWait() = runner.stopAndWait()
         override fun answer(cardId: Long, text: String) = runner.chatGate.answer(cardId, text)
@@ -381,6 +385,23 @@ class ChatViewModel(
         if (t.isEmpty()) return false
         if (runner.card.value != null) return false
         return if (runner.running.value) send(t) else startCardPrompt(t)
+    }
+
+    /**
+     * The composer's 우선 button while a run is going: the text becomes an urgent task, the run in progress is held
+     * where it stands, and it comes back by itself once the urgent task has ended. False when nothing is running
+     * (the caller then sends the text the usual way) or a question card elsewhere keeps the words in the composer.
+     */
+    fun prioritize(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (!runner.running.value) return false
+        val open = runner.card.value
+        if (open != null && !open.belongsTo(_current.value)) return false
+        val target = runner.activeConversation.value
+        val held = runner.prioritize(t)
+        if (held && !isHere(true, target, _current.value, following.value) && target != null) select(target)
+        return held
     }
 
     fun answer(cardId: Long, text: String) = runner.answer(cardId, text)

@@ -24,12 +24,12 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.phoneuse.i18n.tr
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -172,9 +172,11 @@ internal fun DrawScope.drawDaisy(face: Boolean = true) {
 }
 
 /**
- * The same flower while a task runs: each of the seven petals keeps its own piece of the outline and turns around
- * the flower's centre, its neighbours a moment apart, so the flower ripples and fans instead of spinning as one
- * piece. The face is drawn last and covers where the petals meet, so nothing of their inner edges shows.
+ * The same flower while a task runs. Each of the seven petals is a shape of its own, hinged at its own base (not at
+ * the flower's centre), so every petal turns on its own axis: as the wave reaches it, it leans around its base and
+ * turns edge-on (its width narrows the way a petal turned away from you does), then falls back. The seven are a
+ * seventh of the loop apart, so the flower ripples petal by petal instead of turning as one piece. The face is drawn
+ * last and covers the bases, so nothing of the hinges shows.
  *
  * [phase] is the loop's position in radians (any value; a full turn repeats the effect).
  */
@@ -182,33 +184,110 @@ internal fun DrawScope.drawDaisyTurning(phase: Float, face: Boolean = true) {
     val side = size.minDimension
     if (side <= 0f) return
     val center = Offset(size.width / 2f, size.height / 2f)
-    val g = DaisyMark.GEO
-    val r = side * g.faceRadius
-    val n = DaisyMark.OUTLINE.size
-    val petals = DaisyMark.PETAL_COUNT
-    val per = (n + petals - 1) / petals
-
-    fun edgePoint(i: Int): Offset {
-        val a = Math.toRadians((i % n) * 360.0 / n)
-        val d = DaisyMark.edge(i) * r
-        return Offset(center.x + (d * cos(a)).toFloat(), center.y - (d * sin(a)).toFloat())
-    }
-
-    for (p in 0 until petals) {
-        // Each petal leans by its own share of the loop: the seven of them make one slow wave around the flower.
-        val wobble = sin(phase + p * TWO_PI / petals) * PETAL_SWAY_DEG
-        rotate(degrees = wobble, pivot = center) {
-            val petal = Path()
-            petal.moveTo(center.x, center.y)
-            for (i in p * per..minOf(n, (p + 1) * per)) {
-                val pt = edgePoint(i)
-                petal.lineTo(pt.x, pt.y)
-            }
-            petal.close()
-            drawPath(petal, DaisyMark.PETAL)
+    val r = side * DaisyMark.GEO.faceRadius
+    for (p in 0 until DaisyMark.PETAL_COUNT) {
+        // The petal's own outline, placed: a rounded curve through its edge points, closed at its base, so a petal
+        // turned edge-on reads as a narrow petal instead of a spike.
+        val points = DaisyPetals.outline(p).map { DaisyPetals.place(it, p, phase, center, r) }
+        val petal = Path()
+        petal.moveTo(points.first().x, points.first().y)
+        for (i in 1 until points.size) {
+            val at = points[i]
+            val next = points.getOrElse(i + 1) { points.first() }
+            val mid = midpoint(at, next)
+            petal.quadraticTo(at.x, at.y, mid.x, mid.y)
         }
+        petal.close()
+        drawPath(petal, DaisyMark.PETAL)
     }
     drawDaisyFace(r, center, face)
+}
+
+/**
+ * How the seven petals move while a task runs, as arithmetic apart from the canvas so it can be checked without a
+ * device. Every petal has the same shape (its own slice of [DaisyMark.OUTLINE], in the flower's own coordinates),
+ * a hinge at [PIVOT] face radii from the centre along the middle of its slice, and a place in the wave
+ * ([offset] = a seventh of the loop per petal). Its lean and its turn come from the same angle, so a petal that is
+ * leaning furthest is also the one turned most edge-on — a petal twisting about its own axis.
+ */
+internal object DaisyPetals {
+
+    /** Where a petal is hinged, in face radii from the flower's centre along the petal's middle: just inside the
+     *  face's edge, so every petal turns from its root and the face still covers where the roots meet. */
+    const val PIVOT = 0.95f
+
+    /** The furthest a petal leans around its hinge, either side, in radians (about 19°). */
+    const val LEAN = 0.34f
+
+    /** How narrow a petal looks when it is turned furthest away (share of its width). */
+    const val NARROW = 0.30f
+
+    /** The angle a petal's middle points at, counterclockwise from 3 o'clock, in degrees: a seventh of a turn each. */
+    fun middle(index: Int): Float = (index + 0.5f) * 360f / DaisyMark.PETAL_COUNT
+
+    /** About how many outline samples a petal takes (the last one may take one more). */
+    fun slice(): Int = DaisyMark.OUTLINE.size / DaisyMark.PETAL_COUNT
+
+    /**
+     * The sample indices of petal [index], first to last: the slices tile the outline, and their ends are shared so
+     * neighbouring petals meet at the edge instead of leaving a hairline gap.
+     */
+    fun samples(index: Int): IntRange {
+        val n = DaisyMark.OUTLINE.size
+        val start = index * n / DaisyMark.PETAL_COUNT
+        val end = minOf(n, (index + 1) * n / DaisyMark.PETAL_COUNT)
+        return start..end
+    }
+
+    /** This petal's share of the loop: the seven offsets are a seventh of a turn apart. */
+    fun offset(index: Int): Float = index * TWO_PI / DaisyMark.PETAL_COUNT
+
+    /** How far petal [index] leans around its hinge at [phase], in radians. */
+    fun lean(index: Int, phase: Float): Float = sin(phase + offset(index)) * LEAN
+
+    /** How wide petal [index] looks at [phase]: full when it faces you, [NARROW] when it is turned edge-on. */
+    fun width(index: Int, phase: Float): Float = NARROW + (1f - NARROW) * abs(cos(phase + offset(index)))
+
+    /**
+     * Petal [index]'s outline in the flower's own coordinates (the centre at 0, +y down): its hinge at the origin,
+     * the slice's edge points, and back to the hinge to close it.
+     */
+    fun outline(index: Int): List<Offset> {
+        val r = 1f
+        val a = Math.toRadians(middle(index).toDouble())
+        val u = Offset(cos(a).toFloat(), -sin(a).toFloat())
+        val v = Offset(sin(a).toFloat(), cos(a).toFloat())
+        val pivot = Offset(u.x * PIVOT * r, u.y * PIVOT * r)
+        val points = ArrayList<Offset>(slice() + 2)
+        points.add(pivot)
+        for (i in samples(index)) {
+            val angle = Math.toRadians((i % DaisyMark.OUTLINE.size) * 360.0 / DaisyMark.OUTLINE.size)
+            val d = DaisyMark.edge(i) * r
+            points.add(Offset((d * cos(angle)).toFloat(), -(d * sin(angle)).toFloat()))
+        }
+        return points
+    }
+
+    /**
+     * Where [point] (in the flower's own coordinates) lands on a canvas whose centre is [center] and whose face
+     * radius is [r]: petal [index]'s lean and turn at [phase] applied around its hinge, then scaled out.
+     */
+    fun place(point: Offset, index: Int, phase: Float, center: Offset, r: Float): Offset {
+        val a = Math.toRadians(middle(index).toDouble())
+        val u = Offset(cos(a).toFloat(), -sin(a).toFloat())
+        val v = Offset(sin(a).toFloat(), cos(a).toFloat())
+        // The point in the petal's own frame: along its middle, and across it.
+        val along = point.x * u.x + point.y * u.y
+        val across = (point.x * v.x + point.y * v.y) * width(index, phase)
+        val dx = along - PIVOT
+        val angle = lean(index, phase).toDouble()
+        val turnedAlong = (dx * cos(angle) - across * sin(angle) + PIVOT).toFloat()
+        val turnedAcross = (dx * sin(angle) + across * cos(angle)).toFloat()
+        return Offset(
+            center.x + (u.x * turnedAlong + v.x * turnedAcross) * r,
+            center.y + (u.y * turnedAlong + v.y * turnedAcross) * r,
+        )
+    }
 }
 
 /** The cream face with its eyes and smile, or just the disc when [face] is false. */
@@ -235,8 +314,7 @@ private fun DrawScope.drawDaisyFace(r: Float, center: Offset, face: Boolean) {
     )
 }
 
-/** One slow ripple of the petals: how far (degrees) a petal leans either side of its place. */
-private const val PETAL_SWAY_DEG = 7f
+/** One slow ripple of the petals; see [DaisyPetals] for how far each one leans. */
 private const val TWO_PI = (2 * Math.PI).toFloat()
 
 private fun midpoint(a: Offset, b: Offset): Offset = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
@@ -244,9 +322,9 @@ private fun midpoint(a: Offset, b: Offset): Offset = Offset((a.x + b.x) / 2f, (a
 /**
  * The daisy mark. Pass [description] where it is the only label (a button); leave it null when a name is beside it.
  *
- * [spinning] makes the petals turn while a task runs (one slow wave, [PETAL_SWAY_DEG] each side of their place, the
- * seven of them a moment apart); still, the drawing is exactly the mark. It is the effect on the floating button
- * while Daisy works — idle, the flower does not move.
+ * [spinning] makes the petals turn while a task runs: each of the seven leans around its own hinge and turns
+ * edge-on as the wave reaches it ([DaisyPetals]), a seventh of the loop apart; still, the drawing is exactly the
+ * mark. It is the effect on the floating button while Daisy works — idle, the flower does not move.
  */
 @Composable
 fun DaisyLogo(

@@ -24,6 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +43,9 @@ import com.phoneuse.ui.theme.FastTag
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.usage.TokenStore
+import com.phoneuse.usage.TokenSummary
+import com.phoneuse.usage.tokenCount
 
 /** Which permission a status row is about; the tap opens that system screen. */
 enum class DaisyCheckKey { ACCESSIBILITY, OVERLAY, NOTIFICATIONS }
@@ -102,6 +108,32 @@ object DaisyStatus {
     /** "3개 중 1개" for the routines line (how many are switched on). */
     fun onOf(on: Int, all: Int): String = tr("$on of $all on", "${all}개 중 ${on}개 켜짐")
 
+    /** The assistant row: whether this app is the phone's default digital assistant. */
+    fun assistantLine(held: Boolean): String = if (held) {
+        tr("Set · call it with the side button", "지정됨 · 측면 버튼으로 불러요")
+    } else {
+        tr("Not set · tap to choose Daisy", "지정 안 됨 · 눌러서 데이지를 골라요")
+    }
+
+    /** The vault row: how many sign-ins, cards and secrets are kept, or what the vault is for. */
+    fun vaultLine(count: Int): String = if (count > 0) {
+        tr("$count saved · sign-ins, cards, secrets", "${count}개 저장됨 · 로그인·카드·비밀값")
+    } else {
+        tr("Sign-ins and cards Daisy fills in for you", "데이지가 대신 채워 넣는 로그인·카드")
+    }
+
+    /** The token row: today's calls and tokens, or that nothing has been used yet. */
+    fun usageLine(calls: Int, tokens: Long): String = if (calls <= 0) {
+        tr("Nothing used today", "오늘 쓴 기록이 없어요")
+    } else {
+        tr("Today $calls calls · ${tokenCount(tokens)}", "오늘 ${calls}회 · ${tokenCount(tokens)}")
+    }
+
+    /** The connectors row: what is connected, or what a connector is. */
+    fun connectorsLine(summary: String): String = summary.ifEmpty {
+        tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버")
+    }
+
     /** The model line: the name the app is set to, plus "빠름" when fast mode is on. */
     fun modelLine(model: String, fast: Boolean): String =
         model.ifBlank { tr("Automatic", "자동") } + if (fast) " · " + tr("Fast", "빠름") else ""
@@ -119,7 +151,20 @@ fun DaisyMineScreen(
     checks: List<DaisyCheck>,
     counts: DaisyCounts,
     versionName: String,
+    /** Whether this app is the phone's default digital assistant (side button). */
+    assistantHeld: Boolean,
+    /** The vault's size and the connectors' one-line summary, as the settings screen shows them. */
+    vaultCount: Int,
+    connectorsSummary: String,
+    /** What each model call cost; the hub shows today's call count and tokens. */
+    tokens: TokenStore,
     onFix: (DaisyCheckKey) -> Unit,
+    /** "한 번에 켜기": turns every missing switch on through the app's own ADB connection. */
+    onGrantAll: () -> Unit,
+    onOpenAssistant: () -> Unit,
+    onOpenVault: () -> Unit,
+    onOpenConnectors: () -> Unit,
+    onOpenTokens: () -> Unit,
     onOpenModel: () -> Unit,
     onOpenRoutines: () -> Unit,
     onOpenMemory: () -> Unit,
@@ -127,6 +172,8 @@ fun DaisyMineScreen(
     onOpenUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tokenVersion by tokens.version.collectAsState()
+    val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.summary() }
     val c = pu
     LazyColumn(
         modifier.fillMaxWidth(),
@@ -226,6 +273,21 @@ fun DaisyMineScreen(
                             )
                         }
                     }
+                    if (DaisyStatus.needsAttention(checks).isNotEmpty()) {
+                        Text(
+                            tr("Turn everything on at once", "한 번에 켜기"),
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(c.accentSoft)
+                                .clickable(role = Role.Button, onClickLabel = tr("Allow everything Daisy needs", "데이지에게 필요한 권한을 한 번에 허용"), onClick = onGrantAll)
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.accentText,
+                        )
+                    }
                 }
             }
         }
@@ -247,6 +309,41 @@ fun DaisyMineScreen(
                         DaisyStatus.onOf(counts.routinesOn, counts.routines),
                         Modifier.weight(1f).fillMaxHeight(),
                         onOpenRoutines,
+                    )
+                }
+            }
+        }
+
+        item(key = "links-label") { SectionLabel(tr("Connections and records", "연결과 기록")) }
+        item(key = "links") {
+            Card {
+                Column {
+                    LinkRow(
+                        PuIcons.Phone,
+                        tr("Default assistant", "기본 어시스턴트"),
+                        DaisyStatus.assistantLine(assistantHeld),
+                        onOpenAssistant,
+                    )
+                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
+                    LinkRow(
+                        PuIcons.Step,
+                        tr("Connectors", "커넥터"),
+                        DaisyStatus.connectorsLine(connectorsSummary),
+                        onOpenConnectors,
+                    )
+                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
+                    LinkRow(
+                        PuIcons.Lock,
+                        tr("Vault", "금고"),
+                        DaisyStatus.vaultLine(vaultCount),
+                        onOpenVault,
+                    )
+                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
+                    LinkRow(
+                        PuIcons.Lines,
+                        tr("Token usage", "토큰 사용량"),
+                        DaisyStatus.usageLine(usage.todayCalls, usage.todayInput + usage.todayOutput),
+                        onOpenTokens,
                     )
                 }
             }

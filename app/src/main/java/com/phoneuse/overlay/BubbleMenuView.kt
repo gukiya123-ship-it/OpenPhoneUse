@@ -39,9 +39,9 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 
 /**
- * The two buttons the floating button opens on a tap: watch the screen the task works on, and give an order in the
- * chat. Tapping the chat row opens the order sheet; holding it opens the same sheet already listening, and what is
- * said is sent by itself when the words end, without a second tap.
+ * What the floating button opens on a tap: one button for an order in the chat. Tapping it opens the order sheet;
+ * holding it opens the same sheet already listening, and what is said is sent by itself when the words end, without
+ * a second tap.
  *
  * The window behind it is as big as the usable screen so that a tap anywhere else — on the button itself included —
  * folds the two buttons away, the way a tap outside any other popup does. [at] is where they sit in it, in pixels.
@@ -50,7 +50,6 @@ import com.phoneuse.ui.theme.pu
 internal fun BubbleMenu(
     at: OverlayBox,
     onDismiss: () -> Unit,
-    onViewScreen: () -> Unit,
     onChat: () -> Unit,
     onSpeak: () -> Unit,
 ) {
@@ -76,11 +75,6 @@ internal fun BubbleMenu(
                 .padding(horizontal = 4.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            MenuRow(
-                PuIcons.Screen,
-                tr("Watch the working screen", "작업 중인 화면 보기"),
-                onClick = onViewScreen,
-            )
             MenuRow(
                 PuIcons.Lines,
                 tr("Give an order in chat", "채팅으로 명령하기"),

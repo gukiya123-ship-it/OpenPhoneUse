@@ -10,6 +10,7 @@ import android.util.Log
 import android.widget.Toast
 import com.phoneuse.agent.AgentEvent
 import com.phoneuse.agent.AgentLoop
+import com.phoneuse.agent.RunHandoff
 import com.phoneuse.agent.RunProgress
 import com.phoneuse.agent.SteeringQueue
 import com.phoneuse.agent.StopReason
@@ -289,6 +290,8 @@ class AgentRunner(
 
     @Volatile private var job: Job? = null
     @Volatile private var finishing = false
+    /** The urgent task a user put in front of the run in progress, and the run kept to come back to (see [prioritize]). */
+    private val handoff = RunHandoff()
     @Volatile private var steering: SteeringQueue? = null
     @Volatile private var session: OverlaySession? = null
 
@@ -329,6 +332,8 @@ class AgentRunner(
         suggested: Boolean = false,
         /** No "already running" toast: a routine firing in the background defers its run by itself. */
         quiet: Boolean = source == Source.ROUTINE,
+        /** Daisy's own follow-up (an urgent task, or the continuation of a paused one), not the user's next message. */
+        internal: Boolean = false,
     ): Boolean {
         if (source == Source.ASSIST && PhoneUseAccessibilityService.instance?.overlay == null) {
             if (!quiet) toast(if (running.value) tr("Already running", "이미 실행 중이에요") else NO_SERVICE)
@@ -353,6 +358,7 @@ class AgentRunner(
             val o = OverlaySession(
                 onStop = { stop() },
                 onSteer = { steerOrSend(it) },
+                onPriority = { prioritize(it) },
                 onPause = { pause() },
                 onResume = { resume() },
                 onHoldPause = { holdPause() },
@@ -364,6 +370,8 @@ class AgentRunner(
             scope.launch(start = CoroutineStart.LAZY) { run(conversationId, text, source, o, files, routine, suggested) }
                 .also { job = it }
         }
+        // The user's own new message takes the floor: a run kept for later is not brought back behind their back.
+        if (launched != null && !internal) handoff.clearHeld()
         if (launched == null) {
             // A run that was just stopped (or is writing its last reply) still holds the slot for a moment, and its
             // report is being written: a message the user sent in that moment waits for it instead of being lost.
@@ -392,12 +400,16 @@ class AgentRunner(
                 // Ended, failed or stopped: the silence, session and wake lock go with it, at once.
                 KeepAlive.release(context, KEEP_ALIVE_RUN)
             }
+            // The slot is free: an urgent task the user gave mid-run runs now, and the paused run comes back after it.
+            startHandoff()
         }
         launched.start()
         return true
     }
 
     fun stop() {
+        // A Stop is final: an urgent task not yet started and a run kept for later go with it.
+        handoff.clear()
         job?.cancel()
     }
 
@@ -526,6 +538,43 @@ class AgentRunner(
             return true
         }
         return send(conversationId, said, source, suggested = suggested)
+    }
+
+    /**
+     * The user's urgent task, typed while a run is going: that run is held where it stands (its request and what it
+     * had already done are kept), the urgent task runs from now to its end, and the held run is picked up again by
+     * itself right after it. False when nothing is running (the caller then just sends the text as usual).
+     */
+    fun prioritize(text: String, conversationId: Long? = null): Boolean {
+        val said = text.trim()
+        if (said.isEmpty()) return false
+        if (finishing || job?.isActive != true) return false
+        val st = currentRun ?: return false
+        // Already holding for an urgent task: the second tap only replaces the words, never the held run.
+        if (st.suspended) return false
+        val request = st.request.ifBlank { _currentTask.value }
+        val summary = runCatching { st.runProgress?.summary() }.getOrNull().orEmpty()
+        if (!handoff.holdUrgent(said, conversationId ?: st.conversation, request, summary)) return false
+        st.suspended = true
+        toast(tr("That first — then I'll pick the paused task back up", "이 일을 먼저 하고, 잠시 멈춘 작업을 이어서 할게요"))
+        // Cancelled, not paused: the run ends at once (PauseGate would leave the urgent task waiting behind it).
+        job?.cancel()
+        return true
+    }
+
+    /**
+     * What the handoff owes, in its order: an urgent task the user gave mid-run starts now, and the run it put aside
+     * comes back right after. On an empty handoff this does nothing, which is the usual end of a run.
+     */
+    private fun startHandoff() = scope.launch {
+        val urgent = handoff.takeUrgent()
+        if (urgent != null) {
+            // The user's own message may have taken the floor in the instant the slot freed: then nothing is owed.
+            if (!send(urgent.conversationId, urgent.text, Source.APP, quiet = true, internal = true)) handoff.clear()
+            return@launch
+        }
+        val held = handoff.takeHeld() ?: return@launch
+        send(held.conversationId, RunHandoff.continuation(held), Source.APP, quiet = true, internal = true)
     }
 
     private suspend fun run(
@@ -980,7 +1029,7 @@ class AgentRunner(
             st.cancelled = true
             finishing = true
             val lost = st.serviceLost.get()
-            st.reply = reportReply(
+            st.reply = if (st.suspended && !lost) msg.held else reportReply(
                 st,
                 if (lost) StopReason.SERVICE_LOST else StopReason.STOPPED_BY_USER,
                 if (lost) msg.serviceLost else msg.cancelled,
@@ -1155,6 +1204,8 @@ class AgentRunner(
     /** One run's state, filled in by [runBody] and read by run()'s end; fields, not locals of the very large body. */
     private class RunState {
         @Volatile var cancelled = false
+        /** Held so an urgent task given mid-run could go first; its end is a hand-off, not a Stop. */
+        @Volatile var suspended = false
         @Volatile var conversation: Long? = null
         // The assistant reply stored when the run ends; null stores nothing.
         @Volatile var reply: String? = null
@@ -1405,6 +1456,7 @@ class AgentRunner(
         val noService: String = NO_SERVICE,
         val notSignedIn: String = NOT_SIGNED_IN,
         val cancelled: String = CANCELLED,
+        val held: String = HELD,
         val error: String = ERROR,
     )
 
@@ -1516,6 +1568,11 @@ class AgentRunner(
         val NO_SERVICE: String get() = tr("Please turn on the accessibility service", "접근성 서비스를 켜주세요")
         val NOT_SIGNED_IN: String get() = tr("Sign in or add an API key in Settings", "설정에서 로그인하거나 API 키를 넣어 주세요")
         val CANCELLED: String get() = tr("Stopped", "중단됨")
+        /** A run put aside for the user's urgent task: not a failure, and not the end of the work. */
+        val HELD: String get() = tr(
+            "Held here while I do the urgent task you gave me — I'll pick this up again as soon as it's done.",
+            "급한 작업을 먼저 하고 있을게요. 끝나면 이 일을 멈춘 데서부터 이어서 할게요.",
+        )
         val ERROR: String get() = tr("Something went wrong", "오류가 발생했어요")
     }
 }

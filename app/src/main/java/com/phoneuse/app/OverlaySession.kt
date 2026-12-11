@@ -34,6 +34,8 @@ import kotlinx.coroutines.withContext
 internal class OverlaySession(
     private val onStop: () -> Unit,
     private val onSteer: (String) -> Boolean,
+    /** The dock's 우선 chip: the words go in front of the run, which is held and picked up again after them. */
+    private val onPriority: (String) -> Boolean = { false },
     /** The user paused the run (button, or their own touch on the blocked screen). */
     private val onPause: () -> Unit = {},
     /** The user resumed the paused run. */
@@ -93,6 +95,7 @@ internal class OverlaySession(
         overlayGate = OverlayUserGate(manager)
         manager.onStop = onStop
         manager.onSteer = onSteer
+        manager.onPriority = onPriority
         manager.onPause = onPause
         manager.onResume = onResume
         manager.onHoldPause = onHoldPause
@@ -165,6 +168,7 @@ internal class OverlaySession(
         guarded("hide") { manager.hide() }
         manager.onStop = {}
         manager.onSteer = { false }
+        manager.onPriority = { false }
         manager.onHoldPause = { false }
         manager.onHoldResume = {}
         overlay = null

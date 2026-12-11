@@ -65,6 +65,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
 
     var onStop: () -> Unit = {}
     var onSteer: (String) -> Boolean = { false }
+    /** The 우선 chip on the working field: the words become an urgent task, the run is held and comes back after it. */
+    var onPriority: (String) -> Boolean = { false }
     /** Pause the run; the overlay then shows Resume and the screen is the user's again. */
     var onPause: () -> Unit = {}
     var onResume: () -> Unit = {}
@@ -282,6 +284,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                         }
                     }
                 },
+                onPriority = { text -> draft.submit { t -> onPriority(t) } },
                 onCardResult = { id, result -> onCardResult(id, result) },
                 onInputFocus = { setInputFocus(it) },
                 onVoice = { toggleVoice() },

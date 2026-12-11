@@ -721,8 +721,10 @@ private fun AppRoot(
         }
     }
 
-    // The phone's own answers for the hub's status card; read again when the app comes back from system settings.
-    val checks = remember(resumeTick) {
+    // The phone's own answers for the hub's status card; read again when the app comes back from system settings, and
+    // right after the hub's 한 번에 켜기 has switched something on.
+    var permissionTick by remember { mutableIntStateOf(0) }
+    val checks = remember(resumeTick, permissionTick) {
         val byKey = Permissions.check(context).associateBy { it.key }
         DaisyStatus.checks(
             accessibility = byKey[PermissionKey.ACCESSIBILITY]?.granted == true,
@@ -730,6 +732,7 @@ private fun AppRoot(
             notifications = byKey[PermissionKey.NOTIFICATIONS]?.granted == true,
         )
     }
+    val assistantHeld = remember(resumeTick, permissionTick) { Permissions.status(context, PermissionKey.ASSISTANT).granted }
     // What the hub counts; the stores are read on their own flows, not on every recomposition.
     val counts = remember(resumeTick, routineList, memories) {
         DaisyCounts(
@@ -975,6 +978,21 @@ private fun AppRoot(
                         checks = checks,
                         counts = counts,
                         versionName = com.phoneuse.BuildConfig.VERSION_NAME,
+                        assistantHeld = assistantHeld,
+                        vaultCount = AppGraph.vault.count(),
+                        connectorsSummary = connectorsSummary,
+                        tokens = AppGraph.tokens,
+                        onGrantAll = {
+                            scope.launch {
+                                val left = Permissions.grantAll(context)
+                                permissionTick++
+                                if (left != null) Permissions.open(context, left)
+                            }
+                        },
+                        onOpenAssistant = { Permissions.open(context, PermissionKey.ASSISTANT) },
+                        onOpenVault = { go(Screen.VAULT) },
+                        onOpenConnectors = { go(Screen.CONNECTORS) },
+                        onOpenTokens = { go(Screen.TOKENS) },
                         onFix = { key ->
                             when (key) {
                                 DaisyCheckKey.ACCESSIBILITY -> Permissions.open(context, PermissionKey.ACCESSIBILITY)

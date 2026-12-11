@@ -147,4 +147,46 @@ class VoicePolishTest {
         assertNull(out)
         assertTrue(System.currentTimeMillis() - started < 3_000)
     }
+
+    @Test
+    fun everyShapeOfSpeakerLabelIsTakenOff() {
+        // The forms a dictation service and a chat model actually write, all of them.
+        val cases = mapOf(
+            "Speaker 1: 내일 시간 돼?" to "내일 시간 돼?",
+            "[Speaker 0]: 내일 시간 돼?" to "내일 시간 돼?",
+            "(Speaker 1) 내일 시간 돼?" to "내일 시간 돼?",
+            "Speaker_0: 내일 시간 돼?" to "내일 시간 돼?",
+            "Speaker A: 내일 시간 돼?" to "내일 시간 돼?",
+            "Speaker 1 - 내일 시간 돼?" to "내일 시간 돼?",
+            "SPK 2: 내일 시간 돼?" to "내일 시간 돼?",
+            "Speaker 1\n내일 시간 돼?" to "내일 시간 돼?",
+            "화자 1: 내일 시간 돼?" to "내일 시간 돼?",
+            "화자1) 내일 시간 돼?" to "내일 시간 돼?",
+            "말하는 사람 2: 내일 시간 돼?" to "내일 시간 돼?",
+            "Speaker 1: 화자 2: 내일 시간 돼?" to "내일 시간 돼?",
+        )
+        for ((heard, wanted) in cases) assertEquals(heard, wanted, VoicePolish.stripSpeakerLabels(heard))
+        // The label in the middle of a dictation is not the user's words either.
+        assertEquals("내일 시간 돼? 그리고 모레는?", VoicePolish.stripSpeakerLabels("내일 시간 돼? Speaker 1: 그리고 모레는?"))
+    }
+
+    @Test
+    fun aWordThatOnlyLooksLikeALabelIsKept() {
+        // No number, colon or bracket: this is something the user said.
+        assertEquals("블루투스 speaker 연결해 줘", VoicePolish.stripSpeakerLabels("블루투스 speaker 연결해 줘"))
+        assertEquals("speaker 소리 키워 줘", VoicePolish.stripSpeakerLabels("speaker 소리 키워 줘"))
+        assertFalse(VoicePolish.hasSpeakerLabel("블루투스 speaker 연결해 줘"))
+        assertTrue(VoicePolish.hasSpeakerLabel("Speaker 1: 안녕"))
+        // Text without any label comes back untouched, byte for byte.
+        assertEquals("내일  시간   돼?", VoicePolish.stripSpeakerLabels("내일  시간   돼?"))
+    }
+
+    @Test
+    fun anUnwrittenAnswerThatCarriesALabelIsStillStrippedBeforeTheField() {
+        // The cleanup model sometimes repeats the label; the guard result keeps the sentence and drops the label.
+        val cleaned = VoicePolish.result("Speaker 1: 내일 시간 돼?", "내일 시간 돼?")
+        assertEquals("내일 시간 돼?", VoicePolish.stripSpeakerLabels(cleaned))
+        // And when no cleanup runs at all, the words as heard are still stripped.
+        assertEquals("내일 시간 돼?", VoicePolish.stripSpeakerLabels(VoicePolish.result("Speaker 1: 내일 시간 돼?", null)))
+    }
 }

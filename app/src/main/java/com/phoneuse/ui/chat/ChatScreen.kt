@@ -197,6 +197,14 @@ fun ChatScreen(
         }
     }
 
+    // 우선: the same words as a task in front of the one running; the run in progress is held and comes back after it.
+    // Falls through to a normal send when nothing is running (the run just ended) or a card elsewhere owns the words.
+    fun priority() {
+        val t = input.text
+        if (t.isBlank()) return
+        if (vm.prioritize(t)) onInput(TextFieldValue("")) else submit()
+    }
+
     val progress = layout == ChatPaneLayout.PROGRESS
     Column(modifier.fillMaxSize().background(c.bg)) {
         if (progress) {
@@ -333,6 +341,7 @@ fun ChatScreen(
                 // The mic stays while a task runs (and while it asks to confirm): a correction can be spoken too.
                 showMic = true,
                 onSend = { submit() },
+                onPriority = { priority() },
                 onStop = { vm.stop() },
                 focusRequester = focus,
                 attachOpen = attachOpen,

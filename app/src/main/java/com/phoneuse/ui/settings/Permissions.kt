@@ -67,9 +67,13 @@ object Permissions {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
 
+    /** Whether Daisy is the phone's default digital assistant: by the role where the phone has one, and by the
+     *  system's own secure setting (the assistant component) everywhere else. */
     private fun assistantHeld(context: Context): Boolean {
-        val rm = context.getSystemService(RoleManager::class.java) ?: return false
-        return rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+        val rm = context.getSystemService(RoleManager::class.java)
+        if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)) return true
+        val chosen = Settings.Secure.getString(context.contentResolver, "assistant").orEmpty()
+        return chosen.contains(context.packageName)
     }
 
     /**
@@ -143,10 +147,16 @@ object Permissions {
                 ),
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
             )
-            PermissionKey.ASSISTANT -> listOf(
-                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
-                Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-            )
+            PermissionKey.ASSISTANT -> buildList {
+                // The system's own "choose the default digital assistant" dialog first: it names Daisy and sets the
+                // role in one step. Older phones without the role fall back to the assistant settings screen.
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+                    add(rm.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
+                }
+                add(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                add(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            }
             PermissionKey.BATTERY -> listOf(
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg),
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),

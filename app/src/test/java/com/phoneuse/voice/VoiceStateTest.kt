@@ -239,4 +239,14 @@ class VoiceStateTest {
         assertEquals(VoiceLanguage.SYSTEM, voiceLanguageNow(null, read = { throw java.io.IOException() }))
         assertEquals(VoiceLanguage.SYSTEM, voiceLanguageNow(null, read = { delay(5_000); VoiceLanguage.KOREAN }, timeoutMs = 100))
     }
+
+    @Test fun aSpeakerLabelNeverShowsWhileTheWordsAreArriving() {
+        // The partial is drawn in the panel the moment it comes: the label is taken off there too.
+        val s = run(VoiceEvent.Start, VoiceEvent.Ready, VoiceEvent.Partial("Speaker 1: 내일"))
+        assertEquals("내일", s.partial)
+        val mid = s.reduce(VoiceEvent.Partial("Speaker 1: 내일 시간 돼?"))
+        assertEquals("내일 시간 돼?", mid.partial)
+        // A partial that is only a label leaves what was shown.
+        assertEquals("내일 시간 돼?", mid.reduce(VoiceEvent.Partial("Speaker 1:")).partial)
+    }
 }

@@ -99,8 +99,10 @@ fun VoiceState.reduce(event: VoiceEvent): VoiceState = when (event) {
     // The server take reports loudness directly (0..1), with no recognizer dB scale in between.
     is VoiceEvent.Amplitude -> if (listening) copy(level = event.level.coerceIn(0f, 1f)) else this
     is VoiceEvent.Partial -> if (listening || phase == VoicePhase.PROCESSING) {
-        // Some engines send an empty partial between words; keep what was shown.
-        if (event.text.isBlank()) this else copy(partial = event.text.trim())
+        // Some engines send an empty partial between words; keep what was shown. A speaker label ("Speaker 1:") is
+        // never drawn, even while the words are still arriving.
+        val shown = VoicePolish.stripSpeakerLabels(event.text.trim())
+        if (shown.isBlank()) this else copy(partial = shown)
     } else {
         this
     }
