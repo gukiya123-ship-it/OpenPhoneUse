@@ -8,6 +8,10 @@ import org.junit.Test
 /**
  * The call's silence gate: where a sentence begins and ends, and when speaking over the assistant counts as a
  * barge-in. The numbers are the ones the class ships with; one frame is 20 ms.
+ *
+ * The levels are the quiet end of what a phone hands back. `VOICE_COMMUNICATION` on a Samsung device (noise gate and
+ * AGC) delivers ordinary speech around 150-250, which is why the gate opens at 120 and a room at 100 stays shut — the
+ * bug this guards against is a gate set so high that a talking user never opened it at all.
  */
 class CallVadTest {
     private fun feed(vad: CallVad, frames: Int, rms: Double, playing: Boolean = false): List<CallVad.Event> =
@@ -24,17 +28,29 @@ class CallVadTest {
     @Test
     fun `a quiet room never opens the microphone`() {
         val vad = CallVad()
-        val events = feed(vad, 500, 120.0)
+        val events = feed(vad, 500, 100.0)
         assertTrue(events.all { it == CallVad.Event.NONE })
         assertFalse(vad.heard)
     }
 
     @Test
-    fun `a sentence ends after a pause and is worth recognising`() {
+    fun `ordinary speech that a phone's call route hands back quietly still opens it`() {
+        val vad = CallVad()
+        // The level the bug came from: well under the old 330 bar, and a person talking normally.
+        feed(vad, 3, 150.0)
+        assertEquals(listOf(CallVad.Event.SPEECH_START), feed(vad, 17, 150.0).filter { it != CallVad.Event.NONE })
+        assertTrue(vad.heard)
+        // And the sentence goes off on a short pause, so the reply starts as soon as the user stops.
+        val ended = feed(vad, 40, 60.0)
+        assertEquals(27, ended.indexOf(CallVad.Event.UTTERANCE_END)) // 550 ms after the last word
+    }
+
+    @Test
+    fun `a sentence ends after a short pause and is worth recognising`() {
         val vad = CallVad()
         feed(vad, 30, 700.0) // 600 ms of speech
         val events = feed(vad, 60, 100.0) // 1.2 s of quiet
-        assertEquals(44, events.indexOf(CallVad.Event.UTTERANCE_END)) // 900 ms after the last word
+        assertEquals(27, events.indexOf(CallVad.Event.UTTERANCE_END)) // 550 ms after the last word
         assertTrue(vad.heard)
     }
 
@@ -55,6 +71,14 @@ class CallVadTest {
         val over = feed(vad, 40, 1200.0, playing = true)
         assertEquals(14, over.indexOf(CallVad.Event.BARGE_IN)) // 300 ms of a voice louder than the echo
         assertTrue(vad.heard)
+    }
+
+    @Test
+    fun `a voice just above the echo cuts the reply off`() {
+        val vad = CallVad()
+        // The echo canceller leaves part of the assistant's voice in the signal: a normal voice over it still counts.
+        val over = feed(vad, 40, 600.0, playing = true)
+        assertEquals(14, over.indexOf(CallVad.Event.BARGE_IN))
     }
 
     @Test

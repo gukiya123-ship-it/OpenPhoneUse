@@ -16,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,6 +73,11 @@ data class CallState(
  * The real-time call: Daisy listens continuously, sends each finished sentence to the same agent the chat uses, and
  * reads the reply aloud with Supertonic 3 — while listening, so the user can talk over it and be heard at once.
  *
+ * The reply is read sentence by sentence as it is written (see [CallStream]): the first sentence starts playing a
+ * second or so after the user stops talking, and the next ones follow in order while the rest is still being made, so
+ * the call never sits in silence behind a "thinking" line. A barge-in stops the queue in the same frame, and what was
+ * already read is not read again when the run finishes.
+ *
  * A call is one process-wide session ([state]), started by [begin] (the [CallService] keeps the microphone and the
  * process while the app is not in front, so the assistant can work in another app mid-call) and ended by [stop].
  *
@@ -107,6 +114,13 @@ object CallSession {
     /** The application context, for putting the wake word back from [release] on any thread. */
     @Volatile
     private var appContext: Context? = null
+
+    /**
+     * True once the user has talked over the reply being read: the sentences still queued are dropped, not spoken
+     * after the sentence they interrupted. Set by the microphone's barge-in, reset when a new reply starts.
+     */
+    @Volatile
+    private var interrupted = false
 
     /** Starts a call: the microphone opens, the model downloads in the background, and the loop begins. */
     fun begin(context: Context) {
@@ -214,7 +228,9 @@ object CallSession {
                 }
             },
             onBargeIn = {
-                // The user talks over the reply: the sound stops in the same frame, and this sentence is heard.
+                // The user talks over the reply: the sound stops in the same frame, the sentences still queued for this
+                // reply are dropped, and this sentence is heard.
+                interrupted = true
                 callVoice.stop()
                 _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
             },
@@ -283,9 +299,14 @@ object CallSession {
     }
 
     /**
-     * Waits for the run to say something, and speaks it. A question card is read as soon as it appears (the run is
-     * then waiting for the answer, which the next sentence gives — see [answer]); a run that ends without a reply
-     * (a stop, a failure) says so instead of leaving the call silent.
+     * Reads the run's reply as it is written, and returns when there is nothing left to say: a question card (read at
+     * once, then the run waits for the answer — see [answer]), the run ending, or the user talking over it.
+     *
+     * Sentences go through one speaker coroutine, one after another in the order they were written, while this loop
+     * keeps reading the stream for the next one. A run that ends without having streamed anything
+     * (a stop, a failure, a reply made of tool steps) falls back to the stored message; when something was streamed,
+     * only the part that never arrived — the tail without its full stop, or the rest after the last sentence heard — is
+     * said, so nothing is read twice.
      */
     private suspend fun awaitReply(
         conversation: Long,
@@ -293,27 +314,97 @@ object CallSession {
         afterId: Long = 0L,
         language: String? = null,
     ) {
+        interrupted = false
         var spokenCard = 0L
-        while (currentCoroutineContext().isActive) {
-            val card = AppGraph.runner.chatGate.card.value
-            if (card != null && card.belongsTo(conversation) && card.id != spokenCard) {
-                spokenCard = card.id
-                say(callVoice, cardSpeech(card), language)
-                return
+        // How much of the streamed text has been handed to the speaker; a shorter text than this means the run started
+        // a new model turn, whose text is spoken from its own beginning.
+        var consumed = 0
+        // The last text this reply actually carried: the run clears its stream as it ends, so the text is remembered
+        // here for the final "what was not read yet" comparison.
+        var lastText = ""
+        coroutineScope {
+            val queue = Channel<String>(Channel.UNLIMITED)
+            val speaker = launch {
+                for (piece in queue) {
+                    // A barge-in and a muted microphone both end the reply where it stands.
+                    if (interrupted || muted) break
+                    say(callVoice, piece, language)
+                }
             }
-            val answer = runCatching {
-                AppGraph.chats.messages(conversation).first().lastOrNull { it.role == MessageRole.ASSISTANT && it.id > afterId }
-            }.getOrNull()
-            if (answer != null && answer.text.isNotBlank()) {
-                say(callVoice, answer.text, language)
-                return
+            try {
+                while (currentCoroutineContext().isActive && !interrupted && !muted) {
+                    val card = AppGraph.runner.chatGate.card.value
+                    if (card != null && card.belongsTo(conversation) && card.id != spokenCard) {
+                        spokenCard = card.id
+                        queue.close()
+                        speaker.cancelAndJoin()
+                        say(callVoice, cardSpeech(card), language)
+                        return@coroutineScope
+                    }
+                    val running = AppGraph.runner.running.value
+                    val text = AppGraph.runner.streamingText.value
+                    if (text.isNotEmpty()) {
+                        lastText = text
+                    } else if (running) {
+                        // A new model turn (or the same one starting over) writes from the beginning.
+                        lastText = ""
+                    }
+                    if (text.length < consumed) {
+                        // A new model turn writes from the start: the position of the old text means nothing here.
+                        consumed = 0
+                    }
+                    if (text.length > consumed) {
+                        val (pieces, next) = CallStream.take(text, consumed)
+                        for (piece in pieces) queue.trySend(piece)
+                        consumed = next
+                    }
+                    if (!running && AppGraph.runner.chatGate.card.value == null) {
+                        // The run is over. What is left of the stream (a last sentence without its mark, or a piece held
+                        // back for being too short) is said now; then only the rest of the saved reply, which the stream
+                        // may never have carried (a finish summary written without text, or a run that only used tools).
+                        if (!interrupted) {
+                            val rest = CallStream.tail(lastText, consumed)
+                            if (rest.isNotBlank()) queue.trySend(rest)
+                        }
+                        queue.close()
+                        speaker.join()
+                        if (!interrupted) {
+                            val answer = runCatching {
+                                AppGraph.chats.messages(conversation).first().lastOrNull {
+                                    it.role == MessageRole.ASSISTANT && it.id > afterId
+                                }
+                            }.getOrNull()
+                            if (answer != null && answer.text.isNotBlank()) {
+                                say(callVoice, unread(answer.text, lastText), language)
+                            }
+                        }
+                        return@coroutineScope
+                    }
+                    delay(STREAM_POLL_MS)
+                }
+            } finally {
+                queue.close()
+                speaker.cancel()
             }
-            if (!AppGraph.runner.running.value && AppGraph.runner.chatGate.card.value == null) {
-                // The run is over and nothing was stored (stopped, or it failed): say nothing rather than guess.
-                return
-            }
-            delay(POLL_MS)
         }
+    }
+
+    /**
+     * The part of a saved reply that was never spoken: the whole of it when nothing was streamed and the difference
+     * when the stream ended early; nothing when the stream already said all of it or said it inside other words.
+     */
+    private fun unread(answer: String, streamed: String): String {
+        val said = streamed.trim()
+        if (said.isEmpty()) return answer
+        val text = answer.trim()
+        if (text == said) return ""
+        // The stream is the beginning of the saved reply: only what came after it is owed to the user.
+        val at = text.indexOf(said)
+        if (at >= 0) return text.substring(at + said.length)
+        // The saved reply was already part of what streamed: it was heard.
+        if (said.contains(text)) return ""
+        // A different text from what streamed (an aside before a finish summary): that reply itself is still unread.
+        return text
     }
 
     /** Reads [markdown] aloud, keeping the state in step with the sound so the screen and barge-in agree. */
@@ -409,7 +500,8 @@ object CallSession {
         active = false
     }
 
-    private const val POLL_MS = 250L
+    /** How often the streamed text is read for the next sentence: short, so a sentence is spoken as it completes. */
+    private const val STREAM_POLL_MS = 80L
 
     /** How long a spoken instruction waits for a brand-new conversation's id before giving up on its reply. */
     private const val CONVERSATION_WAIT_MS = 2_500L

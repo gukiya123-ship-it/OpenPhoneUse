@@ -1,5 +1,6 @@
 package com.phoneuse.agent
 
+import com.phoneuse.app.AppGraph
 import com.phoneuse.phone.AndroidNotificationSource
 import com.phoneuse.phone.NotificationStore
 import com.phoneuse.playbook.PlaybookStore
@@ -45,6 +46,8 @@ internal object ToolRegistry {
             },
             // Web page as text, and a short local script: work that is not a tap on the screen.
             d.context?.let { WebModule(it) },
+            // The app's own settings, read and changed from the turn itself ("모델 바꿔", "음성 보정 꺼").
+            d.context?.let { SettingsModule(AppGraph.settings) },
             // The app's own background browser (WebView): pages read and driven without the user's screen.
             d.context?.let { BrowserModule(it) },
             // A second display the phone drives while the user keeps theirs (needs the shell user).

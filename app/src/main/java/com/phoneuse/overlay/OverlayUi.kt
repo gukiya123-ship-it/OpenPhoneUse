@@ -120,22 +120,6 @@ private fun Modifier.dockTyping(focus: FocusRequester, onTouchDown: () -> Unit):
         }
     }
 
-/**
- * A drag that moves the dock: the grabber at its top edge and the working card's header carry it, so the dock can be
- * pulled by the part a hand lands on (the 폰 조작 중 line and the empty space beside it), not only by a thin strip.
- * A control inside the row keeps its tap: a drag starts only once the finger moves past the touch slop.
- */
-private fun Modifier.dockDrag(onDrag: (Float, Float) -> Unit, onEnd: () -> Unit): Modifier =
-    pointerInput(onDrag, onEnd) {
-        detectDragGestures(
-            onDragEnd = onEnd,
-            onDragCancel = onEnd,
-        ) { change, drag ->
-            change.consume()
-            onDrag(drag.x, drag.y)
-        }
-    }
-
 private const val GLOW_STEPS = 24
 private const val CORNER_DP = 36f
 private const val EDGE_DP = 3f
@@ -222,11 +206,6 @@ fun DockContent(
     handoffSize: IntSize? = null,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
-    /** How far the user dragged the dock sideways from its place (the window itself stays full width). */
-    dragOffsetX: androidx.compose.ui.unit.Dp = 0.dp,
-    /** A drag on the dock's grabber, in raw pixels; the overlay moves the window by it. */
-    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
-    onDockDragEnd: () -> Unit = {},
 ) {
     val card = state.card
     if (card is DockCard.HandOff) {
@@ -325,15 +304,14 @@ fun DockContent(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(start = 8.dp + dragOffsetX, end = 8.dp, bottom = 14.dp),
+            .padding(start = 8.dp, end = 8.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // The grabber: drag the dock anywhere on the screen; a tap does nothing, so it never gets in the way.
+        // The grabber: the dock's mark and the line it is held by. The dock stays at the bottom of the screen.
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(20.dp)
-                .dockDrag(onDockDrag, onDockDragEnd),
+                .height(20.dp),
             contentAlignment = Alignment.Center,
         ) {
             // The app's mark rides on top of the working bar, so the dock reads as Daisy's while it works.
@@ -363,8 +341,6 @@ fun DockContent(
                     opened = true
                 },
                 onStop = onStop,
-                onDockDrag = onDockDrag,
-                onDockDragEnd = onDockDragEnd,
             )
             pausedBar -> PausedBar(
                 draft = draft,
@@ -379,8 +355,6 @@ fun DockContent(
                 onOpen = { opened = true },
                 refused = sendRefused,
                 onVoice = onVoice,
-                onDockDrag = onDockDrag,
-                onDockDragEnd = onDockDragEnd,
             )
             compactBar -> CompactBar(
                 state, onStop, onPause, onResume,
@@ -389,8 +363,6 @@ fun DockContent(
                     opened = true
                     focusOnOpen = true
                 },
-                onDockDrag = onDockDrag,
-                onDockDragEnd = onDockDragEnd,
             )
             else -> WorkCard(
                 state = state,
@@ -409,8 +381,6 @@ fun DockContent(
                 onShrink = { opened = false },
                 onPause = onPause,
                 onResume = onResume,
-                onDockDrag = onDockDrag,
-                onDockDragEnd = onDockDragEnd,
                 border = border,
                 shape = shape,
             )
@@ -502,8 +472,6 @@ private fun WorkCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     /** A drag on the card's header moves the dock, like the grabber above it. */
-    onDockDrag: (Float, Float) -> Unit,
-    onDockDragEnd: () -> Unit,
     border: Color,
     shape: RoundedCornerShape,
 ) {
@@ -542,7 +510,7 @@ private fun WorkCard(
         }
         if (card == null) {
             Row(
-                Modifier.padding(horizontal = 4.dp).dockDrag(onDockDrag, onDockDragEnd),
+                Modifier.padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusHeader(state.phase, state.paused, onStop, Modifier.weight(1f))
@@ -581,7 +549,7 @@ private fun WorkCard(
         } else {
             // The card moves the dock as well: grab anywhere on its text, its buttons or the space around them and
             // the window follows (a tap still presses the button — a drag starts only past the touch slop).
-            Column(Modifier.fillMaxWidth().dockDrag(onDockDrag, onDockDragEnd)) {
+            Column(Modifier.fillMaxWidth()) {
                 CardBody(card) { result -> onCardResult(card.id, result) }
             }
             input(if (card is DockCard.Ask) tr("You can type another answer", "다른 답을 써도 돼요") else tr("Tell me if you want it different", "다르게 하려면 말해 주세요"), true)
@@ -673,8 +641,6 @@ private fun FoldedCardBar(
     card: DockCard,
     onOpen: () -> Unit,
     onStop: () -> Unit,
-    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
-    onDockDragEnd: () -> Unit = {},
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
@@ -695,7 +661,6 @@ private fun FoldedCardBar(
                 onClickLabel = tr("Open it again", "다시 열기"),
                 onClick = onOpen,
             )
-            .dockDrag(onDockDrag, onDockDragEnd)
             .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -733,8 +698,6 @@ private fun CompactBar(
     onResume: () -> Unit,
     onOpen: () -> Unit,
     onInstruct: () -> Unit,
-    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
-    onDockDragEnd: () -> Unit = {},
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
@@ -750,7 +713,6 @@ private fun CompactBar(
                 onClickLabel = tr("Open the working panel", "작업 패널 열기"),
                 onClick = onOpen,
             )
-            .dockDrag(onDockDrag, onDockDragEnd)
             .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -814,8 +776,6 @@ private fun PausedBar(
     onOpen: () -> Unit,
     refused: Boolean,
     onVoice: () -> Unit = {},
-    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
-    onDockDragEnd: () -> Unit = {},
 ) {
     val c = pu
     val shape = RoundedCornerShape(22.dp)
@@ -831,7 +791,6 @@ private fun PausedBar(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
-                Modifier.dockDrag(onDockDrag, onDockDragEnd),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusDot(false)
