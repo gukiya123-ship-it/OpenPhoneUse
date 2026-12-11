@@ -162,13 +162,20 @@ interface PcRemote {
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+                val said = runCatching {
+                    Json.parseToJsonElement(text).jsonObject
+                }.getOrNull()
                 if (code !in 200..299) {
-                    val said = runCatching {
-                        Json.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.contentOrNull
-                    }.getOrNull()
                     throw PcRemoteException(
-                        said?.takeIf { it.isNotBlank() } ?: "PC agent answered HTTP $code",
+                        said?.get("error")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                            ?: "PC agent answered HTTP $code",
                         unreachable = code == 401 || code >= 500,
+                    )
+                }
+                // A refusal the agent sent with 200 anyway is still a refusal, not an empty answer.
+                if (said?.get("ok")?.jsonPrimitive?.booleanOrNull == false) {
+                    throw PcRemoteException(
+                        said["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "the PC refused the request",
                     )
                 }
                 return text
