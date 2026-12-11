@@ -1,6 +1,7 @@
 package com.phoneuse.ui.settings
 
 import com.phoneuse.i18n.tr
+import android.app.Activity
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
@@ -14,6 +15,7 @@ import android.provider.Settings
 import android.widget.Toast
 import com.phoneuse.phone.PhoneUseNotificationListener
 import com.phoneuse.service.PhoneUseAccessibilityService
+import com.phoneuse.ui.accessibility.AccessibilityRequest
 
 enum class PermissionKey { ACCESSIBILITY, ALL_FILES, NOTIFICATIONS, NOTIFICATION_ACCESS, ASSISTANT, BATTERY }
 
@@ -70,8 +72,18 @@ object Permissions {
         return rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
     }
 
-    /** Opens the system screen for [key]; the first intent that resolves wins. */
+    /**
+     * Opens the system screen for [key]; the first intent that resolves wins. The accessibility screen is reached
+     * through Google Play's prominent disclosure first ([AccessibilityRequest]): this returns after putting the
+     * notice on screen, and the notice's agree button opens the settings itself.
+     */
     fun open(context: Context, key: PermissionKey) {
+        if (key == PermissionKey.ACCESSIBILITY && AccessibilityRequest.intercept(context)) return
+        openSystem(context, key)
+    }
+
+    /** The system screen itself, with no disclosure in front of it ([AccessibilityRequest] only, for accessibility). */
+    internal fun openSystem(context: Context, key: PermissionKey) {
         val pkg = Uri.parse("package:${context.packageName}")
         val candidates = when (key) {
             PermissionKey.ACCESSIBILITY -> listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -100,6 +112,8 @@ object Permissions {
             )
         }
         for (intent in candidates) {
+            // A context that is not an activity (the disclosure's stored context, a service) opens its own task.
+            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             try {
                 context.startActivity(intent)
                 return

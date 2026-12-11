@@ -102,6 +102,8 @@ import com.phoneuse.ui.chat.effortLabel
 import com.phoneuse.ui.chat.FAST_MODE_LABEL
 import com.phoneuse.ui.chat.REASONING_EFFORT_LABEL
 import com.phoneuse.ui.chat.modelDisplayName
+import com.phoneuse.ui.accessibility.AccessibilityDisclosure
+import com.phoneuse.ui.accessibility.AccessibilityRequest
 import com.phoneuse.ui.theme.DaisyBrand
 import com.phoneuse.ui.theme.DaisyLogo
 import com.phoneuse.ui.theme.ButtonKind
@@ -210,7 +212,7 @@ fun SettingsScreen(
     val modelAuto by settings.modelAuto.collectAsState(true)
     val supervisor by settings.supervisorModel.collectAsState("")
     val supervisorEffort by settings.supervisorEffort.collectAsState(ReasoningEffort.HIGH)
-    val harnessOn by settings.harnessOn.collectAsState(true)
+    val harnessOn by settings.harnessOn.collectAsState(SettingsStore.DEFAULT_HARNESS_ON)
     val autoUpdate by settings.autoUpdate.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
     val riskJudge by settings.riskJudge.collectAsState(true)
@@ -228,6 +230,7 @@ fun SettingsScreen(
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
     val sttOn by settings.sttEnabled.collectAsState(true)
     val sttModel by settings.sttModel.collectAsState(com.phoneuse.voice.SttModels.DEFAULT)
+    val voicePolish by settings.voicePolish.collectAsState(SettingsStore.DEFAULT_VOICE_POLISH)
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
     val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
     val readAloud by settings.readAloud.collectAsState(false)
@@ -542,6 +545,14 @@ fun SettingsScreen(
                     },
                     dot = if (!sttOn) null else if (sttKey.isNotBlank()) c.success else c.accentText,
                 )
+                SwitchRow(
+                    tr("Tidy up what was said", "음성 후처리 보정"),
+                    tr(
+                        "Removes ums and false starts and fixes spacing before the words reach the field · needs the model server key",
+                        "받아쓴 말의 추임새·말하다 고친 부분·띄어쓰기를 다듬어 입력창에 넣어요 · 모델 서버 키가 필요해요",
+                    ),
+                    voicePolish,
+                ) { v -> scope.launch { settings.setVoicePolish(v) } }
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
             }
 
@@ -1800,6 +1811,17 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
                     PermissionRow(p, first = i == 0) { Permissions.open(context, p.key) }
                 }
             }
+            // The disclosure behind the accessibility row, readable again at any time (and where a Play reviewer
+            // looks for it): the same notice, with the same agree/cancel answer.
+            Text(
+                AccessibilityDisclosure.reviewTitle(),
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) { AccessibilityRequest.review(context) }
+                    .padding(start = 4.dp, top = 16.dp, bottom = 4.dp),
+                fontSize = 12.5.sp,
+                color = c.accentText,
+            )
         }
     }
 }

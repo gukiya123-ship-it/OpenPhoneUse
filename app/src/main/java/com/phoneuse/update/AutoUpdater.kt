@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The rules that keep it from being a nuisance:
  * - one check per app version per session: a version this process already handled (offered, downloading, waiting for
  *   the install permission) is not handled again, and a check that fails is not retried on every resume;
+ * - a resume asks again, but at most once every [RECHECK_MS]: coming back to the app after the update was published
+ *   finds it without a restart, while flicking between apps does not turn into a stream of GitHub calls;
  * - Android installs nothing silently for an ordinary app: the app downloads and opens the system's own "설치"
  *   screen, which is the one tap the user makes;
  * - that screen needs the "install unknown apps" permission once; without it the banner says so, opens the system
@@ -32,10 +34,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - nothing is installed whose APK does not carry this app's own package, a higher version and this fork's signature
  *   (see [UpdateInstaller.download]).
  *
- * The state is a [StateFlow] so the app can show a small banner while it works; [start] runs at most once per
- * version, and the settings toggle is read at that moment, so turning it off takes effect on the next start.
+ * The state is a [StateFlow] so the app can show a small banner while it works; [start] runs from the app's own
+ * resume as well as its launch, at most once per found release and at most once per [RECHECK_MS], and the settings
+ * toggle is read at that moment, so turning it off takes effect on the next check.
  */
 object AutoUpdater {
+
+    /** How long after a check that found nothing (or failed) the next resume may ask GitHub again. */
+    const val RECHECK_MS = 120_000L
 
     sealed interface State {
         data object Idle : State
@@ -69,11 +75,14 @@ object AutoUpdater {
     private var pending: Pair<AppRelease, File>? = null
 
     /**
-     * The start-of-app check. Called when the app comes to the front; it does nothing when the setting is off, this
-     * version was already handled in this session, or a run is already going.
+     * The check itself. Called when the app launches and again whenever it comes back to the front; it does nothing
+     * when the setting is off, an update is already waiting for the user, the last check was under [RECHECK_MS] ago,
+     * or a run is already going.
      */
     fun start(context: Context, http: OkHttpClient) {
         val app = context.applicationContext
+        // An update already downloaded and waiting for the install permission is not replaced by a second check.
+        if (pending != null) return
         if (!running.compareAndSet(false, true)) return
         scope.launch {
             try {
@@ -82,13 +91,23 @@ object AutoUpdater {
                 } catch (e: Exception) {
                     false
                 }
+                if (!session.begin(auto)) return@launch
                 val current = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
-                if (!session.begin(auto, BuildConfig.VERSION_NAME)) return@launch
                 _state.value = State.Checking
                 when (val outcome = UpdateChecker(http, current).check()) {
-                    is UpdateChecker.Outcome.Available -> download(app, http, outcome.release)
-                    // Nothing to install, or the check failed: stay silent; the next start asks again.
-                    else -> _state.value = State.Idle
+                    is UpdateChecker.Outcome.Available ->
+                        // Only the release this process actually offers is remembered: a second resume finds the
+                        // same tag handled and stays quiet instead of downloading it again.
+                        if (session.claim(outcome.release.version.toString())) {
+                            download(app, http, outcome.release)
+                        } else {
+                            _state.value = State.Idle
+                        }
+                    // Nothing to install, or the check failed: stay silent, and let a resume [RECHECK_MS] later ask again.
+                    else -> {
+                        session.settled()
+                        _state.value = State.Idle
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -130,8 +149,9 @@ object AutoUpdater {
         if (_state.value is State.Failed) _state.value = State.Idle
     }
 
-    /** Whether the app should ask GitHub now: on, and this version was not handled yet. */
-    fun due(auto: Boolean, version: String, handled: Set<String>): Boolean = auto && version !in handled
+    /** Whether the app should ask GitHub now: the setting is on, and the last check is older than [recheckMs]. */
+    fun due(auto: Boolean, lastCheckAt: Long, now: Long, recheckMs: Long = RECHECK_MS): Boolean =
+        auto && (lastCheckAt <= 0L || now - lastCheckAt >= recheckMs)
 
     private suspend fun download(context: Context, http: OkHttpClient, release: AppRelease) {
         val declared = release.apk?.size ?: 0L
@@ -166,23 +186,56 @@ object AutoUpdater {
 }
 
 /**
- * One app session's memory of what it already did about an update: a version handled once (offered, downloading,
- * waiting for the install permission) is not handled again, so a resume or a second start cannot download the same
- * build twice. A changed [reset] is for tests only.
+ * One app session's memory of what it already did about an update.
+ *
+ * The clock starts at the last check: a resume may ask GitHub again only after [recheckMs], so a check that found
+ * nothing (or failed) is retried without a restart, but only when it is worth a request. A release that was actually
+ * offered — downloaded, or waiting for the install permission — is remembered by its version, so no later resume can
+ * download the same build twice. Neither is the version installed right now: that said "nothing new" once and then
+ * never asked again until the process was killed.
  */
-class AutoUpdateSession {
+class AutoUpdateSession(private val recheckMs: Long = AutoUpdater.RECHECK_MS) {
+    /** Release versions this session offered (or started downloading), so one build is never handled twice. */
     private val handled = HashSet<String>()
 
-    /** Whether this start should handle [version]: the setting is on and this session has not handled it yet. */
+    /** When the last check ran, in epoch ms; 0 before the first one. */
+    private var lastCheckAt = 0L
+
+    /** Whether a check may run now: the setting is on and the last one is older than the cooldown. */
     @Synchronized
-    fun begin(auto: Boolean, version: String): Boolean {
-        if (!AutoUpdater.due(auto, version, handled)) return false
-        handled += version
+    fun begin(auto: Boolean, at: Long = System.currentTimeMillis()): Boolean {
+        if (!AutoUpdater.due(auto, lastCheckAt, at, recheckMs)) return false
+        lastCheckAt = at
         return true
     }
+
+    /**
+     * The check ended with nothing to install (up to date, no APK, no releases, or a failure): the next one may run
+     * after the cooldown.
+     */
+    @Synchronized
+    fun settled(at: Long = System.currentTimeMillis()): Boolean {
+        lastCheckAt = at
+        return false
+    }
+
+    /**
+     * The check found [releaseVersion]: true when this is the first time this session offers it (the caller may
+     * download and install), false when it was already offered and must be left alone.
+     */
+    @Synchronized
+    fun claim(releaseVersion: String, at: Long = System.currentTimeMillis()): Boolean {
+        lastCheckAt = at
+        return handled.add(releaseVersion.trim())
+    }
+
+    /** The release versions already offered in this session. */
+    @Synchronized
+    fun handledVersions(): Set<String> = handled.toSet()
 
     @Synchronized
     fun reset() {
         handled.clear()
+        lastCheckAt = 0L
     }
 }

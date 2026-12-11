@@ -1,4 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The accessibility service's declaration for Google Play review, flag by flag. Every flag below is needed for the
+  assistive voice control the app is for, and none of them is for advertising, analytics or remote control:
+
+  · accessibilityEventTypes=typeAllMask — an order can be given in any app, so screen changes anywhere are watched.
+    The events keep the window list current; their content is read only for a task the user asked for, or while the
+    user is recording a routine.
+  · canRetrieveWindowContent + flagRetrieveInteractiveWindows — read the screen the task acts on (text and UI
+    elements). The settings screen can keep tasks to text only (no screenshots).
+  · flagReportViewIds, flagIncludeNotImportantViews — name and reach the controls the user asked for, including ones
+    a reading service would skip.
+  · canPerformGestures — the taps, swipes and typing the user asked for.
+  · canTakeScreenshot — only when a task needs the screen seen; the user can leave it to text only.
+  · isAccessibilityTool=true — the app is an assistive tool (voice and hands-free use of the phone), which is what
+    the policy requires of an app that turns accessibility into actions.
+  · No key filtering (no canRequestFilterKeyEvents) and no accessibility shortcut: the service never intercepts
+    keystrokes, and it is turned on and off only from the system accessibility settings.
+
+  Before the app sends anyone to those settings it shows the in-app disclosure of AccessibilityDisclosure (Google
+  Play's prominent disclosure), and the description below is the one Settings shows for the service.
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeAllMask"
     android:accessibilityFeedbackType="feedbackGeneric"

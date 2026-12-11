@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -93,6 +94,10 @@ import kotlinx.coroutines.withContext
 import com.phoneuse.chat.Conversation
 import com.phoneuse.overlay.OverlayLifecycleOwner
 import com.phoneuse.service.PhoneUseAccessibilityService
+import com.phoneuse.ui.accessibility.AccessibilityConsent
+import com.phoneuse.ui.accessibility.AccessibilityDisclosureOverlay
+import com.phoneuse.ui.accessibility.AccessibilityGate
+import com.phoneuse.ui.accessibility.AccessibilityStep
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.PlexSans
 import com.phoneuse.ui.theme.PuIcons
@@ -240,6 +245,10 @@ private fun AssistSheet(
     var suggestions by remember { mutableStateOf<AssistSuggestions?>(null) }
     // The sheet rises once composed, so its first frame is never a sheet already in place.
     var risen by remember { mutableStateOf(false) }
+    // The sheet's "turn accessibility on" banner goes through the same prominent disclosure as the app's own
+    // screens; the notice is drawn here, inside the sheet's own window.
+    val context = LocalContext.current
+    var disclosure by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         risen = true
@@ -299,7 +308,12 @@ private fun AssistSheet(
                     )
                     if (recent != null) ContinueToggle(recent, chipSelected) { chipSelected = !chipSelected }
                 }
-                if (!serviceOn) ServiceBanner(onOpenAccessibility)
+                if (!serviceOn) ServiceBanner {
+                    when (AccessibilityGate.step(AccessibilityConsent.agreed(context))) {
+                        AccessibilityStep.SHOW_DISCLOSURE -> disclosure = true
+                        AccessibilityStep.OPEN_SETTINGS -> onOpenAccessibility()
+                    }
+                }
                 if (loading) SuggestionSkeleton()
                 AnimatedVisibility(
                     visible = shown.isNotEmpty(),
@@ -364,6 +378,16 @@ private fun AssistSheet(
                     )
                 }
             }
+        }
+        if (disclosure) {
+            AccessibilityDisclosureOverlay(
+                onAgree = {
+                    AccessibilityConsent.agree(context)
+                    disclosure = false
+                    onOpenAccessibility()
+                },
+                onCancel = { disclosure = false },
+            )
         }
     }
 }

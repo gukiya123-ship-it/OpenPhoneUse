@@ -316,3 +316,23 @@ suspend fun AppGraph.sttConfigNow(): com.phoneuse.voice.SttConfig = com.phoneuse
     baseUrl = settings.compatibleBaseUrl.first(),
     key = settings.providerKey(AuthMode.COMPATIBLE).first(),
 )
+
+/**
+ * Settings › 음성 후처리 보정 as the mic needs it (see [com.phoneuse.voice.VoicePolish]): the toggle, the model server's
+ * key, and the fast model — CheaperInference's free muse-ember-1.1, or whatever model the chosen server answers with.
+ * A blank key, or the setting off, keeps the recognised words as they are.
+ */
+suspend fun AppGraph.polishConfigNow(): com.phoneuse.voice.PolishConfig {
+    val base = settings.compatibleBaseUrl.first()
+    val faster = if (base.contains("cheaperinference", ignoreCase = true)) {
+        com.phoneuse.voice.VoicePolish.MODEL
+    } else {
+        settings.model.first()
+    }
+    return com.phoneuse.voice.PolishConfig(
+        enabled = settings.voicePolish.first(),
+        baseUrl = base,
+        model = faster,
+        key = settings.providerKey(AuthMode.COMPATIBLE).first(),
+    )
+}

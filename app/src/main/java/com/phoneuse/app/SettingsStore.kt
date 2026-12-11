@@ -163,10 +163,11 @@ class SettingsStore internal constructor(
     }
 
     /**
-     * Settings "지휘 하네스": the supervisor plans long tasks, gets the worker unstuck and checks its finish; on by
-     * default, because the whole point of a fast worker is the stronger model behind it.
+     * Settings "지휘 하네스": the supervisor plans long tasks, gets the worker unstuck and checks its finish. Off by
+     * default: the extra calls cost a round trip before the work starts, so a plain task runs on the fast model alone
+     * until the user turns the harness on for the long ones.
      */
-    val harnessOn: Flow<Boolean> = store.data.map { it[HARNESS_ON] ?: true }
+    val harnessOn: Flow<Boolean> = store.data.map { it[HARNESS_ON] ?: DEFAULT_HARNESS_ON }
 
     suspend fun setHarnessOn(v: Boolean) {
         store.edit { it[HARNESS_ON] = v }
@@ -346,6 +347,17 @@ class SettingsStore internal constructor(
 
     /** Settings "AI 음성 인식 모델": the transcription model (default gpt-4o-transcribe; a retired id is replaced). */
     val sttModel: Flow<String> = store.data.map { prefs -> SttModels.of(prefs[STT_MODEL]) }
+
+    /**
+     * Settings "음성 후처리 보정": the recognised words are tidied by a fast model (fillers out, spacing and the
+     * speaker's own corrections fixed) before they reach the input field. On by default; a missing key, a slow server
+     * or an error leaves the original words untouched.
+     */
+    val voicePolish: Flow<Boolean> = store.data.map { it[POLISH_ON] ?: DEFAULT_VOICE_POLISH }
+
+    suspend fun setVoicePolish(v: Boolean) {
+        store.edit { it[POLISH_ON] = v }
+    }
 
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
@@ -645,6 +657,12 @@ class SettingsStore internal constructor(
         const val DEFAULT_FAST_MODE = true
         /** Dictation follows the device language until the user picks one. */
         val DEFAULT_VOICE_LANGUAGE: VoiceLanguage = VoiceLanguage.SYSTEM
+
+        /** The supervisor harness is opt-in: it adds a model call in front of every task. */
+        const val DEFAULT_HARNESS_ON = false
+
+        /** Voice cleanup is on for everyone: it only runs when a key exists, and falls back to the words as heard. */
+        const val DEFAULT_VOICE_POLISH = true
         /** The lighter preset routines use when "루틴은 가벼운 모델로" is on. */
         const val ROUTINE_LIGHT_MODEL = "gpt-6-luna"
         /** The fast helper's model: quick, with a large quota. */
@@ -714,6 +732,7 @@ class SettingsStore internal constructor(
         private val VOICE_LANG = stringPreferencesKey("voice_language")
         private val STT_ON = booleanPreferencesKey("stt_enabled")
         private val STT_MODEL = stringPreferencesKey("stt_model")
+        private val POLISH_ON = booleanPreferencesKey("voice_polish")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")

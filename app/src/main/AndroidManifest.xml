@@ -132,6 +132,10 @@
             </intent-filter>
         </activity>
 
+        <!-- The accessibility service: an assistive tool for voice and hands-free control (see the policy notes in
+             res/xml/accessibility_config.xml). The app never sends the user to the system accessibility screen
+             without the in-app prominent disclosure first (ui/accessibility/AccessibilityDisclosure), and the
+             service description Settings shows is string/accessibility_service_description. -->
         <service
             android:name=".service.PhoneUseAccessibilityService"
             android:exported="false"

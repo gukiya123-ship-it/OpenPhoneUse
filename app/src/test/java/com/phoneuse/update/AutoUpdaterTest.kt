@@ -6,37 +6,66 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Auto update: on by default, one check per app version per session (a resume or a second start never downloads the
- * same build twice), and the update itself only ever offered for a newer release of this fork.
+ * Auto update: on by default, at most one check per [AutoUpdater.RECHECK_MS] (a resume asks again when the last one
+ * found nothing or failed), a release that was actually offered is never downloaded twice in a session, and the
+ * update itself is only ever offered for a newer release of this fork.
  */
 class AutoUpdaterTest {
 
-    @Test fun aSessionHandlesEachVersionOnce() {
+    @Test fun aFoundReleaseIsHandledOncePerSession() {
         val session = AutoUpdateSession()
-        assertTrue(session.begin(auto = true, version = "0.0.36"))
-        assertFalse(session.begin(auto = true, version = "0.0.36"))
-        // A build installed meanwhile is a new version: the next start checks again.
-        assertTrue(session.begin(auto = true, version = "0.0.37"))
+        assertTrue(session.begin(auto = true, at = 1_000))
+        // The check found 0.0.38: this session offers it once.
+        assertTrue(session.claim("0.0.38", at = 1_000))
+        assertFalse(session.claim("0.0.38", at = 1_000))
+        assertEquals(setOf("0.0.38"), session.handledVersions())
+        // A resume after the cooldown checks again, and the same tag stays untouched.
+        assertTrue(session.begin(auto = true, at = 1_000 + AutoUpdater.RECHECK_MS))
+        assertFalse(session.claim("0.0.38", at = 1_000 + AutoUpdater.RECHECK_MS))
+    }
+
+    @Test fun aCheckThatFoundNothingIsRetriedAfterTheCooldown() {
+        val session = AutoUpdateSession()
+        assertTrue(session.begin(auto = true, at = 10_000))
+        assertFalse(session.settled(at = 10_000))
+        // A resume a moment later is not worth a GitHub call.
+        assertFalse(session.begin(auto = true, at = 10_000 + AutoUpdater.RECHECK_MS - 1))
+        // Two minutes after the last check it is.
+        assertTrue(session.begin(auto = true, at = 10_000 + AutoUpdater.RECHECK_MS))
+        // Nothing was marked handled by checks that found nothing.
+        assertTrue(session.handledVersions().isEmpty())
+    }
+
+    @Test fun theCooldownFollowsAReleaseThatWasOffered() {
+        val session = AutoUpdateSession()
+        assertTrue(session.begin(auto = true, at = 1_000))
+        assertTrue(session.claim("0.0.38", at = 1_000))
+        assertFalse(session.begin(auto = true, at = 61_000))
+        assertTrue(session.begin(auto = true, at = 1_000 + AutoUpdater.RECHECK_MS))
     }
 
     @Test fun theSettingOffMeansNoCheckAtAll() {
         val session = AutoUpdateSession()
-        assertFalse(session.begin(auto = false, version = "0.0.36"))
+        assertFalse(session.begin(auto = false, at = 1_000))
         // Nothing was marked as handled by a start that never ran.
-        assertTrue(session.begin(auto = true, version = "0.0.36"))
+        assertTrue(session.begin(auto = true, at = 1_000))
+        assertTrue(session.handledVersions().isEmpty())
     }
 
     @Test fun resetForgetsWhatWasHandled() {
         val session = AutoUpdateSession()
-        assertTrue(session.begin(auto = true, version = "0.0.36"))
+        assertTrue(session.begin(auto = true, at = 1_000))
+        assertTrue(session.claim("0.0.38", at = 1_000))
         session.reset()
-        assertTrue(session.begin(auto = true, version = "0.0.36"))
+        assertTrue(session.begin(auto = true, at = 1_000))
+        assertTrue(session.claim("0.0.38", at = 1_000))
     }
 
-    @Test fun dueNeedsBothTheSettingAndAnUnhandledVersion() {
-        assertTrue(AutoUpdater.due(auto = true, version = "0.0.36", handled = emptySet()))
-        assertFalse(AutoUpdater.due(auto = true, version = "0.0.36", handled = setOf("0.0.36")))
-        assertFalse(AutoUpdater.due(auto = false, version = "0.0.36", handled = emptySet()))
+    @Test fun dueNeedsTheSettingAndAnElapsedCooldown() {
+        assertTrue(AutoUpdater.due(auto = true, lastCheckAt = 0, now = 1_000))
+        assertFalse(AutoUpdater.due(auto = true, lastCheckAt = 1_000, now = 1_000 + AutoUpdater.RECHECK_MS - 1))
+        assertTrue(AutoUpdater.due(auto = true, lastCheckAt = 1_000, now = 1_000 + AutoUpdater.RECHECK_MS))
+        assertFalse(AutoUpdater.due(auto = false, lastCheckAt = 0, now = 1_000))
     }
 
     /** The default a fresh install starts with (Settings \"자동 업데이트\"): automatic update is on. */

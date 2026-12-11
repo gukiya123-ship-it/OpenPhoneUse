@@ -14,6 +14,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.polishConfigNow
 import com.phoneuse.app.sttConfigNow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,11 @@ class VoiceRecognizer(
      * [CheaperSttClient] (16 kHz AudioRecord → `/audio/transcriptions`), otherwise Android's recognizer runs.
      */
     private val stt: suspend () -> SttConfig = { AppGraph.sttConfigNow() },
+    /**
+     * Settings › 음성 후처리 보정, read when a dictation ends: the recognised words are handed to the fast model first
+     * and only the cleaned sentence reaches [onText] (see [VoicePolish]).
+     */
+    private val polish: suspend () -> PolishConfig = { AppGraph.polishConfigNow() },
 ) {
     private val _state = MutableStateFlow(VoiceState())
     val state: StateFlow<VoiceState> = _state.asStateFlow()
@@ -57,6 +63,7 @@ class VoiceRecognizer(
     private val sttScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = SttRecorder()
     private val sttClient by lazy { CheaperSttClient(AppGraph.http) }
+    private val polishClient by lazy { PolishClient(AppGraph.http) }
     private var sttTakeJob: Job? = null
 
     /** True while this session's audio goes to the server instead of Android's recognizer. */
@@ -347,10 +354,29 @@ class VoiceRecognizer(
         if (timedOut) releaseRecognizer()
         if (text == null) {
             emit(VoiceEvent.Failed(VoiceError.NO_MATCH))
-        } else {
-            emit(VoiceEvent.Final(results))
-            onText(text)
+            return
         }
+        // The words are polished once, before they reach the input field; the panel stays up meanwhile, so the text
+        // appears where the user is looking rather than after it has closed. An unanswered or slow server (see
+        // VoicePolish.TIMEOUT_MS) leaves the words as recognised, and the panel closes the moment they are in.
+        val id = session
+        sttTakeJob = sttScope.launch {
+            val words = polishNow(text)
+            // Cancelled or restarted while the model read the sentence: the take was dropped on purpose.
+            if (id != session) return@launch
+            sttTakeJob = null
+            emit(VoiceEvent.Final(results))
+            onText(words)
+        }
+    }
+
+    /** [text] as it should reach the input field: cleaned up when the setting and key allow it, unchanged otherwise. */
+    private suspend fun polishNow(text: String): String {
+        if (!VoicePolish.shouldPolish(text)) return text
+        val config = runCatching { polish() }.getOrNull() ?: return text
+        if (!config.usable) return text
+        val raw = runCatching { polishClient.polish(config, text) }.getOrNull()
+        return VoicePolish.result(text, raw)
     }
 
     private fun emit(event: VoiceEvent) {

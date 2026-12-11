@@ -76,6 +76,7 @@ import com.phoneuse.voice.HotwordService
 import com.phoneuse.ui.settings.AutoUpdateBanner
 import com.phoneuse.update.AutoUpdater
 import com.phoneuse.ui.chat.ChatPaneLayout
+import com.phoneuse.ui.accessibility.AccessibilityDisclosureHost
 import com.phoneuse.ui.chat.ChatPaneState
 import com.phoneuse.ui.cards.CardStateStore
 import com.phoneuse.ui.cards.CardUiState
@@ -208,9 +209,6 @@ class MainActivity : ComponentActivity() {
                 onDispose { }
             }
             PhoneUseTheme(dark, fontSize.scale) {
-                // Settings "자동 업데이트" (on by default): the app asks GitHub once per version and, when there is a
-                // newer build, downloads it and opens the system install screen without a trip to Settings.
-                LaunchedEffect(Unit) { AutoUpdater.start(this@MainActivity, AppGraph.http) }
                 Box(Modifier.fillMaxSize()) {
                     // Card state by card, above every layout: a card keeps its selection when it moves between
                     // the chat, the unfolded result pane and flex mode.
@@ -251,6 +249,10 @@ class MainActivity : ComponentActivity() {
         resumeTick++
         // Back from the system's "install unknown apps" screen: the downloaded update goes on by itself.
         AutoUpdater.onResume(this)
+        // Settings "자동 업데이트": ask GitHub on every return to the front as well as at launch, so an update
+        // published while the app was in the background is found without killing it. The check itself keeps the
+        // cooldown (AutoUpdater.RECHECK_MS) and the one-build-once rule.
+        AutoUpdater.start(this, AppGraph.http)
     }
 
     override fun onStop() {
@@ -568,6 +570,10 @@ private fun AppRoot(
     // composition changes nothing); every layout below shares it, so a card keeps its state across them.
     val cardStates = remember(current) { CardStateStore { CardUiState() } }
     CompositionLocalProvider(LocalCardStates provides cardStates) {
+    // Google Play's prominent disclosure, drawn once here: any tap that would send the user to the accessibility
+    // settings (the permissions list, the hub's fix row, the floating button's guide) is answered by this notice
+    // first, and only its agree button opens the settings.
+    AccessibilityDisclosureHost()
     // Scroll position and attach sheet of the chat (chatPaneState above), kept while flex mode shows no chat.
     val posture = rememberPosture()
     val multiWindow = rememberMultiWindow()

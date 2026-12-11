@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Daisy</string>
-    <string name="accessibility_service_description">Daisy reads the screen and operates apps for you.</string>
+    <string name="accessibility_service_description">Daisy is an assistive voice tool. With your permission it reads the text and UI elements of the screen in front and does the taps and typing you ask for, so the phone can be used hands-free or by voice. It acts only when you ask, asks before payments, never records calls, and can be turned off here at any time.</string>
     <!-- Home-screen widgets: picker label, description and preview text. -->
     <string name="widget_ask_label">Ask bar</string>
     <string name="widget_ask_description">Type or say a task; chips suggest what to ask right now</string>
