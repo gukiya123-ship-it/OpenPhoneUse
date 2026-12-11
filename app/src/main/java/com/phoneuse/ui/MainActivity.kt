@@ -276,6 +276,8 @@ class MainActivity : ComponentActivity() {
                             onEnd = { CallSession.stop() },
                             modifier = Modifier.fillMaxSize(),
                             onMinimize = { callOpen = false },
+                            // A failed voice download says why; tapping it fetches again without ending the call.
+                            onRetryModel = { SupertonicVoices.retry(this@MainActivity, AppGraph.http) },
                         )
                     }
                 }

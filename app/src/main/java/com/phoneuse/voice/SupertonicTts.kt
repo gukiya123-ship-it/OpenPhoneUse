@@ -17,6 +17,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,9 +77,22 @@ object SupertonicModel {
     /** What the whole model weighs; the download's progress is measured against it. */
     val TOTAL_BYTES: Long = PARTS.sumOf { it.bytes }
 
-    fun folder(context: Context): File = File(context.filesDir, "tts/$NAME")
+    /**
+     * The folder the model is cached in. It is made here as well as in [partFile], because a fresh install has no
+     * `files/tts` at all and the first call writes into it before anything else has reason to.
+     */
+    fun folder(context: Context): File = File(context.filesDir, "tts/$NAME").also { it.mkdirs() }
 
-    fun file(context: Context, name: String): File = File(folder(context), name)
+    fun file(context: Context, name: String): File = partFile(folder(context), name)
+
+    /**
+     * Creates [dir] and hands back `[dir]/[name]`. A download that opened its stream in a folder nobody had made yet
+     * failed with `ENOENT (No such file or directory)`, so every writer goes through here.
+     */
+    fun partFile(dir: File, name: String): File {
+        dir.mkdirs()
+        return File(dir, name)
+    }
 
     /** True when every file is there at its exact size, i.e. the engine can be built. */
     fun complete(context: Context): Boolean = PARTS.all { file(context, it.name).length() == it.bytes }
@@ -162,6 +176,8 @@ object SupertonicVoices {
     fun ensure(context: Context, http: OkHttpClient, scope: CoroutineScope): Job {
         val running = job
         if (running?.isActive == true) return running
+        // A finished job — a completed download or one that failed — is not reused, so the call after a [Failed]
+        // state starts the download again, resuming whatever reached the disk.
         val app = context.applicationContext
         val started = scope.launch(Dispatchers.IO) {
             lock.withLock {
@@ -206,6 +222,22 @@ object SupertonicVoices {
         return started
     }
 
+    /**
+     * Tries the download again after a failure, for the call screen's tap on the reason line. A download already
+     * running is returned as it is; a failed one has finished, so a fresh attempt starts at once.
+     */
+    fun retry(context: Context, http: OkHttpClient): Job {
+        job?.takeIf { it.isActive }?.let { return it }
+        job = null
+        if (!SupertonicModel.complete(context.applicationContext)) {
+            _model.value = VoiceModel.Missing
+        }
+        return ensure(context, http, retryScope)
+    }
+
+    /** A retry outlives the call screen that asked for it, so it does not run in a composition's scope. */
+    private val retryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** Stops the download in progress; what arrived stays on disk for the next call. */
     fun cancel() {
         job?.cancel()
@@ -218,6 +250,8 @@ object SupertonicVoices {
      */
     private fun fetch(client: OkHttpClient, context: Context, part: SupertonicModel.Part, onProgress: (Long) -> Unit) {
         val target = SupertonicModel.file(context, part.name)
+        // The folder the stream below is opened in, made before anything is written into it (a fresh install has none).
+        target.parentFile?.mkdirs()
         if (target.length() == part.bytes) {
             onProgress(part.bytes)
             return

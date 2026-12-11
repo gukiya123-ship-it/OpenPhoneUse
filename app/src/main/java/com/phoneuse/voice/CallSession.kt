@@ -100,10 +100,23 @@ object CallSession {
     @Volatile
     private var voice: CallVoice? = null
 
+    /** True while the wake word service was put down for this call, so it is picked up again when the call ends. */
+    @Volatile
+    private var wakeWordPaused = false
+
+    /** The application context, for putting the wake word back from [release] on any thread. */
+    @Volatile
+    private var appContext: Context? = null
+
     /** Starts a call: the microphone opens, the model downloads in the background, and the loop begins. */
     fun begin(context: Context) {
         if (active) return
         val app = context.applicationContext
+        appContext = app
+        // The wake word runs its own recognizer on the microphone. Left running beside the call's, the two fight
+        // for the device and one of them hears nothing, so it is put down for the call and picked up at its end.
+        wakeWordPaused = HotwordService.instance != null
+        if (wakeWordPaused) HotwordService.stop(app)
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = s
         active = true
@@ -148,6 +161,21 @@ object CallSession {
         voice = null
         ear?.stop()
         ear = null
+        resumeWakeWord()
+    }
+
+    /**
+     * Puts the wake word back after a call, a moment later so the stopping service has released the microphone
+     * first. [HotwordService.arm] reads the setting, so a wake word turned off during the call stays off.
+     */
+    private fun resumeWakeWord() {
+        if (!wakeWordPaused) return
+        wakeWordPaused = false
+        val app = appContext ?: return
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            delay(700)
+            HotwordService.arm(app)
+        }
     }
 
     private suspend fun run(context: Context, scope: CoroutineScope) {
@@ -203,7 +231,11 @@ object CallSession {
                 val wav = utterances.receive()
                 if (muted) continue
                 val outcome = client.transcribe(stt, language, wav)
-                val said = (outcome as? SttOutcome.Text)?.text?.trim().orEmpty()
+                // The same label cleanup dictation does: a recognizer that returns "Speaker 1: ..." must not put
+                // that label into the instruction the agent reads.
+                val said = VoicePolish.stripSpeakerLabels(
+                    (outcome as? SttOutcome.Text)?.text?.trim().orEmpty(),
+                )
                 if (said.isBlank()) continue
                 _state.update { it.copy(heard = said, reply = "", phase = CallPhase.THINKING) }
                 val card = AppGraph.runner.chatGate.card.value

@@ -66,6 +66,8 @@ fun CallScreen(
     modifier: Modifier = Modifier,
     /** Fold the call screen away and keep talking: the call goes on and the chat is usable again. */
     onMinimize: (() -> Unit)? = null,
+    /** Try the voice model's download again after it failed (the reason line is the tap target). */
+    onRetryModel: (() -> Unit)? = null,
 ) {
     val c = pu
     val speaking = state.phase == CallPhase.SPEAKING
@@ -143,12 +145,29 @@ fun CallScreen(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(6.dp))
+        val retry = (model as? VoiceModel.Failed)?.let { onRetryModel }
         Text(
             modelLine(model, state.tts),
+            Modifier
+                .then(
+                    if (retry != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(c.sunken)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = tr("Download the voice again", "음성 다시 받기"),
+                                onClick = retry,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
             fontSize = 12.5.sp,
-            color = c.textSub,
+            color = if (model is VoiceModel.Failed) c.accentText else c.textSub,
             textAlign = TextAlign.Center,
-            maxLines = 2,
+            maxLines = 3,
         )
         Spacer(Modifier.height(18.dp))
         Column(
@@ -236,7 +255,10 @@ private fun modelLine(model: VoiceModel, tts: String): String = when (model) {
         "Supertonic 3 음성 ${model.percent}% 받는 중 · 그동안은 휴대폰 기본 음성으로 말해요",
     )
     VoiceModel.Ready -> if (tts.isBlank()) tr("Supertonic 3 voice", "Supertonic 3 음성") else tts
-    is VoiceModel.Failed -> tr("Download failed — using the phone's voice", "음성 내려받기 실패 · 휴대폰 기본 음성으로 말해요")
+    is VoiceModel.Failed -> tr(
+        "Voice download failed (${model.reason}) — using the phone's voice. Tap to try again",
+        "음성 내려받기 실패 (${model.reason}) · 휴대폰 기본 음성으로 말해요 · 눌러서 다시 받기",
+    )
     VoiceModel.Missing -> tr("Supertonic 3 voice starts on the first call", "Supertonic 3 음성은 첫 통화에서 준비돼요")
 }
 
