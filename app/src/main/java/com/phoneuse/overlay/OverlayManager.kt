@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -39,7 +40,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -100,6 +104,16 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var blocking = true
     private var inputFocusable = false
 
+    /** Follows the card on screen (see [show]): its appearance changes the dock window's focus. */
+    private var cardWatch: Job? = null
+
+    /**
+     * The card the user folded away with Back: the dock shows its one-line bar instead, and the run keeps waiting
+     * for the answer behind it ([DockContent] opens it again on a tap). Compared by id, so the next card starts
+     * open and a stale id means nothing.
+     */
+    private val foldedCard = MutableStateFlow<Long?>(null)
+
     /** The user's finger is in the dock's field (or was, until they sent or closed the keyboard). */
     private var inputTyping = false
 
@@ -136,8 +150,6 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var dockLiftPx = 0
     private var dockShiftPx = 0
 
-    /** The dock was measured against the navigation bar since the last change of layout: see [fitDockAboveNavBar]. */
-    private var navFitDone = false
     private var movedFrom: Bounds? = null
     private var handoffWindows = HandoffWindows()
     private var handoffSize by mutableStateOf<IntSize?>(null)
@@ -174,6 +186,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         } catch (e: RuntimeException) {
             hide()
             throw e
+        }
+        // A card on screen changes what the dock's window may do (it becomes focusable so Back reaches it, see
+        // onDockBack), and the card is set by the user gate rather than through applyState — so watch its id.
+        cardWatch = voiceScope.launch {
+            state.map { it.card?.id }.distinctUntilChanged().collect { onMain { applyState() } }
         }
     }
 
@@ -226,6 +243,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         panelDraft = draft
         val dockView = composeView {
             val s by state.collectAsState()
+            val folded by foldedCard.collectAsState()
             val dockShift by dockShiftDp
             val clears by focusClears.collectAsState()
             val voice by dockVoice.state.collectAsState()
@@ -233,6 +251,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             SideEffect { setHandoff(handoff?.id) }
             DockContent(
                 state = s,
+                foldedCardId = folded,
+                onUnfold = {
+                    foldedCard.value = null
+                    applyState()
+                },
                 draft = draft.value,
                 onDraftChange = { draft.value = it },
                 focusClears = clears,
@@ -278,6 +301,15 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 onDockDragEnd = { saveDockPlace() },
             )
         }
+        // Back while the dock holds the keys: the keyboard and the field's focus first, then the card folds
+        // (see onDockBack). Only a window with input focus receives keys, and the dock has that while a card is up
+        // or the field is being typed in; otherwise Back stays the app's.
+        dockView.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_BACK) return@setOnKeyListener false
+            // The down only says a Back is coming; the up decides what it did.
+            if (event.action == KeyEvent.ACTION_DOWN) return@setOnKeyListener true
+            onDockBack()
+        }
         wm.addView(dockView, dp)
         dock = dockView
         dockParams = dp
@@ -295,6 +327,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     fun hide() = onMain {
         if (!shown) return@onMain
         shown = false
+        cardWatch?.cancel()
+        cardWatch = null
         displayManager.unregisterDisplayListener(displayListener)
         for (v in listOfNotNull(dock, border, blocker)) runCatching { wm.removeView(v) }
         dock = null
@@ -305,8 +339,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         dockParams = null
         inputFocusable = false
         inputTyping = false
-        navFitDone = false
         dockLift = 0
+        foldedCard.value = null
         main.removeCallbacks(holdResume)
         touchHold.cancel()
         actions.value = null
@@ -510,6 +544,30 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         return Rect(loc[0], loc[1], loc[0] + d.width, loc[1] + d.height).contains(x, y)
     }
 
+    /**
+     * Back pressed while the dock has the keys (a card on screen, or the field's keyboard up): the keyboard and the
+     * field's focus go first, exactly as Back behaves anywhere in Android; the next Back folds the card to the
+     * dock's one-line bar (the run keeps waiting for the answer, and a tap opens it again); a Back with nothing to
+     * fold is the app's, so the user is never trapped in the dock. Main thread.
+     */
+    private fun onDockBack(): Boolean {
+        if (!shown) return false
+        if (inputFocusable || inputTyping) {
+            focusClears.value++
+            if (inputFocusable) {
+                inputFocusable = false
+                applyState()
+            }
+            return true
+        }
+        val card = state.value.card ?: return false
+        if (foldedCard.value == card.id) return false
+        foldedCard.value = card.id
+        focusClears.value++
+        applyState()
+        return true
+    }
+
     private fun setInputFocus(focused: Boolean) {
         if (focused && state.value.card is DockCard.HandOff) return
         inputTyping = focused
@@ -594,7 +652,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             positionHandoff()
         } else {
             // Back at the bottom: the navigation bar is measured again once it is laid out there.
-            navFitDone = false
+            dockLift = 0
             fitDockAboveNavBar()
         }
         applyState()
@@ -684,7 +742,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         border?.alpha = if (captureDepth > 0) 0f else 1f
         dock?.let { v ->
             val p = dockParams ?: return@let
-            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, !inputFocusable)
+            // Focus follows the field, and a card on screen: a focused window is the only way a hardware or
+            // navigation-bar Back reaches the dock at all, and Back is what lowers the keyboard and folds the card
+            // (see onDockBack). Without a card and without the field, the app keeps the keys.
+            val cardOpen = state.value.card?.let { it.id != foldedCard.value } == true
+            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, !(inputFocusable || cardOpen))
             val dockTouchable = DockLayers.dockTouchable(dockHideDepth)
             p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !dockTouchable)
             // Hidden by alpha, not visibility, like the border: it keeps drawing, so its frame commit comes promptly.
@@ -741,8 +803,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val maxLift = (metrics.height() - view.height - dpToPx(80)).coerceAtLeast(0f)
         // Dragging up (a negative dy) lifts the dock off the bottom; a positive y is what lifts a bottom-gravity window.
         dockLiftPx = (dockLiftPx - dy).coerceIn(0f, maxLift).toInt()
-        params.y = dockLiftPx + dockLift
+        // The clearance the navigation bar needed is measured again from the new place: a drag of the user's own
+        // already clears the bar, and adding the old clearance on top would leave the dock floating too high.
+        dockLift = 0
+        params.y = dockLiftPx
         runCatching { wm.updateViewLayout(view, params) }
+        fitDockAboveNavBar()
         // The card's own padding follows the sideways part, so the two move together.
         dockShiftDp.value = dockShiftPx / density
     }
@@ -757,24 +823,27 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private fun dpToPx(dp: Int): Float = dp * service.resources.displayMetrics.density
 
     private fun fitDockAboveNavBar() {
-        if (!shown || navFitDone) return
+        if (!shown) return
         val p = dockParams ?: return
         val v = dock ?: return
         // The hand-off bar lives at the top; its placement is computed against the windows it must avoid.
         if (handoffId != null) return
         if (v.visibility != View.VISIBLE || v.height == 0) return
-        // Measured once per layout configuration: after the lift the dock clears the bar, so measuring again would
-        // read 0 and put it back, and the two would chase each other for ever.
-        navFitDone = true
+        // Measured where the window really is, not where the insets say it should be: on a Samsung an accessibility
+        // overlay is laid out inside the navigation bar even when `fitInsetsTypes` asks it not to, and the home, back
+        // and recents buttons end up under the dock. The dock is lifted by however far it reaches into the bar.
         val metrics = wm.currentWindowMetrics
         val nav = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
-        val lift = OverlayGeometry.dockLift(metrics.bounds.height(), nav.bottom, loc[1] + v.height)
-        if (lift <= 0) return
-        dockLift = lift
+        val barTop = metrics.bounds.height() - nav.bottom
+        val into = (loc[1] + v.height - barTop).coerceAtLeast(0)
+        if (into == 0 && p.y == dockLiftPx + dockLift) return
+        // Only ever grown within one placement: once lifted it clears the bar and the next measure reads 0, so the
+        // two cannot chase each other. moveDock() and relayout() start the measurement over.
+        dockLift += into
         // With the window at the bottom, a positive y moves it up from that edge; the user's own drag adds to it.
-        p.y = dockLiftPx + lift
+        p.y = dockLiftPx + dockLift
         update(v, p)
     }
 
@@ -784,7 +853,6 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         border?.let { v -> borderParams?.let { update(v, it) } }
         dock?.let { v -> dockParams?.let { update(v, it) } }
         // A rotation or a fold moves the bar: measure again after the new frames are laid out.
-        navFitDone = false
         dockLift = 0
         onMain { fitDockAboveNavBar() }
     }
@@ -804,6 +872,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             title = if (touchable) "PhoneUse blocker" else "PhoneUse border"
         }
 
+    /**
+     * A ComposeView that sees the Back key before the framework does. Only a window with input focus receives keys,
+     * and the dock holds that focus while a card is up or the field is being typed in (applyState), so this is
+     * exactly where Back means "lower the keyboard, then fold the card".
+     */
     private fun composeView(content: @androidx.compose.runtime.Composable () -> Unit): ComposeView =
         ComposeView(service).apply {
             setViewTreeLifecycleOwner(owner)

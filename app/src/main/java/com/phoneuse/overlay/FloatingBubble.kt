@@ -412,8 +412,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 private const val BUBBLE_DIM_ALPHA = 0.35f
 
 /**
- * The button itself: brand circle with the app's phone mark; a dot says a task is going. While a run works, an
- * aqua sweep turns around its edge (see [BubbleEdgeGlow]) — a paused run holds a dim, still ring instead.
+ * The button itself: the daisy on its brand circle; a dot says a task is going. While a run works, the daisy's
+ * seven petals turn (each its own moment, see [DaisyLogo]) and an aqua sweep turns around the edge (see
+ * [BubbleEdgeGlow]) — a paused run holds a dim, still ring and still petals instead.
  */
 @Composable
 private fun BubbleDot(
@@ -466,7 +467,8 @@ private fun BubbleDot(
             // The button's face: the daisy, drawn as vectors so its petals and smile stay clean in this small
             // window. [BubbleLogic.mark] is the one answer to what the button shows.
             when (BubbleLogic.mark()) {
-                BubbleMark.DAISY -> DaisyLogo(size = 26.dp, description = null)
+                // While a task runs the petals turn (a slow wave, each petal its own moment); idle, the flower is still.
+                BubbleMark.DAISY -> DaisyLogo(size = 26.dp, description = null, spinning = running || bgMode)
             }
             if (running || bgMode) {
                 Box(

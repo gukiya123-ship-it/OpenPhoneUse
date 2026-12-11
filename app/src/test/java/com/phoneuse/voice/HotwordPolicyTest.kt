@@ -13,8 +13,13 @@ import org.junit.Test
  */
 class HotwordPolicyTest {
 
-    private fun retry(error: Int, engine: VoiceEngine? = VoiceEngine.OnDevice, failures: Int = 0, engineFailures: Int = 0) =
-        HotwordPolicy.afterError(error, engine, failures, engineFailures)
+    private fun retry(
+        error: Int,
+        engine: VoiceEngine? = VoiceEngine.OnDevice,
+        failures: Int = 0,
+        engineFailures: Int = 0,
+        screenOn: Boolean = true,
+    ) = HotwordPolicy.afterError(error, engine, failures, engineFailures, screenOn)
 
     @Test fun silenceIsNotAFault() {
         for (error in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
@@ -27,9 +32,16 @@ class HotwordPolicyTest {
         }
     }
 
-    @Test fun repeatedSilenceBacksOff() {
-        val r = retry(SpeechRecognizer.ERROR_NO_MATCH, failures = HotwordPolicy.FAILURES_BEFORE_SLOW + 1)
-        assertEquals(HotwordPolicy.SLOW_MS, r.delayMs)
+    @Test fun repeatedSilenceBacksOffWithoutGoingDeaf() {
+        // Each silent session in a row stretches the gap, and it stops well short of the old 4-second pause: a
+        // pocket that hears nothing all night restarts less often, and a phrase is never missed for long.
+        val gaps = (0..6).map { retry(SpeechRecognizer.ERROR_NO_MATCH, failures = it).delayMs }
+        assertEquals(HotwordCadence.FIRST_MS, gaps.first())
+        assertEquals(gaps.sorted(), gaps)
+        assertEquals(HotwordCadence.MAX_MS, gaps.last())
+        assertTrue("${gaps.last()} must stay under the old slow gap", gaps.last() < HotwordPolicy.SLOW_MS)
+        // The same run of silence with the screen off may stretch a little further, but no further than its cap.
+        assertEquals(HotwordCadence.MAX_SCREEN_OFF_MS, retry(SpeechRecognizer.ERROR_NO_MATCH, failures = 9, screenOn = false).delayMs)
     }
 
     @Test fun aTakenMicrophoneCoolsDownInsteadOfChangingEngines() {

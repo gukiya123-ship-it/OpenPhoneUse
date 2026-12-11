@@ -51,7 +51,7 @@
     <!-- A task's keep-alive: a mediaPlayback foreground service playing silence, so Doze and app standby leave the
          process alone while the agent works in the background. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <!-- The wake word ("웬디야") is a foreground service that listens while the app is closed: a microphone
+    <!-- The wake word ("데이지야") is a foreground service that listens while the app is closed: a microphone
          foreground service on Android 14+, and a short tick in the hand when it hears the phrase. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -170,7 +170,7 @@
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
-        <!-- The wake word: keeps a recognizer listening for "웬디야" while the app is closed. Started from
+        <!-- The wake word: keeps a recognizer listening for "데이지야" while the app is closed. Started from
              Settings (and again when a screen of the app comes up, which is how it returns after a reboot). -->
         <service
             android:name=".voice.HotwordService"

@@ -19,11 +19,11 @@ import kotlinx.coroutines.delay
  */
 object ScrollUntil {
     /**
-     * How long the list gets to finish gliding after one swipe before it is read again. Together with the scan swipe
-     * (170-220 ms) and the local read this makes one item about 0.8-1 second: continuous, without a stutter between
-     * items and without the long pause a model round trip would add.
+     * How long the list gets to finish gliding after one swipe before it is read again. The swipe itself is over in
+     * 220-280 ms, so this is the pause after it, not a wait for it: together with the local read one screen takes
+     * about 0.6 second. Continuous, without a stutter between items and without the pause a model round trip adds.
      */
-    const val SETTLE_MS = 650L
+    const val SETTLE_MS = 350L
 
     /** Swipes a search may take before it gives the screen back. */
     const val DEFAULT_MAX_SWIPES = 12

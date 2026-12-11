@@ -11,7 +11,10 @@ import com.phoneuse.i18n.tr
  * tested, and both languages sit side by side in [tr] as they do everywhere else in the app.
  */
 object AccessibilityDisclosure {
-    /** The version of the text the user agreed to; bump it to ask again after the text changes. */
+    /**
+     * The version of the text the user agreed to. Bump it when what is being agreed to changes — the purpose, the
+     * data read, or where it goes. A clearer sentence for the same agreement does not need a second answer.
+     */
     const val VERSION = 1
 
     /** The policy's five points. Every one of them must be on screen before the agree button works. */
@@ -22,22 +25,26 @@ object AccessibilityDisclosure {
     fun title(): String = tr("Before you turn on accessibility", "접근성 서비스를 켜기 전에")
 
     fun intro(): String = tr(
-        "Daisy uses Android's accessibility service. Please read what it is for, what it reads, and how to stop it. " +
-            "If you agree, we'll take you to the Android settings screen.",
-        "데이지는 Android 접근성 서비스를 씁니다. 무엇에 쓰고, 무엇을 읽고, 어떻게 멈추는지 먼저 봐 주세요. " +
+        "Daisy uses Android's accessibility service to help you use the phone when touching or reading the screen " +
+            "is hard, and to take a task by voice when your hands are busy. Please read what it is for, what it " +
+            "reads, and how to stop it. If you agree, we'll take you to the Android settings screen.",
+        "데이지는 화면 터치나 읽기가 어려운 상황에서도 폰을 쓸 수 있게 돕고, 두 손이 바쁠 때 말로 일을 맡기기 " +
+            "위해 Android 접근성 서비스를 씁니다. 무엇에 쓰고, 무엇을 읽고, 어떻게 멈추는지 먼저 봐 주세요. " +
             "동의하시면 Android 설정 화면으로 이동합니다.",
     )
 
     fun sections(): List<Section> = listOf(
         Section(
             Item.PURPOSE,
-            tr("An assistive tool for voice and hands-free use", "음성·손쉬운 조작을 위한 보조 도구"),
+            tr("A hands-free assistive tool for voice use", "화면 터치·읽기가 어려울 때 쓰는 음성 보조 도구"),
             tr(
-                "An assistive voice tool for people who find it hard to use their hands, to touch or type, or who need " +
-                    "to use the phone by voice. It does the taps and typing you ask for, so apps can be used without " +
-                    "reaching for the screen. That is this app's main purpose: it is not a remote-control or " +
-                    "advertising tool.",
-                "손 쓰기가 어렵거나 터치·입력이 불편한 분, 말로 폰을 쓰고 싶은 분을 위한 음성 보조 도구예요. " +
+                "A voice and hands-free assistive tool for people who find it hard to use their hands, whose eyes " +
+                    "make touching and reading the screen difficult, or who cannot reach the screen at that moment — " +
+                    "driving, cooking, or lying down with the phone out of reach. It does the taps and typing you " +
+                    "ask for, so apps can be used without touching the screen. That is this app's main purpose: it " +
+                    "is not a remote-control or advertising tool.",
+                "손 쓰기가 어려운 분, 눈이 불편해 화면을 읽고 만지기 힘든 분, 그리고 그 순간 화면에 손이 닿지 않는 " +
+                    "분(운전 중, 요리 중, 누워서 폰이 손 닿지 않는 곳에 있을 때)을 위한 음성·핸즈프리 보조 도구예요. " +
                     "시키신 일의 터치와 입력을 대신 해서, 화면을 직접 만지지 않고도 앱을 쓸 수 있게 도와요. " +
                     "이것이 이 앱의 주된 목적이고, 원격 제어나 광고를 위한 도구가 아니에요.",
             ),
@@ -81,7 +88,8 @@ object AccessibilityDisclosure {
                 "Turn off Settings › Accessibility › Daisy › Use service and Daisy can no longer read the screen or tap. " +
                     "This notice can be read again in Settings › Phone permissions › About accessibility.",
                 "Android 설정 › 접근성 › 데이지 › 사용 안 함을 끄면, 데이지는 화면을 읽지도 누르지도 못해요. " +
-                    "이 고지는 설정 › 폰 권한 › 접근성 사용 고지에서 다시 볼 수 있어요.",
+                    "말로 시키는 일도, 핸즈프리 조작도 그때 바로 멈춰요. 이 고지는 설정 › 폰 권한 › 접근성 사용 " +
+                    "고지에서 다시 볼 수 있어요.",
             ),
         ),
     )

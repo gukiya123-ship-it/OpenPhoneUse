@@ -720,14 +720,14 @@ fun SettingsScreen(
                 Text(
                     tr(
                         "Just say \"${Hotword.SPOKEN_EN}\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
-                            "The phrase is the name alone, so it does not collide with the phone's own assistant (\"Hi Bixby\").\n\n" +
+                            "It is the app's name, so saying it plainly (\"${Hotword.SPOKEN_EN}\") is what always works; a greeting in front of it (\"Hi ${Hotword.SPOKEN_EN}\") is understood too, though the \"hi\" is also what the phone's own assistant answers to (\"Hi Bixby\").\n\n" +
                             "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
                             "It gives the microphone back during a call, a recording or the app's own mic. " +
                             "With the phone locked the screen lights up and the sheet is there once you unlock it. " +
                             "Settings › Phone control shows what it is doing right now; if it cannot open by itself, allow \"Display over other apps\". " +
                             "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
                         "화면이 꺼져 있어도 \"${Hotword.SPOKEN}\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
-                            "호출어가 이름 하나라서 폰에 들어 있는 비서(\"하이 빅스비\")와 겹치지 않아요.\n\n" +
+                            "앱 이름을 그대로 부르는 말이라 \"${Hotword.SPOKEN}\"라고 하면 언제나 알아들어요. 앞에 인사를 붙인 \"하이 ${Hotword.SPOKEN_EN}\"도 알아듣지만, 그 \"하이\"는 폰에 들어 있는 비서(\"하이 빅스비\")가 먼저 답할 수 있어요.\n\n" +
                             "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
                             "통화 · 녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
                             "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +

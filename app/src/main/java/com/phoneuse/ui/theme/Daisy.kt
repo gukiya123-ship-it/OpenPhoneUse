@@ -1,11 +1,18 @@
 package com.phoneuse.ui.theme
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -49,9 +57,10 @@ object DaisyBrand {
 
     fun drawerSubtitle(): String = tagline()
 
-    fun exploreTitle(): String = tr("Explore", "둘러보기")
+    /** The third tab: ready-made things to have Daisy do, each one a tap from running. */
+    fun exploreTitle(): String = tr("Ideas", "아이디어")
 
-    fun exploreSubtitle(): String = tr("Things Daisy does well", "데이지가 잘하는 일들")
+    fun exploreSubtitle(): String = tr("One tap and Daisy does it", "한 번 누르면 데이지가 해 줘요")
 
     fun mineTitle(): String = tr("My Daisy", "나의 데이지")
 }
@@ -159,9 +168,54 @@ internal fun DrawScope.drawDaisy(face: Boolean = true) {
     petals.close()
     drawPath(petals, DaisyMark.PETAL)
 
+    drawDaisyFace(r, center, face)
+}
+
+/**
+ * The same flower while a task runs: each of the seven petals keeps its own piece of the outline and turns around
+ * the flower's centre, its neighbours a moment apart, so the flower ripples and fans instead of spinning as one
+ * piece. The face is drawn last and covers where the petals meet, so nothing of their inner edges shows.
+ *
+ * [phase] is the loop's position in radians (any value; a full turn repeats the effect).
+ */
+internal fun DrawScope.drawDaisyTurning(phase: Float, face: Boolean = true) {
+    val side = size.minDimension
+    if (side <= 0f) return
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val g = DaisyMark.GEO
+    val r = side * g.faceRadius
+    val n = DaisyMark.OUTLINE.size
+    val petals = DaisyMark.PETAL_COUNT
+    val per = (n + petals - 1) / petals
+
+    fun edgePoint(i: Int): Offset {
+        val a = Math.toRadians((i % n) * 360.0 / n)
+        val d = DaisyMark.edge(i) * r
+        return Offset(center.x + (d * cos(a)).toFloat(), center.y - (d * sin(a)).toFloat())
+    }
+
+    for (p in 0 until petals) {
+        // Each petal leans by its own share of the loop: the seven of them make one slow wave around the flower.
+        val wobble = sin(phase + p * TWO_PI / petals) * PETAL_SWAY_DEG
+        rotate(degrees = wobble, pivot = center) {
+            val petal = Path()
+            petal.moveTo(center.x, center.y)
+            for (i in p * per..minOf(n, (p + 1) * per)) {
+                val pt = edgePoint(i)
+                petal.lineTo(pt.x, pt.y)
+            }
+            petal.close()
+            drawPath(petal, DaisyMark.PETAL)
+        }
+    }
+    drawDaisyFace(r, center, face)
+}
+
+/** The cream face with its eyes and smile, or just the disc when [face] is false. */
+private fun DrawScope.drawDaisyFace(r: Float, center: Offset, face: Boolean) {
+    val g = DaisyMark.GEO
     drawCircle(DaisyMark.FACE, radius = r, center = center)
     if (!face) return
-
     for ((ex, ey, er) in listOf(
         Triple(g.eyeLeftX, g.eyeLeftY, g.eyeLeftR),
         Triple(g.eyeRightX, g.eyeRightY, g.eyeRightR),
@@ -181,24 +235,46 @@ internal fun DrawScope.drawDaisy(face: Boolean = true) {
     )
 }
 
+/** One slow ripple of the petals: how far (degrees) a petal leans either side of its place. */
+private const val PETAL_SWAY_DEG = 7f
+private const val TWO_PI = (2 * Math.PI).toFloat()
+
 private fun midpoint(a: Offset, b: Offset): Offset = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
 
-/** The daisy mark. Pass [description] where it is the only label (a button); leave it null when a name is beside it. */
+/**
+ * The daisy mark. Pass [description] where it is the only label (a button); leave it null when a name is beside it.
+ *
+ * [spinning] makes the petals turn while a task runs (one slow wave, [PETAL_SWAY_DEG] each side of their place, the
+ * seven of them a moment apart); still, the drawing is exactly the mark. It is the effect on the floating button
+ * while Daisy works — idle, the flower does not move.
+ */
 @Composable
 fun DaisyLogo(
     size: Dp = 26.dp,
     modifier: Modifier = Modifier,
     description: String? = null,
     face: Boolean = true,
+    spinning: Boolean = false,
 ) {
-    Canvas(
-        modifier
-            .size(size)
-            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
-    ) {
-        drawDaisy(face)
+    val canvas = modifier
+        .size(size)
+        .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+    if (!spinning) {
+        Canvas(canvas) { drawDaisy(face) }
+        return
     }
+    val turn = rememberInfiniteTransition(label = "daisy-petals")
+    val phase by turn.animateFloat(
+        initialValue = 0f,
+        targetValue = TWO_PI,
+        animationSpec = infiniteRepeatable(tween(PETAL_WAVE_MS, easing = LinearEasing), RepeatMode.Restart),
+        label = "petals",
+    )
+    Canvas(canvas) { drawDaisyTurning(phase, face) }
 }
+
+/** One whole wave around the flower; slow enough to read as a breath, not a spinner. */
+private const val PETAL_WAVE_MS = 2400
 
 /**
  * The mark on its own deep-teal tile, as the launcher icon shows it: the app's avatar on the home screen, at the top

@@ -20,6 +20,7 @@ class ReasoningEffortTest {
         assertEquals(ReasoningEffort.MAX, ReasoningEffort.parse("MAX"))
         assertNull(ReasoningEffort.parse("NONSENSE"))
         assertNull(ReasoningEffort.parse(null))
-        assertEquals(ReasoningEffort.MIDDLE, ReasoningEffort.DEFAULT)
+        // A fresh install runs the fastest level; StepEffort raises it per step (plan, recovery, money).
+        assertEquals(ReasoningEffort.LOW, ReasoningEffort.DEFAULT)
     }
 }

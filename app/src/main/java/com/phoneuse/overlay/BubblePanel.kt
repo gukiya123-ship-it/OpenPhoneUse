@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import com.phoneuse.i18n.tr
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -87,6 +90,7 @@ import kotlinx.coroutines.launch
  * Above the field sit the [OneTapChips] for [foreground], the app that was in front when the sheet opened: one tap
  * sends that chip's whole request, so the usual things asked of a chat, shop or map app take no typing at all.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun BubbleSheet(
     /** Runs the text; false when nothing took it (then it stays in the field). */
@@ -194,6 +198,18 @@ internal fun BubbleSheet(
     // taking the screen): the session must not stay waiting for a sheet that is gone.
     DisposableEffect(Unit) {
         onDispose { voiceRequest?.let { VoiceBridge.deliver(it, null) } }
+    }
+
+    // Back goes one step, like everywhere else on the phone: the keyboard (and the field's focus) first, the sheet
+    // after it — never both at once, which is what made Back feel like it did nothing while typing.
+    val imeVisible = WindowInsets.isImeVisible
+    BackHandler {
+        if (imeVisible) {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        } else {
+            onClose()
+        }
     }
 
     fun send() {

@@ -33,8 +33,8 @@ class DaisyBrandTest {
         val ko = resource("values-ko/strings.xml")
         // What Settings shows for the service: Daisy by name, as the assistive tool Play review looks for, reading
         // only what the user asked and switchable off right there.
-        assertTrue(en.contains("Daisy is an assistive voice tool"))
-        assertTrue(ko.contains("데이지는 음성 보조 도구입니다"))
+        assertTrue(en.contains("Daisy is an assistive"))
+        assertTrue(ko.contains("데이지는") && ko.contains("보조 도구"))
         assertTrue(en.contains("turned off here"))
         assertTrue(ko.contains("언제든 끌 수 있어요"))
         assertFalse(en.contains("PhoneUse is an assistive"))

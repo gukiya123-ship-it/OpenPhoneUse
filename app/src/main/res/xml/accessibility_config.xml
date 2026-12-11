@@ -12,8 +12,9 @@
     a reading service would skip.
   · canPerformGestures — the taps, swipes and typing the user asked for.
   · canTakeScreenshot — only when a task needs the screen seen; the user can leave it to text only.
-  · isAccessibilityTool=true — the app is an assistive tool (voice and hands-free use of the phone), which is what
-    the policy requires of an app that turns accessibility into actions.
+  · isAccessibilityTool=true — the app is an assistive tool for voice and hands-free use of the phone, for people
+    who find touching or reading the screen hard or cannot reach it at that moment, which is what the policy
+    requires of an app that turns accessibility into actions.
   · No key filtering (no canRequestFilterKeyEvents) and no accessibility shortcut: the service never intercepts
     keystrokes, and it is turned on and off only from the system accessibility settings.
 

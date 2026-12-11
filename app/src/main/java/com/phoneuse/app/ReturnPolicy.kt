@@ -23,10 +23,13 @@ enum class RunOutcome {
 }
 
 /**
- * Whether the OpenPhoneUse chat comes back to the front when a run ends.
+ * Whether the Daisy screen comes back to the front when a run ends.
  *
- * Only a run that really finished hands the phone back to the chat ([RunOutcome.FINISHED]) and only when its result
- * is the answer rather than the other app ([stayInApp]). Everything else leaves the screen where it is:
+ * A task the user gave and the agent carried out on the phone hands the phone back to Daisy once it has really
+ * finished ([RunOutcome.FINISHED]): whatever app the agent worked in — a shop, a map, a form, a game — the summary
+ * is on Daisy's chat when the task is over. The model's `stayInApp` no longer keeps the user sitting in that other
+ * app: leaving them there is exactly what the user asked to stop, so the finish flag is recorded and the screen comes
+ * back anyway. Every other ending leaves the screen where it is:
  *
  * - A run that failed, was stopped or stopped at a sign-in screen was working in an app the user was looking at; the
  *   chat coming forward on top of it takes that screen away mid-thought, and the failure, the stop or the sign-in
@@ -34,16 +37,21 @@ enum class RunOutcome {
  * - A sign-in wall is the clearest case: the user has to sign in on the very screen the run stopped on, so pulling
  *   them into the chat means they lose it and have to find their way back.
  *
- * Side-button runs ([Source.ASSIST]) were started from the user's app, so they stay there. Routine runs
- * ([Source.ROUTINE]) started by themselves: they never pull the user into the app; their result is a notification and
- * the routine's conversation.
+ * Runs the user started from the floating button or the assistant sheet ([Source.ASSIST]) are their own tasks too,
+ * so they come back. Routine runs ([Source.ROUTINE]) started by themselves: they never pull the user into the app;
+ * their result is a notification and the routine's conversation.
  */
 object ReturnPolicy {
-    /** Whether the chat should be brought forward after a run with these facts ended. */
+    /**
+     * Whether Daisy should be brought forward after a run with these facts ended.
+     *
+     * [stayInApp] is still passed (the model's finish says the result was the other app on screen) but it does not
+     * decide any more: a finished task comes back so the user sees what was done.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun shouldReturn(source: Source, usedDevice: Boolean, stayInApp: Boolean, outcome: RunOutcome): Boolean {
-        if (source == Source.ASSIST || source == Source.ROUTINE || !usedDevice) return false
-        if (outcome != RunOutcome.FINISHED) return false
-        return !stayInApp
+        if (source == Source.ROUTINE || !usedDevice) return false
+        return outcome == RunOutcome.FINISHED
     }
 
     /**

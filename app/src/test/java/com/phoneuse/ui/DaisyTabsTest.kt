@@ -61,7 +61,7 @@ class DaisyTabsTest {
     @Test fun theLabelsAreTheProductNames() {
         // Tests run in Korean (app/build.gradle.kts pins user.language=ko).
         assertEquals("채팅", DaisyTabs.label(MainTab.CHAT))
-        assertEquals("둘러보기", DaisyTabs.label(MainTab.EXPLORE))
+        assertEquals("아이디어", DaisyTabs.label(MainTab.EXPLORE))
         assertEquals("나의 데이지", DaisyTabs.label(MainTab.MINE))
     }
 }

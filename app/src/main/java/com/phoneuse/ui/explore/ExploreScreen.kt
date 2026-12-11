@@ -4,6 +4,7 @@ import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +83,94 @@ object ExploreCatalog {
         )
     }
 
+    /** The id of the chip that shows everything; every other id is an app's. */
+    const val ALL = "all"
+
+    /** One app's page of the screen: its name on a chip, and the errands this phone's owner asks it for. */
+    data class AppGroup(val id: String, val label: String, val cards: List<Card>)
+
+    /**
+     * 앱별 아이디어: the apps a Korean phone is actually used through, each with the errands people really ask
+     * them — a taxi home, the parcel that is on its way, the unread messages. Every card is a whole order that runs
+     * on its tap (no blank to fill, no composer in between).
+     */
+    fun apps(): List<AppGroup> = rawApps().map { group ->
+        group.copy(cards = group.cards.map { scoped(group, it) })
+    }
+
+    private fun rawApps(): List<AppGroup> = listOf(
+        AppGroup(
+            id = "kakao",
+            label = tr("KakaoTalk", "카카오톡"),
+            cards = listOf(
+                card("kakao:unread", tr("Sum up my unread messages", "안 읽은 카톡 확인하고 요약해 줘"), tr("Unread chats, shortened into what needs you", "안 읽은 대화를 먼저 봐야 할 것부터 정리해요")),
+                card("kakao:reply", tr("Draft a reply to the last message", "마지막으로 온 카톡에 답장 초안 써 줘"), tr("A polite reply, not sent until you say so", "보내지 않은 초안으로 채워 둬요")),
+                card("kakao:mention", tr("Find where I was mentioned", "단체방에서 나를 부른 메시지 찾아 줘"), tr("The messages that named you, in one list", "나를 부른 메시지만 모아요")),
+            ),
+        ),
+        AppGroup(
+            id = "kakaot",
+            label = tr("Kakao T", "카카오 T"),
+            cards = listOf(
+                card("kakaot:home", tr("Call me a taxi home", "집으로 가는 택시 불러줘"), tr("Home as the destination, the fare shown first", "집을 도착지로 잡고 요금을 먼저 보여 줘요")),
+                card("kakaot:fare", tr("Check the fare to my destination", "목적지 예상 요금 확인해 줘"), tr("The estimate and the time it takes", "예상 요금과 걸리는 시간을 알려 줘요")),
+                card("kakaot:where", tr("Where is my taxi?", "도착 예정인 택시 위치 확인해 줘"), tr("How far away the driver is", "기사님이 어디쯤인지 확인해요")),
+            ),
+        ),
+        AppGroup(
+            id = "baemin",
+            label = tr("Baemin", "배달의민족"),
+            cards = listOf(
+                card("baemin:again", tr("Show my last order again", "최근 시킨 메뉴 다시 확인해 줘"), tr("The shop, the menu and what it cost", "어디서 무엇을 시켰는지 그대로 보여 줘요")),
+                card("baemin:chicken", tr("Find a chicken place that delivers now", "지금 배달되는 치킨집 찾아 줘"), tr("Open now, delivering here, sorted by rating", "지금 배달되는 곳만 골라요")),
+                card("baemin:track", tr("Where is my delivery?", "주문한 배달 어디쯤인지 확인해 줘"), tr("The rider's progress on the order that is out", "배달 중인 주문의 진행 상황을 봐요")),
+            ),
+        ),
+        AppGroup(
+            id = "coupang",
+            label = tr("Coupang", "쿠팡"),
+            cards = listOf(
+                card("coupang:parcel", tr("Where is my delivery?", "배송 중인 주문 어디 왔는지 확인해 줘"), tr("Every parcel still on its way", "배송 중인 주문의 위치를 모아요")),
+                card("coupang:cart", tr("Check if my cart got cheaper", "장바구니에 담아 둔 것 가격 내려갔는지 봐줘"), tr("The items and whether the price moved", "담아 둔 것의 가격 변화를 봐요")),
+                card("coupang:again", tr("Buy last week's order again", "지난주에 산 물건 다시 주문해 줘"), tr("The same items, the pay button left to you", "같은 상품을 장바구니까지 담아요")),
+            ),
+        ),
+        AppGroup(
+            id = "navermap",
+            label = tr("Naver Map", "네이버지도"),
+            cards = listOf(
+                card("navermap:food", tr("Find food and cafés nearby", "주변 맛집·카페 찾아줘"), tr("Around where you are now, by rating", "지금 있는 곳 주변에서 골라요")),
+                card("navermap:route", tr("How do I get to school?", "집에서 학교까지 가는 길 알려줘"), tr("The fastest route and when to leave", "가장 빠른 길과 출발 시간을 알려 줘요")),
+                card("navermap:parking", tr("Find parking near me", "지금 근처 주차장 찾아줘"), tr("Open lots with space, close by", "가까운 주차장을 찾아요")),
+            ),
+        ),
+        AppGroup(
+            id = "youtube",
+            label = tr("YouTube", "유튜브"),
+            cards = listOf(
+                card("youtube:trending", tr("Play what is trending", "인기 급상승 영상 틀어 줘"), tr("Today's trending list, playing", "오늘의 급상승 영상을 재생해요")),
+                card("youtube:subs", tr("Sum up my subscriptions' new videos", "구독 중인 채널 새 영상 요약해 줘"), tr("What went up since you last looked", "새로 올라온 영상을 정리해요")),
+                card("youtube:night", tr("Play something for the evening", "밤에 듣기 좋은 플레이리스트 틀어 줘"), tr("Quiet music, playing in the background", "듣기 좋은 목록을 틀어요")),
+            ),
+        ),
+        AppGroup(
+            id = "danggeun",
+            label = tr("Danggeun", "당근"),
+            cards = listOf(
+                card("danggeun:keyword", tr("Anything new in my keywords?", "관심 키워드 새 글 올라왔는지 봐줘"), tr("New listings for what you saved", "관심 키워드의 새 글을 봐요")),
+                card("danggeun:chat", tr("Check the chats on my listings", "내가 올린 물건 채팅 온 거 확인해 줘"), tr("Buyers waiting for an answer", "답장 기다리는 채팅을 확인해요")),
+                card("danggeun:price", tr("What do used iPhones go for?", "근처 아이폰 15 매물 시세 봐줘"), tr("Asking prices around you, compared", "주변 시세를 비교해요")),
+            ),
+        ),
+    )
+
+    private fun card(id: String, title: String, detail: String): Card =
+        Card(id = "app:$id", title = title, detail = detail, prompt = title)
+
+    /** The card's order, said with the app it belongs to, so the run knows which app to open. */
+    private fun scoped(group: AppGroup, card: Card): Card =
+        card.copy(prompt = tr("${group.label}: ${card.prompt}", "${group.label}에서 ${card.prompt}"))
+
     /** 최근 작업: the newest conversations, one per topic, without the empty ones. */
     fun recent(conversations: List<Conversation>, limit: Int = 5): List<Conversation> =
         conversations
@@ -84,8 +178,30 @@ object ExploreCatalog {
             .distinctBy { it.title.trim().lowercase() }
             .take(limit)
 
-    /** The sentence a tapped template puts in the composer: the routines screen's own phrasing. */
+    /** The sentence a tapped template asks with: the routines screen's own phrasing. */
     fun routineSentence(prompt: String): String = tr("Make a routine: $prompt", "루틴 만들어줘: $prompt")
+
+    /** What a tap on a card does. */
+    enum class Tap {
+        /** The card is a whole order: it starts running at once, no composer in between. */
+        RUN,
+
+        /** The card has a blank only the user can fill: the sentence waits in the composer with the caret at its end. */
+        COMPOSE,
+    }
+
+    /** The words a card runs with (a routine template asks for a routine, as the routines screen's box does). */
+    fun sentenceFor(card: Card): String = if (card.routine) routineSentence(card.prompt) else card.prompt
+
+    /**
+     * A blank no model can fill for the user: a template's `{시간}`, `[장소]` or `____`. Only such a card stops in
+     * the composer; every other card runs on the tap that chose it.
+     */
+    fun needsComposer(text: String): Boolean =
+        text.contains('{') || text.contains('[') || text.contains("___")
+
+    /** What a tap on [card] does. */
+    fun tapAction(card: Card): Tap = if (needsComposer(sentenceFor(card))) Tap.COMPOSE else Tap.RUN
 }
 
 /** A card's small icon tile: aqua for the everyday errands, quiet ink for the routine templates. */
@@ -93,9 +209,9 @@ private fun cardIcon(card: ExploreCatalog.Card): ImageVector =
     if (card.routine) PuIcons.Bolt else PuIcons.Spark
 
 /**
- * Board Explore: the Daisy avatar and a hello, "지금 바로" quick actions, "추천 자동화" routine templates, and the
- * user's recent tasks. Every card ends in the chat (or the routines builder) with one tap — nothing here is a
- * dead end.
+ * Board Ideas: the Daisy avatar and a hello, "지금 바로" quick actions, "추천 자동화" routine templates, and
+ * the user's recent tasks. A tap on a card runs it — the composer is only where a template's blank waits for the
+ * user — so nothing here is a dead end or a second button away.
  */
 @Composable
 fun ExploreScreen(
@@ -110,6 +226,10 @@ fun ExploreScreen(
     val now = ExploreCatalog.now()
     val automations = ExploreCatalog.automations()
     val recent = ExploreCatalog.recent(conversations)
+    val groups = ExploreCatalog.apps()
+    // The app whose page is open; ALL shows everything in the order below.
+    var selected by rememberSaveable { mutableStateOf(ExploreCatalog.ALL) }
+    val open = groups.firstOrNull { it.id == selected }
     val zone = java.time.ZoneId.systemDefault()
     LazyColumn(
         modifier.fillMaxWidth(),
@@ -134,6 +254,25 @@ fun ExploreScreen(
             }
         }
 
+        // 앱별: one chip per app this phone is used through, so an idea can be found by the app it happens in.
+        item(key = "apps") {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppChip(tr("All", "전체"), selected == ExploreCatalog.ALL) { selected = ExploreCatalog.ALL }
+                for (group in groups) {
+                    AppChip(group.label, selected == group.id) { selected = group.id }
+                }
+            }
+        }
+
+        if (open != null) {
+            item(key = "app-label") {
+                SectionLabel(tr("${open.label} · things to ask", "${open.label}에서 자주 하는 일"), Modifier.padding(top = 6.dp))
+            }
+            items(open.cards, key = { it.id }) { card -> AutomationCard(card) { onCard(card) } }
+        } else {
         item(key = "now-label") { SectionLabel(tr("Try it now", "지금 바로")) }
         for (row in now.chunked(2)) {
             item(key = "now:" + row.first().id) {
@@ -170,7 +309,28 @@ fun ExploreScreen(
                 RecentRow(conv, zone = zone) { onRecent(conv.id) }
             }
         }
+        }
     }
+}
+
+/** One app's chip: picked, it turns aqua and the page below shows only that app's ideas. */
+@Composable
+private fun AppChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val c = pu
+    val shape = RoundedCornerShape(14.dp)
+    Text(
+        label,
+        Modifier
+            .clip(shape)
+            .background(if (selected) c.accentSoft else c.surface)
+            .border(1.dp, if (selected) c.accentBorder else c.line, shape)
+            .clickable(role = Role.Tab, onClickLabel = tr("Show $label", "$label 아이디어 보기"), onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        fontSize = 13.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = if (selected) c.accentText else c.textSub,
+        maxLines = 1,
+    )
 }
 
 @Composable
@@ -197,7 +357,7 @@ private fun NowCard(card: ExploreCatalog.Card, modifier: Modifier, onClick: () -
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape)
-            .clickable(role = Role.Button, onClickLabel = tr("Put it in the chat", "채팅에 넣기"), onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = tr("Run it now", "바로 실행"), onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

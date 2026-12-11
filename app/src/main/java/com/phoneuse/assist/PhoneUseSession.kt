@@ -112,15 +112,17 @@ object AssistSession {
     val sender: AssistSender by lazy {
         AssistSender(
             CoroutineScope(SupervisorJob() + Dispatchers.Main),
-            send = { id, text -> AppGraph.runner.send(id, text, Source.ASSIST) },
+            // A run in progress takes the sheet's words as its next instruction instead of answering "이미 실행
+            // 중이에요" (the same path as the chat composer and the dock's field).
+            send = { id, text -> AppGraph.runner.sendOrSteer(id, text, Source.ASSIST) },
             blocker = { currentBlocker() },
-            sendSuggested = { id, text -> AppGraph.runner.send(id, text, Source.ASSIST, suggested = true) },
+            sendSuggested = { id, text -> AppGraph.runner.sendOrSteer(id, text, Source.ASSIST, suggested = true) },
         )
     }
 
     /** Checked before the sheet hides, so a message that cannot run keeps the sheet and its text. */
     fun currentBlocker(): String? =
-        assistBlocker(PhoneUseAccessibilityService.instance?.overlay != null, AppGraph.runner.running.value)
+        assistBlocker(PhoneUseAccessibilityService.instance?.overlay != null)
 }
 
 /**

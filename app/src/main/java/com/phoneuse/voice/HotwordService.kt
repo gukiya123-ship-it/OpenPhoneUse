@@ -51,10 +51,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * The wake word: a foreground service that keeps a speech recognizer listening for "웬디야" and raises the floating
+ * The wake word: a foreground service that keeps a speech recognizer listening for "데이지야" and raises the floating
  * button's order sheet when it hears it, so a task starts without looking for the app first.
- * The phrase is a name said on its own ("웬디야"): a greeting in front of the app's name collided with the phone's
- * own assistant ("하이 빅스비"), which then answered instead.
+ * The phrase is the app's name called out ("데이지야"): the name alone, because a greeting in front of it is what the
+ * phone's own assistant answers to ("하이 빅스비") on a Galaxy — though a greeting that the recognizer does return
+ * ("하이 데이지") is accepted too (see [Hotword.PHRASES]).
  *
  * It runs a loop of Android's own `SpeechRecognizer` (the on-device one when the phone has Korean for it), because
  * a hotword that costs nothing per use needs no paid SDK. That loop is why the service says what it costs: the mic
@@ -154,11 +155,15 @@ class HotwordService : Service() {
     /**
      * A session the engine has abandoned (a lost connection, a provider that never calls back) would leave the
      * microphone open and nothing listening. Any callback counts as life, so a long utterance is never cut.
+     *
+     * It only ticks while a session is open ([watch] / [unwatch]): with the mic closed — app in front, a call, a
+     * wake's pause — there is nothing to watch, and a timer waking the CPU every five seconds for hours is battery
+     * spent on nothing.
      */
     private val watchdog = object : Runnable {
         override fun run() {
-            if (!running) return
-            if (recognizer != null && SystemClock.elapsedRealtime() - lastCallbackAt > WATCHDOG_MS) {
+            if (!running || recognizer == null) return
+            if (SystemClock.elapsedRealtime() - lastCallbackAt > WATCHDOG_MS) {
                 Log.w(TAG, "the recognizer went quiet; opening another session")
                 restart(0, recreate = false)
             }
@@ -181,7 +186,6 @@ class HotwordService : Service() {
         )
         runCatching { audio?.registerAudioRecordingCallback(recordings, main) }
         if (!startInForeground()) return
-        main.postDelayed(watchdog, WATCHDOG_CHECK_MS)
         report(HotwordStatus.Kind.STARTING)
         scope.launch {
             AppGraph.settings.hotword.collect { on ->
@@ -237,8 +241,9 @@ class HotwordService : Service() {
         updateWakeLock()
         if (!wantListen()) {
             quiet()
-            // A call or another recorder ends with nobody telling us: look again shortly.
-            if (micHeldElsewhere()) retryListen(HOLD_POLL_MS)
+            // A call or another recorder ends with nobody telling us: look again, less and less often the longer it
+            // goes on, so a ten-minute call is not fought with a wake-up every two seconds.
+            if (micHeldElsewhere()) retryListen(HotwordCadence.micHoldPoll(micBusyStreak))
             reportIdle()
             return
         }
@@ -322,27 +327,24 @@ class HotwordService : Service() {
         }
         val id = ++session
         r.setRecognitionListener(Listener(id))
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Hotword.LANGUAGE_TAG)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Hotword.LANGUAGE_TAG)
-            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         try {
-            r.startListening(intent)
+            // One intent for the service's whole life: the same extras on every restart were an allocation every
+            // few seconds for a phone that listens all day.
+            r.startListening(listenIntent)
         } catch (e: RuntimeException) {
             Log.w(TAG, "could not start listening", e)
             restart(HotwordPolicy.SILENCE_MS, recreate = true)
             return
         }
         lastCallbackAt = SystemClock.elapsedRealtime()
+        watch()
         report(HotwordStatus.Kind.LISTENING)
     }
 
     /** Ends the session (if any), waits [delayMs] and starts another one. */
     private fun restart(delayMs: Long, recreate: Boolean = false) {
         session++
+        unwatch()
         recognizer?.let { runCatching { it.cancel() } }
         retry?.cancel()
         if (recreate) release()
@@ -356,12 +358,14 @@ class HotwordService : Service() {
     /** Closes the mic and drops any restart in flight. Called from the conditions and on the way to the app. */
     private fun quiet() {
         session++
+        unwatch()
         retry?.cancel()
         retry = null
         release()
     }
 
     private fun release() {
+        unwatch()
         recognizer?.let {
             runCatching { it.cancel() }
             runCatching { it.destroy() }
@@ -369,6 +373,25 @@ class HotwordService : Service() {
         recognizer = null
         engineInUse = null
     }
+
+    /** The extras of one listening session: identical every time, so they are built once. */
+    private val listenIntent: Intent by lazy {
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Hotword.LANGUAGE_TAG)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Hotword.LANGUAGE_TAG)
+            .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+    }
+
+    /** Starts the watchdog's clock again: only a live session has anything to watch. */
+    private fun watch() {
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, WATCHDOG_CHECK_MS)
+    }
+
+    private fun unwatch() = main.removeCallbacks(watchdog)
 
     /** The on-device recognizer first (no audio leaves the phone), then the installed one. */
     private fun engine(): VoiceEngine? {
@@ -525,7 +548,16 @@ class HotwordService : Service() {
         }
 
         override fun onBeginningOfSpeech() = touch()
-        override fun onRmsChanged(rmsdB: Float) = touch()
+
+        /**
+         * The engine calls this many times a second; the watchdog only needs to know the session is alive, so the
+         * clock is written at most once a second instead of on every level reading.
+         */
+        override fun onRmsChanged(rmsdB: Float) {
+            if (id == session && SystemClock.elapsedRealtime() - lastCallbackAt >= RMS_TOUCH_MS) {
+                lastCallbackAt = SystemClock.elapsedRealtime()
+            }
+        }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = touch()
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -543,15 +575,27 @@ class HotwordService : Service() {
             if (id != session) return
             touch()
             val words = text(results)
-            if (words != null) worked()
-            if (words != null && Hotword.matches(words)) wake(words) else restart(HotwordPolicy.SILENCE_MS)
+            if (words != null && Hotword.matches(words)) {
+                worked()
+                wake(words)
+                return
+            }
+            if (words != null) {
+                // The engine heard words, so it works; it just was not the phrase.
+                engineErrors = 0
+                micBusyStreak = 0
+            }
+            // Nothing said, or something else: a quiet session in a row, and the next one comes a little later.
+            val gap = HotwordCadence.quietGap(quietEndings, screenOn)
+            quietEndings++
+            restart(gap)
         }
 
         override fun onError(error: Int) {
             if (id != session) return
             touch()
             val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-            val retry = HotwordPolicy.afterError(error, engineInUse, quietEndings, engineErrors)
+            val retry = HotwordPolicy.afterError(error, engineInUse, quietEndings, engineErrors, screenOn)
             if (silence) quietEndings++
             val failed = "engine=$engineInUse" + if (silence) "" else ", ${engineErrors + 1} in a row"
             Log.w(TAG, "recognizer error $error ($failed)")
@@ -693,8 +737,8 @@ class HotwordService : Service() {
         private const val WATCHDOG_MS = 25_000L
         private const val WATCHDOG_CHECK_MS = 5_000L
 
-        /** While the microphone is held elsewhere: how often to see whether it is free again. */
-        private const val HOLD_POLL_MS = 2_000L
+        /** How often a voice level reading is allowed to refresh the watchdog's clock (see [Listener.onRmsChanged]). */
+        private const val RMS_TOUCH_MS = 1_000L
 
         /** The longest a taken-microphone cool-down grows to, so a long recording is not fought. */
         private const val MAX_MIC_BUSY_MS = 30_000L

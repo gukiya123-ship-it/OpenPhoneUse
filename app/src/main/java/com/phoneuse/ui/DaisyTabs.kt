@@ -37,7 +37,7 @@ internal object DaisyTabs {
 
     fun label(tab: MainTab): String = when (tab) {
         MainTab.CHAT -> com.phoneuse.i18n.tr("Chat", "채팅")
-        MainTab.EXPLORE -> com.phoneuse.i18n.tr("Explore", "둘러보기")
+        MainTab.EXPLORE -> com.phoneuse.i18n.tr("Ideas", "아이디어")
         MainTab.MINE -> com.phoneuse.i18n.tr("My Daisy", "나의 데이지")
     }
 

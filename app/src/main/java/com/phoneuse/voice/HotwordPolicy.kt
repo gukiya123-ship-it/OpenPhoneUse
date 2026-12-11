@@ -27,7 +27,7 @@ internal data class HotwordRetry(
 internal object HotwordPolicy {
 
     /** The gap after speech that ended with nothing in it: long enough not to trip the engine's rate limit. */
-    const val SILENCE_MS = 600L
+    const val SILENCE_MS = HotwordCadence.FIRST_MS
 
     /** A busy engine or a session the engine itself rejected. */
     const val BUSY_MS = 2_000L
@@ -38,13 +38,18 @@ internal object HotwordPolicy {
     /** While another app records — the engine answers ERROR_AUDIO and the mic is looked at again after this. */
     const val AUDIO_MS = 2_500L
 
-    /** Quiet endings in a row before the loop slows down. */
-    const val FAILURES_BEFORE_SLOW = 3
-
-    fun afterError(error: Int, engine: VoiceEngine?, failures: Int, engineFailures: Int): HotwordRetry = when (error) {
-        // Nothing was said: not a fault, and the same engine goes straight back to listening.
+    fun afterError(
+        error: Int,
+        engine: VoiceEngine?,
+        failures: Int,
+        engineFailures: Int,
+        /** The screen's state decides how far a run of silence may stretch the gap (see [HotwordCadence]). */
+        screenOn: Boolean = true,
+    ): HotwordRetry = when (error) {
+        // Nothing was said: not a fault, and the same engine goes straight back to listening — after a gap that
+        // grows with each silent session in a row, so a quiet pocket is not restarted every half second.
         SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-            HotwordRetry(if (failures > FAILURES_BEFORE_SLOW) SLOW_MS else SILENCE_MS)
+            HotwordRetry(HotwordCadence.quietGap(failures, screenOn))
 
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> HotwordRetry(SLOW_MS, stop = true)
 

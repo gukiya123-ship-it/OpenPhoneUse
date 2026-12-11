@@ -136,13 +136,14 @@ class SttTest {
         assertEquals(SttModels.DEFAULT, SttModels.of(null))
         assertEquals("gpt-4o-transcribe", SttModels.of(" gpt-4o-transcribe "))
         assertTrue(SttModels.of("whisper-9-future").isNotEmpty())
-        assertTrue(SttModels.label(SttModels.DEFAULT).contains("GPT-4o"))
-        assertEquals("gpt-4o-transcribe", SttModels.DEFAULT)
+        assertTrue(SttModels.label(SttModels.DEFAULT).contains("Transcribe 2 Pro"))
+        assertTrue(SttModels.label(SttModels.DEFAULT).contains("(기본)"))
+        assertEquals("transcribe-2-pro", SttModels.DEFAULT)
     }
 
     @Test fun theRowBesideTheSettingShowsTheModelNameOnOneLine() {
         // The long label belongs in the choice dialog; beside the setting it folded the row into three lines.
-        assertEquals("GPT-4o Transcribe", SttModels.shortLabel(SttModels.DEFAULT))
+        assertEquals("Transcribe 2 Pro", SttModels.shortLabel(SttModels.DEFAULT))
         assertEquals("Transcribe 2 Pro", SttModels.shortLabel("transcribe-2-pro"))
         assertEquals("Gemini 3.5 Transcribe", SttModels.shortLabel("gemini-3.5-transcribe"))
         assertEquals("Grok STT", SttModels.shortLabel("grok-stt"))

@@ -7,43 +7,54 @@ import kotlin.math.abs
 /**
  * How the agent scrolls: like a finger, never like a jump.
  *
- * A list that is moved with a real swipe of 22%-45% of its height, over 220-260 ms with an ease-out and a short
+ * A list that is moved with a real swipe of 50%-60% of its height, over 220-280 ms with an ease-out and a short
  * settle at the end (the controller draws it with three stroke segments, see `line()`), keeps the screen readable
- * while it moves and keeps a form's earlier choice where it was. The curve is deliberately quick: it reads as one
- * smooth glide rather than a jump, and a long list still moves in a couple of swipes. Nothing here touches Android: the arithmetic is
+ * while it moves and keeps a form's earlier choice where it was. The curve is deliberately quick — a longer reach in
+ * the same breath, so a long list crosses the screen in a couple of flicks instead of crawling — while the ease-out
+ * still reads as one smooth glide rather than a jump. Nothing here touches Android: the arithmetic is
  * shared by the controller (which draws the strokes), the reveal-before-tap step (which brings an element that is
  * off-screen into the safe middle first) and the run's report (which says when a screen moved far more than asked).
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 240L
+    const val SWIPE_MS = 250L
     const val SWIPE_MS_MIN = 220L
-    const val SWIPE_MS_MAX = 260L
+    const val SWIPE_MS_MAX = 280L
 
-    /** Share of the scrollable box one swipe moves: enough to see progress, never a whole page. */
-    const val STEP_MIN = 0.22f
-    const val STEP_MAX = 0.45f
-    const val STEP = 0.30f
+    /**
+     * Share of the scrollable box one swipe moves: half the screen and a little more, so a list crosses in two
+     * flicks rather than four, with the other half still on screen either side of it.
+     */
+    const val STEP_MIN = 0.50f
+    const val STEP_MAX = 0.60f
+    const val STEP = 0.55f
 
     /** The middle of the screen an element is brought into, away from the bars and the very edges. */
     const val SAFE_TOP = 0.10f
     const val SAFE_BOTTOM = 0.90f
 
-    /** Content that moved this share of the screen more than the swipe asked for jumped (a list reset, a redraw). */
-    const val JUMP_SHARE = 0.55f
+    /**
+     * Content that moved this share of the screen more than the swipe asked for jumped (a list reset, a redraw).
+     * Above the longest step ([STEP_MAX]), so an ordinary swipe is never mistaken for a jump.
+     */
+    const val JUMP_SHARE = 0.75f
 
     /** Swipes one reveal may take before it gives the screen back to the model. */
     const val MAX_REVEAL_SWIPES = 3
 
     /**
-     * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): a little shorter than a single scroll and quicker, so
-     * the list glides on between reads without the picture stuttering (25%-38% of the viewport, 170-220 ms).
+     * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): the same reach as a single scroll (50%-60% of the
+     * viewport) over 220-280 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
+     * screen still overlaps between two reads, so an item that was visible is never carried past unseen.
      */
-    const val SCAN_STEP_MIN = 0.25f
-    const val SCAN_STEP_MAX = 0.38f
-    const val SCAN_STEP = 0.32f
-    const val SCAN_MS_MIN = 170L
-    const val SCAN_MS_MAX = 220L
+    const val SCAN_STEP_MIN = 0.50f
+    const val SCAN_STEP_MAX = 0.60f
+    const val SCAN_STEP = 0.55f
+    const val SCAN_MS_MIN = 220L
+    const val SCAN_MS_MAX = 280L
+
+    /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
+    const val LANE_MIN = 0.30f
 
     /** A smooth swipe to dispatch: where the finger starts and ends, how long it takes, and how it was chosen. */
     data class Stroke(
@@ -71,20 +82,20 @@ object SmoothScroll {
     fun isInside(area: Bounds, b: Bounds): Boolean =
         b.top >= area.top && b.bottom <= area.bottom && b.left >= area.left && b.right <= area.right
 
-    /** The share of the viewport to move for a [remainingPx] distance: 22%-45%, never a whole page. */
+    /** The share of the viewport to move for a [remainingPx] distance: 50%-60%, never a whole page. */
     fun stepFraction(remainingPx: Int, viewportPx: Int): Float {
         if (viewportPx <= 0) return STEP
         return (remainingPx.toFloat() / viewportPx).coerceIn(STEP_MIN, STEP_MAX)
     }
 
-    /** How long that move takes: 220 ms for the shortest step, 260 ms for the longest. */
+    /** How long that move takes: 220 ms for the shortest step, 280 ms for the longest. */
     fun durationFor(fraction: Float): Long {
         val share = ((fraction - STEP_MIN) / (STEP_MAX - STEP_MIN)).coerceIn(0f, 1f)
         return (SWIPE_MS_MIN + share * (SWIPE_MS_MAX - SWIPE_MS_MIN)).toLong()
     }
 
     /**
-     * A smooth swipe of [fraction] of [box] (at most 45%) in [direction], over [durationFor]'s time. The finger
+     * A smooth swipe of [fraction] of [box] (at most 60%) in [direction], over [durationFor]'s time. The finger
      * starts and ends well inside the box, so no edge gesture of the system is triggered.
      */
     fun stroke(box: Bounds, direction: String, fraction: Float = STEP): Stroke {
@@ -92,7 +103,7 @@ object SmoothScroll {
         return strokeAt(box, direction, f, durationFor(f))
     }
 
-    /** One swipe of a scan: 25%-38% of [box] over 170-220 ms, for scrolling on between local reads. */
+    /** One swipe of a scan: 50%-60% of [box] over 220-280 ms, for scrolling on between local reads. */
     fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
         val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
         val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
@@ -140,7 +151,7 @@ object SmoothScroll {
         return stroke(scrollBox(viewport), "left", stepFraction(target.centerX - safe.right, viewport.right - viewport.left))
     }
 
-    /** Every swipe [revealStroke] would take for [target], for a recorded route or a test; each one is 22%-45%. */
+    /** Every swipe [revealStroke] would take for [target], for a recorded route or a test; each one is 50%-60%. */
     fun planReveal(target: Bounds, viewport: Bounds): List<Stroke> {
         val out = ArrayList<Stroke>()
         var t = target
@@ -170,8 +181,8 @@ object SmoothScroll {
         if (avoid.right <= scrollable.left || avoid.left >= scrollable.right) return scrollable
         val above = Bounds(scrollable.left, scrollable.top, scrollable.right, avoid.top)
         val below = Bounds(scrollable.left, avoid.bottom, scrollable.right, scrollable.bottom)
-        // A lane shorter than one step cannot hold a swipe of its own.
-        val minLane = ((scrollable.bottom - scrollable.top) * STEP_MIN).toInt().coerceAtLeast(1)
+        // A lane shorter than this cannot hold a swipe of its own.
+        val minLane = ((scrollable.bottom - scrollable.top) * LANE_MIN).toInt().coerceAtLeast(1)
         return listOf(above, below)
             .filter { it.bottom - it.top >= minLane && it.right - it.left > 0 }
             .maxByOrNull { it.bottom - it.top }

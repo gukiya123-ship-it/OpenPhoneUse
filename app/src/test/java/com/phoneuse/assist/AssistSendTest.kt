@@ -104,11 +104,10 @@ class AssistSendTest {
     }
 
     @Test
-    fun blockerReasons() {
-        assertEquals(AssistSender.NO_SERVICE, assistBlocker(serviceReady = false, running = false))
-        assertEquals(AssistSender.NO_SERVICE, assistBlocker(serviceReady = false, running = true))
-        assertEquals(AssistSender.BUSY, assistBlocker(serviceReady = true, running = true))
-        assertNull(assistBlocker(serviceReady = true, running = false))
+    fun onlyTheServiceCanBlockASheetMessage() {
+        assertEquals(AssistSender.NO_SERVICE, assistBlocker(serviceReady = false))
+        // A run in progress is not a blocker any more: the words steer it (AgentRunner.sendOrSteer).
+        assertNull(assistBlocker(serviceReady = true))
     }
 
     @Test

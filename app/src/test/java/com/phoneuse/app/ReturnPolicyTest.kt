@@ -30,9 +30,13 @@ class ReturnPolicyTest {
         }
     }
 
-    @Test fun stayInAppKeepsAFinishedRunInTheOtherApp() {
-        assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = true, RunOutcome.FINISHED))
-        assertFalse(ReturnPolicy.shouldReturn(Source.CARD, usedDevice = true, stayInApp = true, RunOutcome.FINISHED))
+    @Test fun aFinishedRunComesBackEvenWhenTheModelAskedToStay() {
+        // The model's finish can say the result is the other app on screen; the user asked to be brought back to
+        // Daisy after the task anyway, so that flag no longer holds them there.
+        for (source in listOf(Source.APP, Source.CARD, Source.ASSIST)) {
+            assertTrue("$source", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = true, RunOutcome.FINISHED))
+            assertTrue("$source", ReturnPolicy.shouldReturn(source, usedDevice = true, stayInApp = false, RunOutcome.FINISHED))
+        }
     }
 
     @Test fun stayInAppDoesNotMatterForAnEndingThatIsNotAFinish() {
@@ -42,10 +46,14 @@ class ReturnPolicyTest {
         assertFalse(ReturnPolicy.shouldReturn(Source.APP, usedDevice = true, stayInApp = false, RunOutcome.SERVICE_LOST))
     }
 
-    @Test fun assistRunsNeverReturn() {
-        for (outcome in RunOutcome.entries) {
+    @Test fun assistRunsComeBackWhenTheyFinish() {
+        // Started from the floating button or the assistant sheet: still the user's own task, so Daisy comes back.
+        for (stay in listOf(true, false)) {
+            assertTrue(ReturnPolicy.shouldReturn(Source.ASSIST, usedDevice = true, stayInApp = stay, RunOutcome.FINISHED))
+        }
+        for (outcome in RunOutcome.entries - RunOutcome.FINISHED) {
             for (stay in listOf(true, false)) {
-                assertFalse(ReturnPolicy.shouldReturn(Source.ASSIST, usedDevice = true, stayInApp = stay, outcome))
+                assertFalse("$outcome", ReturnPolicy.shouldReturn(Source.ASSIST, usedDevice = true, stayInApp = stay, outcome))
             }
         }
     }

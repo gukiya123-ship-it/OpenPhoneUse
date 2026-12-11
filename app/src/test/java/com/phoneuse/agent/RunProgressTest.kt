@@ -153,25 +153,28 @@ class RunProgressTest {
 
     private val viewport = Bounds(0, 0, 1080, 2400)
 
-    @Test fun aStepIs22To45PercentOfTheViewport() {
+    @Test fun aStepIs50To60PercentOfTheViewport() {
         assertEquals(SmoothScroll.STEP_MIN, SmoothScroll.stepFraction(10, 2400), 0.001f)
-        assertEquals(0.30f, SmoothScroll.stepFraction(720, 2400), 0.001f)
+        assertEquals(0.55f, SmoothScroll.stepFraction(1320, 2400), 0.001f)
         assertEquals(SmoothScroll.STEP_MAX, SmoothScroll.stepFraction(2000, 2400), 0.001f)
+        // Half the screen is the floor: a small gap still moves the list in one readable glide.
+        assertEquals(0.50f, SmoothScroll.STEP_MIN, 0.001f)
+        assertEquals(0.60f, SmoothScroll.STEP_MAX, 0.001f)
     }
 
-    @Test fun aSwipeTakesBetween220And260Ms() {
+    @Test fun aSwipeTakesBetween220And280Ms() {
         assertEquals(220L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(260L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+        assertEquals(280L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         val mid = SmoothScroll.durationFor(SmoothScroll.STEP)
-        assertTrue("$mid", mid in 220L..260L)
+        assertTrue("$mid", mid in 220L..280L)
     }
 
     @Test fun aDownSwipeMovesTheFingerUpAndStaysInsideTheBox() {
         val s = SmoothScroll.stroke(viewport, "down")
         assertEquals("down", s.direction)
         assertTrue(s.y2 < s.y1)
-        assertEquals(0.30f, s.fraction, 0.001f)
-        assertTrue(s.ms in 220L..260L)
+        assertEquals(0.55f, s.fraction, 0.001f)
+        assertTrue(s.ms in 220L..280L)
         assertTrue(s.y1 < viewport.bottom && s.y2 > viewport.top)
     }
 
@@ -228,18 +231,18 @@ class RunProgressTest {
     @Test fun aRecordedChainReplaysWithTheSameDistanceSpeedAndOrder() {
         val chain = GestureChain()
         chain.tap(500, 800)
-        chain.scroll(SmoothScroll.Move("down", 0.30f, 420L))
+        chain.scroll(SmoothScroll.Move("down", 0.55f, 260L))
         chain.focus(500, 1500)
-        assertEquals(SmoothScroll.Move("down", 0.30f, 420L), chain.lastScroll())
+        assertEquals(SmoothScroll.Move("down", 0.55f, 260L), chain.lastScroll())
         val strokes = chain.replay(viewport)
         assertEquals(3, strokes.size)
         assertEquals("tap", strokes[0].direction)
         assertEquals(500, strokes[0].x1)
         assertEquals("down", strokes[1].direction)
-        assertEquals(0.30f, strokes[1].fraction, 0.001f)
-        assertEquals(420L, strokes[1].ms)
+        assertEquals(0.55f, strokes[1].fraction, 0.001f)
+        assertEquals(260L, strokes[1].ms)
         assertEquals("focus", strokes[2].direction)
-        assertTrue(chain.note(), chain.note().contains("스크롤 아래 30% · 420ms"))
+        assertTrue(chain.note(), chain.note().contains("스크롤 아래 55% · 260ms"))
         assertNotNull(chain.steps())
     }
 

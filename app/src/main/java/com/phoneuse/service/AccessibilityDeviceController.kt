@@ -338,7 +338,7 @@ class AccessibilityDeviceController(
     }
 
     /**
-     * Brings [node] into the middle of the screen with smooth swipes (22%-45% of the screen, 300-600 ms each) and
+     * Brings [node] into the middle of the screen with smooth swipes (50%-60% of the screen, 220-280 ms each) and
      * says whether it is there now. Nothing jumps: the model sees the list move, and a form's earlier choice stays
      * where it was.
      */
@@ -601,8 +601,9 @@ class AccessibilityDeviceController(
         // A scroll it does itself (a gesture or the accessibility action below) is not the user scrolling.
         overlay?.markAgentAction()
         val display = displayBounds(s)
-        // Like a finger: 22%-45% of the box per swipe, ease-out over 300-600 ms, so the list visibly moves and a
-        // form's earlier choice stays put. (The controller draws it as three stroke segments; see line().)
+        // Like a finger: 50%-60% of the box per swipe, ease-out over 220-280 ms, so the list moves a long way in
+        // one breath and a form's earlier choice stays put. (The controller draws it as three stroke segments; see
+        // line().)
         val stroke = SmoothScroll.stroke(scrollBox(node, display, s), direction)
         if (swipe(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.ms)) {
             chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
@@ -634,8 +635,8 @@ class AccessibilityDeviceController(
     }
 
     /**
-     * A long list searched on the phone (see [ScrollUntil]): one scan-sized smooth swipe (25%-38% of the screen,
-     * 350-500 ms), a short wait for the list to stop gliding, then a local tree read — no model call in between. The
+     * A long list searched on the phone (see [ScrollUntil]): one scan-sized smooth swipe (50%-60% of the screen,
+     * 220-280 ms), a short wait for the list to stop gliding, then a local tree read — no model call in between. The
      * moment the item is on screen the swipes stop and its element is returned, so the next step is a plain tap.
      */
     override suspend fun scrollUntil(
@@ -673,13 +674,16 @@ class AccessibilityDeviceController(
         return if (clipped.right - clipped.left > 40 && clipped.bottom - clipped.top > 40) clipped else whole
     }
 
-    /** "down" reveals content further down, so the finger moves up. Uses the middle 44% of the box smoothly. */
+    /**
+     * "down" reveals content further down, so the finger moves up. The same reach as [SmoothScroll]: half the box
+     * and a little more, over a swipe short enough to read as one flick.
+     */
     private suspend fun swipeInside(l: Int, t: Int, r: Int, b: Int, direction: String): Boolean {
         val cx = (l + r) / 2
         val cy = (t + b) / 2
-        val dx = ((r - l) * 0.22f).toInt()
-        val dy = ((b - t) * 0.22f).toInt()
-        val scrollMs = 580L
+        val dx = ((r - l) * SmoothScroll.STEP).toInt()
+        val dy = ((b - t) * SmoothScroll.STEP).toInt()
+        val scrollMs = SmoothScroll.SWIPE_MS
         return when (direction) {
             "down" -> swipe(cx, cy + dy, cx, cy - dy, scrollMs)
             "up" -> swipe(cx, cy - dy, cx, cy + dy, scrollMs)

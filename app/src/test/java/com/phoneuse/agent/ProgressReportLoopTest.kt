@@ -120,8 +120,9 @@ class ProgressReportLoopTest {
     }
 
     @Test fun aScrollThatJumpsTheScreenIsNotedAndKeptInTheReport() = runTest {
-        val before = screen(node("검색", 300), node("결과 1", 600), node("결과 2", 900), node("결과 3", 1200))
-        val after = screen(node("검색", 1800), node("결과 1", 2100), node("결과 2", 300), node("결과 3", 600))
+        // A list that redrew itself: the same labels sit 1900 px lower, well past the longest step (60% of 2400).
+        val before = screen(node("검색", 100), node("결과 1", 200), node("결과 2", 300), node("결과 3", 400))
+        val after = screen(node("검색", 2000), node("결과 1", 2100), node("결과 2", 2200), node("결과 3", 2300))
         val dev = ScrollDevice(before, after)
         val progress = RunProgress()
         val model = ScriptedModel(listOf(turn(call("tap", """{"index":1}""")), turn(call("scroll", """{"direction":"down"}""")), finish()))

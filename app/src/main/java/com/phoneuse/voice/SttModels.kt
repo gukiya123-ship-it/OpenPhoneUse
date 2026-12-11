@@ -31,14 +31,14 @@ object SttModels {
     const val DEFAULT_BASE = "https://api.cheaperinference.com/v1/"
 
     /**
-     * The model a fresh install and a retired choice land on. On the user's phone `gpt-4o-transcribe` heard Korean
-     * speech where `whisper-large-v3-turbo` came back empty, so it leads the list.
+     * The model a fresh install and a retired choice land on: `transcribe-2-pro`, the one the user switched to by
+     * name. `gpt-4o-transcribe` stays offered beside it for a take that needs a model strong on proper nouns.
      */
-    const val DEFAULT = "gpt-4o-transcribe"
+    const val DEFAULT = "transcribe-2-pro"
 
     val ALL = listOf(
-        "gpt-4o-transcribe",
         "transcribe-2-pro",
+        "gpt-4o-transcribe",
         "gemini-3.5-transcribe",
         "grok-stt",
         "mai-transcribe-2",
@@ -61,10 +61,10 @@ object SttModels {
         return RETIRED[stored] ?: stored
     }
 
-    /** What Settings shows for a model id. */
+    /** What Settings shows for a model id; the default carries the (기본) mark, whichever model it is. */
     fun label(id: String): String = when (id) {
-        "gpt-4o-transcribe" -> "GPT-4o Transcribe · 고유명사에 강함 (기본)"
-        "transcribe-2-pro" -> "Transcribe 2 Pro · Cheaper Inference 무료 음성 인식"
+        "gpt-4o-transcribe" -> "GPT-4o Transcribe · 고유명사에 강함"
+        "transcribe-2-pro" -> "Transcribe 2 Pro · Cheaper Inference 무료 음성 인식 (기본)"
         "whisper-large-v3-turbo" -> "Whisper Large v3 Turbo · 기기에서 인식이 비어 버려 더 이상 쓰지 않아요"
         "grok-stt" -> "Grok STT"
         "mai-transcribe-2" -> "MAI Transcribe 2"

@@ -49,7 +49,12 @@ enum class ReasoningEffort(val wire: String) {
             else -> entries.firstOrNull { it.name == name }
         }
 
-        val DEFAULT = MIDDLE
+        /**
+         * A fresh install starts at [LOW], and the run raises it where it must (see StepEffort): a plan, a recovery
+         * or a task long enough to need thought goes to HIGH, the step after a payment to MAX, and plain steps stay
+         * at LOW — the fastest level, which is the point of the adaptive ladder.
+         */
+        val DEFAULT = LOW
     }
 }
 

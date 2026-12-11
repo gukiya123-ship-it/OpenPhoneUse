@@ -942,13 +942,16 @@ private fun AppRoot(
                 ) {
                     ExploreScreen(
                         conversations = conversations,
-                        // A card's sentence lands in the composer, where the user still sees it (and can edit it)
-                        // before anything runs; a routine template asks for the routine, as the routine screen's
-                        // own box does.
+                        // A tap on a card runs it: the card is a whole order, so the chat opens with it already
+                        // working instead of holding the sentence until the user presses send. Only a template with
+                        // a blank the user must fill stops in the composer (the caret at its end). A question card
+                        // waiting for an answer keeps the words in the composer too, so nothing is lost.
                         onCard = { card ->
-                            val text = if (card.routine) ExploreCatalog.routineSentence(card.prompt) else card.prompt
-                            draftState.value = TextFieldValue(text, TextRange(text.length))
+                            val text = ExploreCatalog.sentenceFor(card)
                             openTab(MainTab.CHAT)
+                            if (ExploreCatalog.tapAction(card) == ExploreCatalog.Tap.COMPOSE || !vm.sendPrompt(text)) {
+                                draftState.value = TextFieldValue(text, TextRange(text.length))
+                            }
                         },
                         onRecent = { id ->
                             vm.select(id)

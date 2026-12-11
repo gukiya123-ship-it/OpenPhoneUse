@@ -198,6 +198,10 @@ private fun DrawScope.drawInnerGlow() {
 fun DockContent(
     state: AgentUiState,
     draft: TextFieldValue,
+    /** The id of the card the user folded away with Back; null when none is folded. */
+    foldedCardId: Long? = null,
+    /** A tap on the folded bar: the card comes back in full. */
+    onUnfold: () -> Unit = {},
     onDraftChange: (TextFieldValue) -> Unit,
     focusClears: Int,
     onStop: () -> Unit,
@@ -289,6 +293,9 @@ fun DockContent(
     val pausedBar = card == null && state.paused && !opened
     // While the agent operates the phone the dock is a one-line bar; a tap opens the full panel.
     val compactBar = card == null && state.compact && !opened
+    // A card folded with Back keeps waiting in a one-line bar: the run does not lose its question, and a tap opens
+    // it again.
+    val foldedBar = card != null && card.id == foldedCardId && !opened
 
     val c = pu
     val border = when (card) {
@@ -316,7 +323,13 @@ fun DockContent(
             contentAlignment = Alignment.Center,
         ) {
             // The app's mark rides on top of the working bar, so the dock reads as Daisy's while it works.
-            com.phoneuse.ui.theme.DaisyLogo(size = 16.dp, description = null, modifier = Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
+            com.phoneuse.ui.theme.DaisyLogo(
+                size = 16.dp,
+                description = null,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 6.dp),
+                // The petals turn while Daisy works, as on the floating button; a waiting or paused run is still.
+                spinning = state.phase == AgentPhase.THINKING || state.phase == AgentPhase.ACTING,
+            )
             Box(Modifier.width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(c.textSub.copy(alpha = 0.45f)))
         }
         if (voice != null) {
@@ -329,6 +342,16 @@ fun DockContent(
             )
         }
         when {
+            foldedBar -> FoldedCardBar(
+                card = card,
+                onOpen = {
+                    onUnfold()
+                    opened = true
+                },
+                onStop = onStop,
+                onDockDrag = onDockDrag,
+                onDockDragEnd = onDockDragEnd,
+            )
             pausedBar -> PausedBar(
                 draft = draft,
                 onDraftChange = onDraftChange,
@@ -539,7 +562,11 @@ private fun WorkCard(
                 )
             }
         } else {
-            CardBody(card) { result -> onCardResult(card.id, result) }
+            // The card moves the dock as well: grab anywhere on its text, its buttons or the space around them and
+            // the window follows (a tap still presses the button — a drag starts only past the touch slop).
+            Column(Modifier.fillMaxWidth().dockDrag(onDockDrag, onDockDragEnd)) {
+                CardBody(card) { result -> onCardResult(card.id, result) }
+            }
             input(if (card is DockCard.Ask) tr("You can type another answer", "다른 답을 써도 돼요") else tr("Tell me if you want it different", "다르게 하려면 말해 주세요"), true)
         }
         if (sendRefused) {
@@ -617,6 +644,62 @@ private fun StatusHeader(phase: AgentPhase, paused: Boolean, onStop: () -> Unit,
             Spacer(Modifier.width(6.dp))
             Text(tr("Stop", "중단"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = c.danger)
         }
+    }
+}
+
+/**
+ * A card the user folded away with Back: one line saying a question or a confirmation is waiting, a Stop, and a
+ * tap (or 펼치기) that brings the card back in full. The run keeps waiting behind it — folding never answers it.
+ */
+@Composable
+private fun FoldedCardBar(
+    card: DockCard,
+    onOpen: () -> Unit,
+    onStop: () -> Unit,
+    onDockDrag: (Float, Float) -> Unit = { _, _ -> },
+    onDockDragEnd: () -> Unit = {},
+) {
+    val c = pu
+    val shape = RoundedCornerShape(20.dp)
+    val label = when (card) {
+        is DockCard.Confirm -> tr("Waiting for your OK", "확인을 기다리고 있어요")
+        is DockCard.Ask -> tr("Waiting for your answer", "답을 기다리고 있어요")
+        is DockCard.HandOff -> tr("Your turn", "당신 차례예요")
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .shadow(12.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .clip(shape)
+            .background(c.surface.copy(alpha = 0.94f))
+            .border(1.dp, if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f), shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = tr("Open it again", "다시 열기"),
+                onClick = onOpen,
+            )
+            .dockDrag(onDockDrag, onDockDragEnd)
+            .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(true)
+        Spacer(Modifier.width(8.dp))
+        Text(label, Modifier.weight(1f), fontSize = 13.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            Modifier
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(c.accentSoft)
+                .clickable(role = Role.Button, onClickLabel = tr("Open it again", "다시 열기"), onClick = onOpen)
+                .padding(horizontal = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(PuIcons.ChevronUp, null, tint = c.accentText, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(tr("Open", "펼치기"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = c.accentText)
+        }
+        Spacer(Modifier.width(4.dp))
+        StopChip(onStop)
     }
 }
 

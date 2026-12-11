@@ -494,23 +494,38 @@ class AgentRunner(
     }
 
     /**
-     * An instruction typed outside the chat (the dock's field, the floating sheet): it steers the run, and when the
-     * run has just ended (or is writing its last words) it becomes that conversation's next message instead of
-     * being refused — the same fallback the chat composer makes. False only when nothing could take it, so the
-     * field keeps the words.
+     * An instruction typed outside the chat (the dock's field, the floating sheet, the assistant sheet's input):
+     * it steers the run in progress, and when the run has just ended (or is writing its last words) it becomes
+     * that conversation's next message instead of being refused — the same fallback the chat composer makes. False
+     * only when nothing could take it, so the field keeps the words.
      */
-    fun steerOrSend(text: String): Boolean {
+    fun steerOrSend(text: String): Boolean = sendOrSteer(_activeConversation.value, text, Source.APP)
+
+    /**
+     * The same path for every input that is not the chat composer's own send (the assistant sheet, its voice
+     * sheet, a dock or bubble field): while a run is going the words join it as the user's instruction; when the
+     * run is finishing they wait as the conversation's next message; otherwise they start a run.
+     *
+     * [suggested] text came from the model (a tapped side-button suggestion), so it never becomes the run's
+     * instruction — it waits for the run to end and goes on as that message, or starts one, as before.
+     */
+    fun sendOrSteer(
+        conversationId: Long?,
+        text: String,
+        source: Source = Source.APP,
+        suggested: Boolean = false,
+    ): Boolean {
         val said = text.trim()
         if (said.isEmpty()) return false
-        if (steer(said)) return true
+        if (!suggested && steer(said)) return true
         // The run is still on the phone but its mailbox closed in the moment it decided to finish (or its last
         // words are being written): the words wait for the run's slot instead of being refused, and go on as the
         // conversation's next message. This is the moment the dock used to answer "send again when the task
         // finishes" while nothing was left to wait for.
-        if (job?.isActive == true && queueAfterRun(_activeConversation.value, said, Source.APP, emptyList(), null, false)) {
+        if (job?.isActive == true && queueAfterRun(conversationId, said, source, emptyList(), null, suggested)) {
             return true
         }
-        return send(_activeConversation.value, said, Source.APP)
+        return send(conversationId, said, source, suggested = suggested)
     }
 
     private suspend fun run(
@@ -1155,7 +1170,7 @@ class AgentRunner(
         val sources = LinkedHashMap<String, SourceLink>()
         val modelCalls = AtomicInteger(0)
         @Volatile var deviceUsed = false
-        // How the run ended and finish's stay_in_app; they decide whether the chat comes back (ReturnPolicy).
+        // How the run ended, and whether the phone was used: they decide whether Daisy comes back (ReturnPolicy).
         @Volatile var outcome = RunOutcome.FAILED
         @Volatile var failureCode: String? = null
         @Volatile var stayInApp = false
@@ -1307,9 +1322,9 @@ class AgentRunner(
         _liveSteps.value = emptyList()
         _liveShots.value = emptyMap()
         _liveSearches.value = 0
-        // A run from the chat that operated another app brings the chat back only when it finished there (see
-        // ReturnPolicy): a failure, a stop or a sign-in wall leaves the user on the app they were looking at, with
-        // the reply as a notification.
+        // A run the user gave that operated another app brings Daisy back when it finished, whatever app it was in
+        // (see ReturnPolicy — the model's stay_in_app no longer keeps the user there): a failure, a stop or a
+        // sign-in wall leaves them on the app they were looking at, with the reply as a notification.
         val usedDevice = e.deviceUsed && !uiVisible.value
         val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
         // Finish any open dictation before bringing another activity forward or reading the reply aloud.

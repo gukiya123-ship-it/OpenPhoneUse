@@ -138,7 +138,7 @@ class DaisyMarkTest {
         // Tests run in Korean; the English name is the same word the resources carry.
         assertEquals("데이지", DaisyBrand.name())
         assertEquals("나의 데이지", DaisyBrand.mineTitle())
-        assertEquals("둘러보기", DaisyBrand.exploreTitle())
+        assertEquals("아이디어", DaisyBrand.exploreTitle())
     }
 
     private fun resource(path: String): String = file("src/main/res/$path").readText()
