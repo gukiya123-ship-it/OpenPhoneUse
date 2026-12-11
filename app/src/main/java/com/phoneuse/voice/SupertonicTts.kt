@@ -569,7 +569,6 @@ class SystemSpeaker(private val context: Context) {
 
     fun release() {
         stop()
-        framesWritten = 0
         runCatching { tts?.shutdown() }
         tts = null
     }

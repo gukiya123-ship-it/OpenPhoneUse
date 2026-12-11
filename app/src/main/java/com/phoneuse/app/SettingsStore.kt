@@ -673,15 +673,14 @@ class SettingsStore internal constructor(
         return prefs[plainKey(key)]?.takeIf { it.isNotEmpty() }
     }
 
-    /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
     /**
      * The model this build starts on moved from muse-ember-1.1 to gemini-3-flash. A saved value of the old default is
      * the default nobody chose, so it is moved once, on the server that default belongs to. The one-time mark keeps a
      * later deliberate pick of muse-ember-1.1 where the user put it.
      */
     private suspend fun migrateStartingModel() {
+        if (store.data.first()[MODEL_MOVED] == true) return
         store.edit { prefs ->
-            if (prefs[MODEL_MOVED] == true) return@edit
             val base = prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
             val key = ModelProviders.modelPref(AuthMode.COMPATIBLE)
             if (base.trimEnd('/') == CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/') &&
@@ -693,6 +692,7 @@ class SettingsStore internal constructor(
         }
     }
 
+    /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
     private suspend fun migratePlaintextApiKey() {
         val legacy = store.data.first()[LEGACY_API_KEY] ?: return
         val sealed = if (legacy.isBlank()) null else sealSecret(legacy)
