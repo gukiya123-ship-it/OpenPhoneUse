@@ -27,15 +27,21 @@ object CompatibleEndpoints {
      * the API key is always the user's own, entered in Settings, never shipped with the app.
      */
     val MODEL_PRESETS = mapOf(
-        // muse-ember-1.1 is free and takes 1M tokens of context; the terra models are the paid alternatives.
-        "api.cheaperinference.com" to listOf("muse-ember-1.1", "muse-ember", "gpt-6.1-terra", "gpt-6.1-terra-fast"),
+        // gemini-3-flash answers in about 1.5 s to the first token and costs a fraction of the others; muse-ember-1.1 is
+        // free and takes 1M tokens of context; the terra models are the heavier paid alternatives.
+        "api.cheaperinference.com" to listOf(
+            "gemini-3-flash", "muse-ember-1.1", "muse-ember", "gpt-6.1-terra", "gpt-6.1-terra-fast",
+        ),
     )
 
     /** The server this build defaults to: CheaperInference, whose free muse-ember-1.1 needs only its own key. */
     const val DEFAULT_BASE_URL = "https://api.cheaperinference.com/v1/"
 
-    /** The model a new install starts on for [DEFAULT_BASE_URL]. */
-    const val DEFAULT_MODEL = "muse-ember-1.1"
+    /** The model a new install starts on for [DEFAULT_BASE_URL]: the fastest one that still lands the first try. */
+    const val DEFAULT_MODEL = "gemini-3-flash"
+
+    /** The model this build used to start on; a saved choice of it is moved to [DEFAULT_MODEL] once (see SettingsStore). */
+    const val PREVIOUS_DEFAULT_MODEL = "muse-ember-1.1"
 
     /** The model ids [MODEL_PRESETS] offers for [baseUrl]; empty for a server without a known list. */
     fun modelPresets(baseUrl: String): List<String> {

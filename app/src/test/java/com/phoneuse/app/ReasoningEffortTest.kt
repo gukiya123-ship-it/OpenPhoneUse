@@ -20,7 +20,8 @@ class ReasoningEffortTest {
         assertEquals(ReasoningEffort.MAX, ReasoningEffort.parse("MAX"))
         assertNull(ReasoningEffort.parse("NONSENSE"))
         assertNull(ReasoningEffort.parse(null))
-        // A fresh install runs the fastest level; StepEffort raises it per step (plan, recovery, money).
+        // A fresh install runs the fastest level (gemini-3-flash is exact at it); StepEffort raises a block, a plan,
+        // a recovery or the step after money, and only those.
         assertEquals(ReasoningEffort.LOW, ReasoningEffort.DEFAULT)
     }
 }

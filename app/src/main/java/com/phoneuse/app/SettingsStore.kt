@@ -50,9 +50,9 @@ enum class ReasoningEffort(val wire: String) {
         }
 
         /**
-         * A fresh install starts at [LOW], and the run raises it where it must (see StepEffort): a plan, a recovery
-         * or a task long enough to need thought goes to HIGH, the step after a payment to MAX, and plain steps stay
-         * at LOW — the fastest level, which is the point of the adaptive ladder.
+         * A fresh install runs at [LOW], the level the model this build starts on (gemini-3-flash) is fast and exact
+         * at; the run raises it per step where it must (see StepEffort): a real block goes to HIGH, a plan or a
+         * recovery to HIGH, the step after a payment to MAX, and plain steps stay at LOW.
          */
         val DEFAULT = LOW
     }
@@ -116,7 +116,9 @@ class SettingsStore internal constructor(
         .map { prefs -> openStored(prefs, KEY_API) ?: "" }
 
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
-    val model: Flow<String> = store.data.map { ModelProviders.chosenModel(it, modeOf(it)) }
+    val model: Flow<String> = store.data
+        .onStart { migrateStartingModel() }
+        .map { ModelProviders.chosenModel(it, modeOf(it)) }
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
     val reasoningEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
@@ -240,10 +242,12 @@ class SettingsStore internal constructor(
 
     /**
      * Settings "Jev 보조 판단": TypeSafe AI's System One model (see [com.phoneuse.jev.JevClient]) gives a second
-     * opinion on a suspect step, checks a finish and locates elements on the screen. On by default, and only ever
-     * used while a TypeSafe API key is saved.
+     * opinion on a suspect step, checks a finish and locates elements on the screen. Off by default: every judgement
+     * is a network round trip of one to three seconds on top of the step, and the model this build starts on
+     * (gemini-3-flash at low effort) answers the first try without it. Switched on, it is only ever used while the
+     * server's key is saved.
      */
-    val jevAssist: Flow<Boolean> = store.data.map { it[JEV_ASSIST] ?: true }
+    val jevAssist: Flow<Boolean> = store.data.map { it[JEV_ASSIST] ?: false }
 
     /** The TypeSafe AI API key (Settings › Jev 보조 판단); empty when none is saved. */
     val typesafeApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_TYPESAFE) ?: "" }
@@ -670,6 +674,25 @@ class SettingsStore internal constructor(
     }
 
     /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
+    /**
+     * The model this build starts on moved from muse-ember-1.1 to gemini-3-flash. A saved value of the old default is
+     * the default nobody chose, so it is moved once, on the server that default belongs to. The one-time mark keeps a
+     * later deliberate pick of muse-ember-1.1 where the user put it.
+     */
+    private suspend fun migrateStartingModel() {
+        store.edit { prefs ->
+            if (prefs[MODEL_MOVED] == true) return@edit
+            val base = prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
+            val key = ModelProviders.modelPref(AuthMode.COMPATIBLE)
+            if (base.trimEnd('/') == CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/') &&
+                prefs[key] == CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL
+            ) {
+                prefs[key] = CompatibleEndpoints.DEFAULT_MODEL
+            }
+            prefs[MODEL_MOVED] = true
+        }
+    }
+
     private suspend fun migratePlaintextApiKey() {
         val legacy = store.data.first()[LEGACY_API_KEY] ?: return
         val sealed = if (legacy.isBlank()) null else sealSecret(legacy)
@@ -727,6 +750,9 @@ class SettingsStore internal constructor(
         private val PLAN_PAUSED_UNTIL = longPreferencesKey("plan_paused_until")
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
         private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
+
+        /** Set once the move from the old starting model has been made (see migrateStartingModel). */
+        private val MODEL_MOVED = booleanPreferencesKey("model_moved_to_gemini")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

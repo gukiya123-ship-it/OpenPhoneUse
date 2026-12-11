@@ -105,7 +105,12 @@ class CheaperSttClient(
     private fun detail(body: String): String = body.trim().take(160)
 
     private companion object {
-        const val TIMEOUT_MS = 20_000L
+        /**
+         * The whole request's limit. A call's sentence is a few seconds of sound: a server that has not answered in
+         * eight seconds has hung, and waiting the twenty a dictation tolerates leaves the call silent with nothing to
+         * hear and nothing to retry — the user says it again instead.
+         */
+        const val TIMEOUT_MS = 8_000L
         /** A request or file the server would not take. */
         val WAV_MEDIA = "audio/wav".toMediaType()
 

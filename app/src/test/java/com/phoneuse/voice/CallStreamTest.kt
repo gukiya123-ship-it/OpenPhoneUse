@@ -6,7 +6,8 @@ import org.junit.Test
 
 /**
  * Where a streamed reply is cut into sentences for the call: a sentence is spoken as soon as it is complete, so the
- * first line is heard while the rest is still being written, and nothing is said twice.
+ * first line is heard while the rest is still being written, and nothing is said twice. The opening piece leaves early
+ * at a comma or a space (six characters in); every piece after it is a whole sentence.
  */
 class CallStreamTest {
     @Test
@@ -32,9 +33,9 @@ class CallStreamTest {
 
     @Test
     fun `a full stop inside a number does not end the sentence`() {
-        val full = "지금은 v0.0.47이고 다음은 v0.0.48이에요. 더 볼까요?"
+        val full = "지금은 v0.0.48이고 다음은 v0.0.49예요. 더 볼까요?"
         val (pieces, next) = CallStream.take(full, 0)
-        assertEquals(listOf("지금은 v0.0.47이고 다음은 v0.0.48이에요.", "더 볼까요?"), pieces)
+        assertEquals(listOf("지금은 v0.0.48이고 다음은 v0.0.49예요.", "더 볼까요?"), pieces)
         assertEquals(full.length, next)
     }
 
@@ -81,42 +82,71 @@ class CallStreamTest {
     }
 
     @Test
-    fun `the opening piece leaves at a space once enough has arrived`() {
+    fun `the opening piece leaves at a space once six characters are there`() {
         // The first sentence is still being written, and waiting for its full stop is the silence a call is losing.
         val text = "가격은 3만원이고 배송은 내일 도착해요"
         val (pieces, next) = CallStream.take(text, 0, first = true)
-        assertEquals(listOf("가격은 3만원이고 배송은"), pieces)
-        assertEquals(text.indexOf("내일"), next)
+        assertEquals(listOf("가격은 3만원이고"), pieces)
+        assertEquals(text.indexOf("배송"), next)
         // The rest of the sentence follows as one piece when it ends.
         val (rest, _) = CallStream.take(text + " 내일이에요.", next, first = false)
-        assertEquals(listOf("내일 도착해요 내일이에요."), rest)
+        assertEquals(listOf("배송은 내일 도착해요 내일이에요."), rest)
     }
 
     @Test
-    fun `a comma cuts a long sentence before its end is written`() {
-        // No full stop yet: the piece leaves at the comma, so the voice starts while the sentence is still coming.
-        val text = "배송은 내일 도착하는데, 취소는 안 돼요"
-        val (pieces, next) = CallStream.take(text, 0)
-        assertEquals(listOf("배송은 내일 도착하는데,"), pieces)
-        assertEquals(text.indexOf("취소"), next)
-        // Once the sentence ends, the rest is one piece.
-        val (rest, _) = CallStream.take(text + ".", next)
-        assertEquals(listOf("취소는 안 돼요."), rest)
+    fun `six characters are enough, fewer are not`() {
+        // "지금 확인해" is exactly six, so the first sound starts on it; the piece is still a cut, not a word.
+        val text = "지금 확인해 볼게요, 잠시만요"
+        val (pieces, next) = CallStream.take(text, 0, first = true)
+        assertEquals(listOf("지금 확인해"), pieces)
+        assertEquals(text.indexOf("볼"), next)
+        assertEquals(listOf("볼게요, 잠시만요."), CallStream.take(text + ".", next).first)
+        // "네 말" is three: too short to be worth a synthesis, so the first piece waits for the sentence end.
+        assertTrue(CallStream.take("네 말 알겠어요", 0, first = true).first.isEmpty())
+    }
+
+    @Test
+    fun `the opening piece leaves at the first boundary once six characters are there`() {
+        // A space and a comma are both a place a listener hears a small break: whichever comes first after six
+        // characters is where the first synthesis starts, so the first word of the reply is a syllable away.
+        val spaced = "배송은 내일 도착하는데, 취소는 안 돼요"
+        val (pieces, next) = CallStream.take(spaced, 0, first = true)
+        assertEquals(listOf("배송은 내일"), pieces)
+        assertEquals(spaced.indexOf("도착"), next)
+        // The rest waits for the sentence's end, comma and all: one synthesis, no seam in the middle of it.
+        assertEquals(listOf("도착하는데, 취소는 안 돼요."), CallStream.take(spaced + ".", next).first)
+
+        val comma = "도착예정일은, 내일이에요"
+        val (atComma, after) = CallStream.take(comma, 0, first = true)
+        assertEquals(listOf("도착예정일은,"), atComma)
+        assertEquals(comma.indexOf("내일이에요"), after)
+        assertEquals(listOf("내일이에요."), CallStream.take(comma + ".", after).first)
+    }
+
+    @Test
+    fun `a comma in a later sentence does not cut it`() {
+        // One synthesis per sentence: a comma is a seam in the sound and a second call into the engine.
+        val text = "네. 배송은 내일 도착하는데, 취소는 안 돼요."
+        val (pieces, next) = CallStream.take(text, 0, first = true)
+        assertEquals(listOf("네.", "배송은 내일 도착하는데, 취소는 안 돼요."), pieces)
+        assertEquals(text.length, next)
     }
 
     @Test
     fun `nothing leaves before the minimum, so a fragment is never a piece`() {
         assertTrue(CallStream.take("짧은 말, 그리고", 0, first = true).first.isEmpty())
-        assertTrue(CallStream.take("응, 그래", 0, first = true).first.isEmpty())
+        assertTrue(CallStream.take("응, 그래 그래서요", 0, first = true).first.isEmpty())
     }
 
     @Test
-    fun `only the first piece may leave at a space`() {
-        // A finished sentence, then a long one still being written: its words wait for a mark or a comma.
+    fun `only the first piece may leave before its sentence ends`() {
+        // A finished sentence, then a long one still being written: its words wait for the sentence's end.
         val text = "네. 그리고 내일 오전에 다시 확인해서 알려줄게요"
         val (pieces, next) = CallStream.take(text, 0, first = true)
         assertEquals(listOf("네."), pieces)
         assertEquals(3, next)
         assertTrue(CallStream.take(text, next, first = false).first.isEmpty())
+        // A space never cuts a later piece even when the text is long.
+        assertTrue(CallStream.take("네. 그리고 내일 오전에 다시 확인해서 알려줄게요 정말로", 3).first.isEmpty())
     }
 }

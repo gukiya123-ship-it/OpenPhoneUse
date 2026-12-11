@@ -1236,7 +1236,9 @@ class AgentLoop(
 
         /** A model call that broke off is sent again this many times before the step fails. */
         private const val MAX_MODEL_RESUMES = 5
-        private const val RESUME_DELAY_MS = 1200L
+
+        /** The pause before that resend: a stream that was cut is ready to be asked again at once; a second is dead air. */
+        private const val RESUME_DELAY_MS = 400L
 
         /**
          * Empty replies re-asked before the run gives up, and text-only endings answered by carrying on. A long task

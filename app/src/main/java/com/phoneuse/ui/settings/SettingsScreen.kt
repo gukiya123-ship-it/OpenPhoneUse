@@ -228,7 +228,7 @@ fun SettingsScreen(
     val retention by settings.retentionDays.collectAsState(0)
     val riskJudge by settings.riskJudge.collectAsState(true)
     val learnLive by settings.learnLive.collectAsState(true)
-    val jevOn by settings.jevAssist.collectAsState(true)
+    val jevOn by settings.jevAssist.collectAsState(false)
     val jevKey by settings.typesafeApiKey.collectAsState("")
     var jevDialog by remember { mutableStateOf(false) }
     // Settings "PC 원격제어 (Aside)": the PC agent's address, token and lookup, and the dialog that edits them.

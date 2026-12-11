@@ -1,6 +1,7 @@
 package com.phoneuse.voice
 
 import android.content.Context
+import android.util.Log
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ChatCard
 import com.phoneuse.app.ChatUserGate
@@ -117,6 +118,10 @@ object CallSession {
     @Volatile
     private var wakeWordPaused = false
 
+    /** The turn being answered, for the one log line that says where its seconds went (see [TurnClock]). */
+    @Volatile
+    private var turn = TurnClock(0)
+
     /** The application context, for putting the wake word back from [release] on any thread. */
     @Volatile
     private var appContext: Context? = null
@@ -160,7 +165,10 @@ object CallSession {
     fun toggleMute() {
         if (!active) return
         muted = !muted
-        if (muted) voice?.stop()
+        if (muted) {
+            voice?.stop()
+            ear?.playing = false
+        }
         _state.update { it.copy(muted = muted) }
     }
 
@@ -238,6 +246,9 @@ object CallSession {
                 // reply are dropped, and this sentence is heard.
                 interrupted = true
                 callVoice.stop()
+                // Nothing of the reply is left in the track, so the microphone judges the user's voice at speech level
+                // again instead of at the louder bar of talking over the assistant.
+                ear?.playing = false
                 _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
             },
             onUtterance = { wav -> utterances.trySend(wav) },
@@ -252,59 +263,57 @@ object CallSession {
             while (currentCoroutineContext().isActive) {
                 val wav = utterances.receive()
                 if (muted) continue
+                val heardAt = System.nanoTime()
                 val outcome = client.transcribe(stt, language, wav)
+                val sttMs = (System.nanoTime() - heardAt) / 1_000_000
                 // The same label cleanup dictation does: a recognizer that returns "Speaker 1: ..." must not put
                 // that label into the instruction the agent reads.
                 val said = VoicePolish.stripSpeakerLabels(
                     (outcome as? SttOutcome.Text)?.text?.trim().orEmpty(),
                 )
                 if (said.isBlank()) continue
-                _state.update { it.copy(heard = said, reply = "", phase = CallPhase.THINKING) }
-                val card = AppGraph.runner.chatGate.card.value
-                if (card != null) {
-                    // The reply before this answer, so what follows the card is a new message and not the old reply.
-                    val awaiting = AppGraph.runner.activeConversation.value
-                    val before = lastReplyId(awaiting)
-                    answer(card, said, callVoice)
-                    if (awaiting != null) awaitReply(awaiting, callVoice, before)
-                    continue
-                }
-                val conversation = conversationNow()
-                val after = lastReplyId(conversation)
-                // A plain question or remark goes the short way (see CallRoute): the call prompt and a few turns,
-                // instead of the agent's instruction set and tools, so the first word arrives in about a second.
-                // Everything that needs the phone, an app or current facts takes the agent as before.
-                val route = CallRoute.way(
-                    said,
-                    busy = AppGraph.runner.running.value,
-                    waitingOnCard = AppGraph.runner.chatGate.card.value != null,
-                )
-                if (route == CallRoute.Way.TALK && AppGraph.runner.speak(conversation, said)) {
-                    // The quick turn gets its conversation id a moment after it starts; wait for it rather than skip
-                    // the reply, exactly as a new conversation's run is waited for below.
-                    var quick = AppGraph.runner.activeConversation.value
-                    var waited = 0L
-                    while (quick == null && waited < CONVERSATION_WAIT_MS && currentCoroutineContext().isActive) {
-                        delay(100)
-                        waited += 100
-                        quick = AppGraph.runner.activeConversation.value
+                // One turn's clock, logged when the turn ends: where the seconds between the user's last word and the
+                // answer's last word went (see [TurnClock]).
+                val clock = TurnClock(sttMs).also { turn = it }
+                try {
+                    _state.update { it.copy(heard = said, reply = "", phase = CallPhase.THINKING) }
+                    clock.askedAt = System.nanoTime()
+                    val card = AppGraph.runner.chatGate.card.value
+                    if (card != null) {
+                        // The reply before this answer, so what follows the card is a new message and not the old reply.
+                        val awaiting = AppGraph.runner.activeConversation.value
+                        val before = lastReplyId(awaiting)
+                        answer(card, said, callVoice)
+                        if (awaiting != null) awaitReply(awaiting, callVoice, before)
+                        continue
                     }
-                    if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language)
-                    continue
+                    val conversation = conversationNow()
+                    val after = lastReplyId(conversation)
+                    // A plain question or remark goes the short way (see CallRoute): the call prompt and a few turns,
+                    // instead of the agent's instruction set and tools, so the first word arrives in about a second.
+                    // Everything that needs the phone, an app or current facts takes the agent as before.
+                    val route = CallRoute.way(
+                        said,
+                        busy = AppGraph.runner.running.value,
+                        waitingOnCard = AppGraph.runner.chatGate.card.value != null,
+                    )
+                    if (route == CallRoute.Way.TALK && AppGraph.runner.speak(conversation, said)) {
+                        // A sentence that belongs to a conversation already has its id, so the reply is read without
+                        // waiting for one: only a brand-new conversation needs the ids below.
+                        val quick: Long? = conversation ?: startedConversation()
+                        if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language)
+                        continue
+                    }
+                    if (!AppGraph.runner.sendOrSteer(conversation, said, Source.APP)) {
+                        say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
+                        continue
+                    }
+                    // A new conversation gets its id a moment after the run starts; wait for it rather than skip the reply.
+                    val started: Long? = conversation ?: startedConversation()
+                    if (started != null) awaitReply(started, callVoice, if (started == conversation) after else 0L, language)
+                } finally {
+                    clock.log()
                 }
-                if (!AppGraph.runner.sendOrSteer(conversation, said, Source.APP)) {
-                    say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
-                    continue
-                }
-                // A new conversation gets its id a moment after the run starts; wait for it rather than skip the reply.
-                var started = AppGraph.runner.activeConversation.value
-                var waited = 0L
-                while (started == null && waited < CONVERSATION_WAIT_MS && currentCoroutineContext().isActive) {
-                    delay(100)
-                    waited += 100
-                    started = AppGraph.runner.activeConversation.value
-                }
-                if (started != null) awaitReply(started, callVoice, if (started == conversation) after else 0L, language)
             }
         } finally {
             utterances.close()
@@ -316,6 +325,22 @@ object CallSession {
     /** The conversation a spoken instruction belongs to: the run's own, else the chat the user is looking at. */
     private fun conversationNow(): Long? =
         AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
+
+    /**
+     * The id of a conversation that was just started: it is set a moment after the run begins, so this waits for it
+     * (a reply is read from it, and skipping it would leave the call silent). Polled at [CONVERSATION_POLL_MS], not at
+     * a tenth of a second: the wait is at the front of every new conversation's first reply.
+     */
+    private suspend fun startedConversation(): Long? {
+        var id = AppGraph.runner.activeConversation.value
+        var waited = 0L
+        while (id == null && waited < CONVERSATION_WAIT_MS && currentCoroutineContext().isActive) {
+            delay(CONVERSATION_POLL_MS)
+            waited += CONVERSATION_POLL_MS
+            id = AppGraph.runner.activeConversation.value
+        }
+        return id
+    }
 
     /** The newest assistant message of [conversation] when the sentence is sent, so the reply can be told apart. */
     private suspend fun lastReplyId(conversation: Long?): Long {
@@ -330,10 +355,11 @@ object CallSession {
      * once, then the run waits for the answer — see [answer]), the run ending, or the user talking over it.
      *
      * Sentences go through one speaker coroutine, one after another in the order they were written, while this loop
-     * keeps reading the stream for the next one. A run that ends without having streamed anything
-     * (a stop, a failure, a reply made of tool steps) falls back to the stored message; when something was streamed,
-     * only the part that never arrived — the tail without its full stop, or the rest after the last sentence heard — is
-     * said, so nothing is read twice.
+     * keeps reading the stream for the next one. A piece is written straight behind the one before it, so the sound
+     * never breaks between sentences; only the last of the reply waits to be heard (see [CallVoice.drain]). A run that
+     * ends without having streamed anything (a stop, a failure, a reply made of tool steps) falls back to the stored
+     * message; when something was streamed, only the part that never arrived — the tail without its full stop, or the
+     * rest after the last sentence heard — is said, so nothing is read twice.
      */
     private suspend fun awaitReply(
         conversation: Long,
@@ -352,10 +378,16 @@ object CallSession {
         coroutineScope {
             val queue = Channel<String>(Channel.UNLIMITED)
             val speaker = launch {
-                for (piece in queue) {
-                    // A barge-in and a muted microphone both end the reply where it stands.
-                    if (interrupted || muted) break
-                    say(callVoice, piece, language)
+                try {
+                    for (piece in queue) {
+                        // A barge-in and a muted microphone both end the reply where it stands.
+                        if (interrupted || muted) break
+                        say(callVoice, piece, language, flushAtEnd = false)
+                    }
+                } finally {
+                    // Whatever was written is still playing: let it be heard before the microphone listens again. A
+                    // cancelled speaker (a card took over, the call ended) drops it instead.
+                    if (!interrupted && !muted && isActive) finishVoice(callVoice)
                 }
             }
             try {
@@ -437,21 +469,46 @@ object CallSession {
     }
 
     /** Reads [markdown] aloud, keeping the state in step with the sound so the screen and barge-in agree. */
-    private suspend fun say(callVoice: CallVoice, markdown: String, language: String? = null) {
+    private suspend fun say(
+        callVoice: CallVoice,
+        markdown: String,
+        language: String? = null,
+        flushAtEnd: Boolean = true,
+    ) {
         val plain = spoken(ReadAloud.plain(markdown))
         if (plain.isBlank()) return
         ear?.playing = true
         _state.update { it.copy(phase = CallPhase.SPEAKING, reply = plain) }
+        val clock = turn
+        // The first sound of the reply: what the user waited through (see [TurnClock]).
+        if (clock.firstSoundAt == 0L) clock.firstSoundAt = System.nanoTime()
+        val began = System.nanoTime()
         val label = try {
-            runCatching { callVoice.speak(plain, language ?: "ko") }.getOrNull()
+            runCatching { callVoice.speak(plain, language ?: "ko", flushAtEnd) }.getOrNull()
         } finally {
-            ear?.playing = false
+            clock.ttsMs += (System.nanoTime() - began) / 1_000_000
+            // A piece of a streamed reply leaves the microphone in "the assistant is speaking" mode until the last of
+            // the reply has been played ([finishVoice]): the echo of a sentence still in the buffer is not the user.
+            if (flushAtEnd) ear?.playing = false
         }
         _state.update {
             it.copy(
                 phase = if (active) CallPhase.LISTENING else it.phase,
                 tts = label ?: it.tts,
             )
+        }
+    }
+
+    /**
+     * The last piece of a reply: the sound already written is played out while the microphone stays off, so the call
+     * does not hear its own tail and mistake it for the user.
+     */
+    private fun finishVoice(callVoice: CallVoice) {
+        ear?.playing = true
+        try {
+            callVoice.drain()
+        } finally {
+            ear?.playing = false
         }
     }
 
@@ -530,7 +587,10 @@ object CallSession {
     }
 
     /** How often the streamed text is read for the next sentence: short, so a sentence is spoken as it completes. */
-    private const val STREAM_POLL_MS = 80L
+    private const val STREAM_POLL_MS = 20L
+
+    /** How often a brand-new conversation's id is looked for: at the front of its first reply, so not a tenth second. */
+    private const val CONVERSATION_POLL_MS = 20L
 
     /** How long a spoken instruction waits for a brand-new conversation's id before giving up on its reply. */
     private const val CONVERSATION_WAIT_MS = 2_500L
@@ -539,6 +599,23 @@ object CallSession {
     private const val SPOKEN_MAX = 700
 
     private val NUMBER_WORDS = listOf("1", "2", "3", "4", "5")
+
+    /**
+     * One turn's timings, for the log line that shows where the seconds between the user's last word and the answer
+     * went: [sttMs] the recogniser's own time, ttft the wait from the sentence going to the assistant to the first
+     * sound of the reply, and [ttsMs] the time the voice spent making and playing it. Read with `adb logcat -s
+     * CallPerf` after a test call: the largest number is the part to work on.
+     */
+    private class TurnClock(val sttMs: Long) {
+        @Volatile var askedAt = 0L
+        @Volatile var firstSoundAt = 0L
+        @Volatile var ttsMs = 0L
+
+        fun log() {
+            val ttft = if (firstSoundAt == 0L || askedAt == 0L) 0L else (firstSoundAt - askedAt) / 1_000_000
+            Log.i("CallPerf", "stt=${sttMs}ms ttft=${ttft}ms tts=${ttsMs}ms")
+        }
+    }
 
     private val YES = listOf("응", "네", "예", "좋아", "허용", "진행", "해줘", "해 줘", "오케이", "ok", "yes", "그래")
     private val NO = listOf("아니", "아뇨", "거부", "안 돼", "안돼", "하지 마", "하지마", "취소", "no", "nope")

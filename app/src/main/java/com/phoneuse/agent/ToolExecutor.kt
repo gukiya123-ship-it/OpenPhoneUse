@@ -1624,7 +1624,9 @@ class ToolExecutor(
         /** wait_for: how long it may wait, and how often the live tree is read while it does. */
         private const val DEFAULT_WAIT_FOR_MS = 8000
         private const val MAX_WAIT_FOR_MS = 30000
-        private const val POLL_MS = 120L
+
+        /** Reading the live tree is a local call (a few ms), so a wait that misses the text by 40 ms misses nothing. */
+        private const val POLL_MS = 80L
 
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0
@@ -1656,7 +1658,9 @@ class ToolExecutor(
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
-        const val TARGET_POLL_MS = 100L
+
+        /** A batch step's next control is usually there within a frame or two of the one before it: 60 ms finds it. */
+        const val TARGET_POLL_MS = 60L
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that

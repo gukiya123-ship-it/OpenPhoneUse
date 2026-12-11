@@ -153,6 +153,14 @@ class AgentPromptTest {
         assertTrue(AgentPrompt.INSTRUCTIONS in auto && AgentPrompt.INSTRUCTIONS in off)
     }
 
+    @Test fun aTaskOpensWithAOneLineEstimate() {
+        // The user asked to hear what is about to happen and how long it takes before Daisy starts working.
+        val i = AgentPrompt.INSTRUCTIONS
+        assertTrue("Start with the estimate" in i)
+        assertTrue("roughly how long it takes" in i)
+        assertTrue("then start at once without waiting for an answer" in i)
+    }
+
     @Test fun aboutIsCappedAt500Chars() {
         val p = Personalization(about = "가".repeat(900))
         val prompt = AgentPrompt.build(p, memoryOn = true, autoRemember = true)

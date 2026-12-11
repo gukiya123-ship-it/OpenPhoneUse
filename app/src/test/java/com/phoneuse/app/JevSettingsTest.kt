@@ -13,13 +13,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The 0.0.28 defaults and settings: CheaperInference as the model server with muse-ember-1.1, the Jev assistant on,
- * the TypeSafe key stored like the provider keys, and what the agent learns from a screen used right away.
+ * The defaults and settings: CheaperInference as the model server with gemini-3-flash at low effort, the Jev assistant
+ * off (it is a network round trip per judgement), the TypeSafe key stored like the provider keys, and what the agent
+ * learns from a screen used right away.
  */
 class JevSettingsTest {
     private val prefs = MemoryPrefs()
@@ -38,11 +40,22 @@ class JevSettingsTest {
         override fun open(sealed: String): String? = sealed.removePrefix("sealed:").takeIf { sealed.startsWith("sealed:") }
     }
 
-    @Test fun aNewInstallStartsOnCheaperInferenceWithItsFreeModel() = runBlocking {
+    @Test fun aNewInstallStartsOnCheaperInferenceWithItsFastestModel() = runBlocking {
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
-        assertEquals("muse-ember-1.1", settings.model.first())
+        assertEquals("gemini-3-flash", settings.model.first())
+        assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
+    }
+
+    @Test fun theOldStartingModelIsMovedToTheNewOneOnceAndAChoiceIsKept() = runBlocking {
+        val moved = SettingsStore(MemoryPrefs(), PlainBox())
+        // A phone holding the old default (the default itself, which nobody chose) follows this build's model...
+        moved.setModel(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, moved.model.first())
+        // ...and a deliberate pick of the old one afterwards stays, because the move is made only once.
+        moved.setModel(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL, moved.model.first())
     }
 
     @Test fun anotherServerKeepsItsOwnModelList() = runBlocking {
@@ -50,8 +63,8 @@ class JevSettingsTest {
         assertEquals("", settings.model.first())
     }
 
-    @Test fun theAssistantIsOnByDefaultAndNeedsNoSeparateKey() = runBlocking {
-        assertTrue(settings.jevAssist.first())
+    @Test fun theAssistantIsOffByDefaultAndNeedsNoSeparateKey() = runBlocking {
+        assertFalse(settings.jevAssist.first())
         assertEquals("", settings.typesafeApiKey.first())
         // The model server's key alone is enough for the assistant (see AgentRunner).
         settings.setProviderKey(AuthMode.COMPATIBLE, "ci_live_test")

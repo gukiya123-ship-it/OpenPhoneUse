@@ -70,6 +70,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import com.phoneuse.agent.FastPath
+import com.phoneuse.agent.LocalFastStart
 import com.phoneuse.agent.PauseGate
 import com.phoneuse.agent.DeepLinks
 import com.phoneuse.agent.StepEffort
@@ -369,8 +370,13 @@ class AgentRunner(
             overlay = o
             session = o
             // Lazy: the job is published before it can run, so stop() can never miss it.
-            scope.launch(start = CoroutineStart.LAZY) { run(conversationId, text, source, o, files, routine, suggested) }
-                .also { job = it }
+            scope.launch(start = CoroutineStart.LAZY) {
+                // A command the phone can carry out by itself is done before the model is asked (see LocalFastStart):
+                // the slot is held, so this takes the place of the run instead of racing it.
+                if (!fastStart(conversationId, text, source, suggested, files)) {
+                    run(conversationId, text, source, o, files, routine, suggested)
+                }
+            }.also { job = it }
         }
         // The user's own new message takes the floor: a run kept for later is not brought back behind their back.
         if (launched != null && !internal) handoff.clearHeld()
@@ -406,6 +412,46 @@ class AgentRunner(
             startHandoff()
         }
         launched.start()
+        return true
+    }
+
+    /**
+     * A command plain enough for the phone to carry out by itself ("설정 열어", "뒤로 가", "네이버에서 … 검색해"), done
+     * here instead of by a model round trip: the sentence and its answer are stored like any other turn, and true means
+     * nothing is left to do. False — the message is not such a command, it is not the user's own typing, or the phone
+     * could not do it — and the run goes ahead exactly as before.
+     */
+    private suspend fun fastStart(
+        conversationId: Long?,
+        text: String,
+        source: Source,
+        suggested: Boolean,
+        attachments: List<Attachment>,
+    ): Boolean {
+        if (source != Source.APP || suggested || attachments.isNotEmpty()) return false
+        val command = LocalFastStart.parse(text) ?: return false
+        val answer = try {
+            LocalCommandRunner.run(context, command)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "local command failed", e)
+            null
+        } ?: return false
+        // The sentence and its answer are a turn like any other (as a call's quick turn is): the chat keeps what
+        // happened, and the next message has it as context.
+        try {
+            val id = conversationId
+                ?: chats.createConversation(Attachment.title(text, emptyList(), TITLE_CHARS))
+                    .also { _activeConversation.value = it }
+            _activeConversation.value = id
+            chats.addMessage(id, MessageRole.USER, text)
+            chats.addMessage(id, MessageRole.ASSISTANT, answer)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "storing the local command failed", e)
+        }
         return true
     }
 

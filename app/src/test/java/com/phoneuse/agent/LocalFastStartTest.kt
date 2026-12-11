@@ -1,0 +1,77 @@
+package com.phoneuse.agent
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.URLEncoder
+
+/**
+ * The commands the phone carries out itself, before a model is asked: a short list, recognised only when the message
+ * *is* the command. A shortcut that guessed wrong would act on the user's phone without them asking, so everything
+ * else falls through to the agent.
+ */
+class LocalFastStartTest {
+    @Test
+    fun `opening an app is a command`() {
+        assertEquals(LocalFastStart.Command.OpenApp("설정"), LocalFastStart.parse("설정 열어"))
+        assertEquals(LocalFastStart.Command.OpenApp("유튜브"), LocalFastStart.parse("유튜브 켜줘"))
+        assertEquals(LocalFastStart.Command.OpenApp("카카오톡"), LocalFastStart.parse("카카오톡 실행해줘"))
+        assertEquals(LocalFastStart.Command.OpenApp("쿠팡"), LocalFastStart.parse("쿠팡 좀 열어"))
+        assertEquals(LocalFastStart.Command.OpenApp("네이버"), LocalFastStart.parse("네이버 열어."))
+    }
+
+    @Test
+    fun `back and home are commands`() {
+        assertEquals(LocalFastStart.Command.Back, LocalFastStart.parse("뒤로 가"))
+        assertEquals(LocalFastStart.Command.Back, LocalFastStart.parse("뒤로"))
+        assertEquals(LocalFastStart.Command.Home, LocalFastStart.parse("홈으로"))
+        assertEquals(LocalFastStart.Command.Home, LocalFastStart.parse("홈으로 가줘"))
+        assertEquals(LocalFastStart.Command.Home, LocalFastStart.parse("홈 화면"))
+    }
+
+    @Test
+    fun `a search on a search site is a page to open`() {
+        val words = "무선 이어폰"
+        val encoded = URLEncoder.encode(words, "UTF-8")
+        val naver = LocalFastStart.parse("네이버에서 무선 이어폰 검색해") as LocalFastStart.Command.WebSearch
+        assertEquals("네이버", naver.site)
+        assertEquals(words, naver.words)
+        assertEquals("https://search.naver.com/search.naver?query=$encoded", naver.url)
+
+        // A search with no site named goes to the default one.
+        val plain = LocalFastStart.parse("무선 이어폰 검색해") as LocalFastStart.Command.WebSearch
+        assertEquals(LocalFastStart.DEFAULT_SEARCH, plain.site)
+        assertEquals(naver.url, plain.url)
+
+        val youtube = LocalFastStart.parse("유튜브에서 고양이 영상 찾아줘") as LocalFastStart.Command.WebSearch
+        assertTrue(youtube.url.startsWith("https://www.youtube.com/results?search_query="))
+    }
+
+    @Test
+    fun `a search inside an app opens the app and leaves the search to the agent`() {
+        val coupang = LocalFastStart.parse("쿠팡에서 무선 이어폰 검색해") as LocalFastStart.Command.AppSearch
+        assertEquals("쿠팡", coupang.app)
+        assertEquals("무선 이어폰", coupang.words)
+    }
+
+    @Test
+    fun `anything longer than the command is not a command`() {
+        assertNull(LocalFastStart.parse("유튜브 열어서 고양이 영상 틀어줘"))
+        assertNull(LocalFastStart.parse("뒤로 가서 결제해줘"))
+        assertNull(LocalFastStart.parse("설정 열어\n그리고 와이파이도 켜줘"))
+        assertNull(LocalFastStart.parse("오늘 날씨 알려줘"))
+        assertNull(LocalFastStart.parse(""))
+        assertNull(LocalFastStart.parse("설정"))
+        assertNull(LocalFastStart.parse("구글에서 검색해"))
+        assertNull(LocalFastStart.parse("이번 주 금요일에 회의실 예약해줘"))
+    }
+
+    @Test
+    fun `a sentence said in one breath is still refused when it is long`() {
+        // Forty characters of one clause is a request, not a command with an app name in it.
+        val long = "아주 긴 이름의 어떤 앱을 지금 이 자리에서 바로 열어줘 정말로"
+        assertNull(LocalFastStart.parse(long))
+        assertEquals(LocalFastStart.Command.OpenApp("설정"), LocalFastStart.parse("설정 열어"))
+    }
+}

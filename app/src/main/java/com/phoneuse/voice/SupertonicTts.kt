@@ -319,6 +319,17 @@ class SupertonicSpeaker(private val context: Context) {
         val stop = AtomicBoolean(false)
     }
 
+    /**
+     * Frames handed to the track since it was opened, or since the last flush: the head counts them back as they play,
+     * so the wait at the end of a reply is what is still queued and nothing else. It is the one number a piece-by-piece
+     * wait needs — the head of a track that was paused and flushed restarts at 0, which is why the old per-piece loop
+     * read a negative difference and ran into its own two-second limit on every sentence (v0.0.48).
+     */
+    @Volatile private var framesWritten = 0L
+
+    /** The track's own sample rate, for turning frames into milliseconds. */
+    @Volatile private var frameRate = 44_100
+
     /** True once the engine is built (the model is on disk and the native side accepted it). */
     val ready: Boolean get() = engine.tts != null
 
@@ -341,23 +352,25 @@ class SupertonicSpeaker(private val context: Context) {
     }
 
     /**
-     * Speaks [text] (plain, no Markdown) with the language code [language] ("ko"), returning once the sound has
-     * finished or [stop] cut it. False when the engine is not ready — the caller then uses the phone's own voice.
+     * Speaks [text] (plain, no Markdown) with the language code [language] ("ko"). False when the engine is not ready
+     * — the caller then uses the phone's own voice.
+     *
+     * The samples are written into the call's one track and the method returns as soon as they are in it: the track
+     * plays them out on its own, and the next piece is written straight behind them, so the sound never breaks between
+     * two sentences. [flushAtEnd] is for the last piece of a reply: it waits for what is still queued (at most the
+     * output buffer) to be heard, so the call starts listening again only after its own last word.
      */
-    fun speak(text: String, language: String = "ko"): Boolean {
+    fun speak(text: String, language: String = "ko", flushAtEnd: Boolean = true): Boolean {
         val tts = engine.tts ?: return false
         if (text.isBlank()) return false
         val rate = tts.sampleRate().takeIf { it > 0 } ?: 44_100
+        frameRate = rate
         // The session's track: the first sentence opens it, every sentence after it writes into the same one.
         val track = output(rate) ?: return false
         playing.stop.set(false)
         if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
             runCatching { track.play() }
         }
-        // Read before the first write: the head counts from the track's own beginning, and this sentence's frames are
-        // what the wait below is about.
-        val startHead = track.playbackHeadPosition.toLong()
-        var written = 0L
         try {
             val config = GenerationConfig(
                 silenceScale = 0.2f,
@@ -373,19 +386,35 @@ class SupertonicSpeaker(private val context: Context) {
                     1 // a non-zero return ends the generation where it stands
                 } else {
                     val n = track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
-                    if (n > 0) written += n
+                    if (n > 0) framesWritten += n
                     0
                 }
             }
-            // The writes queue faster than the sound plays: wait for the last frame, cut short by a stop.
-            val limit = System.nanoTime() + (written * 1_000_000_000L / rate) + 2_000_000_000L
-            while (!playing.stop.get() && track.playbackHeadPosition.toLong() - startHead < written && System.nanoTime() < limit) {
-                Thread.sleep(20)
-            }
+            // No wait here: WRITE_BLOCKING already paces the writes to the sound (it returns when the buffer has
+            // room), so a piece that is followed by another is written while the one before it is still playing.
+            if (flushAtEnd) drain()
             return true
         } catch (e: Throwable) {
             Log.w("Supertonic", "speaking failed", e)
             return false
+        }
+    }
+
+    /**
+     * Waits for the sound already handed to the track to play out, and returns once it has been: at most the output
+     * buffer it sits in (about a quarter second), plus a short margin for a track the system stopped feeding. Called
+     * at the end of a reply, never between its pieces.
+     */
+    fun drain() {
+        val track = playing.track ?: return
+        val rate = frameRate
+        if (rate <= 0) return
+        // What the buffer can still hold is the most that can be left: a wait longer than that would be a stuck track.
+        val buffered = track.bufferSizeInFrames.takeIf { it > 0 }?.toLong()?.times(1_000)?.div(rate) ?: 250L
+        val limit = System.nanoTime() + (buffered + DRAIN_MARGIN_MS) * 1_000_000L
+        while (!playing.stop.get() && System.nanoTime() < limit) {
+            if (track.playbackHeadPosition.toLong() >= framesWritten) return
+            Thread.sleep(5)
         }
     }
 
@@ -422,6 +451,8 @@ class SupertonicSpeaker(private val context: Context) {
             Log.w("Supertonic", "audio output could not open", e)
             return null
         }
+        // A track the system took away starts counting from 0 again, so the frames of the old one are dropped with it.
+        framesWritten = 0
         playing.track = track
         return track
     }
@@ -434,10 +465,13 @@ class SupertonicSpeaker(private val context: Context) {
             // The queued sentences of the interrupted reply go with it; the next sentence starts from an empty queue.
             runCatching { track.flush() }
         }
+        // A flushed track counts its frames from 0 again, so the count of what was written goes back to 0 with it.
+        framesWritten = 0
     }
 
     fun release() {
         stop()
+        framesWritten = 0
         playing.track?.let { track ->
             runCatching { track.stop() }
             runCatching { track.release() }
@@ -450,6 +484,9 @@ class SupertonicSpeaker(private val context: Context) {
     private companion object {
         /** Diffusion steps per sentence: 3 reads as the same voice as 5, and is ready noticeably sooner. */
         const val NUM_STEPS = 3
+
+        /** How long past the buffer's own length a drain may wait: anything longer is a track the system stopped. */
+        const val DRAIN_MARGIN_MS = 200L
     }
 }
 
@@ -532,6 +569,7 @@ class SystemSpeaker(private val context: Context) {
 
     fun release() {
         stop()
+        framesWritten = 0
         runCatching { tts?.shutdown() }
         tts = null
     }
@@ -561,13 +599,14 @@ class CallVoice(private val context: Context) {
     val neural: Boolean get() = supertonic.ready
 
     /**
-     * Speaks [text] and returns the label of the voice that read it, or null when nothing could. Blocking: the caller
-     * runs it off the main thread and stops it with [stop] for a barge-in.
+     * Speaks [text] and returns the label of the voice that read it, or null when nothing could. Blocking while the
+     * sound is made and written; [flushAtEnd] also waits for the last of it to be heard. The caller runs it off the
+     * main thread and stops it with [stop] for a barge-in.
      */
-    suspend fun speak(text: String, language: String = "ko"): String? {
+    suspend fun speak(text: String, language: String = "ko", flushAtEnd: Boolean = true): String? {
         if (text.isBlank()) return null
         val module = language.substringBefore('-').lowercase(Locale.ROOT).ifEmpty { "ko" }
-        if (supertonic.ready && withContext(Dispatchers.Default) { supertonic.speak(text, module) }) {
+        if (supertonic.ready && withContext(Dispatchers.Default) { supertonic.speak(text, module, flushAtEnd) }) {
             engineLabel = LABEL_SUPERTONIC
             return LABEL_SUPERTONIC
         }
@@ -576,6 +615,11 @@ class CallVoice(private val context: Context) {
             return LABEL_SYSTEM
         }
         return null
+    }
+
+    /** Lets the sound already written play out (the end of a reply); the phone's own voice has already waited. */
+    fun drain() {
+        if (supertonic.ready) supertonic.drain()
     }
 
     fun stop() {
