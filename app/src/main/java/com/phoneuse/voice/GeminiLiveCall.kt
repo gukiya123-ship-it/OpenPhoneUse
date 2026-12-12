@@ -1,6 +1,8 @@
 package com.phoneuse.voice
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -8,6 +10,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.Source
 import com.phoneuse.i18n.tr
@@ -225,6 +228,11 @@ class GeminiLiveCall(
         .build()
 
     private suspend fun openMicrophone() = withContext(Dispatchers.Default) {
+        // A call cannot start without the microphone: say so once instead of letting AudioRecord throw.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onError(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
+            return@withContext
+        }
         val min = AudioRecord.getMinBufferSize(IN_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val record = runCatching {
             AudioRecord.Builder()
