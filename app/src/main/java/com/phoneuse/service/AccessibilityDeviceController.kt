@@ -947,7 +947,7 @@ class AccessibilityDeviceController(
         const val CAP_REUSE_MS = 250L
 
         /** The longest a model read may take; it is cut short (marked truncated) after that. */
-        const val READ_BUDGET_MS = 4000L
+        const val READ_BUDGET_MS = 7000L
 
         /** The speculation watch's reads give up sooner: an unfinished one just stops the watch. */
         const val SCREEN_HASH_BUDGET_MS = 300L

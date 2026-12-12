@@ -54,9 +54,12 @@ object Permissions {
             tr("Galaxy: Settings › Advanced features › Side key › Press and hold › choose Wake digital assistant to call it with the side button.", "갤럭시: 설정 › 유용한 기능 › 측면 버튼 › 길게 누르기 › ‘디지털 어시스턴트 깨우기’를 고르면 측면 버튼으로 불러요."),
         )
         PermissionKey.BATTERY -> PermissionStatus(
-            key, tr("Battery optimization exemption", "배터리 최적화 예외"), tr("Long tasks won't be cut off midway", "긴 작업이 중간에 끊기지 않아요"),
+            key, tr("Battery optimization exemption", "배터리 최적화 예외"), tr("Long tasks and \"데이지야\" keep running", "긴 작업과 \"데이지야\" 호출어가 계속 돌아요"),
             context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true,
-            null,
+            tr(
+                "With it on, the system never freezes Daisy in the background: the accessibility service keeps reading the screen and the wake word keeps listening while you are in another app. Galaxy: Settings › Battery › Background usage limits › make sure Daisy is not in \"Sleeping apps\"; then turn this on.",
+                "켜 두면 시스템이 백그라운드에서 데이지를 잠재우지 않아요. 다른 앱을 쓰는 동안에도 접근성 서비스가 화면을 읽고 호출어가 계속 듣습니다. 갤럭시는 설정 › 배터리 › 백그라운드 사용 제한에서 데이지가 '절전 앱'에 들어 있지 않은지 확인한 뒤 이 항목을 켜 주세요.",
+            ),
         )
     }
 

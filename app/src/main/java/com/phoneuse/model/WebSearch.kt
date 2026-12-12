@@ -3,6 +3,7 @@ package com.phoneuse.model
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -16,6 +17,60 @@ data class Citation(val title: String, val url: String)
 
 /** The model-hosted web search tool and the parts of a response it adds. */
 object WebSearch {
+    /**
+     * Where the built-in search runs when the chosen model does not host one itself (a `muse-ember-1.1` run on the
+     * compatible server). [com.phoneuse.model.FastSearch] posts [groundedRequest] to [groundedUrl], so the same search
+     * is described once for both routes.
+     */
+    fun groundedUrl(model: String, key: String): String =
+        "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + key
+
+    /**
+     * The body of a grounded search: one question, the Google Search tool, and a note that the answer is read aloud
+     * into a step rather than shown as an article. Low temperature and a short answer keep it to a second or two.
+     */
+    fun groundedRequest(query: String, lang: String = "ko"): JsonObject = buildJsonObject {
+        put(
+            "contents",
+            buildJsonArray {
+                add(
+                    buildJsonObject {
+                        put(
+                            "parts",
+                            buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put(
+                                            "text",
+                                            if (lang == "ko") {
+                                                "$query\n\n지금 웹에서 찾아 사실만 3~5문장으로 답해 줘. " +
+                                                    "가격·날짜·영업시간은 숫자로 적고, 출처가 있으면 함께 알려 줘."
+                                            } else {
+                                                "$query\n\nSearch the web now and answer in 3-5 sentences with the facts only. " +
+                                                    "Give prices, dates and opening hours as numbers, with sources when there are any."
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        put(
+            "tools",
+            buildJsonArray { add(buildJsonObject { put("google_search", buildJsonObject {}) }) },
+        )
+        put(
+            "generationConfig",
+            buildJsonObject {
+                put("temperature", JsonPrimitive(0))
+                put("maxOutputTokens", JsonPrimitive(700))
+            },
+        )
+    }
+
     /** Added to the request's `tools` when web search is on. */
     val TOOL: JsonObject = buildJsonObject {
         put("type", "web_search")

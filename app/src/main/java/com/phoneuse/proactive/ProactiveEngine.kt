@@ -52,11 +52,28 @@ object ProactiveEngine {
         if (room <= 0) return emptyList()
         val seen = sent.mapTo(HashSet()) { it.dedupeKey }
         val paused = pausedKinds(sent, nowMs)
+        // Fatigue: a second nudge of the same kind so soon after one was already sent reads as noise, whatever the
+        // reason behind it — the same todo on two lists, two deliveries of one order, a reply and its reminder.
+        val lastOfKind = HashMap<NudgeKind, Long>()
+        for (n in sent) lastOfKind[n.kind] = maxOf(lastOfKind[n.kind] ?: Long.MIN_VALUE, n.sentAt)
         return candidates(now, sources, settings)
             .filter { it.kind in settings.enabled && it.kind !in paused && it.dedupeKey !in seen && it.dueAt <= nowMs && nowMs < it.expiresAt }
+            .filter { lastOfKind[it.kind]?.let { at -> nowMs - at >= fatigueGapMs(it.kind) } ?: true }
             .distinctBy { it.dedupeKey }
             .sortedWith(compareBy<Nudge>({ PRIORITY.indexOf(it.kind) }, { it.dueAt }))
             .take(room)
+    }
+
+    /**
+     * How long a kind of nudge stays quiet after one was sent: an hour is enough for a chat that keeps arriving, and
+     * the kinds that are about a whole day (a briefing, an anniversary) never repeat in a day anyway. Delivery has no
+     * gap: each stage of a parcel is news as it happens, and a stage already sent is kept out by its own dedupe key.
+    */
+    fun fatigueGapMs(kind: NudgeKind): Long = when (kind) {
+        NudgeKind.DELIVERY -> 0L
+        NudgeKind.REPLY, NudgeKind.UNUSUAL_PAYMENT -> 60 * 60 * 1000L
+        NudgeKind.TODO, NudgeKind.LEAVE -> 2 * 60 * 60 * 1000L
+        NudgeKind.BRIEFING, NudgeKind.ANNIVERSARY, NudgeKind.ROUTINE -> 6 * 60 * 60 * 1000L
     }
 
     /** Kinds whose time matters to the minute: their check alarm is exact (RoutineScheduler.setProactive). */

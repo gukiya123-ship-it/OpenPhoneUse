@@ -145,6 +145,12 @@ object AppGraph {
     fun init(context: Context) {
         val app = context.applicationContext
         settings = SettingsStore(app)
+        // A run that loses its connection waits for the phone rather than failing the step (see NetworkGate).
+        NetworkGate.setSource {
+            val cm = app.getSystemService(android.net.ConnectivityManager::class.java) ?: return@setSource true
+            val net = cm.activeNetwork ?: return@setSource false
+            cm.getNetworkCapabilities(net)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        }
         // Runs at every start and does nothing once they are gone; a failure just tries again next start.
         scope.launch { runCatching { settings.dropRetiredSecrets() } }
         scope.launch { runCatching { settings.dropRetiredPrefs() } }

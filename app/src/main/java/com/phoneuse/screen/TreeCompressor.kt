@@ -43,7 +43,7 @@ object TreeCompressor {
      * on rather than every label below the fold: past this the lines cost tokens and add nothing (the header already
      * says the list goes on).
      */
-    const val MAX_ELEMENTS = 120
+    const val MAX_ELEMENTS = 140
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
     /** In the header when an ad or promo popup covers the screen, with the element that closes it. */
@@ -53,7 +53,11 @@ object TreeCompressor {
     const val POPUP_CLOSE_WITH_BACK = "close it first with press_key back"
     private const val POPUP_FIRST = "first, then continue your task"
 
-    private class Entry(val node: UiNode, val fullLabel: String) {
+    /** A line that repeats this many times with the same label is a decorative repeat, not information. */
+    private const val MAX_REPEATS = 2
+
+
+    internal class Entry(val node: UiNode, val fullLabel: String) {
         val label = truncate(fullLabel)
     }
 
@@ -62,12 +66,12 @@ object TreeCompressor {
         val absorbed: MutableSet<UiNode> = Collections.newSetFromMap(IdentityHashMap())
         for (root in s.roots) collect(root, s, entries, absorbed)
 
-        val shown = entries.take(maxElements)
+        // Found before the lines are written, so the close control's line can be tagged and kept.
+        val popup = PopupGuard.find(s)
+        val shown = select(entries, maxElements, popup?.close)
         val elements = LinkedHashMap<Int, UiNode>()
         val labels = LinkedHashMap<Int, String>()
         val fullLabels = LinkedHashMap<Int, String>()
-        // Found before the lines are written, so the close control's line can be tagged.
-        val popup = PopupGuard.find(s)
         val closeIndex = popup?.let { p -> shown.indexOfFirst { it.node === p.close }.takeIf { it >= 0 }?.plus(1) } ?: 0
         val sb = StringBuilder()
         sb.append("app: ").append(s.packageName).append(" | screen ")
@@ -101,6 +105,48 @@ object TreeCompressor {
             continues, popup = popup, busy = ScreenBusy.isBusy(s),
         )
     }
+
+    /**
+     * The lines one screen sends when it has more elements than [max].
+     *
+     * A shop or a delivery app can hold thousands of views for one screen (a product grid repeats its card thirty
+     * times, each card a dozen containers). Taking the first [max] in tree order spent the whole list on the top bar,
+     * and taking every control first sent buttons without the prices they belong to. The list is taken in reading
+     * order instead, but a plain text line only while half the room lasts: controls and lines with a number in them
+     * (a price, an amount, a rating) always go in, so the rows that are shown are shown whole and the tail of the
+     * list is what is left out. A container that merely repeats the line above it is dropped once.
+     */
+    internal fun select(entries: List<Entry>, max: Int, mustKeep: UiNode? = null): List<Entry> {
+        if (entries.size <= max) return entries
+        val chosen = ArrayList<Entry>(max)
+        // Plain text may take half the list at most: the rest of the room belongs to what can be tapped and to the
+        // lines that carry a number (a price, an amount, a rating), because a button without its price reads as a
+        // different product. Everything is taken in reading order, so the rows that are kept are kept whole.
+        var text = 0
+        val textQuota = max / 2
+        val seen = HashMap<String, Int>()
+        var previous: String? = null
+        for (e in entries) {
+            if (chosen.size >= max) break
+            val must = e.node.isActionable || e.node === mustKeep || NUMERIC.containsMatchIn(e.fullLabel)
+            if (!must) {
+                if (text >= textQuota) continue
+                val key = echoKey(e)
+                if (key == previous) continue
+                val repeats = seen.getOrDefault(key, 0)
+                if (repeats >= MAX_REPEATS) continue
+                seen[key] = repeats + 1
+                previous = key
+                text++
+            }
+            chosen += e
+        }
+        return chosen
+    }
+
+    private fun echoKey(e: Entry): String = (e.node.className?.substringAfterLast('.') ?: "") + "\u0000" + e.label
+
+    private val NUMERIC = Regex("[0-9]")
 
     private fun line(i: Int, e: Entry, s: ScreenSnapshot, popupClose: Boolean): String {
         val n = e.node

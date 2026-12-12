@@ -122,6 +122,9 @@ private const val GLOW_DP = 26f
 /** The working card's log block: [WorkCardLog.ROWS] rows of this line height, the same height on every step. */
 private val LOG_LINE = 19.5.sp
 
+/** The one-line hint's height; the field below it keeps this distance from the window's bottom in every state. */
+private val HINT_ROW = 18.dp
+
 @Composable
 fun BorderGlow(phase: AgentPhase) {
     // The glow breathes only while THINKING, and a few frames a second: a full-screen layer redrawn on every frame
@@ -194,6 +197,10 @@ fun DockContent(
     handoffSize: IntSize? = null,
     onPause: () -> Unit = {},
     onResume: () -> Unit = {},
+    /** Starts a live call (or returns to one already on) without leaving the work on screen. */
+    onCall: () -> Unit = {},
+    /** A call is already up: the chip then just shows it. */
+    callActive: Boolean = false,
 ) {
     val card = state.card
     if (card is DockCard.HandOff) {
@@ -351,6 +358,8 @@ fun DockContent(
                     opened = true
                     focusOnOpen = true
                 },
+                onCall = onCall,
+                callActive = callActive,
             )
             else -> WorkCard(
                 state = state,
@@ -369,6 +378,8 @@ fun DockContent(
                 onShrink = { opened = false },
                 onPause = onPause,
                 onResume = onResume,
+                onCall = onCall,
+                callActive = callActive,
                 border = border,
                 shape = shape,
             )
@@ -460,6 +471,8 @@ private fun WorkCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     /** A drag on the card's header moves the dock, like the grabber above it. */
+    onCall: () -> Unit,
+    callActive: Boolean,
     border: Color,
     shape: RoundedCornerShape,
 ) {
@@ -502,6 +515,7 @@ private fun WorkCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusHeader(state.phase, state.paused, onStop, Modifier.weight(1f))
+                CallChip(callActive, onCall)
                 PauseChip(state.paused, onPause, onResume)
                 IconBtn(
                     PuIcons.ChevronDown,
@@ -512,13 +526,10 @@ private fun WorkCard(
                 )
             }
             LogLines(state)
-            input(
-                if (state.paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
-                else tr("Add instruction…", "지시 추가…"),
-                false,
-            )
+            // The hint sits above the field, never below it: the field is the last line of the card and keeps the
+            // same distance from the window's bottom whatever the card is showing (a card opening used to move it).
             Row(
-                Modifier.align(Alignment.CenterHorizontally),
+                Modifier.align(Alignment.CenterHorizontally).height(HINT_ROW),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -534,12 +545,19 @@ private fun WorkCard(
                     fontSize = 11.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            input(
+                if (state.paused) tr("Send an instruction to carry on", "지시를 보내면 이어서 할게요")
+                else tr("Add instruction…", "지시 추가…"),
+                false,
+            )
         } else {
             // The card moves the dock as well: grab anywhere on its text, its buttons or the space around them and
             // the window follows (a tap still presses the button — a drag starts only past the touch slop).
             Column(Modifier.fillMaxWidth()) {
                 CardBody(card) { result -> onCardResult(card.id, result) }
             }
+            // The same height the hint takes, so the field stays exactly where it was when the card opened.
+            Spacer(Modifier.height(HINT_ROW))
             input(if (card is DockCard.Ask) tr("You can type another answer", "다른 답을 써도 돼요") else tr("Tell me if you want it different", "다르게 하려면 말해 주세요"), true)
         }
         if (sendRefused) {
@@ -549,6 +567,39 @@ private fun WorkCard(
                 fontSize = 13.sp, color = c.textSub,
             )
         }
+    }
+}
+
+/** Pause / Resume: the user takes the screen while the agent holds its next step. */
+@Composable
+private fun CallChip(callActive: Boolean, onCall: () -> Unit) {
+    val c = pu
+    Row(
+        Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (callActive) c.accent else c.sunken)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = if (callActive) tr("Back to the call", "통화로 돌아가기") else tr("Start a live call", "실시간 통화 시작"),
+                onClick = onCall,
+            )
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            PuIcons.Phone,
+            null,
+            tint = if (callActive) c.onPrimary else c.accentText,
+            modifier = Modifier.size(14.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            if (callActive) tr("On call", "통화 중") else tr("Call", "통화"),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (callActive) c.onPrimary else c.text,
+        )
     }
 }
 
@@ -689,6 +740,8 @@ private fun CompactBar(
     onResume: () -> Unit,
     onOpen: () -> Unit,
     onInstruct: () -> Unit,
+    onCall: () -> Unit,
+    callActive: Boolean,
 ) {
     val c = pu
     val shape = RoundedCornerShape(20.dp)
@@ -723,6 +776,8 @@ private fun CompactBar(
                 overflow = TextOverflow.Ellipsis,
             )
             PauseChip(state.paused, onPause, onResume)
+            // The call stays one tap away while the work is on screen, folded or open.
+            CallChip(callActive, onCall)
             StopChip(onStop)
             InstructChip(onInstruct)
         }

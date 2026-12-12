@@ -49,6 +49,18 @@ class OneTapChipsTest {
         assertTrue(chip.prompt.contains("카드"))
     }
 
+    @Test fun theModesAreOneRowOfWholeChains() {
+        val modes = OneTapChips.modes()
+        assertEquals(listOf(ChipKind.MODE_STUDY, ChipKind.MODE_AWAY, ChipKind.MODE_SLEEP), modes.map { it.kind })
+        // Each one asks for its chain in a single request, so one task carries every step of it.
+        assertTrue(modes[0].prompt.contains("타이머"))
+        assertTrue(modes[1].prompt.contains("날씨"))
+        assertTrue(modes[2].prompt.contains("알람"))
+        for (m in modes) assertTrue(m.kind.name, m.prompt.length > 80)
+        // The generic set itself stays three chips; the modes are their own row.
+        assertEquals(3, OneTapChips.generic().size)
+    }
+
     @Test fun everyKindHasWordsInBothLanguages() {
         for (kind in ChipKind.entries) {
             assertTrue(kind.name, kind.label.isNotBlank())

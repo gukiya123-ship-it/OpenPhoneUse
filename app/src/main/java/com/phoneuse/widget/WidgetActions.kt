@@ -33,6 +33,12 @@ object WidgetActions {
 
     fun stop(context: Context): Action = actionRunCallback<StopTask>(signed(context, STOP))
 
+    /** The live-task widget's Pause: the user takes the screen; the run holds its next step. */
+    fun pause(context: Context): Action = actionRunCallback<PauseTask>(signed(context, PAUSE))
+
+    /** The live-task widget's Resume: the run carries on from where it was held. */
+    fun resume(context: Context): Action = actionRunCallback<ResumeTask>(signed(context, RESUME))
+
     fun refreshBrief(context: Context): Action = actionRunCallback<RefreshBrief>(signed(context, REFRESH))
 
     fun runRoutine(context: Context, id: Long): Action = actionRunCallback<RunRoutine>(signed(context, "routine:$id", ROUTINE to id))
@@ -40,6 +46,8 @@ object WidgetActions {
     internal fun routineId(p: ActionParameters): Long? = p[ROUTINE]
 
     const val STOP = "stop"
+    const val PAUSE = "pause"
+    const val RESUME = "resume"
     const val REFRESH = "refresh-brief"
 
     /** The live-task widget's Stop: the same as the overlay's and the chat's stop. */
@@ -47,6 +55,21 @@ object WidgetActions {
         override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
             if (!verified(context, parameters, STOP)) return
             AppGraph.runner.stop()
+        }
+    }
+
+    /** The live-task widget's Pause and Resume, the same as the dock's. */
+    class PauseTask : ActionCallback {
+        override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+            if (!verified(context, parameters, PAUSE)) return
+            AppGraph.runner.pause()
+        }
+    }
+
+    class ResumeTask : ActionCallback {
+        override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+            if (!verified(context, parameters, RESUME)) return
+            AppGraph.runner.resume()
         }
     }
 

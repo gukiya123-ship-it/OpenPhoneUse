@@ -145,6 +145,9 @@ import com.phoneuse.ui.theme.DaisyBrand
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.share.ShareIntents
+import com.phoneuse.share.ShareSheet
+import com.phoneuse.share.SharedContent
 import com.phoneuse.widget.WidgetLinks
 import com.phoneuse.widget.WidgetPrompt
 import kotlinx.coroutines.CancellationException
@@ -177,6 +180,9 @@ class MainActivity : ComponentActivity() {
     /** A home-screen widget's prompt (ask bar, quick action), verified; cleared once the chat started it. */
     private var promptRequest by mutableStateOf<WidgetPrompt?>(null)
 
+    /** What another app just shared into Daisy, waiting for the one tap that says what to do with it. */
+    private var shareRequest by mutableStateOf<SharedContent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -185,6 +191,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) nudgeRequest = nudgeOf(intent)
         if (savedInstanceState == null) screenRequest = screenOf(intent)
         if (savedInstanceState == null) promptRequest = WidgetLinks.promptOf(this, intent)
+        // Share into Daisy: the sheet asks what to do with what came in (never guesses), then starts a typed request.
+        if (savedInstanceState == null) shareRequest = ShareIntents.read(intent)
         // The theme is read off the main thread (AppGraph); hold the first frame until it is known, so the
         // screen never flashes the other theme. The window background (values/values-night) shows meanwhile.
         val content = findViewById<View>(android.R.id.content)
@@ -265,6 +273,18 @@ class MainActivity : ComponentActivity() {
                             .align(Alignment.TopCenter)
                             .windowInsetsPadding(WindowInsets.statusBars),
                     )
+                    // What another app shared: one tap picks the task (요약 · 최저가 비교 · 일정 · 답장 초안), and it
+                    // starts exactly like a typed message, so the run's own rules still apply.
+                    shareRequest?.let { shared ->
+                        ShareSheet(
+                            content = shared,
+                            onPick = { action ->
+                                shareRequest = null
+                                promptRequest = WidgetPrompt(ShareIntents.prompt(action, shared), typed = true)
+                            },
+                            onDismiss = { shareRequest = null },
+                        )
+                    }
                     // A call covers the app: the orb, the words, the voice and the two buttons. Back closes it.
                     if (call.phase != CallPhase.IDLE && callOpen) {
                         // Back folds the screen, it does not hang up: an accidental Back must not end a conversation.
@@ -293,6 +313,7 @@ class MainActivity : ComponentActivity() {
         nudgeOf(intent)?.let { nudgeRequest = it }
         screenOf(intent)?.let { screenRequest = it }
         WidgetLinks.promptOf(this, intent)?.let { promptRequest = it }
+        ShareIntents.read(intent)?.let { shareRequest = it }
     }
 
     override fun onStart() {

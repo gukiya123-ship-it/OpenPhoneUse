@@ -76,6 +76,21 @@ object LocalFastStart {
 
         /** Open the app [app]; the search itself is left to the agent, which reads the screen it opens. */
         data class AppSearch(val app: String, val words: String) : Command
+
+        /** Set the media volume to [level] percent (0..100), or a step ([step] +1/-1) when no level was said. */
+        data class Volume(val level: Int, val step: Int = 0) : Command
+
+        /** The phone's own alarm at [hour]:[minute], [dayOffset] 0 (today/next) or 1 (tomorrow). */
+        data class Alarm(val hour: Int, val minute: Int, val dayOffset: Int = 0) : Command
+
+        /** The phone's own countdown of [seconds]. */
+        data class Timer(val seconds: Int) : Command
+
+        /** Open the dialer with [number] in it: the user's own press makes the call. */
+        data class Dial(val number: String) : Command
+
+        /** A settings panel (Wi-Fi, Bluetooth) — the switch itself is the user's, the panel is one tap. */
+        data class SettingsPanel(val kind: String) : Command
     }
 
     /**
@@ -112,6 +127,10 @@ object LocalFastStart {
             return Command.WebSearch(DEFAULT_SEARCH, words, url + URLEncoder.encode(words, "UTF-8"))
         }
 
+        // The device itself: volume, alarm, timer, a call, a settings panel. These are the commands a phone can carry
+        // out in a tenth of a second, and waiting for a model to say so is the whole delay.
+        device(t)?.let { return it }
+
         // "설정 열어", "유튜브 켜줘", "카카오톡 실행"
         OPEN_APP.find(t)?.let { m ->
             val name = cleanName(m.groupValues[1])
@@ -123,6 +142,70 @@ object LocalFastStart {
         return null
     }
 
+    /**
+     * The device commands, read as a whole sentence: an exact volume level or a step, an alarm time, a countdown, a
+     * number to call, or a settings panel. Anything conditional ("9시 알람 맞추고 음악 틀어줘") is not one of these
+     * and goes to the agent.
+     */
+    fun device(text: String): Command? {
+        val t = text.trim().trimEnd('.', '!', '?', '~', '。', '！', '？', ',', ' ')
+        if (t.isEmpty()) return null
+        VOLUME_LEVEL.find(t)?.let { m -> m.groupValues[1].toIntOrNull()?.let { v -> if (v in 0..100) return Command.Volume(v) } }
+        // Up or down: a step of a tenth of the range. Down alone used to fall through, so "소리 줄여" waited for a
+        // model round trip to turn the volume down.
+        if (VOLUME_UP.containsMatchIn(t) || VOLUME_DOWN.containsMatchIn(t)) {
+            return Command.Volume(-1, step = if (VOLUME_DOWN.containsMatchIn(t)) -1 else 1)
+        }
+        ALARM.find(t)?.let { m ->
+            // Groups: 1 day, 2 the am/pm before the hour, 3 hour, 4 minute, 5 the am/pm after it.
+            val day = if (m.groupValues[1].isNotEmpty()) 1 else 0
+            val hour = m.groupValues[3].toIntOrNull() ?: return@let
+            val minute = m.groupValues[4].toIntOrNull() ?: 0
+            val pm = m.groupValues[2].ifEmpty { m.groupValues[5] }
+            val afternoon = pm in listOf("오후", "저녁", "밤")
+            val h = when {
+                afternoon && hour < 12 -> hour + 12
+                pm.isEmpty() && hour < 12 && t.contains("오후") -> hour + 12
+                else -> hour
+            }
+            if (h !in 0..23 || minute !in 0..59) return@let
+            return Command.Alarm(h, minute, day)
+        }
+        TIMER.find(t)?.let { m ->
+            val n = m.groupValues[1].toIntOrNull() ?: return@let
+            val seconds = if (m.groupValues[2] == "초") n else n * 60
+            if (seconds in 1..(24 * 3600)) return Command.Timer(seconds)
+        }
+        DIAL.find(t)?.let { m ->
+            val digits = m.groupValues[1].filter { it.isDigit() }
+            if (digits.length in 7..11) return Command.Dial(m.groupValues[1].trim())
+        }
+        if (WIFI.containsMatchIn(t)) return Command.SettingsPanel("wifi")
+        if (BLUETOOTH.containsMatchIn(t)) return Command.SettingsPanel("bluetooth")
+        return null
+    }
+
+    /** "볼륨 30%", "media volume 30" */
+    private val VOLUME_LEVEL = Regex("""^(?:미디어\s*)?(?:볼륨|음량)\s*(\d{1,3})\s*(?:%|퍼센트)?(?:로|으로)?$""", RegexOption.IGNORE_CASE)
+
+    /** "볼륨 올려", "소리 키워" */
+    private val VOLUME_UP = Regex("""(?:볼륨|음량|소리)\s*(?:좀\s*)?(?:올려|키워|높여|크게)""")
+
+    /** "볼륨 내려", "소리 줄여" */
+    private val VOLUME_DOWN = Regex("""(?:볼륨|음량|소리)\s*(?:좀\s*)?(?:내려|줄여|낮춰|작게)""")
+
+    /** "7시 알람", "내일 오전 7시 30분 알람 맞춰" */
+    private val ALARM = Regex("""^(?:(오늘|내일)\s*)?(오전|오후|아침|저녁|밤)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분?)?\s*(오전|오후)?(?:에|쯤)?\s*(?:알람|기상)\s*(?:맞춰|맞춰줘|설정해|켜|걸어|걸어줘)?$""")
+
+    /** "10분 타이머", "90초 타이머 맞춰" */
+    private val TIMER = Regex("""^(\d{1,4})\s*(분|초)\s*(?:짜리\s*)?(?:타이머|알람|카운트다운)\s*(?:맞춰|맞춰줘|설정해|켜|걸어|걸어줘)?$""")
+
+    /** "010-1234-5678로 전화", "01012345678 전화 걸어" */
+    private val DIAL = Regex("""^(0\d{1,2}[- ]?\d{3,4}[- ]?\d{4})\s*(?:로|으로|에게|한테)?\s*(?:전화|통화)\s*(?:걸어|걸어줘|해|해줘|줘)?$""")
+
+    private val WIFI = Regex("""^(?:와이파이|wifi|wi-fi)\s*(?:켜|꺼|켜줘|꺼줘|설정|열어|열어줘)?$""", RegexOption.IGNORE_CASE)
+    private val BLUETOOTH = Regex("""^(?:블루투스|블루투스\s*설정|bt)\s*(?:켜|꺼|켜줘|꺼줘|설정|열어|열어줘)?$""", RegexOption.IGNORE_CASE)
+
     /** A short message only: a real request is longer than this and was never one of these commands. */    private const val MAX_CHARS = 40
 
     /** Words in a search: more than this is a sentence, not words to look for. */
@@ -132,7 +215,11 @@ object LocalFastStart {
     private const val MAX_APP_WORDS = 3
 
     /** Command words that cannot be inside an app's name, so a clause with a verb in it is never read as one. */
-    private val NOT_A_NAME = listOf("열어", "켜", "실행", "틀어", "검색", "찾아", "가서", "하고", "그리고", "에서")
+    private val NOT_A_NAME = listOf(
+        "열어", "켜", "실행", "틀어", "검색", "찾아", "가서", "하고", "그리고", "에서",
+        // A device word in front of a verb is a device command read wrong, never an app's name.
+        "와이파이", "블루투스", "데이터", "볼륨", "음량", "알람", "타이머",
+    )
 
     /** [raw] without the particles and filler a spoken command carries ("유튜브 좀", "설정 창"). */
     private fun cleanName(raw: String): String = raw.trim()

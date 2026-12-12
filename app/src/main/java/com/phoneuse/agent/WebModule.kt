@@ -1,7 +1,9 @@
 package com.phoneuse.agent
 
 import android.content.Context
+import com.phoneuse.i18n.Lang
 import com.phoneuse.i18n.tr
+import com.phoneuse.model.FastSearch
 import com.phoneuse.model.ToolSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,8 +14,10 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
- * Help for work that is not a screen: reading a web page as text, and running a short local script.
+ * Help for work that is not a screen: searching the web, reading a web page as text, and running a short local script.
  *
+ * - `web_search` asks the web in one step (see [FastSearch]) and returns the answer and the pages behind it, so a
+ *   lookup never opens a search app or Chrome.
  * - `web_read` fetches one page and returns its readable text, so a lookup does not need a browser and its tabs. It
  *   is the fetch half of the built-in browser assist; opening a page for the user is still `open_uri`.
  * - `run_script` runs a short `sh` script in the app's own files directory and returns what it printed. It is the
@@ -21,8 +25,27 @@ import java.util.concurrent.TimeUnit
  *
  * Both stay on this phone: nothing is uploaded, and a script runs as the app's own user, not as root.
  */
-internal class WebModule(private val context: Context) : ToolModule {
+internal class WebModule(
+    private val context: Context,
+    /** The Gemini key the app keeps for the live call; blank when there is none (the keyless route is then used). */
+    private val searchKey: suspend () -> String = { "" },
+) : ToolModule {
     override val specs: List<ToolSpec> = listOf(
+        ToolSpec(
+            "web_search",
+            "Search the web and get the answer as text in one step (about a second), with the pages behind it. This " +
+                "is the first thing to do for anything that changes — prices, opening hours, news, a place, a product, " +
+                "a comparison — instead of opening a search app or Chrome. Read the two or three best of the returned " +
+                "links in full with web_read before answering, and when you compare things show them with show_card " +
+                "(kind results) so each one is one tap away.",
+            schema(
+                required = listOf("query"),
+                props = mapOf(
+                    "query" to prop("string", "The question, in the words a person would search (e.g. \"흑석동 삼겹살 맛집\")."),
+                    "limit" to prop("integer", "How many pages to return (default 5, at most 8)."),
+                ),
+            ),
+        ),
         ToolSpec(
             "web_read",
             "Fetch a web page and return its readable text (title, summary, headings, paragraphs, list items), cut to " +
@@ -70,9 +93,16 @@ internal class WebModule(private val context: Context) : ToolModule {
     )
 
     /** The user's own page and their own script. */
-    override val userText: Set<String> = setOf("web_read", "run_script", "run_shell", "sandbox_info")
+    override val userText: Set<String> = setOf("web_read", "web_search", "run_script", "run_shell", "sandbox_info")
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
+        "web_search" -> {
+            val query = args.str("query") ?: throw ArgException("query required")
+            val limit = (args.int("limit") ?: 5).coerceIn(1, 8)
+            val key = runCatching { searchKey() }.getOrDefault("")
+            val result = FastSearch.search(query, key, if (Lang.korean) "ko" else "en", limit)
+            ToolResult(result.render(), null, null, null)
+        }
         "web_read" -> {
             val url = args.str("url") ?: throw ArgException("url required")
             val max = (args.int("max_chars") ?: 16000).coerceIn(500, 60000)

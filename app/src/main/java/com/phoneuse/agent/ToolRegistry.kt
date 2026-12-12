@@ -1,9 +1,11 @@
 package com.phoneuse.agent
 
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.ModelProviders
 import com.phoneuse.phone.AndroidNotificationSource
 import com.phoneuse.phone.NotificationStore
 import com.phoneuse.playbook.PlaybookStore
+import kotlinx.coroutines.flow.first
 
 /**
  * The agent's tool modules, in the order their tools appear in the model's tool list. That list is part of the
@@ -44,8 +46,10 @@ internal object ToolRegistry {
                     version = { pkg -> versionOf(it, pkg) },
                 )
             },
-            // Web page as text, and a short local script: work that is not a tap on the screen.
-            d.context?.let { WebModule(it) },
+            // Web page as text, a web search in one step, and a short local script: work that is not a tap on the screen.
+            d.context?.let {
+                WebModule(it, searchKey = { ModelProviders.searchKey(AppGraph.settings.liveApiKey.first()) })
+            },
             // The app's own settings, read and changed from the turn itself ("모델 바꿔", "음성 보정 꺼").
             d.context?.let { SettingsModule(AppGraph.settings) },
             // The app's own background browser (WebView): pages read and driven without the user's screen.

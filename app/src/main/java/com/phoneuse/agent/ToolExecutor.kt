@@ -352,8 +352,20 @@ class ToolExecutor(
      * [current] may be null; a tool that needs the screen then observes first. [fromHelper]: the delegate helper
      * made the call; its user_authorized never counts (it did not see what the user wrote).
      */
+    /** How many times each exact call (name + arguments) has run in this task, for [RepeatGuard]. */
+    private val repeats = HashMap<String, Int>()
+
     suspend fun execute(call: InputItem.FunctionCall, current: CompressedScreen?, fromHelper: Boolean = false): ToolResult {
         helperCall = fromHelper
+        // The same step chosen again and again is a run going round in a circle: say so instead of doing it a fourth
+        // time, and after a few tries turn repeated risk decisions (`tap` the same button) into a plain refusal too.
+        // Only a step that touches the phone is judged: finish, a plan update or a memory write may legitimately repeat.
+        if (call.name in INTERACTION_TOOLS) {
+            val key = call.name + "\u0000" + call.argumentsJson
+            val times = (repeats[key] ?: 0) + 1
+            repeats[key] = times
+            if (RepeatGuard.blocked(call.name, times)) return ToolResult(RepeatGuard.refusal(call.name, times), null, null, null)
+        }
         return try {
             executeInner(call, current).let {
                 // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
@@ -1686,8 +1698,8 @@ class ToolExecutor(
         private const val DEFAULT_WAIT_FOR_MS = 8000
         private const val MAX_WAIT_FOR_MS = 30000
 
-        /** Reading the live tree is a local call (a few ms), so a wait that misses the text by 40 ms misses nothing. */
-        private const val POLL_MS = 80L
+        /** Reading the live tree is a local call (a few ms), so a wait that misses the text by 30 ms misses nothing. */
+        private const val POLL_MS = 45L
 
         /** Swipes shorter than this land as taps, and the risk gate judges them as taps. */
         private const val TAP_SLOP_PX = 24.0
@@ -1715,8 +1727,8 @@ class ToolExecutor(
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
 
-        /** A batch step's next control is usually there within a frame or two of the one before it: 60 ms finds it. */
-        const val TARGET_POLL_MS = 60L
+        /** A batch step's next control is usually there within a frame or two of the one before it: 35 ms finds it. */
+        const val TARGET_POLL_MS = 35L
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that

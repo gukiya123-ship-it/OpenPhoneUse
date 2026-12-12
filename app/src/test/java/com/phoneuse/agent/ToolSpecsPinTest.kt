@@ -119,12 +119,12 @@ class ToolSpecsPinTest {
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "korea_apps", "system_shortcut",
-            "pc_aside", "pc_aside_status", "pc_aside_stop",
+            "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop",
             "mcp__notion__search",
         )
-        // v0.0.52: ask_user/hand_to_user (a question or a fingerprint only) and set_app_setting (its full list of
-        // settings, the owner's own rules included) changed their wording.
-        const val BARE_HASH = "481f231be5dcae53e86d3dba81caa7b2667ae08c093b8801b826cbee0fb4fcf5"
-        const val FULL_HASH = "02e5e0b8f9d97db69fcec0f4fff8f6c01da208376eb0426d36a1bdc8aafedeab"
+        // v0.0.53: pc_open_link (the phone's link opened on the PC) joins the PC tools, and show_card gains the
+        // receipt kind (title, app, lines, total, rerun), so both lists moved on purpose.
+        const val BARE_HASH = "21090e5c6476504adefca2e7d58fdcdba9aab15ef9c7b9b823d779fc20a7eab6"
+        const val FULL_HASH = "d9d4459f0613f1a1adfb49a9e6e801afd0ff8978c051309513d4e2d094c8260c"
     }
 }

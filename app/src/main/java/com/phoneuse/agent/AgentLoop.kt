@@ -16,6 +16,10 @@ import com.phoneuse.model.WebSearch
 import com.phoneuse.model.WebSearchCall
 import com.phoneuse.screen.CompressedScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -620,6 +624,21 @@ class AgentLoop(
                 input += InputItem.AssistantText(turn.text)
             }
             val runs = runnable(turn.calls)
+            // The calls that never touch this screen (a search, a mailbox or calendar read, the PC) start now, beside
+            // the action, and are waited for where their result is needed: a lookup and a tap then cost one trip.
+            val beside = CoroutineScope(currentCoroutineContext() + Dispatchers.IO)
+            val ahead = HashMap<InputItem.FunctionCall, CompletableDeferred<ToolResult>>()
+            for (call in runs) {
+                if (!ParallelCalls.safe(call.name) || call.name == "delegate") continue
+                val done = CompletableDeferred<ToolResult>()
+                ahead[call] = done
+                beside.launch {
+                    done.complete(runCatching { executor.execute(call, current) }.getOrElse { e ->
+                        if (e is CancellationException) throw e
+                        ToolResult("ERROR: " + (e.message ?: e.javaClass.simpleName), null, null, null)
+                    })
+                }
+            }
             var ended = false
             for (call in turn.calls) {
                 // Parallel calls exist so a plan update or data lookups can ride along with the action; any other
@@ -668,7 +687,7 @@ class AgentLoop(
                     addSteering(input)
                     continue
                 }
-                val result = executor.execute(call, current)
+                val result = ahead[call]?.await() ?: executor.execute(call, current)
                 // Debug builds only: arguments and outputs carry typed text, messages and screen contents.
                 if (BuildConfig.DEBUG) {
                     TRACE.info("step=$step call=${call.name} args=${call.argumentsJson.take(300)} -> ${result.output.take(1500).replace('\n', '|')}")

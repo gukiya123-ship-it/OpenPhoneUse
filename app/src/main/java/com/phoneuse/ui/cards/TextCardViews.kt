@@ -44,11 +44,81 @@ import com.phoneuse.cards.CardActions
 import com.phoneuse.cards.DigestCard
 import com.phoneuse.cards.DigestGroup
 import com.phoneuse.cards.DraftCard
+import com.phoneuse.cards.ReceiptCard
 import com.phoneuse.cards.ResultsCard
 import com.phoneuse.cards.StatCard
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
+
+
+/**
+ * Board "Receipt": what a multi-step task did, as one slip — the app, then one row per choice (label left, value
+ * right), the amount or result at the bottom, and one button that runs the same request again.
+ */
+@Composable
+fun ReceiptCardView(card: ReceiptCard, onAction: (CardAction) -> Unit, modifier: Modifier = Modifier) {
+    val c = pu
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CardBox(label = card.title) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(PuIcons.Check, null, tint = c.accentText, modifier = Modifier.size(16.dp))
+                    Text(
+                        "  " + card.title,
+                        Modifier.weight(1f),
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(card.app, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = c.textSub, maxLines = 1)
+                }
+                // The rows: a dotted rule under each, as a receipt has, so the eye follows label → value.
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    card.lines.forEach { line ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                line.label,
+                                Modifier.weight(1f),
+                                fontSize = 13.5.sp,
+                                color = c.textSub,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                line.value,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = c.text,
+                                textAlign = TextAlign.End,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Rule(c.line)
+                    }
+                }
+                card.total?.takeIf { it.isNotBlank() }?.let {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("Total", "합계"), Modifier.weight(1f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSub)
+                        Text(it, style = MonoStyle, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.text)
+                    }
+                }
+            }
+        }
+        card.rerun?.takeIf { it.isNotBlank() }?.let { prompt ->
+            CardButton(tr("Run it again", "다시 실행"), { onAction(CardAction.Prompt(prompt)) }, Modifier.fillMaxWidth(), primary = true)
+        }
+    }
+}
+
+/** One hairline of a receipt. */
+@Composable
+private fun Rule(color: androidx.compose.ui.graphics.Color) {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(color.copy(alpha = 0.55f)))
+}
 
 /** Board "Search": result rows that open their link, then the sources. */
 @OptIn(ExperimentalLayoutApi::class)

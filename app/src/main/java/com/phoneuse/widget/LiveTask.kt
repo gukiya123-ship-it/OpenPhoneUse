@@ -5,7 +5,15 @@ import kotlin.math.pow
 /** What the live-task widget shows; mapped from the runner's state by [LiveTask.map]. */
 sealed interface LiveView {
     /** A run is going: its task, the newest step line, how many steps so far and a progress estimate (0..1). */
-    data class Running(val title: String, val step: String, val steps: Int, val progress: Float, val needsYou: Boolean) : LiveView
+    data class Running(
+        val title: String,
+        val step: String,
+        val steps: Int,
+        val progress: Float,
+        val needsYou: Boolean,
+        /** The user holds the phone: the widget offers Resume instead of Pause. */
+        val paused: Boolean = false,
+    ) : LiveView
 
     /** No run: the last reply's first line, and its conversation for "Open" and "Follow up". */
     data class Idle(val title: String, val result: String, val conversationId: Long) : LiveView
@@ -36,6 +44,7 @@ object LiveTask {
         awaitingConfirm: Boolean,
         lastReply: String?,
         lastConversation: Long?,
+        paused: Boolean = false,
     ): LiveView = when {
         running -> LiveView.Running(
             title = clip(task.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty(), TITLE_CHARS),
@@ -43,6 +52,7 @@ object LiveTask {
             steps = steps.size,
             progress = progress(steps.size),
             needsYou = awaitingConfirm,
+            paused = paused,
         )
         lastConversation != null && !lastReply.isNullOrBlank() ->
             LiveView.Idle(clip(task.trim(), TITLE_CHARS), clip(firstLine(lastReply), RESULT_CHARS), lastConversation)

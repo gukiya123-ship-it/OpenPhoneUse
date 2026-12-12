@@ -1,6 +1,7 @@
 package com.phoneuse.overlay
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -246,6 +247,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             val folded by foldedCard.collectAsState()
             val clears by focusClears.collectAsState()
             val voice by dockVoice.state.collectAsState()
+            // The dock's call chip says whether a call is already up, and the chip stays usable while one is.
+            val call by com.phoneuse.voice.CallSession.state.collectAsState()
             val handoff = s.card as? DockCard.HandOff
             SideEffect { setHandoff(handoff?.id) }
             DockContent(
@@ -296,6 +299,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 handoffSize = handoffSize,
                 onPause = { onPause() },
                 onResume = { onResume() },
+                onCall = { startOrShowCall() },
+                callActive = call.active,
             )
         }
         // Back while the dock holds the keys: the keyboard and the field's focus first, then the card folds
@@ -893,6 +898,31 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         update(v, p)
     }
 
+    /**
+     * The dock's call chip: a live call starts without leaving the work (its pill at the top of the screen keeps the
+     * microphone and the end of it one tap away while the run goes on), and a call already up brings its screen back.
+     * A foreground-service start the system refuses from the overlay falls back to the app's own screen.
+     */
+    private fun startOrShowCall() {
+        if (com.phoneuse.voice.CallSession.state.value.active) {
+            openApp()
+            return
+        }
+        if (!com.phoneuse.voice.CallService.launch(service)) openApp()
+    }
+
+    private fun openApp() {
+        runCatching {
+            service.startActivity(
+                Intent(service, com.phoneuse.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+        }
+    }
+
+    /** A rotation, fold or display change: every window is placed again for the screen that is there now. Main thread. */
+    fun onScreenChanged() = onMain { if (shown) relayout() }
+
     private fun relayout() {
         positionHandoff()
         blocker?.let { v -> blockerParams?.let { fitBlockerAboveNavBar(it); update(v, it) } }
@@ -944,7 +974,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private companion object {
         /** A run never holds the screen on longer than this, even if the overlay is never hidden. */
         const val TAG = "PhoneUse"
-        const val APPLY_DELAY_MS = 32L
+        const val APPLY_DELAY_MS = 12L
         /** The longest a gesture waits for the blocker's new flags to reach the screen (a frame that never comes). */
         const val APPLIED_TIMEOUT_MS = 400L
         /** How long a touch mark stays on screen. */

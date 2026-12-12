@@ -19,6 +19,9 @@ object ModelProviders {
 
     const val XAI_BASE_URL = "https://api.x.ai/v1/"
     const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+    /** The grounding model the built-in search asks for (see [com.phoneuse.model.FastSearch]). */
+    const val SEARCH_MODEL = "gemini-2.5-flash"
     private const val ASTRA = "gpt-6-astra"
 
     /** The Chat Completions backend of Grok and Gemini; null for the others. */
@@ -125,6 +128,20 @@ object ModelProviders {
 
     /** Hosted web search is OpenAI's and Claude's. */
     fun supportsWebSearch(mode: AuthMode): Boolean = mode == AuthMode.CHATGPT || mode == AuthMode.API_KEY || mode == AuthMode.CLAUDE
+
+    /**
+     * The built-in `web_search` tool, offered to every provider: it does not depend on the chosen model. A provider
+     * that hosts search ([supportsWebSearch]) also gets it inside the model's own turn; a `muse-ember-1.1` run (the
+     * compatible server) reaches it through [com.phoneuse.model.FastSearch], which uses the Gemini key the app already
+     * keeps for the live call ([searchKey]) and falls back to a plain web page that needs no key.
+     */
+    fun supportsBuiltInSearch(): Boolean = true
+
+    /**
+     * The key a keyless-model search runs on: the Gemini live key this build already holds. A blank key sends nothing
+     * to Google and leaves the keyless route (DuckDuckGo) as the only one.
+     */
+    fun searchKey(liveGeminiKey: String): String = liveGeminiKey.trim()
 
     fun chosenModel(prefs: Preferences, mode: AuthMode): String =
         prefs[modelPref(mode)]?.takeIf { it.isNotBlank() } ?: defaultModel(prefs, mode)

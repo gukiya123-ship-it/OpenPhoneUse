@@ -71,8 +71,9 @@ internal class ReplyModule(private val lastLocation: () -> LatLng? = { null }) :
             ToolSpec(
                 "show_card",
                 "Show a result card under your reply: places on a map, a route with when to leave, an event preview, " +
-                    "photos, search results, a draft text, a digest of notifications, a parcel's delivery stage, or a stat. The app draws it with " +
-                    "action buttons. Still write a text reply: the key point and one recommendation with its reason in 2-4 " +
+                    "photos, search results, a draft text, a digest of notifications, a parcel's delivery stage, a stat, " +
+                    "or the receipt of a multi-step task (kind receipt: 앱 → 고른 것 → 금액/결과, with one button that runs it again). " +
+                    "The app draws it with action buttons. Still write a text reply: the key point and one recommendation with its reason in 2-4 " +
                     "sentences, without re-listing the card's items. Several cards may be shown in one answer.",
                 schema(required = listOf("card"), props = mapOf("card" to cardSchema)),
             ),
@@ -123,10 +124,12 @@ private val cardSchema = buildJsonObject {
             "digest: groups[{label, tone: urgent|money|info|muted, items[{who?, text, at?, action?}]}]. " +
             "stat: label, value, delta?, bars?[{label, value (number)}]. " +
             "parcel: title (the item), status: received|in_transit|action_needed|out_for_delivery|pickup_ready|delivered|returning, carrier?, tracking?, source? (where you found it), " +
-            "events?[{at, text}] (newest first).",
+            "events?[{at, text}] (newest first). " +
+            "receipt: title (what the task was), app, lines[1-8]{label, value} (what was chosen, the amount, the state), total? (the amount or result), " +
+            "rerun? (the request that does the same task again, in the user's words).",
     )
     putJsonObject("properties") {
-        put("kind", enumProp("Card type.", listOf("places", "route", "event", "photos", "results", "draft", "digest", "stat", "parcel")))
+        put("kind", enumProp("Card type.", listOf("places", "route", "event", "photos", "results", "draft", "digest", "stat", "parcel", "receipt")))
         put("title", str())
         put("center", latLng)
         put(
@@ -184,6 +187,9 @@ private val cardSchema = buildJsonObject {
         put("tracking", str())
         put("source", str())
         put("events", arr(obj("at" to str(), "text" to str(), required = listOf("at", "text"))))
+        put("lines", arr(obj("label" to str(), "value" to str(), required = listOf("label", "value")), "receipt: {label, value} per line."))
+        put("total", str())
+        put("rerun", str())
     }
     putJsonArray("required") { add(JsonPrimitive("kind")) }
 }

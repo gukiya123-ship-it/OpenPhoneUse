@@ -18,6 +18,7 @@ enum class ChipKind {
     DIRECTIONS, NEARBY_FOOD, TIMETABLE,
     KEY_POINTS, SAVE_MEMO, FIND_RELATED,
     SCREEN_SUMMARY, DO_IT, SAVE_ROUTINE,
+    MODE_STUDY, MODE_AWAY, MODE_SLEEP,
     ;
 
     /** The chip's own words. */
@@ -38,6 +39,9 @@ enum class ChipKind {
             SCREEN_SUMMARY -> tr("Summarize this", "이 화면 요약")
             DO_IT -> tr("Just do it", "이거 대신 해줘")
             SAVE_ROUTINE -> tr("Save as routine", "방금 작업 루틴 저장")
+            MODE_STUDY -> tr("Study mode", "공부 모드")
+            MODE_AWAY -> tr("Going out", "외출 모드")
+            MODE_SLEEP -> tr("Sleep mode", "취침 모드")
         }
 
     /**
@@ -114,6 +118,32 @@ enum class ChipKind {
                 "방금 시킨 작업을 루틴 목록에서 다시 실행할 수 있는 원탭 루틴으로 저장해 줘. 먼저 루틴 미리보기 카드를 " +
                     "보여 주고, 내가 카드를 눌러야 저장되게 해.",
             )
+            // A mode is one request with a chain in it: every step runs in this one task, then one short report.
+            MODE_STUDY -> tr(
+                "Turn on study mode in this one task, in order: set the media volume to 30%, turn on Do Not Disturb " +
+                    "if you can (otherwise say the system needs the user's tap), set a 50-minute timer, then open the " +
+                    "app I study in. Do every step that the phone allows without asking, then tell me in three lines " +
+                    "what changed and what is left for me.",
+                "공부 모드 켜 줘 — 이 한 번의 작업에서 순서대로: 미디어 볼륨 30%, 방해 금지(시스템이 막으면 사용자 손이 " +
+                    "필요하다고 한 줄), 50분 타이머, 마지막으로 내가 공부하는 앱 열기. 폰이 허용하는 단계는 묻지 말고 다 " +
+                    "하고, 끝나면 뭐가 바뀌었고 뭐가 내 몫인지 세 줄로 알려 줘.",
+            )
+            MODE_AWAY -> tr(
+                "Turn on going-out mode in this one task, in order: check the weather right now with web search for " +
+                    "my area, set the media volume to 60%, turn Wi-Fi off if the phone allows it, then open the " +
+                    "navigation app with the route home. Do every step without asking, then tell me the weather in " +
+                    "one line and what changed.",
+                "외출 모드 켜 줘 — 이 한 번의 작업에서 순서대로: 내 동네 지금 날씨를 웹 검색으로 확인, 미디어 볼륨 60%, " +
+                    "폰이 허용하면 와이파이 끄기, 마지막으로 집까지 길찾기를 지도 앱으로 열기. 묻지 말고 다 하고, 끝나면 " +
+                    "날씨 한 줄과 뭐가 바뀌었는지 알려 줘.",
+            )
+            MODE_SLEEP -> tr(
+                "Turn on sleep mode in this one task, in order: set the media volume to 10%, set an alarm for 7:00 " +
+                    "tomorrow morning, turn on Do Not Disturb if the phone allows it, and open the sleep sound app if " +
+                    "one is installed. Do every step without asking, then tell me in two lines what is set.",
+                "취침 모드 켜 줘 — 이 한 번의 작업에서 순서대로: 미디어 볼륨 10%, 내일 아침 7시 알람, 폰이 허용하면 방해 " +
+                    "금지, 수면 사운드 앱이 있으면 열기. 묻지 말고 다 하고, 끝나면 뭘 맞춰 뒀는지 두 줄로 알려 줘.",
+            )
         }
 }
 
@@ -152,6 +182,12 @@ object OneTapChips {
     /** The generic set without the routine chip, for a sheet with no finished task to save yet. */
     fun generic(hasLastTask: Boolean): List<OneTapChip> =
         if (hasLastTask) generic() else chips(ChipKind.SCREEN_SUMMARY, ChipKind.DO_IT)
+
+    /**
+     * The three modes, on their own row under the chips: each is one request that carries a whole chain, so the phone
+     * runs every step of it in one task instead of the user tapping through five switches.
+     */
+    fun modes(): List<OneTapChip> = chips(ChipKind.MODE_STUDY, ChipKind.MODE_AWAY, ChipKind.MODE_SLEEP)
 
     private fun chips(vararg kinds: ChipKind): List<OneTapChip> =
         kinds.map { OneTapChip(it, it.label, it.prompt) }

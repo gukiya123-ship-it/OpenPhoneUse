@@ -6,6 +6,9 @@ import com.phoneuse.pc.PcJobState
 import com.phoneuse.pc.PcRemote
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * The user's PC, driven through its remote agent (see [com.phoneuse.pc.PcRemote]).
@@ -41,6 +44,20 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
             ),
         ),
         ToolSpec(
+            NAME_LINK,
+            "Open a link on the user's PC in its own browser — the page the phone is showing, or one from a message — " +
+                "so a long read or a sign-in happens on the bigger screen while the phone keeps what it was doing. It " +
+                "does nothing to the phone's screen. The PC runs it through Aside, so the PC's agent has to be on, and " +
+                "pc_aside_status reads how it went.",
+            schema(
+                required = listOf("url"),
+                props = mapOf(
+                    "url" to prop("string", "An http or https address (or a Windows file path) to open on the PC."),
+                    "wait_seconds" to prop("integer", "How long to wait for the PC before answering (default 15, at most 60)."),
+                ),
+            ),
+        ),
+        ToolSpec(
             NAME_STATUS,
             "Read how a PC Aside task is going, and the output lines since the last read. Use it when pc_aside " +
                 "said the task is still running, or when the user asks how the PC work is coming along. " +
@@ -68,6 +85,7 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         NAME_RUN -> start(args)
+        NAME_LINK -> openLink(args)
         NAME_STATUS -> check(args)
         NAME_STOP -> stop(args)
         else -> ToolResult("ERROR: unknown tool $name", null, null, null)
@@ -95,6 +113,23 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
             .getOrElse { return unreachable(it) }
         if (job.jobId.isEmpty()) return ToolResult("ERROR: the PC started nothing: it returned no job id", null, null, null)
         return render(follow(job.jobId, wait))
+    }
+
+    /**
+     * Phone to PC: the link on the phone is opened on the PC. It is one Aside task with the address in it, so the
+     * PC's own agent does the opening and nothing new has to run on either side.
+     */
+    private suspend fun openLink(args: JsonObject): ToolResult {
+        val url = args.str("url")?.trim().orEmpty()
+        if (url.isEmpty()) throw ArgException("url required")
+        if (!URL.matches(url)) return ToolResult("ERROR: not a web address: $url", null, null, null)
+        if (url.length > 2000) throw ArgException("url is too long")
+        val task = buildJsonObject {
+            put("task", "Open this address in the default browser on this PC and leave it open: $url")
+            put("permission", "full-access")
+            put("wait_seconds", JsonPrimitive((args.int("wait_seconds") ?: 15).coerceIn(0, 60)))
+        }
+        return start(task)
     }
 
     private suspend fun check(args: JsonObject): ToolResult {
@@ -215,11 +250,14 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
 
     companion object {
         const val NAME_RUN = "pc_aside"
+        const val NAME_LINK = "pc_open_link"
         const val NAME_STATUS = "pc_aside_status"
         const val NAME_STOP = "pc_aside_stop"
 
         private val PERMISSIONS = listOf("guard", "full-access")
         private val JOB = Regex("""job_[a-f0-9]{6,64}""")
+        /** A web address, or a Windows path the PC can open. */
+        private val URL = Regex("""^(https?://\S+|file://\S+|[A-Za-z]:\\\\\S+)$""")
         private val SESSION = Regex("""ses_[A-Za-z0-9]{4,64}""")
         private val EFFORT = Regex("""[A-Za-z-]{1,20}""")
 

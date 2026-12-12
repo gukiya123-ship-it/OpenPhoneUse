@@ -51,6 +51,92 @@ object LocalCommandRunner {
             launch(context, command.app)
             null
         }
+
+        // The device itself, through the system's own APIs and intents: no model, no screen, about a tenth of a second.
+        is LocalFastStart.Command.Volume -> setVolume(context, command)
+
+        is LocalFastStart.Command.Alarm -> setAlarm(context, command)
+
+        is LocalFastStart.Command.Timer -> setTimer(context, command)
+
+        is LocalFastStart.Command.Dial -> dial(context, command)
+
+        is LocalFastStart.Command.SettingsPanel -> openPanel(context, command)
+    }
+
+    /** The media volume to [LocalFastStart.Command.Volume.level] percent, or one step up/down. */
+    private fun setVolume(context: Context, command: LocalFastStart.Command.Volume): String? {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return null
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val now = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val target = when {
+            command.step > 0 -> (now + max / 10).coerceAtMost(max)
+            command.step < 0 -> (now - max / 10).coerceAtLeast(0)
+            else -> Math.round(max * command.level / 100f)
+        }
+        val done = runCatching {
+            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, android.media.AudioManager.FLAG_SHOW_UI)
+        }.isSuccess
+        if (!done) return null
+        val percent = Math.round(target * 100f / max)
+        return tr("Media volume is at $percent%.", "미디어 볼륨을 $percent%로 맞췄어요.")
+    }
+
+    /** The phone's own alarm clock: the system app rings it, so a reboot and Doze keep it. */
+    private fun setAlarm(context: Context, command: LocalFastStart.Command.Alarm): String? {
+        val intent = Intent(android.provider.AlarmClock.ACTION_SET_ALARM)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(android.provider.AlarmClock.EXTRA_HOUR, command.hour)
+            .putExtra(android.provider.AlarmClock.EXTRA_MINUTES, command.minute)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, tr("Daisy alarm", "데이지 알람"))
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) return null
+        return tr(
+            "Alarm set for %02d:%02d.".format(command.hour, command.minute),
+            "알람을 %02d:%02d로 맞췄어요.".format(command.hour, command.minute),
+        )
+    }
+
+    /** The phone's own countdown timer. */
+    private fun setTimer(context: Context, command: LocalFastStart.Command.Timer): String? {
+        val intent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, command.seconds)
+            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, true)
+            .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, tr("Daisy timer", "데이지 타이머"))
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) return null
+        val minutes = command.seconds / 60
+        val text = if (command.seconds % 60 == 0 && minutes > 0) tr("$minutes min", "${minutes}분") else tr("${command.seconds} sec", "${command.seconds}초")
+        return tr("Timer set for $text.", "타이머를 ${text}로 맞췄어요.")
+    }
+
+    /** The dialer with the number in it: the call itself is the user's own press (no CALL_PHONE needed). */
+    private fun dial(context: Context, command: LocalFastStart.Command.Dial): String? {
+        val number = command.number.filter { it.isDigit() || it == '+' }
+        if (number.isEmpty()) return null
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (!opened) return null
+        return tr("Dialed $number.", "$number 번호를 눌러 뒀어요. 통화 버튼만 누르면 돼요.")
+    }
+
+    /**
+     * The Wi-Fi or Bluetooth panel: Android does not let an app flip these switches any more, so the phone opens the
+     * switch itself and says so — one tap instead of an answer that pretends it was done.
+     */
+    private fun openPanel(context: Context, command: LocalFastStart.Command.SettingsPanel): String? {
+        val action = if (command.kind == "bluetooth") android.provider.Settings.ACTION_BLUETOOTH_SETTINGS else android.provider.Settings.ACTION_WIFI_SETTINGS
+        val opened = runCatching {
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) return null
+        return if (command.kind == "bluetooth") {
+            tr("Opened Bluetooth settings: the switch there is one tap.", "블루투스 설정을 열었어요. 거기 스위치만 누르면 돼요.")
+        } else {
+            tr("Opened Wi-Fi settings: the switch there is one tap.", "와이파이 설정을 열었어요. 거기 스위치만 누르면 돼요.")
+        }
     }
 
     /**

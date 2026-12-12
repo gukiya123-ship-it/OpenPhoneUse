@@ -69,6 +69,10 @@ class PhoneUseNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn?.let { stored(it) } ?: return
         com.phoneuse.routine.RoutineEngine.onNotification(n.packageName, n.title, n.text, n.postedAt)
+        // A long or money/date/address message gets a small card with 요약 / 답장 초안 (no model call until one is tapped).
+        if (com.phoneuse.agent.MessagePeek.worth(n)) {
+            com.phoneuse.agent.MessagePeek.consider(n, com.phoneuse.service.PhoneUseAccessibilityService.instance?.let { svc -> svc::showPeek })
+        }
         com.phoneuse.proactive.ProactiveSystem.onPhoneEvent(applicationContext)
         scope.launch {
             try {

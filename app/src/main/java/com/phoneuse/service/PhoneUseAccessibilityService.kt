@@ -23,6 +23,7 @@ import com.phoneuse.screen.TreeCompressor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.phoneuse.playbook.RoutineRecorderHub
@@ -49,6 +50,9 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     /** The floating button over other apps; null while it is switched off or the service is not connected. */
     var bubble: FloatingBubble? = null
         private set
+
+    /** The message peek card (a long or money/date message): drawn here, above other apps, one at a time. */
+    private var peekCard: com.phoneuse.overlay.FloatingPeek? = null
 
     /** Follows the "플로팅 버튼" setting for the life of this connection. */
     private var bubbleJob: kotlinx.coroutines.Job? = null
@@ -82,6 +86,18 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay = manager
         controller.overlay = manager
         return manager
+    }
+
+    /** A message worth a peek arrived: one card at the top of the screen (see [FloatingPeek]). */
+    fun showPeek(peek: com.phoneuse.agent.MessagePeek.Peek) {
+        val card = peekCard ?: com.phoneuse.overlay.FloatingPeek(this).also { peekCard = it }
+        card.show(peek)
+    }
+
+    /** Takes the peek card away (a run started, or the user closed it). */
+    fun dismissPeek() {
+        peekCard?.dismiss()
+        peekCard = null
     }
 
     /** Shows or hides the floating button as the setting changes (and once with the value it has now). */
@@ -143,6 +159,9 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         com.phoneuse.virtual.PairingWatch.onEvent(this, e)
         // Which app the user is looking at, for the floating sheet's one-tap chips (no read, no model call).
         com.phoneuse.overlay.ForegroundApp.onEvent(e)
+        // The screen magnifier: when another app comes to the front, read it once (debounced, never during a run) so
+        // the sheet can offer the three actions the screen itself supports.
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) scheduleScreenChips(e.packageName?.toString())
         // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
         if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
         // The user's own touch while a task works: hold it there for a moment, then let it go on by itself from the
@@ -150,6 +169,29 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay?.onUserInteraction(e.packageName?.toString(), type)
         // IdleWaiter keeps only the event types that mean the app's screen changed.
         idleWaiter.onEvent(e.packageName, type, e.windowId, e.className)
+    }
+
+    /** The magnifier's read waiting to run, and when the last one was taken (a burst of events is one read). */
+    private var chipJob: kotlinx.coroutines.Job? = null
+    private var chipReadAt = 0L
+
+    /**
+     * Reads the app that just came to the front and publishes its three action chips. Debounced (an app switch sends
+     * several events), skipped while a run owns the screen, and never more often than [CHIP_GAP_MS].
+     */
+    private fun scheduleScreenChips(pkg: String?) {
+        if (pkg.isNullOrBlank() || pkg == com.phoneuse.AppId.PACKAGE) return
+        chipJob?.cancel()
+        chipJob = scope.launch {
+            delay(CHIP_DEBOUNCE_MS)
+            if (overlay == null || com.phoneuse.app.AppGraph.runner.running.value) return@launch
+            val now = System.currentTimeMillis()
+            if (now - chipReadAt < CHIP_GAP_MS) return@launch
+            chipReadAt = now
+            val screen = runCatching { com.phoneuse.screen.TreeCompressor.compress(controller.snapshot()) }.getOrNull()
+                ?: return@launch
+            if (screen.packageName == pkg) com.phoneuse.overlay.ScreenChips.publish(screen)
+        }
     }
 
     /** Hands one event to the routine recording in progress (see [RoutineRecorderHub]). */
@@ -203,6 +245,17 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay?.onHandoffWindowsChanged(ws)
     }
 
+    /**
+     * The screen turned, a fold opened, or the display changed: the floating button keeps its spot on the screen (a
+     * pixel offset would leave it off the edge or over the middle in the other orientation), its sheet folds away, and
+     * the overlay's windows are laid out again for the new screen.
+     */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        bubble?.onDisplayChanged()
+        overlay?.onScreenChanged()
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -217,6 +270,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
+        dismissPeek()
         bubbleJob?.cancel()
         bubbleJob = null
         hideBubble()
@@ -425,6 +479,10 @@ class PhoneUseAccessibilityService : AccessibilityService() {
 
     companion object {
         const val TAG = "PhoneUse"
+        /** A magnifier read waits for the window events of one app switch to settle, and two never come closer. */
+        const val CHIP_DEBOUNCE_MS = 450L
+        const val CHIP_GAP_MS = 2_000L
+
         const val ACTION_DUMP = "com.phoneuse.DEBUG_DUMP"
         const val ACTION_TAP = "com.phoneuse.DEBUG_TAP"
         const val ACTION_OVERLAY = "com.phoneuse.DEBUG_OVERLAY"

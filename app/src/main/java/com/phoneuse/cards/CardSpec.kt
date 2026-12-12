@@ -188,6 +188,42 @@ data class DraftCard(val channel: String, val to: String? = null, val subject: S
 }
 
 @Serializable
+data class ReceiptLine(val label: String, val value: String)
+
+/**
+ * What a multi-step task did, as one receipt: the app, the choice that mattered and what it came to, line by line,
+ * then the total or the result. [rerun] is the request that does it again, offered as one button, so a task that took
+ * eight steps is one tap the second time.
+ */
+@Serializable
+@SerialName("receipt")
+data class ReceiptCard(
+    val title: String,
+    val app: String,
+    val lines: List<ReceiptLine> = emptyList(),
+    val total: String? = null,
+    val rerun: String? = null,
+) : CardSpec {
+    override fun validate(): String? {
+        if (title.isBlank()) return "title이 비었어요"
+        if (app.isBlank()) return "app이 비었어요"
+        if (lines.size !in 1..MAX_LINES) return "lines는 1–${MAX_LINES}개여야 해요 (${lines.size}개)"
+        lines.forEachIndexed { i, l ->
+            if (l.label.isBlank()) return "lines[$i].label이 비었어요"
+            if (l.value.isBlank()) return "lines[$i].value가 비었어요"
+        }
+        if ((total?.length ?: 0) > 200) return "total이 너무 길어요"
+        if ((rerun?.length ?: 0) > MAX_RERUN) return "rerun이 너무 길어요"
+        return null
+    }
+
+    companion object {
+        const val MAX_LINES = 8
+        const val MAX_RERUN = 300
+    }
+}
+
+@Serializable
 data class DigestItem(val who: String? = null, val text: String, val at: String? = null, val action: String? = null)
 
 @Serializable

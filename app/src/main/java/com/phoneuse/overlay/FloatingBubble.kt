@@ -9,6 +9,12 @@ import android.util.Log
 import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowManager
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -286,6 +292,34 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         }
     }
 
+    /**
+     * The screen turned or the fold changed: the button keeps its place on the screen rather than its pixel offset,
+     * so a spot at the right edge stays at the right edge in landscape. The sheet is folded away (its frame belonged
+     * to the old screen) and the button is clamped back inside the usable area. Main thread.
+     */
+    fun onDisplayChanged() = onMain {
+        if (closed) return@onMain
+        removeMenu()
+        val p = dotParams ?: return@onMain
+        val v = dot ?: return@onMain
+        val size = dp(WINDOW_DP)
+        val before = areaBefore()
+        val now = area()
+        if (before == null) return@onMain
+        val spot = BubbleLogic.fractions(p.x, p.y, size, before.left, before.top, before.right, before.bottom)
+        val at = BubbleLogic.fromFractions(spot.first, spot.second, size, now.left, now.top, now.right, now.bottom)
+        lastArea = now
+        if (p.x == at.x && p.y == at.y) return@onMain
+        p.x = at.x
+        p.y = at.y
+        update(v, p)
+    }
+
+    /** The usable area as it was when the button was last placed (null until the first placement). */
+    private var lastArea: Area? = null
+
+    private fun areaBefore(): Area? = lastArea
+
     /** Moves the button by a drag's delta, kept inside the usable area (raw screen pixels). */
     private fun drag(dx: Float, dy: Float) {
         val p = dotParams ?: return
@@ -343,12 +377,14 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
         )
-        return Area(
+        val area = Area(
             bounds.left + insets.left,
             bounds.top + insets.top,
             bounds.right - insets.right,
             bounds.bottom - insets.bottom,
         )
+        lastArea = area
+        return area
     }
 
     private fun update(v: android.view.View, p: WindowManager.LayoutParams) {
@@ -402,6 +438,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
 /** How far the button's body steps back while the run operates the phone (its edge light stays at full strength). */
 private const val BUBBLE_DIM_ALPHA = 0.35f
 
+/** One full turn of the working button: slow enough to read as breathing, fast enough to notice. */
+private const val SPIN_MS = 3200
+
 /**
  * The button itself: the daisy on its brand circle; a dot says a task is going. While a run works, the daisy's
  * seven petals turn (each its own moment, see [DaisyLogo]) and an aqua sweep turns around the edge (see
@@ -419,6 +458,15 @@ private fun BubbleDot(
     val running by AppGraph.runner.running.collectAsState()
     val paused by AppGraph.runner.paused.collectAsState()
     val glow = BubbleGlow.mode(running, paused)
+    // While a task runs the whole button turns, slowly and steadily: the one thing on screen that says work is going
+    // even when the dock is folded away. Idle, and paused with the user in charge, it is a still flower.
+    val turn = rememberInfiniteTransition(label = "turn")
+    val angle by turn.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(SPIN_MS, easing = LinearEasing), RepeatMode.Restart),
+        label = "angle",
+    )
     Box(
         Modifier
             .fillMaxSize()
@@ -446,6 +494,7 @@ private fun BubbleDot(
                 .fillMaxSize()
                 // The body (not the edge light) is what steps back while the run operates the phone.
                 .then(if (dim) Modifier.graphicsLayer { alpha = BUBBLE_DIM_ALPHA } else Modifier)
+                .graphicsLayer { rotationZ = if (running) angle else 0f }
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
                 .background(c.surface)

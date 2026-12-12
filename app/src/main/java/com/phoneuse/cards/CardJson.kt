@@ -38,7 +38,7 @@ object CardJson {
         explicitNulls = false
     }
 
-    private val KINDS = listOf("places", "route", "event", "photos", "results", "draft", "digest", "stat", "parcel")
+    private val KINDS = listOf("places", "route", "event", "photos", "results", "draft", "digest", "stat", "parcel", "receipt")
 
     fun parse(text: String): CardParse {
         val element = try {
@@ -130,6 +130,12 @@ object CardJson {
         is ParcelCard -> "택배: ${card.stage()?.wire ?: "?"}" +
             (card.tracking?.takeIf { TRACKING.matches(it) }?.let { " $it" } ?: "") +
             (if (card.events.isEmpty()) "" else ", 단계 ${card.events.size}개 " + card.events.mapNotNull { it.at.takeIf { a -> CLOCK.matches(a) } }.joinToString(" "))
+        // A receipt is the run's own record: the app and what was chosen are the user's own doing, so it is listed
+        // in full (a rerun button then needs no tool to know what to repeat).
+        is ReceiptCard -> tr("Task receipt '${card.title}' ${card.app}: ", "작업 영수증 '${card.title}' ${card.app}: ") +
+            card.lines.joinToString(", ") { "${it.label} ${it.value}" } +
+            (card.total?.let { " = $it" } ?: "") +
+            (if (card.rerun == null) "" else " [${tr("Run again", "다시 실행")}]")
         is PermissionCard -> tr("Permission card: ${card.label} [Allow permission]", "권한 요청 카드: ${card.label} [권한 허용]")
         is RoutineCard -> card.parsed()?.let { r ->
             tr("Routine preview '${r.title}': ", "루틴 미리보기 '${r.title}': ") + "${com.phoneuse.routine.RoutineText.whenText(r.trigger)} → " +

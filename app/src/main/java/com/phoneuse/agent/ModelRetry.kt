@@ -51,13 +51,31 @@ internal object ModelRetry {
         return maxOf(jittered, e.retryAfterMs ?: 0L).coerceAtMost(MAX_WAIT_MS)
     }
 
+    /**
+     * A lost connection is not a failed call: the run waits for the phone to be online again (a few seconds is the
+     * usual case) and goes on from the step it was on, without spending an attempt. Two resumes, then the ordinary
+     * retries with their own backoff.
+     */
+    const val NETWORK_RESUMES = 2
+    const val RESUME_WAIT_MS = 60_000L
+
     /** Calls [block], retrying as above; [onRetry] runs before each wait. Throws the last [ModelException]. */
     suspend fun <T> call(onRetry: () -> Unit = {}, random: Random = Random.Default, block: suspend () -> T): T {
         var attempt = 0
+        var resumes = 0
         while (true) {
             try {
                 return block()
             } catch (e: ModelException) {
+                // No status = the request never reached the server: a connection that dropped, not a refusal.
+                if (e.status == null && resumes < NETWORK_RESUMES && !com.phoneuse.app.NetworkGate.online()) {
+                    onRetry()
+                    if (com.phoneuse.app.NetworkGate.awaitOnline(RESUME_WAIT_MS)) {
+                        resumes++
+                        attempt = 0
+                        continue
+                    }
+                }
                 if (!shouldRetry(e, attempt)) throw e
                 onRetry()
                 delay(delayMs(e, attempt, random))

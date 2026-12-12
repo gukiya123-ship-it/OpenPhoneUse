@@ -81,6 +81,10 @@ class GeminiLiveCall(
     @Volatile
     private var speaking = false
 
+    /** Consecutive microphone frames above the speech level while a reply plays (see [BargeIn]). */
+    @Volatile
+    private var loud = 0
+
     private val input = StringBuilder()
     private val output = StringBuilder()
 
@@ -258,7 +262,12 @@ class GeminiLiveCall(
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
-                onLevel(levelOf(buffer, read))
+                val level = levelOf(buffer, read)
+                onLevel(level)
+                // Barge-in, heard here rather than waited for: the reply stops at the first real words over it, so the
+                // user's next sentence is not talked through while the server's own `interrupted` is on its way.
+                loud = if (BargeIn.speaks(level)) loud + 1 else 0
+                if (BargeIn.cuts(level, speaking, loud)) cutIn()
                 if (muted || !ready) continue
                 val frame = buffer.copyOf(read)
                 val payload = buildJsonObject {
@@ -278,6 +287,21 @@ class GeminiLiveCall(
                 socket?.send(payload.toString())
             }
         }
+    }
+
+    /**
+     * The user started talking while Daisy was speaking: drop what is still queued for the speaker and go back to
+     * listening at once. The model's own `interrupted` event, when it comes, then finds nothing left to stop.
+     */
+    private fun cutIn() {
+        speaking = false
+        loud = 0
+        runCatching {
+            out?.pause()
+            out?.flush()
+            out?.play()
+        }
+        onPhase(CallPhase.LISTENING)
     }
 
     /** The microphone's loudness, 0..1, for the bar's wave. */
@@ -372,4 +396,22 @@ class GeminiLiveCall(
         /** 20 ms of 16 kHz mono PCM: small enough that the model starts answering before the sentence ends. */
         private const val CHUNK = 640
     }
+}
+
+/**
+ * When a reply must give way: a person talking over Daisy is speech above the room's own noise for a few frames in a
+ * row, not a door or a breath. Kept without Android types so the threshold can be checked without a phone.
+ */
+internal object BargeIn {
+    /** Loudness (0..1, as `levelOf` reports it) that counts as speech rather than the room. */
+    const val LEVEL = 0.22f
+
+    /** Frames in a row that must be speech: at 20 ms each, about 60 ms before the reply is cut. */
+    const val FRAMES = 3
+
+    fun speaks(level: Float, threshold: Float = LEVEL): Boolean = level >= threshold
+
+    /** Whether [frames] of speech in a row, while [speaking], is the user taking the turn. */
+    fun cuts(level: Float, speaking: Boolean, frames: Int, need: Int = FRAMES, threshold: Float = LEVEL): Boolean =
+        speaking && level >= threshold && frames >= need
 }

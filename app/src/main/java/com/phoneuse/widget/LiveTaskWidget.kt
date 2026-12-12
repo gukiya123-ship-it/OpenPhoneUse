@@ -59,7 +59,10 @@ class LiveTaskWidget : GlanceAppWidget() {
             var last by remember { mutableStateOf(initial) }
             LaunchedEffect(snap.running, snap.conversation) { if (!snap.running) last = lastResult(snap.conversation) }
             val title = snap.task.ifBlank { last?.title.orEmpty() }
-            val view = LiveTask.map(snap.running, title, snap.steps, snap.streaming, snap.awaitingConfirm, last?.reply, last?.conversationId)
+            val view = LiveTask.map(
+                snap.running, title, snap.steps, snap.streaming, snap.awaitingConfirm, last?.reply, last?.conversationId,
+                paused = AppGraph.runner.paused.value,
+            )
             Live(view)
         }
     }
@@ -118,7 +121,14 @@ private fun Live(view: LiveView) {
                         backgroundColor = GlanceTheme.colors.secondaryContainer,
                     )
                 }
-                HSpace(14.dp)
+                HSpace(10.dp)
+                // The task is driven from the home screen as well: pause takes the phone, resume gives it back.
+                if (view.paused) {
+                    WidgetPill(tr("Resume", "계속"), WidgetActions.resume(context))
+                } else {
+                    WidgetPill(tr("Pause", "일시정지"), WidgetActions.pause(context))
+                }
+                HSpace(6.dp)
                 WidgetPill(tr("Stop", "중단"), WidgetActions.stop(context), danger = true)
             }
         }

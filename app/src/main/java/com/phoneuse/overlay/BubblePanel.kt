@@ -135,9 +135,17 @@ internal fun BubbleSheet(
 
     // The chips for the app behind the sheet: fixed locally, in no time, and only while nothing is being typed.
     val hasLastTask = runner.currentTask.collectAsState().value.isNotBlank()
-    val chips = remember(foreground, hasLastTask) {
-        if (foreground == null) OneTapChips.generic(hasLastTask) else OneTapChips.forPackage(foreground)
+    // The screen magnifier: the three actions the screen in front actually supports, from its own labels. It is a
+    // reading the service took when the app came forward, so the sheet opens with them and nothing is read behind
+    // its own window.
+    val magnifier by ScreenChips.latest.collectAsState()
+    val guided = remember(foreground, magnifier) { ScreenChips.fresh(foreground, magnifier) }
+    val chips = remember(foreground, hasLastTask, guided) {
+        guided?.chips?.takeIf { it.isNotEmpty() }
+            ?: if (foreground == null) OneTapChips.generic(hasLastTask) else OneTapChips.forPackage(foreground)
     }
+    // The modes are one row of their own: a mode is a chain of steps run in one task, not a question about the screen.
+    val modes = remember { OneTapChips.modes() }
 
     /** Listens with the app's own voice sheet and puts what it heard into the field. */
     fun startVoice() {
@@ -278,6 +286,17 @@ internal fun BubbleSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (chip in chips) {
+                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt) })
+                    }
+                }
+            }
+            // 공부 · 외출 · 취침: one request that carries the whole chain, run in this one task.
+            if (modes.isNotEmpty() && text.isEmpty()) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (chip in modes) {
                         ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt) })
                     }
                 }

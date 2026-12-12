@@ -104,7 +104,7 @@ class GoogleTools(private val api: GoogleApi) {
     } catch (e: IllegalArgumentException) {
         fail("invalid arguments: ${e.message}")
     } catch (e: Exception) {
-        fail(e.message ?: e.toString())
+        fail((e.message ?: e.toString()) + ConnectionHints.google(e))
     }
 
     private suspend fun draft(to: String, subject: String, body: String): ToolResult {

@@ -99,7 +99,7 @@ class NaverMailTools(private val mail: () -> NaverMail?) : PhoneConnector {
             else -> ToolResult("ERROR: unknown tool $name", null, null, null)
         }
     } catch (e: Exception) {
-        ToolResult("ERROR: NAVER Mail: ${e.message ?: e.javaClass.simpleName}", null, null, null)
+        ToolResult("ERROR: NAVER Mail: ${e.message ?: e.javaClass.simpleName}" + ConnectionHints.naver(e), null, null, null)
     }
 }
 
