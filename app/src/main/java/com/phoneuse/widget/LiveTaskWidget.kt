@@ -56,12 +56,14 @@ class LiveTaskWidget : GlanceAppWidget() {
         val initial = lastResult(AppGraph.runner.activeConversation.value)
         provideContent {
             val snap by remember { WidgetSync.live() }.collectAsState(WidgetSync.snapshot())
+            // Collected, not read: a StateFlow's value inside composition is a lint error (and misses the change).
+            val paused by AppGraph.runner.paused.collectAsState()
             var last by remember { mutableStateOf(initial) }
             LaunchedEffect(snap.running, snap.conversation) { if (!snap.running) last = lastResult(snap.conversation) }
             val title = snap.task.ifBlank { last?.title.orEmpty() }
             val view = LiveTask.map(
                 snap.running, title, snap.steps, snap.streaming, snap.awaitingConfirm, last?.reply, last?.conversationId,
-                paused = AppGraph.runner.paused.value,
+                paused = paused,
             )
             Live(view)
         }
