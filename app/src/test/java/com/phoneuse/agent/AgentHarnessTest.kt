@@ -114,7 +114,8 @@ class AgentHarnessTest {
         val plan = session.makePlan(null)
         assertNotNull(plan)
         assertEquals(listOf("열기", "검색", "담기"), plan!!.checkpoints)
-        assertEquals(listOf(StepEffort.HIGH), model.levels)
+        // v0.0.52: the commander's default level is MAX.
+        assertEquals(listOf(StepEffort.MAX), model.levels)
         assertEquals(1, session.planCalls)
         assertFalse(session.wantsPlan)
         assertEquals(120, session.tokens.inputTokens)
@@ -138,7 +139,7 @@ class AgentHarnessTest {
         val note = session.escalate(3, s)
         assertTrue(note!!, note!!.startsWith("[Supervisor] You are stuck."))
         assertTrue(note.contains("app's own search"))
-        assertEquals(listOf(StepEffort.HIGH, StepEffort.XHIGH), model.levels)
+        assertEquals(listOf(StepEffort.MAX, StepEffort.MAX), model.levels)
         assertEquals(1, session.escalations)
         // The counters start over, so a slow screen after the correction does not ask for another call.
         assertFalse(session.escalationDue(4))
@@ -161,7 +162,8 @@ class AgentHarnessTest {
         repeat(2) { session.observe("탭: 광고", "ERROR: nothing to tap", seenBefore = false) }
         val note = session.escalate(5, null)
         assertTrue(note!!, note!!.startsWith("[Supervisor] The plan so far did not work"))
-        assertEquals(listOf(StepEffort.HIGH, StepEffort.XHIGH, StepEffort.MAX), model.levels)
+        // The commander starts at MAX (v0.0.52), so plan, correction and replan are all MAX.
+        assertEquals(listOf(StepEffort.MAX, StepEffort.MAX, StepEffort.MAX), model.levels)
         assertEquals(1, session.replans)
         assertEquals("open the app's search", session.plan!!.checkpoints.first())
     }

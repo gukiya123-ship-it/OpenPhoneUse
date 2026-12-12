@@ -965,6 +965,7 @@ class AgentRunner(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
                 harness = harnessOn,
                 screenshots = screenshotMode,
+                customRules = settings.customRules.first(),
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             val combinedNote = memoryNote
@@ -1014,14 +1015,11 @@ class AgentRunner(
                 null
             }
             st.jevOn = jevJudge != null
-            // A saved Gemini key (the call feature's, or a Gemini provider key) adds a direct lane in front of the
-            // chosen provider, which takes over the moment Google's free tier is rate limited or fails (see
-            // [HybridModel]): the free key makes a step faster when it answers, and costs nothing when it does not.
-            val lane = HybridModel.lane(
-                HybridModel.key(settings.liveApiKey.first(), settings.providerKey(AuthMode.GEMINI).first()),
-                backend,
-                http,
-            )
+            // The model the user chose runs every step itself (v0.0.52): the free Gemini key is no longer put in front
+            // of it as a `gemini-3.5-flash-lite` lane, which made a run that was set to `muse-ember-1.1` think with a
+            // small model instead ("데이지 너무멍청해 판단이 삐꾸야"). The key still serves Gemini Live Call
+            // (GeminiLiveCall).
+            val lane = HybridModel.lane(backend, http)
             val model = lane.client(options)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).

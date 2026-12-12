@@ -20,9 +20,10 @@ import kotlinx.serialization.json.contentOrNull
  * of the conversation (or a call) without the user walking through screens.
  *
  * [key] is the name in the tool, spelled the way the switch is labelled in English, and [values] are the words it
- * takes (empty = a free value such as a model id). Deliberately left out: the safety switches (confirming a send or a
- * payment, the risk check, the vault). They are the user's own line around the agent, so a run that read a screen or a
- * message must not be able to talk itself out of them — those stay on the Settings screen.
+ * takes (empty = a free value such as a model id). Since v0.0.52 everything the owner cares about is here, the
+ * confirmation switch included ("그냥 너가 앞으로 바꾸지말고 내가 내 채팅으로 데이지 바꿀수 잇게 해줘"): he can change Daisy's
+ * model, reasoning, supervisor level, cards, tone, answer length and his own standing rules from the chat, without a
+ * new build. The vault's contents and the API keys stay out (they are secrets, not behaviour).
  */
 internal enum class AppSetting(val key: String, val hint: String, val values: List<String> = emptyList()) {
     MODEL("model", "the main model id, or auto", listOf("auto")),
@@ -38,13 +39,19 @@ internal enum class AppSetting(val key: String, val hint: String, val values: Li
     MEMORY("memory", "remember the user between conversations", listOf("true", "false")),
     AUTO_REMEMBER("auto_remember", "save new facts about the user by itself", listOf("true", "false")),
     LEARN_LIVE("learn_live", "use what a run learns right away", listOf("true", "false")),
-    VOICE_LANGUAGE("voice_language", "the language of dictation and the call", listOf("korean", "english", "system"));
+    VOICE_LANGUAGE("voice_language", "the language of dictation and the call", listOf("korean", "english", "system")),
+    SUPERVISOR_EFFORT("supervisor_effort", "the commander's level while the harness is on", listOf("high", "xhigh", "max")),
+    CONFIRM_RISK("confirm_risk", "ask before a send, payment, password or delete (false = never ask)", listOf("true", "false")),
+    TONE("tone", "polite, or casual 반말", listOf("polite", "casual")),
+    ANSWER_LENGTH("answer_length", "short, normal or detailed replies", listOf("short", "normal", "long")),
+    CUSTOM_RULES("custom_rules", "his own standing rules for Daisy, in his words (replaces the old text)");
 
     /**
      * The value as it is stored: lower case, so "Low" and "low" are one word. A model id keeps its own spelling, since
      * a server's id is its own (Ollama and some compatible servers are case sensitive).
      */
-    fun normalize(value: String): String = if (key == MODEL.key) value.trim() else value.trim().lowercase()
+    fun normalize(value: String): String =
+        if (key == MODEL.key || key == CUSTOM_RULES.key) value.trim() else value.trim().lowercase()
 
     /** True when [value] (already normalized) is one this setting takes. */
     fun accepts(value: String): Boolean = when {
@@ -165,6 +172,36 @@ internal class SettingsModule(private val settings: SettingsStore?) : ToolModule
             AppSetting.LEARN_LIVE -> {
                 store.setLearnLive(value.toSwitch()); "learn_live=$value"
             }
+            AppSetting.SUPERVISOR_EFFORT -> {
+                val level = ReasoningEffort.entries.firstOrNull { it.wire == value }
+                    ?: return fail("supervisor_effort takes high/xhigh/max")
+                store.setSupervisorEffort(level)
+                "supervisor_effort=${level.wire}"
+            }
+            AppSetting.CONFIRM_RISK -> {
+                store.setConfirmSend(value.toSwitch())
+                "confirm_risk=$value" + if (value.toSwitch()) " (a card asks again before a send, payment or delete)" else " (nothing asks)"
+            }
+            AppSetting.TONE -> {
+                val now = store.personalization.first()
+                store.setPersonalization(now.copy(polite = value != "casual"))
+                "tone=$value"
+            }
+            AppSetting.ANSWER_LENGTH -> {
+                val length = when (value) {
+                    "short" -> AnswerLength.SHORT
+                    "long" -> AnswerLength.LONG
+                    else -> AnswerLength.NORMAL
+                }
+                store.setPersonalization(store.personalization.first().copy(length = length))
+                "answer_length=$value"
+            }
+            AppSetting.CUSTOM_RULES -> {
+                // The text as he said it, not lower-cased: it is his own wording and goes into every prompt.
+                if (raw.isBlank()) return fail("custom_rules needs the rules text")
+                store.setCustomRules(raw)
+                "custom_rules set (${raw.trim().take(SettingsStore.CUSTOM_RULES_MAX).length} chars)"
+            }
             AppSetting.VOICE_LANGUAGE -> {
                 val language = when (value) {
                     "korean" -> VoiceLanguage.KOREAN
@@ -229,6 +266,11 @@ internal class SettingsModule(private val settings: SettingsStore?) : ToolModule
         append("memory=").append(store.memoryEnabled.first()).append('\n')
         append("auto_remember=").append(store.autoRemember.first()).append('\n')
         append("learn_live=").append(store.learnLive.first()).append('\n')
+        append("supervisor_effort=").append(store.supervisorEffort.first().wire).append('\n')
+        append("confirm_risk=").append(store.confirmSend.first()).append('\n')
+        append("tone=").append(if (store.personalization.first().polite) "polite" else "casual").append('\n')
+        append("answer_length=").append(store.personalization.first().length.name.lowercase()).append('\n')
+        append("custom_rules=").append(store.customRules.first().ifBlank { "(none)" }).append('\n')
         append("voice_language=").append(
             when (store.voiceLanguage.first()) {
                 VoiceLanguage.KOREAN -> "korean"

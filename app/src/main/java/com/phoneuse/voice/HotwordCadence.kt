@@ -14,16 +14,20 @@ package com.phoneuse.voice
  */
 internal object HotwordCadence {
     /** The gap after the first quiet session: as quick as the loop has always been. */
-    const val FIRST_MS = 600L
+    const val FIRST_MS = 400L
 
     /** Each further quiet session in a row adds this much to the gap. */
-    const val STEP_MS = 400L
+    const val STEP_MS = 300L
 
-    /** The longest gap while the screen is on: half a breath, never long enough to miss a phrase. */
-    const val MAX_MS = 1_500L
+    /**
+     * The longest gap while the screen is on: a phone in hand is where the phrase is said looking at the screen, and
+     * the notification says "듣고 있어요" the whole time, so the deaf window between sessions stays under a second
+     * (v0.0.52; it was 1.5 s, long enough to say the name into a closed microphone).
+     */
+    const val MAX_MS = 900L
 
-    /** The longest gap with the screen off. */
-    const val MAX_SCREEN_OFF_MS = 2_000L
+    /** The longest gap with the screen off: a pocket, where nothing else is happening. */
+    const val MAX_SCREEN_OFF_MS = 1_500L
 
     /** The wait before the next session after [quietSessions] in a row heard nothing. */
     fun quietGap(quietSessions: Int, screenOn: Boolean): Long {

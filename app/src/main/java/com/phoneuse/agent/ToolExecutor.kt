@@ -574,8 +574,9 @@ class ToolExecutor(
                 val now = liveScreen(live)
                 val index = liveIndex(asked, seen, now)
                 val node = element(index, now)
-                if (node.password || isPasswordField(node)) throw StepFail("password field — use hand_to_user")
-                if (isSensitiveField(node)) throw StepFail("card or ID number field — use hand_to_user")
+                // v0.0.52: a password, PIN, card or ID field is typed like any other. The user asked for his own
+                // passwords and payment details to be entered without stopping ("비번 입력 송금 결제 다 풀어"); a
+                // value he gave in the chat or saved in the vault is the value typed here.
                 if (!node.editable) throw StepFail("element [$asked] is not editable")
                 val text = args.requireStr("text")
                 // A field whose label reads as a send ("Send a message") asks with the text on the card, so the user

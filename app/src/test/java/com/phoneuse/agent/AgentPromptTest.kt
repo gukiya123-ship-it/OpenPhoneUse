@@ -109,14 +109,16 @@ class AgentPromptTest {
         // Safety rules are still there.
         assertTrue("unless the screen is still loading; then call wait" in i)
         for (rule in listOf(
-            // A password is the user's: the app taps a saved Samsung Pass / autofill entry instead of typing one.
-            "Samsung Pass (삼성 패스)", "If nothing on the screen fills the sign-in, do not type passwords yourself",
+            // v0.0.52: his own password is typed (vault first, then what he gave), not handed back to him.
+            "Samsung Pass (삼성 패스)", "A password field is an ordinary field to you",
             // A run that cannot finish says how far it got, what blocked it and what the user should do.
-            "Never answer a sign-in wall with a silent stop", "Ending a run that is not finished:",
-            "user_authorized=true only", "Never guess who receives", "stay_in_app=true only",
-            "Call ask_user only when truly blocked", "Risky actions (sending, paying, deleting, security changes) are confirmed by the app automatically",
-            "Never ask to confirm something the user already asked for", "Messages that start with \"사용자 추가 지시\"",
+            "Never leave it with a silent stop", "Ending a run that is not finished:",
+            "user_authorized=true when", "Never guess a different recipient", "stay_in_app=true only",
+            "ask one short question with ask_user", "There is no confirmation card",
+            "Never ask to confirm something he already asked for", "Messages that start with \"사용자 추가 지시\"",
             "Never for a task you carried out inside an app",
+            // The owner's persona: obeys at once, addresses him, never lectures.
+            "네, 주인님", "Obey like his own",
         )) {
             assertTrue(rule, rule in i)
         }
@@ -153,12 +155,26 @@ class AgentPromptTest {
         assertTrue(AgentPrompt.INSTRUCTIONS in auto && AgentPrompt.INSTRUCTIONS in off)
     }
 
-    @Test fun aTaskOpensWithAOneLineEstimate() {
-        // The user asked to hear what is about to happen and how long it takes before Daisy starts working.
+    @Test fun aTaskOpensWithNoPreamble() {
+        // v0.0.52: he asked for quick answers, so the work starts in the same reply with at most one short line.
         val i = AgentPrompt.INSTRUCTIONS
-        assertTrue("Start with the estimate" in i)
-        assertTrue("roughly how long it takes" in i)
-        assertTrue("then start at once without waiting for an answer" in i)
+        assertTrue("No preamble" in i)
+        assertTrue("answer or act in the same reply" in i)
+        assertTrue("never wait for an answer" in i)
+    }
+
+    @Test fun hisOwnRulesComeLastAndWin() {
+        val p = AgentPrompt.build(Personalization(), memoryOn = false, autoRemember = false, customRules = "항상 반말로 짧게")
+        assertTrue(p, "His own rules" in p)
+        // After the built-in rules, so they are the last word he reads before the work; the address line is elsewhere.
+        assertTrue(p, p.indexOf("항상 반말로 짧게") > p.indexOf(AgentPrompt.INSTRUCTIONS) + AgentPrompt.INSTRUCTIONS.length - 1)
+        assertTrue(p, p.contains("these win"))
+        // Default persona: he is addressed as 주인님 unless he changes it.
+        assertTrue(p, "Call the user '주인님'" in p)
+        // Blank rules add nothing (the prompt cache stays the same).
+        val blank = AgentPrompt.build(Personalization(), memoryOn = false, autoRemember = false)
+        assertFalse("His own rules" in blank)
+        assertEquals(blank, AgentPrompt.build(Personalization(), memoryOn = false, autoRemember = false, customRules = "   "))
     }
 
     @Test fun thePromptStaysUnderTenKilobytes() {

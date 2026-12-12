@@ -27,8 +27,8 @@ object ScrollUntil {
     const val SETTLE_MS = 200L
 
     /** Swipes a search may take before it gives the screen back. */
-    const val DEFAULT_MAX_SWIPES = 12
-    const val MAX_SWIPES = 60
+    const val DEFAULT_MAX_SWIPES = 40
+    const val MAX_SWIPES = 200
 
     /** Two reads in a row with the same text: the list cannot move any further. */
     const val STALL_LIMIT = 2

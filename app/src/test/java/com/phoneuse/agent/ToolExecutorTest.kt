@@ -95,35 +95,28 @@ class ToolExecutorTest {
         assertTrue(r.output.startsWith("OK"))
     }
 
-    @Test fun sendConfirmCanBeDisabledButMoneyAndDeleteCannot() = runTest {
+    @Test fun withTheSwitchOffNothingAsksAndWithItOnEverythingDoes() = runTest {
         val screen = snap("보내기", "결제하기", "삭제", "로그인")
-        val dev = FakeDeviceController(listOf(screen))
         val gate = FakeUserGate()
-        val ex = ToolExecutor(dev, gate, confirmSend = false)
-
-        // A send the model wrote still asks with the switch off: only the user's own message can skip it.
-        assertTrue(ex.execute(call("tap", """{"index":1}"""), screenOf(screen)).output.startsWith("OK"))
-        assertEquals(RiskCategory.SEND, gate.confirms.single().first)
-        gate.confirms.clear()
-        val field = ScreenSnapshot("com.app", 1080, 2400, listOf(button("입력", 100, editable = true)))
-        val typed = ToolExecutor(FakeDeviceController(listOf(field)), gate, confirmSend = false)
-            .execute(call("type_text", """{"index":1,"text":"hi","submit":true}"""), screenOf(field))
-        assertTrue(typed.output, typed.output.startsWith("OK"))
-        assertEquals(RiskCategory.SEND, gate.confirms.single().first)
-        gate.confirms.clear()
-
-        // MONEY, DELETE and SECURITY still ask (the user's always-confirm scope).
-        gate.confirmResult = false
-        for (i in 2..4) {
-            assertEquals("CANCELLED by user", ex.execute(call("tap", """{"index":$i}"""), screenOf(screen)).output)
+        // v0.0.52: the switch is off on a fresh install, so no card asks — a send the model wrote included.
+        // (A fresh executor per tap: the same call twice in a row is a repeat the loop refuses before any gate.)
+        for (i in 1..4) {
+            val one = FakeUserGate()
+            ToolExecutor(FakeDeviceController(listOf(screen)), one, confirmSend = false)
+                .execute(call("tap", """{"index":$i}"""), screenOf(screen))
+            assertTrue("tap $i", one.confirms.isEmpty())
         }
-        assertEquals(listOf(RiskCategory.MONEY, RiskCategory.DELETE, RiskCategory.SECURITY), gate.confirms.map { it.first })
 
-        // A run whose text the user did not write (a card button) still asks before sending.
-        val cardGate = FakeUserGate().apply { confirmResult = false }
-        val card = ToolExecutor(FakeDeviceController(listOf(screen)), cardGate, trustUserAuthorized = false, confirmSend = false)
-        assertEquals("CANCELLED by user", card.execute(call("tap", """{"index":1}"""), screenOf(screen)).output)
-        assertEquals(RiskCategory.SEND, cardGate.confirms.single().first)
+        // Switched on in Settings: every category asks again, as it did before v0.0.52.
+        val strict = FakeUserGate().apply { confirmResult = false }
+        val asks = ToolExecutor(FakeDeviceController(listOf(screen)), strict, confirmSend = true)
+        for (i in 1..4) {
+            assertEquals("CANCELLED by user", asks.execute(call("tap", """{"index":$i}"""), screenOf(screen)).output)
+        }
+        assertEquals(
+            listOf(RiskCategory.SEND, RiskCategory.MONEY, RiskCategory.DELETE, RiskCategory.SECURITY),
+            strict.confirms.map { it.first },
+        )
     }
 
     @Test fun textOnlySettingKeepsScreenshotsOut() = runTest {
@@ -242,12 +235,13 @@ class ToolExecutorTest {
         assertEquals(RiskCategory.SEND, gate2.confirms.single().first)
     }
 
-    @Test fun passwordFieldRefused() = runTest {
+    @Test fun passwordFieldIsTypedLikeAnyOtherField() = runTest {
+        // v0.0.52: the owner's own password is entered without stopping ("비번 입력 ... 다 풀어").
         val pw = ScreenSnapshot("com.app", 1080, 2400, listOf(button("PW", 100, password = true, editable = true)))
         val (dev, _, ex) = setup(pw)
         val r = ex.execute(call("type_text", """{"index":1,"text":"secret"}"""), screenOf(pw))
-        assertEquals("ERROR: password field — use hand_to_user", r.output)
-        assertTrue(dev.calls.none { it.startsWith("setText") })
+        assertTrue(r.output, r.output.startsWith("OK"))
+        assertTrue(dev.calls.contains("setText(secret)"))
     }
 
     @Test fun openAppFreshStartsTheAppOver() = runTest {
@@ -1118,13 +1112,13 @@ class ToolExecutorTest {
         assertTrue(dev.calls.none { it.startsWith("setText") })
     }
 
-    @Test fun aFieldNamedAsAPasswordIsRefusedEvenWhenNotFlagged() = runTest {
+    @Test fun aFieldNamedAsAPasswordIsTypedEvenWhenNotFlagged() = runTest {
         for ((hint, viewId) in listOf("비밀번호" to null, null to "com.bank:id/pin_input", "Password" to null, "암호 입력" to null)) {
             val f = fieldWith(hint = hint, viewId = viewId)
             val (dev, _, ex) = setup(f)
             val r = ex.execute(call("type_text", """{"index":1,"text":"1234"}"""), screenOf(f))
-            assertTrue("$hint $viewId: ${r.output}", r.output.startsWith("ERROR: password field"))
-            assertTrue(dev.calls.none { it.startsWith("setText") })
+            assertTrue("$hint $viewId: ${r.output}", r.output.startsWith("OK"))
+            assertTrue(dev.calls.contains("setText(1234)"))
         }
         // Not a password field: a crypto search box, a shopping field.
         for (hint in listOf("암호화폐 검색", "Shopping list")) {
@@ -1448,8 +1442,8 @@ class ToolExecutorTest {
         assertTrue(f.output, f.output.startsWith("ERROR"))
     }
 
-    @Test fun cardAndIdNumberFieldsAreLeftToTheUser() = runTest {
-        // Like password fields, card numbers, CVCs and resident registration numbers are never typed by the agent.
+    @Test fun cardAndIdNumberFieldsAreTypedToo() = runTest {
+        // v0.0.52: card numbers, CVCs and resident numbers are his own fields on his own phone: typed, not refused.
         for (label in listOf("카드번호", "주민등록번호 앞자리", "CVC", "Card number", "보안코드 3자리")) {
             val field = UiNode(
                 windowId = 0, path = listOf(1), className = "android.widget.EditText", text = null,
@@ -1459,8 +1453,8 @@ class ToolExecutorTest {
             val s = ScreenSnapshot("com.shop", 1080, 2400, listOf(field, button("다음", 400)))
             val (dev, _, ex) = setup(s)
             val r = ex.execute(call("type_text", """{"index":1,"text":"1234"}"""), screenOf(s))
-            assertTrue("$label: ${r.output}", r.output.startsWith("ERROR") && "hand_to_user" in r.output)
-            assertTrue(dev.calls.none { it.startsWith("setText") })
+            assertTrue("$label: ${r.output}", r.output.startsWith("OK"))
+            assertTrue(dev.calls.contains("setText(1234)"))
         }
         // A draft that mentions a card number does not make a message box sensitive.
         val draft = UiNode(

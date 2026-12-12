@@ -8,8 +8,10 @@ import org.junit.Test
 class HotwordCadenceTest {
 
     @Test
-    fun theFirstGapIsTheOldOne() {
-        assertEquals(600L, HotwordCadence.quietGap(0, screenOn = true))
+    fun theFirstGapIsShort() {
+        assertEquals(HotwordCadence.FIRST_MS, HotwordCadence.quietGap(0, screenOn = true))
+        // The screen-on cap stays under a second: the notification says "듣고 있어요" while the mic is closed.
+        assertTrue(HotwordCadence.MAX_MS < 1_000L)
         assertEquals(HotwordCadence.FIRST_MS, HotwordCadence.quietGap(0, screenOn = false))
     }
 

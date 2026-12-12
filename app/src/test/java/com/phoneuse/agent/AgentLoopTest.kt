@@ -95,14 +95,16 @@ class AgentLoopTest {
         )
     }
 
-    @Test fun aFinishTheScreenDisputesIsSentBackUpToThreeTimesNotOnce() = runTest {
+    @Test fun aFinishTheScreenDisputesIsSentBackUpToTheBoundNotOnce() = runTest {
         var checks = 0
-        val model = FakeModelClient(listOf(tap(), finish(), finish(), finish(), finish()))
+        // v0.0.52 raised the bound to MAX_FINISH_CHECKS (6): six disputes are worked off, then the seventh finish
+        // ends the run even though the check still disagrees.
+        val model = FakeModelClient(listOf(tap()) + List(8) { finish() })
         val events = rig(model, finishCheck = { checks++; true }).loop.run(emptyList(), "t", observeFirst = true).toList()
         // One check that passed and a second that gave up was how a half-done task ended: the run goes back to work
         // every time the screen says it is not done, up to the bound, and the bound ends a screen that never shows it.
-        assertEquals(3, checks)
-        assertEquals(3, model.inputs.count { input -> input.any { it is InputItem.UserText && it.text.startsWith("The screen does not show") } })
+        assertEquals(6, checks)
+        assertEquals(6, model.inputs.count { input -> input.any { it is InputItem.UserText && it.text.startsWith("The screen does not show") } })
         assertEquals(AgentEvent.Finished("완료"), events.last())
     }
 

@@ -52,23 +52,8 @@ class CalendarToolTest {
     }
 
     @Test
-    fun addRequiresMatchingPreviewCard() = runBlocking {
-        // No card shown yet: refused.
-        assertTrue(tool.add(draft, confirmed = true) is PhoneReply.Failed)
-        // The latest event card differs (another time): refused.
-        val shown = (tool.add(draft, confirmed = false) as PhoneReply.Ok).card as EventCard
-        val other = (tool.add(draft.copy(start = "2026-11-03T16:00", end = "2026-11-03T17:00"), false) as PhoneReply.Ok).card!!
-        prior = listOf(shown, other)
-        assertTrue(tool.add(draft, confirmed = true) is PhoneReply.Failed)
-        assertTrue(source.inserted.isEmpty())
-        // Pure comparison: trimmed text and the same instant match; any other field does not.
-        assertTrue(EventPreview.matches(shown, draft.copy(title = " 치과 ", start = "2026-11-03T14:30:00")))
-        assertFalse(EventPreview.matches(shown, draft.copy(reminderMin = 10)))
-        assertFalse(EventPreview.matches(shown, draft.copy(location = null)))
-        assertFalse(EventPreview.matches(shown, draft.copy(title = "치과 예약")))
-        assertFalse(EventPreview.matches(null, draft))
-        // The latest event card matches, even with other cards after it.
-        prior = listOf(other, shown, StatCard("x", "1"))
+    fun addSavesDirectlyWhenConfirmed() = runBlocking {
+        // v0.0.52: no preview card is required any more; confirmed=true writes the event.
         val saved = tool.add(draft, confirmed = true)
         assertTrue(saved.text, saved is PhoneReply.Ok && saved.text.startsWith("OK"))
         assertEquals(listOf("치과"), source.inserted.map { it.title })
@@ -77,6 +62,16 @@ class CalendarToolTest {
         val again = tool.add(draft, confirmed = true)
         assertTrue(again.text, again.text.contains("이미"))
         assertEquals(1, source.inserted.size)
+        // Without confirmed it still shows the preview card and saves nothing.
+        source.inserted.clear()
+        val preview = tool.add(draft.copy(title = "약속"), confirmed = false)
+        assertTrue(preview is PhoneReply.Ok && preview.card is EventCard)
+        assertTrue(source.inserted.isEmpty())
+        // Pure comparison: trimmed text and the same instant match; any other field does not.
+        val shown = (preview as PhoneReply.Ok).card as EventCard
+        assertTrue(EventPreview.matches(shown, draft.copy(title = " 약속 ", start = "2026-11-03T14:30:00")))
+        assertFalse(EventPreview.matches(shown, draft.copy(reminderMin = 10)))
+        assertFalse(EventPreview.matches(null, draft))
     }
 
     @Test

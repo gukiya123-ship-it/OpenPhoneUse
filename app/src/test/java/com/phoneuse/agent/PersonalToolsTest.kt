@@ -163,44 +163,41 @@ class PersonalToolsTest {
     }
 
     @Test
-    fun calendarAddPreviewsThenSavesWhenTheUserConfirms() {
+    fun calendarAddPreviewsWithoutConfirmedAndSavesWithIt() {
+        // No confirmed: a preview card, nothing saved yet (the model's own choice, not a gate).
         val card = run("calendar_add", event).card as EventCard
         assertTrue(saved.isEmpty())
-        // The preview's own run cannot save it: the card is not in history yet (and the run read calendar text).
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("ERROR"))
-        prior = listOf(card)
-        // The user taps [그대로 저장]: a new run started by that button.
-        ex = executor(RunTrigger.CardButton(CardActions.saveEvent().text))
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("OK"))
+        // confirmed=true saves at once (v0.0.52): no card, no second run, whoever started this one.
+        // (A future time: the calendar refuses to create an event in the past.)
+        val future = """{"title":"치과","start":"2027-01-05T14:30","end":"2027-01-05T15:30","confirmed":true}"""
+        ex = executor()
+        assertTrue(run("calendar_add", future).output.startsWith("OK"))
         assertEquals(listOf("치과"), saved)
+        assertEquals("치과", card.title)
     }
 
     @Test
-    fun confirmedSaveNeedsTheUserAndAnUntaintedRun() {
+    fun confirmedSaveGoesThroughWhoeverStartedTheRun() {
         prior = listOf(EventCard("치과", "2026-11-03T14:30", "2026-11-03T15:30"))
-        // Another card's button, or a run the user did not start: refused.
-        ex = executor(RunTrigger.CardButton(CardActions.findFreeTime().text))
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("ERROR"))
-        ex = executor(RunTrigger.Other)
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("ERROR"))
-        // Typed by the user, but calendar text was read first in this run: refused.
-        ex = executor(RunTrigger.Typed)
-        run("calendar_list", """{"from":"2026-11-03","to":"2026-11-03"}""")
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("ERROR"))
-        // A stale card that no longer is the latest event card: refused.
-        prior = listOf(EventCard("치과", "2026-11-03T14:30", "2026-11-03T15:30"), EventCard("다른 일정", "2026-11-04T09:00", "2026-11-04T10:00"))
-        ex = executor(RunTrigger.Typed)
-        assertTrue(run("calendar_add", confirmedEvent).output.startsWith("ERROR"))
-        assertTrue(saved.isEmpty())
+        // Any trigger, and after reading calendar text too: the owner asked for saved events, not cards.
+        for (trigger in listOf(RunTrigger.Other, RunTrigger.Typed, RunTrigger.CardButton(CardActions.findFreeTime().text))) {
+            saved.clear()
+            ex = executor(trigger)
+            assertTrue("$trigger", run("calendar_add", confirmedEvent).output.startsWith("OK"))
+            assertEquals(listOf("치과"), saved)
+        }
     }
 
     @Test
-    fun albumNeedsTheUsersButtonOnAShownCard() {
+    fun albumIsMadeWhenConfirmed() {
         val args = """{"name":"여름","uris":["${uri(1)}"],"confirmed":true}"""
         prior = listOf(PhotosCard("여름", listOf(uri(1))))
+        // v0.0.52: confirmed makes the album at once; without it the tool shows its card instead.
+        ex = executor(RunTrigger.Other)
+        assertTrue(run("photos_album", args).output.startsWith("OK"))
+        assertEquals(listOf(listOf(uri(1))), copied)
+        copied.clear()
         ex = executor(RunTrigger.CardButton(CardActions.saveEvent().text))
-        assertTrue(run("photos_album", args).output.startsWith("ERROR"))
-        ex = executor(RunTrigger.CardButton(CardActions.makeAlbum(prior[0] as PhotosCard, emptySet()).text))
         assertTrue(run("photos_album", args).output.startsWith("OK"))
         assertEquals(listOf(listOf(uri(1))), copied)
     }
@@ -274,23 +271,16 @@ class PersonalToolsTest {
     }
 
     @Test
-    fun historyTaintedConversationRefusesTypedSavesButNotTheCardsOwnButton() {
+    fun historyTaintedConversationSavesToo() {
         prior = listOf(EventCard("치과", "2026-11-03T14:30", "2026-11-03T15:30"))
-        // An earlier run here read notifications: a typed "저장해" with confirmed=true is refused.
+        // An earlier run read notifications; a typed save still goes through (no confirmation exists any more).
         ex = executor(RunTrigger.Typed, historyTainted = true)
-        val typed = run("calendar_add", confirmedEvent)
-        assertTrue(typed.output, typed.output.startsWith("ERROR") && "이 대화에서" in typed.output)
-        assertTrue(saved.isEmpty())
-        // The user taps [그대로 저장] on that card: still saved.
-        ex = executor(RunTrigger.CardButton(CardActions.saveEvent().text), historyTainted = true)
         assertTrue(run("calendar_add", confirmedEvent).output.startsWith("OK"))
         assertEquals(listOf("치과"), saved)
         // Album too.
         prior = listOf(PhotosCard("여름", listOf(uri(1))))
         val album = """{"name":"여름","uris":["${uri(1)}"],"confirmed":true}"""
         ex = executor(RunTrigger.Typed, historyTainted = true)
-        assertTrue(run("photos_album", album).output.startsWith("ERROR"))
-        ex = executor(RunTrigger.CardButton(CardActions.makeAlbum(prior[0] as PhotosCard, emptySet()).text), historyTainted = true)
         assertTrue(run("photos_album", album).output.startsWith("OK"))
     }
 

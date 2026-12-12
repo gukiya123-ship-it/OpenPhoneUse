@@ -487,14 +487,18 @@ class HotwordService : Service() {
                 "화면이 꺼진 상태에서는 창이 스스로 열리지 못했어요. '다른 앱 위에 표시'를 허용하면 이 탭 없이 열려요.",
             )
         }
-        val notification = Notifier.builder(this, Notifier.Channel.NEEDS_OK)
+        val builder = Notifier.builder(this, Notifier.Channel.NEEDS_OK)
             .setContentTitle(tr("\"${Hotword.SPOKEN_EN}\" — tap to open", "\"${Hotword.SPOKEN}\" — 눌러서 열기"))
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
-            .build()
+        // A full-screen intent is the one launch the system still allows with the screen off, even when a background
+        // activity start is refused (v0.0.52): with overlay permission, a wake that could not open the sheet by
+        // itself opens it from the notification instead of only asking for a tap.
+        if (overlayAllowed(this)) builder.setFullScreenIntent(open, true)
+        val notification = builder.build()
         val posted = Notifier.post(this, null, WAKE_NOTIFICATION_ID, notification)
         if (!posted) {
             // Notifications are off, so the tap is not available either: bring the app up instead of nothing.

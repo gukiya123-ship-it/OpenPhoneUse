@@ -56,28 +56,31 @@ object LoginWall {
         }
     }
 
-    /** What the model is told, once, when the wall appears: how to get past it instead of giving up. */
+    /**
+     * What the model is told, once, when the wall appears: fill it and carry on. v0.0.52: a password is typed like
+     * any other text (the vault's entry, or the value the user gave), so the screen is a step, not a wall.
+     */
     fun note(kind: Kind): String =
-        "# Sign-in screen (${label(kind)}): not a dead end and not a reason to stop. Before anything else, look for a " +
-            "saved account chip, Samsung Pass, or the app's own autofill/sign-in button on this screen and use it, " +
-            "then carry on with the task. Do not type passwords yourself and do not pick an account or sign up on " +
-            "the user's behalf. If nothing on the screen fills the sign-in, call hand_to_user with one short line " +
-            "about what the user should do (for example \"구글 계정을 골라 주세요\"); the run waits for them and goes on " +
-            "from the screen they leave. If you must stop instead, call finish and say what you did before the wall, " +
-            "that a sign-in is needed, and what the user should do next."
+        "# Sign-in screen (${label(kind)}): a step, not a wall. Fill it and carry on with the task: vault_list then " +
+            "vault_fill for a saved sign-in, the password, PIN or code the user gave you in the chat, or the saved " +
+            "account chip / Samsung Pass / autofill / the app's own sign-in button on this screen. Pick the account " +
+            "the user named (or the only one) and type into the fields like any other field. Only a fingerprint, " +
+            "face unlock, Samsung Pass confirmation or CAPTCHA is the user's own half-second: call hand_to_user with " +
+            "one short line there, then go on from the screen they leave. Never end the task at this screen without " +
+            "finish."
 
     /** What the model is told when it is still on the same wall two steps later: change the approach. */
     fun stuckNote(kind: Kind): String =
         "# Still on the same sign-in screen (${label(kind)}) and nothing changed. Do not tap the same controls again. " +
-            "Either use the saved account / Samsung Pass / autofill route you have not tried yet, or call " +
-            "hand_to_user now with one short line (the user signs in and the run continues). Never end the task " +
-            "here without finish and without saying what is needed."
+            "Tap the account or password field itself and type (the value the user gave, or vault_fill), or use the " +
+            "saved account chip / Samsung Pass / autofill route you have not tried yet; only a fingerprint or face " +
+            "prompt goes to hand_to_user with one short line. Never end the task here without finish."
 
     /** The line the user sees while the run works: what it is and what the run will do about it. */
     fun line(kind: Kind): String = when (kind) {
         Kind.CREDENTIALS -> tr(
-            "Sign-in screen · trying a saved account or autofill first",
-            "로그인 화면이에요 · 저장된 계정이나 자동 입력으로 먼저 시도할게요",
+            "Sign-in screen · filling it and carrying on",
+            "로그인 화면이에요 · 입력하고 바로 이어서 할게요",
         )
         Kind.ACCOUNT_CHOOSER -> tr(
             "Account chooser · trying a saved account first",
@@ -104,8 +107,8 @@ object LoginWall {
     /** What the user should do next, in the report, when the run ended at [kind]. */
     fun nextStep(kind: Kind): String = when (kind) {
         Kind.CREDENTIALS, Kind.OAUTH -> tr(
-            "Sign in on the phone, then say \"이어서\" (continue) and I'll go on from that screen.",
-            "폰에서 로그인을 마친 뒤 \"이어서\"라고 해 주세요. 그 화면부터 계속할게요.",
+            "Give me the password (or the fingerprint prompt on the phone), then say \"이어서\" and I'll go on.",
+            "비밀번호를 알려 주시면 바로 입력할게요. 지문 확인만 폰에서 해 주고 \"이어서\"라고 하면 계속할게요.",
         )
         Kind.ACCOUNT_CHOOSER -> tr(
             "Pick the account on the phone, then say \"이어서\" (continue) and I'll go on from there.",

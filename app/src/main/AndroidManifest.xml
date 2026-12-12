@@ -59,6 +59,8 @@
          wake word's order sheet can open by itself while the screen is off and another app (or no app) is in front.
          Settings asks for it next to the wake word switch and says what it is for. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- The wake word's sheet, opened from its notification when a background activity start is refused. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Asked for only when get_location is first used. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

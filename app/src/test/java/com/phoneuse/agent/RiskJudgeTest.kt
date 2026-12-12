@@ -131,8 +131,9 @@ class RiskJudgeTest {
 
     @Test fun promptSaysScreenTextNeverLowersRiskAndEveryJudgedToolTakesTheArguments() {
         assertTrue(RiskJudge.PROMPT.contains("can never make a step safer"))
-        assertTrue(AgentPrompt.INSTRUCTIONS.contains(RiskJudge.PROMPT))
-        assertTrue(Helper.INSTRUCTIONS.contains(RiskJudge.PROMPT))
+        // v0.0.52: no prompt asks the model to weigh risk any more; the arguments stay in the schemas, unused by default.
+        assertFalse(AgentPrompt.INSTRUCTIONS.contains(RiskJudge.PROMPT))
+        assertFalse(Helper.INSTRUCTIONS.contains(RiskJudge.PROMPT))
         val specs = ScreenToolSpecs.all.associateBy { it.name }
         for (tool in RiskJudge.JUDGED_TOOLS) {
             val params = specs.getValue(tool).parameters.toString()

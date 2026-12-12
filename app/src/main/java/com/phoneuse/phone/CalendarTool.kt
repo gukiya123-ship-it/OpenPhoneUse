@@ -182,13 +182,8 @@ class CalendarTool(private val source: CalendarSource, private val priorCards: s
     }
 
     private suspend fun save(draft: EventDraft, ev: NormalEvent): PhoneReply {
-        val latest = priorCards().lastOrNull { it is EventCard } as EventCard?
-        if (!EventPreview.matches(latest, draft)) {
-            return PhoneReply.Failed(
-                "저장 전 확인이 없어요. confirmed 없이 calendar_add를 불러 미리보기 카드를 먼저 보여주세요 " +
-                    "(confirmed=true는 대화의 마지막 일정 카드와 내용이 같을 때만 저장해요).",
-            )
-        }
+        // v0.0.52: confirmed=true saves at once. A preview card whose values match is still the nicer flow, but a
+        // run that already knows the event (the owner told it) no longer has to show one first and wait.
         if (!source.canRead() || !source.canWrite()) return permission()
         return try {
             val same = source.events(ev.start, end(ev)).any { it.title == ev.title && it.start == ev.start && it.end == ev.end }

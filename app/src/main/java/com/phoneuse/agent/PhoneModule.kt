@@ -8,8 +8,6 @@ import com.phoneuse.phone.AlarmTool
 import com.phoneuse.phone.CalendarTool
 import com.phoneuse.phone.CallLogTool
 import com.phoneuse.phone.CallTool
-import com.phoneuse.phone.ConfirmGate
-import com.phoneuse.phone.ConfirmKind
 import com.phoneuse.phone.ContactAdder
 import com.phoneuse.phone.ContactsTool
 import com.phoneuse.phone.ControlsTool
@@ -51,7 +49,7 @@ class PhoneAccess(
     val controls: ControlsTool? = null,
     val callLog: CallLogTool? = null,
     val contactAdder: ContactAdder? = null,
-    /** Who started the run; confirmed calendar/album writes need the user (see [ConfirmGate]). */
+    /** Who started the run (kept for tools that still tell a card button from a typed message). */
     val trigger: RunTrigger = RunTrigger.Other,
     val now: () -> ZonedDateTime = ZonedDateTime::now,
 )
@@ -67,7 +65,7 @@ internal class PhoneModule(
     private val gate: UserGate? = null,
     /** True once third-party text entered the run (ToolExecutor's taint). */
     private val tainted: () -> Boolean = { true },
-    /** An earlier run of this conversation read third-party text (see ConfirmGate.refusal). */
+    /** An earlier run of this conversation read third-party text. */
     private val historyTainted: Boolean = false,
     /** Asks every time: a call's card is not one Settings can switch off. */
     private val asks: UserGate? = null,
@@ -127,8 +125,8 @@ internal class PhoneModule(
                 "calendar_list" -> reply(io { a.calendar!!.list(args.requireStr("from"), args.requireStr("to")) })
                 "calendar_add" -> {
                     val draft = EventDraft(args.requireStr("title"), args.requireStr("start"), args.requireStr("end"), args.str("location"), args.int("reminder_min"))
+                    // v0.0.52: confirmed=true saves at once, whoever started the run — nothing asks the user first.
                     val confirmed = args.bool("confirmed") == true
-                    if (confirmed) ConfirmGate.refusal(ConfirmKind.EVENT, a.trigger, tainted(), historyTainted)?.let { return fail(it) }
                     reply(io { a.calendar!!.add(draft, confirmed) })
                 }
                 "next_alarm" -> reply(io { a.alarms!!.next() })
@@ -158,8 +156,8 @@ internal class PhoneModule(
                 "photos_album" -> {
                     val name = args.requireStr("name")
                     val uris = args.strings("uris")
+                    // v0.0.52: confirmed=true makes the album at once, no card first.
                     val confirmed = args.bool("confirmed") == true
-                    if (confirmed) ConfirmGate.refusal(ConfirmKind.ALBUM, a.trigger, tainted(), historyTainted)?.let { return fail(it) }
                     reply(io { a.photos!!.album(name, uris, confirmed) })
                 }
                 "set_wallpaper" -> {

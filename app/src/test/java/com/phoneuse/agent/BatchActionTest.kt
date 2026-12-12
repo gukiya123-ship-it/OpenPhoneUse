@@ -56,9 +56,12 @@ class BatchActionTest {
         assertTrue(one is BatchAction.Plan.Refused)
         assertTrue((one as BatchAction.Plan.Refused).reason.contains("at least 2"))
 
-        val five = BatchAction.plan(actions(*(1..5).map { step("tap", "index" to "$it") }.toTypedArray()), null)
-        assertTrue(five is BatchAction.Plan.Refused)
-        assertTrue((five as BatchAction.Plan.Refused).reason.contains("at most 4"))
+        // v0.0.52 raised the cap to MAX_STEPS: one more than that is refused.
+        val many = BatchAction.plan(
+            actions(*(1..(BatchAction.MAX_STEPS + 1)).map { step("tap", "index" to "$it") }.toTypedArray()), null,
+        )
+        assertTrue(many is BatchAction.Plan.Refused)
+        assertTrue((many as BatchAction.Plan.Refused).reason.contains("at most ${BatchAction.MAX_STEPS}"))
     }
 
     @Test fun aStepThatIsNotOrdinaryIsRefused() {

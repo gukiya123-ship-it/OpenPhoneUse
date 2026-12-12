@@ -25,7 +25,7 @@ object BatchAction {
     const val TOOL = "batch_actions"
 
     const val MIN_STEPS = 2
-    const val MAX_STEPS = 4
+    const val MAX_STEPS = 6
 
     /** Steps a batch may run, in order: ordinary screen work only. */
     val TOOLS: Set<String> = setOf(

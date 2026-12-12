@@ -144,62 +144,7 @@ class GeminiLiveCall(
         }
     }
 
-    private fun setup(): JsonObject = buildJsonObject {
-        put(
-            "setup",
-            buildJsonObject {
-                put("model", "models/$model")
-                put(
-                    "generationConfig",
-                    buildJsonObject {
-                        put(
-                            "responseModalities",
-                            kotlinx.serialization.json.buildJsonArray {
-                                add(kotlinx.serialization.json.JsonPrimitive("AUDIO"))
-                            },
-                        )
-                        put(
-                            "speechConfig",
-                            buildJsonObject {
-                                put(
-                                    "voiceConfig",
-                                    buildJsonObject {
-                                        put(
-                                            "prebuiltVoiceConfig",
-                                            buildJsonObject { put("voiceName", "Aoede") },
-                                        )
-                                    },
-                                )
-                            },
-                        )
-                        put("inputAudioTranscription", buildJsonObject {})
-                        put("outputAudioTranscription", buildJsonObject {})
-                    },
-                )
-                put(
-                    "systemInstruction",
-                    buildJsonObject {
-                        put(
-                            "parts",
-                            kotlinx.serialization.json.buildJsonArray {
-                                add(
-                                    kotlinx.serialization.json.buildJsonObject {
-                                        put(
-                                            "text",
-                                            "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
-                                                "Answer in Korean in one or two short spoken sentences, warm and plain. " +
-                                                "When the user asks you to do something on the phone, say in one short " +
-                                                "line that you are doing it; the app carries it out.",
-                                        )
-                                    },
-                                )
-                            },
-                        )
-                    },
-                )
-            },
-        )
-    }
+    private fun setup(): JsonObject = GeminiLiveSetup.json(model)
 
     private fun handle(raw: String) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
@@ -338,6 +283,74 @@ class GeminiLiveCall(
         }
         val rms = sqrt(sum / (length / 2).coerceAtLeast(1))
         return (rms / 6000.0).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** The `setup` frame of the Live API, kept apart so a unit test can read the exact JSON it sends. */
+    internal object GeminiLiveSetup {
+        /**
+         * The first frame of a call. Everything here is a field of `setup`, not of `generationConfig`:
+         * `inputAudioTranscription`/`outputAudioTranscription` live at the top of `setup` (v0.0.52 — inside
+         * `generationConfig` the server answers `Unknown name "inputAudioTranscription" at
+         * 'setup.generation_config'` and closes the socket at once), while response modalities and the voice are
+         * `generationConfig`'s.
+         */
+        fun json(model: String): JsonObject = buildJsonObject {
+            put(
+                "setup",
+                buildJsonObject {
+                    put("model", "models/$model")
+                    put(
+                        "generationConfig",
+                        buildJsonObject {
+                            put(
+                                "responseModalities",
+                                kotlinx.serialization.json.buildJsonArray {
+                                    add(kotlinx.serialization.json.JsonPrimitive("AUDIO"))
+                                },
+                            )
+                            put(
+                                "speechConfig",
+                                buildJsonObject {
+                                    put(
+                                        "voiceConfig",
+                                        buildJsonObject {
+                                            put(
+                                                "prebuiltVoiceConfig",
+                                                buildJsonObject { put("voiceName", "Aoede") },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                    // Top level, beside model and generationConfig: the words the user said and the words Daisy says.
+                    put("inputAudioTranscription", buildJsonObject {})
+                    put("outputAudioTranscription", buildJsonObject {})
+                    put(
+                        "systemInstruction",
+                        buildJsonObject {
+                            put(
+                                "parts",
+                                kotlinx.serialization.json.buildJsonArray {
+                                    add(
+                                        kotlinx.serialization.json.buildJsonObject {
+                                            put(
+                                                "text",
+                                                "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
+                                                    "Answer in Korean in one or two short spoken sentences, warm and plain. " +
+                                                    "When the user asks you to do something on the phone, say in one short " +
+                                                    "line that you are doing it; the app carries it out.",
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
     }
 
     companion object {

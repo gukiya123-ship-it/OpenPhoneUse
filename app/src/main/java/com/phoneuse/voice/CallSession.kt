@@ -12,6 +12,7 @@ import com.phoneuse.app.voiceLanguageNow
 import com.phoneuse.chat.MessageRole
 import com.phoneuse.i18n.tr
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 /** What a call is doing right now, for the call screen and the floating button. */
@@ -233,8 +235,8 @@ object CallSession {
                 fail(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
                 return
             }
-            runLive(liveKey)
-            return
+            if (runLive(liveKey)) return
+            // The Live socket never came up: the app's own voice and recognizer take the call, below.
         }
         val stt = runCatching { AppGraph.sttConfigNow() }.getOrNull()
         if (stt == null || !stt.usable) {
@@ -355,26 +357,51 @@ object CallSession {
      * A call over the Gemini Live API: one WebSocket, the microphone up and the model's own voice down. The bar shows
      * the recognised words straight from the stream; a sentence that asks for something on the phone is handed to the
      * agent and the call stays open, so the user hears Daisy say it is doing it while the app works.
+     *
+     * True when the Live call was up and is over (the user ended it, or it dropped after it had been working). False
+     * when the socket never became ready — a refused key, a model this key cannot run, no network — and the caller
+     * carries on with the app's own voice instead of leaving a dead line (v0.0.52).
      */
-    private suspend fun runLive(key: String) {
+    private suspend fun runLive(key: String): Boolean {
+        val context = appContext ?: return false
         _state.value = CallState(phase = CallPhase.STARTING, live = true)
+        // Set by the first LISTENING (the server's setupComplete) or by an error before it.
+        val up = CompletableDeferred<Boolean>()
+        // Set when the Live call ends after it was working (a dropped socket): the loop below has to stop so the
+        // microphone and the audio track are released, even though `fail` already put the error on screen.
+        val ended = CompletableDeferred<Unit>()
         val call = GeminiLiveCall(
-            context = appContext ?: return,
+            context = context,
             apiKey = key,
-            onPhase = { phase -> _state.update { it.copy(phase = phase) } },
+            onPhase = { phase ->
+                _state.update { it.copy(phase = phase) }
+                if (phase == CallPhase.LISTENING) up.complete(true)
+            },
             onHeard = { words -> _state.update { it.copy(heard = words) } },
             onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
-            onError = { message -> fail(message) },
+            onError = { message ->
+                if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
+            },
         )
         liveCall = call
         call.start()
+        val ready = withTimeoutOrNull(LIVE_READY_MS) { up.await() } ?: false
+        if (!ready) {
+            call.close()
+            if (liveCall === call) liveCall = null
+            // Back to the app's own voice: the call is not over, only this way of running it is.
+            _state.update { it.copy(live = false, phase = CallPhase.STARTING, error = null) }
+            return false
+        }
         try {
-            kotlinx.coroutines.awaitCancellation()
+            // Until the user ends the call (the job is cancelled) or the socket drops after it was up.
+            ended.await()
         } finally {
             call.close()
             if (liveCall === call) liveCall = null
         }
+        return true
     }
 
     /** The conversation a spoken instruction belongs to: the run's own, else the chat the user is looking at. */
@@ -646,6 +673,9 @@ object CallSession {
 
     /** How often a brand-new conversation's id is looked for: at the front of its first reply, so not a tenth second. */
     private const val CONVERSATION_POLL_MS = 20L
+
+    /** How long the Live socket has to come up (a refused key or model fails at once; a slow network gets this long). */
+    private const val LIVE_READY_MS = 8_000L
 
     /** How long a spoken instruction waits for a brand-new conversation's id before giving up on its reply. */
     private const val CONVERSATION_WAIT_MS = 2_500L

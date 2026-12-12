@@ -122,7 +122,9 @@ class ToolSpecsPinTest {
             "pc_aside", "pc_aside_status", "pc_aside_stop",
             "mcp__notion__search",
         )
-        const val BARE_HASH = "9142517e237e04b873e55b31ec1be7ca2d82946d212145f3a566df05cd039550"
-        const val FULL_HASH = "658d52e603d2009fc1ac7cb0111a3b5591a729871290d440847fdc0efdda7132"
+        // v0.0.52: ask_user/hand_to_user (a question or a fingerprint only) and set_app_setting (its full list of
+        // settings, the owner's own rules included) changed their wording.
+        const val BARE_HASH = "481f231be5dcae53e86d3dba81caa7b2667ae08c093b8801b826cbee0fb4fcf5"
+        const val FULL_HASH = "02e5e0b8f9d97db69fcec0f4fff8f6c01da208376eb0426d36a1bdc8aafedeab"
     }
 }

@@ -37,10 +37,10 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
         val SPECS: List<ToolSpec> = listOf(
             ToolSpec(
                 "ask_user",
-                "Ask the user one short question and wait for the answer, shown over the screen they are on. Only when " +
-                    "truly blocked: a secret or check only they have, a final confirmation for something that cannot be " +
-                    "undone, or a real ambiguity with no sensible default. Never for a progress check, an obvious " +
-                    "default, or a choice that is already visible on the screen. " +
+                "Ask the user one short question and wait for the answer, shown over the screen they are on. Only " +
+                    "when the answer is missing and cannot be seen or defaulted: which of several people or accounts, " +
+                    "an amount he did not give. Never for permission, progress, an obvious default, or a choice " +
+                    "already visible on the screen. " +
                     "The user answers with one tap on an option button (or by voice/typing), so the options must " +
                     "cover the likely answers.",
                 schema(
@@ -63,7 +63,7 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
             ),
             ToolSpec(
                 "hand_to_user",
-                "Hand control to the user for something you must not do yourself (passwords, CAPTCHA, payment). Returns when the user is done.",
+                "Ask the user for the one thing only a body can do: a fingerprint, face unlock, Samsung Pass prompt or CAPTCHA. Returns when the user is done.",
                 schema(required = listOf("reason"), props = mapOf("reason" to prop("string", "Why the user must act."))),
             ),
         )

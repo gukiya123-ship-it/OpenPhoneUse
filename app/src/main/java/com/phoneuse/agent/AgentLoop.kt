@@ -1251,7 +1251,7 @@ class AgentLoop(
                 "(shorter swipes, or scroll on a part of the screen away from the selected control)."
 
         /** A model call that broke off is sent again this many times before the step fails. */
-        private const val MAX_MODEL_RESUMES = 5
+        private const val MAX_MODEL_RESUMES = 10
 
         /** The pause before that resend: a stream that was cut is ready to be asked again at once; a second is dead air. */
         private const val RESUME_DELAY_MS = 400L
@@ -1261,11 +1261,11 @@ class AgentLoop(
          * runs over many steps, so a hiccup at the twentieth step must not end one: these limits are generous, and a
          * run ends only by finishing, by the user stopping it, or by the unchanged-screen guard above.
          */
-        private const val MAX_EMPTY_REPLIES = 4
-        private const val MAX_CONTINUES = 12
+        private const val MAX_EMPTY_REPLIES = 12
+        private const val MAX_CONTINUES = 60
 
         /** How many times a finish the screen does not back up is sent back before it is taken as it is. */
-        private const val MAX_FINISH_CHECKS = 3
+        private const val MAX_FINISH_CHECKS = 6
 
         /** Steps spent on the same sign-in screen before the model is told to change the approach or hand over. */
         private const val STUCK_ON_WALL_STEPS = 2

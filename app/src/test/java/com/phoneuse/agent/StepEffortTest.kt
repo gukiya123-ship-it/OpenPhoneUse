@@ -53,9 +53,16 @@ class StepEffortTest {
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, blocked = true))
     }
 
-    @Test fun anObviousStepComesDownToLowAboveMedium() {
+    @Test fun anObviousStepKeepsTheFastLaneAtEverySetting() {
+        // v0.0.52: a step with nothing to decide (a scroll, a tap on a plain list) stays fast even at MAX, so the
+        // deeper thinking is spent where there is a decision to make.
         assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.MEDIUM, simple = true))
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.HIGH, simple = true))
+        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.HIGH, simple = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.MAX, simple = true, trivial = true))
+        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.MAX, complex = true))
+        // A block raises a lower level to HIGH and never lowers a higher one.
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.HIGH, blocked = true))
+        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.MAX, blocked = true))
     }
 
     @Test fun theSettingAboveHighIsKept() {
@@ -80,13 +87,15 @@ class StepEffortTest {
         assertEquals(StepEffort.MAX, StepEffort.atLeast(StepEffort.MAX, StepEffort.HIGH))
     }
 
-    @Test fun theCommanderRunsPlanAtHighAndUnstickOneLevelAbove() {
-        assertEquals(StepEffort.HIGH, CommanderEffort.plan(null))
+    @Test fun theCommanderPlansAtItsOwnLevelAndUnsticksOneLevelAbove() {
+        assertEquals(StepEffort.MAX, CommanderEffort.plan(null))
+        assertEquals(StepEffort.HIGH, CommanderEffort.plan(StepEffort.HIGH))
         assertEquals(StepEffort.MAX, CommanderEffort.plan(StepEffort.MAX))
-        // A commander setting below HIGH is not offered: HIGH is its floor.
-        assertEquals(StepEffort.HIGH, CommanderEffort.plan(StepEffort.LOW))
+        // A level that is not offered reads as the default, MAX.
+        assertEquals(StepEffort.MAX, CommanderEffort.plan(StepEffort.LOW))
         assertEquals(StepEffort.XHIGH, CommanderEffort.escalate(StepEffort.HIGH))
         assertEquals(StepEffort.XHIGH, CommanderEffort.escalate(StepEffort.XHIGH))
+        assertEquals(StepEffort.MAX, CommanderEffort.escalate(StepEffort.MAX))
         assertEquals(StepEffort.MAX, CommanderEffort.replan(StepEffort.HIGH))
     }
 }

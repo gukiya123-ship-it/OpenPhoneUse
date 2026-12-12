@@ -21,12 +21,23 @@ object Hotword {
     const val SPOKEN_EN = "Daisy"
 
     /**
-     * Accepted, already compacted (letters and digits only, lowercased). Korean recognition writes the same name in
-     * a few ways ("데지야", "대이지야"), and the English transcript is matched too so "Daisy" — or "Hi Daisy" /
-     * "Hey Daisy", whose greeting does not survive compaction — coming back in English still wakes it. Every greeting
-     * form reduces to "데이지" or "deiji" once compacted, so those two spellings cover them.
+     * Accepted, already compacted (letters and digits only, lowercased). Korean recognition writes this name in many
+     * ways — the ending dropped, the middle vowel flattened, the ㅈ heard as ㅅ or ㅊ, an extra syllable — and English
+     * recognition writes "Daisy". v0.0.52 adds the misspellings the owner's phone actually produced while the
+     * notification said it was listening ("데이지"/"데이지야" were recognised as 데지, 다이지, 데이즈, 데이지아, 데이쥐,
+     * 데이시 and nothing woke). Each one is three syllables of the name and never an everyday Korean word, so an
+     * ordinary sentence does not wake it; a greeting in front ("하이 데이지") still reduces to one of these.
      */
-    val PHRASES = listOf("데이지야", "데이지", "데지야", "대이지야", "대이지", "daisy")
+    val PHRASES = listOf(
+        // The name as it is written, with and without the vocative ending.
+        "데이지야", "데이지",
+        // The ending or the first vowel dropped.
+        "데지야", "데지", "대이지야", "대이지", "디이지", "데이즈",
+        // A syllable added or the 받침 heard instead of the vowel.
+        "데이지아", "데이지어", "데이쥐", "데이시", "데이치", "다이지", "다이지야",
+        // English, and the app's own name in English letters.
+        "daisy", "deiji", "daisyya",
+    )
 
     /** Letters and digits only, lowercased: what the comparison runs on. */
     fun compact(heard: String): String = buildString(heard.length) {

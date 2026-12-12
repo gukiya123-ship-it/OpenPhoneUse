@@ -94,15 +94,19 @@ object StepEffort {
     ): String {
         val base = normalize(setting)
         val low = rank(base) <= rank(LOW)
+        // At least HIGH, never below what was already chosen: a MAX run that is blocked does not come down.
+        fun harder() = if (rank(base) >= rank(HIGH)) base else HIGH
         return when {
             risky -> MAX
-            rank(base) >= rank(HIGH) -> base
-            // Two failures or two still screens in a row: even the fastest setting is worth one harder step.
-            blocked -> HIGH
-            // The user's fastest setting stays fastest through a long message or one still screen.
+            // Two failures or two still screens in a row: think at least at HIGH.
+            blocked -> harder()
+            // v0.0.52: the step after a payment or a send checks at the deepest level, and so does every step that has
+            // to decide something; only a step with nothing to decide keeps the v0.0.51 fast lane, whatever the
+            // setting (a scroll or a tap on a plain list is not judgement, and slowing it down buys nothing).
             simple -> if (trivial) NONE else MINIMAL
+            // The user's fastest setting stays fastest, as it has since v0.0.29.
             low -> base
-            planning || recovering || complex -> HIGH
+            planning || recovering || complex -> harder()
             else -> base
         }
     }
@@ -118,8 +122,9 @@ object StepEffort {
  * - [replan]: [StepEffort.MAX] (the plan itself was wrong, so the whole strategy is rebuilt from the screen).
  */
 object CommanderEffort {
-    /** Where the commander starts when the user did not choose: the same five-level scale. */
-    const val DEFAULT = StepEffort.HIGH
+    /** Where the commander starts when the user did not choose: MAX since v0.0.52, so a run is planned and checked by
+     *  the deepest level the model takes. */
+    const val DEFAULT = StepEffort.MAX
 
     /** The three levels offered for the commander (Settings "지휘관 추론 수준"). */
     val CHOICES = listOf(StepEffort.HIGH, StepEffort.XHIGH, StepEffort.MAX)

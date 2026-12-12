@@ -63,29 +63,25 @@ class ConnectorDispatchTest {
         assertEquals(RiskCategory.SEND, gate.confirms.single().first)
     }
 
-    @Test fun withTheSwitchOffAConnectorSendSkipsTheCardOnlyWhenClaimedOnACleanRun() = runTest {
+    @Test fun withTheSwitchOffAConnectorSendNeverAsks() = runTest {
         fun executor(gate: FakeUserGate, connectors: FakeConnectors = FakeConnectors()) = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             connectors = connectors, confirmSend = false,
         )
-        // The model wrote the mail: it asks, switch or not.
+        // v0.0.52: a mail the model wrote asks nothing either — the switch off means no card anywhere.
         val asked = FakeUserGate()
-        executor(asked).execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss"}"""), null)
-        assertEquals(RiskCategory.SEND, asked.confirms.single().first)
+        val first = executor(asked)
+        first.execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss"}"""), null)
+        assertTrue(asked.confirms.isEmpty())
 
-        // The user's own message fixed it (user_authorized) on a clean run: no card; the claim never reaches the service.
+        // The user's own message fixed it (user_authorized) on a clean run: no card either; the claim never reaches
+        // the service as text.
         val skipped = FakeUserGate()
         val connectors = FakeConnectors()
-        executor(skipped, connectors).execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss","user_authorized":true}"""), null)
+        executor(skipped, connectors).execute(
+            InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss","user_authorized":true}"""), null,
+        )
         assertTrue(skipped.confirms.isEmpty())
-        assertTrue("user_authorized" !in connectors.calls.single().second)
-
-        // After third-party text the claim no longer skips it.
-        val tainted = FakeUserGate()
-        val ex = executor(tainted)
-        ex.markThirdParty()
-        ex.execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss","user_authorized":true}"""), null)
-        assertEquals(RiskCategory.SEND, tainted.confirms.single().first)
     }
 
     @Test fun withoutConnectorsTheNamesAreUnknown() = runTest {

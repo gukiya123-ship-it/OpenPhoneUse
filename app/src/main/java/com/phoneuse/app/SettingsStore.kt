@@ -50,11 +50,12 @@ enum class ReasoningEffort(val wire: String) {
         }
 
         /**
-         * A fresh install runs at [LOW], the level the model this build starts on (gemini-3-flash) is fast and exact
-         * at; the run raises it per step where it must (see StepEffort): a real block goes to HIGH, a plan or a
-         * recovery to HIGH, the step after a payment to MAX, and plain steps stay at LOW.
+         * A fresh install runs at [MAX]: every step is asked with the deepest thinking the chosen model takes, so the
+         * agent judges the screen, the task and the next move at its best rather than the fastest (v0.0.52, the owner's
+         * "두뇌 최고수준"). A server that refuses the level drops to the highest it accepts (see ChatCompletionsClient),
+         * and Settings still lets the user pick a faster level for the run.
          */
-        val DEFAULT = LOW
+        val DEFAULT = MAX
     }
 }
 
@@ -158,13 +159,13 @@ class SettingsStore internal constructor(
 
     /**
      * The commander's reasoning level (Settings "지휘관 추론 수준"): the floor of every supervisor call (plan,
-     * correction, verification). HIGH by default; EXTRA_HIGH and MAX are the user's choice.
+     * correction, verification). MAX by default (v0.0.52); the user may still pick HIGH or EXTRA_HIGH.
      */
     val supervisorEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
         when (prefs[SUPERVISOR_EFFORT]?.let { s -> ReasoningEffort.entries.firstOrNull { it.name == s } }) {
+            ReasoningEffort.HIGH -> ReasoningEffort.HIGH
             ReasoningEffort.EXTRA_HIGH -> ReasoningEffort.EXTRA_HIGH
-            ReasoningEffort.MAX -> ReasoningEffort.MAX
-            else -> ReasoningEffort.HIGH
+            else -> ReasoningEffort.MAX
         }
     }
 
@@ -191,8 +192,8 @@ class SettingsStore internal constructor(
 
     suspend fun setSupervisorEffort(v: ReasoningEffort) {
         val level = when (v) {
-            ReasoningEffort.EXTRA_HIGH, ReasoningEffort.MAX -> v
-            else -> ReasoningEffort.HIGH
+            ReasoningEffort.HIGH, ReasoningEffort.EXTRA_HIGH, ReasoningEffort.MAX -> v
+            else -> ReasoningEffort.MAX
         }
         store.edit { it[SUPERVISOR_EFFORT] = level.name }
     }
@@ -260,6 +261,20 @@ class SettingsStore internal constructor(
     val liveApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_LIVE) ?: "" }
 
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
+    /**
+     * Settings "데이지에게 할 말": the owner's own standing rules for how Daisy behaves, in his words, put into every
+     * prompt (see [com.phoneuse.agent.AgentPrompt.build]). He can write them from the Settings screen or tell Daisy in
+     * the chat (set_app_setting custom_rules), and they outrank the built-in wording where the two differ.
+     */
+    val customRules: Flow<String> = store.data.map { prefs -> prefs[CUSTOM_RULES] ?: "" }
+
+    suspend fun setCustomRules(v: String) {
+        store.edit { prefs ->
+            val text = v.trim().take(CUSTOM_RULES_MAX)
+            if (text.isEmpty()) prefs.remove(CUSTOM_RULES) else prefs[CUSTOM_RULES] = text
+        }
+    }
+
     val personalization: Flow<Personalization> = store.data.map { prefs ->
         Personalization(
             callName = prefs[CALL_NAME] ?: "",
@@ -277,16 +292,18 @@ class SettingsStore internal constructor(
     val retentionDays: Flow<Int> = store.data.map { prefs -> prefs[RETENTION]?.takeIf { it in RETENTION_OPTIONS } ?: 0 }
 
     /**
-     * Settings "메시지 보내기 전 확인": SEND (messages, mail, posts) and CHANGE (alarm, wallpaper) ask first; on by
-     * default. MONEY, SECURITY and DELETE always ask, and send_sms always asks, whatever this says.
+     * Settings "메시지 보내기 전 확인": off by default (v0.0.52). With it off no step stops for a card at all — a send,
+     * a payment, a transfer, a password, a permission, a deletion — the run carries out what the user asked (see
+     * AutoApproveGate, ConfirmPolicy). Switched on, SEND and CHANGE ask first, as before.
      */
-    val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: true }
+    val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: false }
 
     /**
      * Settings "AI 안전 검사": the acting model's own declaration of what a tap or typing will do counts on top of the
-     * keyword checks (see agent/RiskJudge.kt); read at run start; on by default. Off = keywords only.
+     * keyword checks (see agent/RiskJudge.kt); read at run start. Off by default (v0.0.52): nothing can hold a step
+     * back, and the declaration only cost a line of every call.
      */
-    val riskJudge: Flow<Boolean> = store.data.map { it[RISK_JUDGE] ?: true }
+    val riskJudge: Flow<Boolean> = store.data.map { it[RISK_JUDGE] ?: false }
 
     /** Settings "알림 내용 분석": notification text goes to the model to sort payments, parcels and replies (on by default). */
     val understandNotifications: Flow<Boolean> = store.data.map { it[UNDERSTAND_NOTIFICATIONS] ?: true }
@@ -797,6 +814,10 @@ class SettingsStore internal constructor(
         private val POLITE = booleanPreferencesKey("polite")
         private val ANSWER_LENGTH = stringPreferencesKey("answer_length")
         private val ABOUT_ME = stringPreferencesKey("about_me")
+        private val CUSTOM_RULES = stringPreferencesKey("custom_rules")
+
+        /** "데이지에게 할 말" is capped so the prompt stays small: about 40 short lines. */
+        const val CUSTOM_RULES_MAX = 2000
 
         /** 자동 업데이트 starts on: the user asked for updates to install themselves unless turned off. */
         const val DEFAULT_AUTO_UPDATE = true

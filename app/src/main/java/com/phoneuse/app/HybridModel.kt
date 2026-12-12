@@ -7,28 +7,25 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Settings' Gemini key as a second lane for the main agent.
+ * The run's model lane.
  *
- * With a Gemini key saved — the call feature's "Gemini Live API 키", or a Gemini provider key — a run asks Google's
- * own free-tier Gemini first (`gemini-3.5-flash-lite`, the fastest tool-calling model of that tier) over the API's
- * OpenAI-compatible endpoint, and the provider the user chose (the free `muse-ember-1.1`, or whatever they picked)
- * takes over the moment the free tier says no: its rate limit (429), a 5xx, a bad key, a dropped connection. The run's
- * next step is the same step, one lane over (see [FallbackModelClient]), so the free key makes a task faster when it
- * works and costs nothing when it does not.
+ * v0.0.52: the free-tier Gemini "direct lane" is off. Until v0.0.51 a saved Gemini key put `gemini-3.5-flash-lite`
+ * in front of every step, so a run whose Settings said `muse-ember-1.1` was really judged by that small model
+ * ("데이지 너무멍청해 판단이 삐꾸야"): the chosen model now runs every step itself. The key keeps its other job, Gemini
+ * Live Call ([com.phoneuse.voice.GeminiLiveCall]), which does not go through here.
  *
- * The direct lane is only ever added, never moved to: the model, provider and key in Settings stay exactly what the
- * user set, and no run is reported as using a model it did not.
+ * The two-lane machinery is kept for a caller that explicitly asks for it ([Lane.direct], [lane] with an [intercept]
+ * key): the chosen provider still takes over the moment the free tier says no, one step over (see
+ * [FallbackModelClient]). No run is ever reported as using a model it did not.
  */
 object HybridModel {
     /**
-     * The free tier's fastest tool-calling model: what a step is asked with when the direct lane is up. Measured on the
-     * owner's own free key: 0.49 s to the answer. `gemini-3.8-flash` answers too (200) but takes ~25 s because its
-     * thinking is on by default, so it is never used here: the direct lane exists to make a step faster, not slower.
+     * The free tier's fastest tool-calling model. Only used when a caller opts into the lane; never the default.
      */
     const val DIRECT_MODEL = "gemini-3.5-flash-lite"
 
     /**
-     * One run's two lanes, sharing one switch: [client] builds a client at [options]'s model — the direct Gemini one
+     * One run's lanes, sharing one switch: [client] builds a client at [options]'s model — the direct Gemini one
      * over the chosen provider while the direct lane is up, and the chosen provider alone once the run has moved over.
      */
     class Lane internal constructor(
@@ -53,13 +50,16 @@ object HybridModel {
         }
     }
 
-    /** The run's lanes for [geminiKey] (empty = none saved) over the provider [chosen]. */
-    fun lane(geminiKey: String?, chosen: ModelBackend, http: OkHttpClient): Lane =
-        Lane(geminiKey?.trim().orEmpty(), chosen, http)
+    /**
+     * The run's lane for the provider [chosen]: the chosen model alone. Any [intercept] key (null or blank = none)
+     * would put the free Gemini lane back in front, which no default path does.
+     */
+    fun lane(chosen: ModelBackend, http: OkHttpClient, intercept: String? = null): Lane =
+        Lane(intercept?.trim().orEmpty(), chosen, http)
 
     /**
-     * The key a direct lane may use: the call feature's Gemini key, else the Gemini provider key, else none. Both are
-     * Google AI Studio keys and reach the same API.
+     * The key an opt-in direct lane may use: the call feature's Gemini key, else the Gemini provider key, else none.
+     * Both are Google AI Studio keys and reach the same API. Unused by the default lane.
      */
     fun key(live: String?, provider: String?): String =
         live?.trim().orEmpty().ifEmpty { provider?.trim().orEmpty() }
