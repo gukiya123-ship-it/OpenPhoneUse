@@ -43,7 +43,7 @@ object TreeCompressor {
      * on rather than every label below the fold: past this the lines cost tokens and add nothing (the header already
      * says the list goes on).
      */
-    const val MAX_ELEMENTS = 140
+    const val MAX_ELEMENTS = 120
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
     /** In the header when an ad or promo popup covers the screen, with the element that closes it. */

@@ -20,6 +20,12 @@ interface OverlayHooks {
     fun markAgentAction() = Unit
 
     /**
+     * The agent itself scrolled: the list keeps reporting scroll events while it glides after the swipe, and those are
+     * the agent's too (see OverlayManager.onUserInteraction, AGENT_SCROLL_TAIL_MS).
+     */
+    fun markAgentScroll() = Unit
+
+    /**
      * Shows the element the agent is acting on — an outline around [bounds] with what it is about to do ([verb])
      * and the element's [label] — so the user can see the step on the app's own screen. Visual only; null bounds
      * clears it.

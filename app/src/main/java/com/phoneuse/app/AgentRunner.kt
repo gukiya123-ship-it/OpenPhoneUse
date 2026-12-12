@@ -1014,7 +1014,15 @@ class AgentRunner(
                 null
             }
             st.jevOn = jevJudge != null
-            val model = backend.client(options, http)
+            // A saved Gemini key (the call feature's, or a Gemini provider key) adds a direct lane in front of the
+            // chosen provider, which takes over the moment Google's free tier is rate limited or fails (see
+            // [HybridModel]): the free key makes a step faster when it answers, and costs nothing when it does not.
+            val lane = HybridModel.lane(
+                HybridModel.key(settings.liveApiKey.first(), settings.providerKey(AuthMode.GEMINI).first()),
+                backend,
+                http,
+            )
+            val model = lane.client(options)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).
             val light = backend.lightModel
@@ -1128,12 +1136,12 @@ class AgentRunner(
                 // Adaptive reasoning: think harder once the run starts going in circles or reaches a riskier step.
                 escalate = {
                     val raised = EffortPolicy.raise(options.effort)
-                    if (raised == options.effort) null else backend.client(options.copy(effort = raised), http)
+                    if (raised == options.effort) null else lane.client(options.copy(effort = raised))
                 },
                 // Every step asks for what it needs (StepEffort): MEDIUM for ordinary work, HIGH to recover, MAX after
                 // a payment or send. One client per level, made once per run.
                 effort = options.effort,
-                clientForLevel = { level -> backend.client(options.copy(effort = level), http) },
+                clientForLevel = { level -> lane.client(options.copy(effort = level)) },
                 effortCap = ModelProviders.effortCap(settings.authMode.first()),
                 // The supervisor (Settings "지휘 하네스"): the model the user chose for it, or the same model at a
                 // higher reasoning level, so a run of a fast model still has a commander behind it.

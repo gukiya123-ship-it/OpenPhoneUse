@@ -284,8 +284,11 @@ class AccessibilityDeviceController(
                 takeScreenshotOnce(s, copyPixels)
             } else first
         }
+        // A capture that keeps no pixels ("may this screen be photographed at all", checked once per read) cannot be
+        // polluted by the overlay and has nothing to hide from: hiding the dock and the glow for it meant two window
+        // relayouts, two frame waits and a 32 ms delay on every single step, and the dock blinking while it worked.
         val o = overlay
-        return if (o != null) o.hiddenForCapture(run) else run()
+        return if (copyPixels && o != null) o.hiddenForCapture(run) else run()
     }
 
     /** The GPU readback and copy run off the main thread, so the overlay and event delivery do not stall. */
@@ -364,6 +367,10 @@ class AccessibilityDeviceController(
 
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
         val s = service()
+        // The click this sends makes the app report TYPE_VIEW_CLICKED: that event is the agent's own, and without this
+        // mark it looked like a hand on the phone, which held the run at its next step for the whole touch grace
+        // (1.8 s) after every tap the agent made.
+        overlay?.markAgentAction()
         // An element below the fold is scrolled to smoothly before it is clicked, never tapped at a guessed point.
         if (!SmoothScroll.isInside(SmoothScroll.safeArea(displayBox(s)), node.bounds) && !reveal(node)) return false
         val live = AccessibilityTreeReader(s).resolve(node) ?: return false
@@ -389,6 +396,8 @@ class AccessibilityDeviceController(
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
+        // Its fling keeps reporting scroll events after the gesture returns: they are the agent's, not the user's.
+        overlay?.markAgentScroll()
         return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
     }
 

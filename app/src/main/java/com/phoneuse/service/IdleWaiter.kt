@@ -8,7 +8,7 @@ import kotlinx.coroutines.delay
  * How a settle wait ended (logged with the step timings). ANIMATED: the app keeps animating (a map, a player)
  * but nothing is loading, so the shorter [SettlePolicy.animatedCapMs] ended the wait.
  */
-enum class Settled { NO_CHANGE, QUIET, STABLE, ANIMATED, CAP }
+enum class Settled { NO_CHANGE, QUIET, STABLE, ANIMATED, CAP, PAGE }
 
 /**
  * When the UI counts as settled. Animated or live-updating apps never go quiet, so waiting for silence alone
@@ -110,6 +110,17 @@ class IdleWaiter(private val clock: () -> Long) {
     private var lastAnimated = Long.MIN_VALUE
 
     /**
+     * When the last window or page change came: a new screen (a tap that opened a page, a dialog, a tab) is a
+     * discrete event, so the screen it opened can be read as soon as one clean sample after it, without waiting out
+     * the quiet period that a screen changing in place needs.
+     */
+    @Volatile
+    private var lastPageAt = Long.MIN_VALUE
+
+    /** When the latest window or page change came (clock ms), or [Long.MIN_VALUE] when none has. */
+    val lastPageChangeAt: Long get() = lastPageAt
+
+    /**
      * Records UI activity of [eventType] from [packageName], window [windowId] (-1 = unknown), source class
      * [className]. Only changes of content, window state, windows or scroll position count: a click, focus or
      * selection event fires as soon as a view is touched, before anything changes, so it would end the wait on
@@ -133,6 +144,7 @@ class IdleWaiter(private val clock: () -> Long) {
         // before it is read); content changes may be an animation.
         if (eventType != TYPE_WINDOW_CONTENT_CHANGED) {
             lastEvent = now
+            if (eventType == TYPE_WINDOW_STATE_CHANGED) lastPageAt = now
             return
         }
         val cls = className?.toString()
@@ -223,6 +235,10 @@ class IdleWaiter(private val clock: () -> Long) {
                 if (event == null && baseline != null && s.hash != baseline && stable) return Settled.STABLE
                 val tooEarly = baseline != null && s.hash == baseline && lastAt - start < policy.firstEventMs
                 if (!tooEarly) {
+                    // A page that was replaced (a new window, activity or dialog) is settled as soon as one clean
+                    // sample taken after that change exists: no quiet period is needed to know a new page arrived.
+                    val page = lastPageAt
+                    if (page != Long.MIN_VALUE && page >= start && lastAt >= page) return Settled.PAGE
                     if (decision == Settled.QUIET && event != null && lastAt >= event) return Settled.QUIET
                     if (stable) return Settled.STABLE
                     if (now - start >= policy.animatedCapMs && animatingSince(now - ANIMATED_RECENT_MS)) {

@@ -133,12 +133,16 @@ object LocalUiStep {
 
     /** Skip and close controls: the words [com.phoneuse.screen.PopupGuard] treats as dismissals. */
     private val CLOSE_LABELS = setOf(
-        "닫기", "닫기 버튼", "광고 닫기", "팝업 닫기", "창 닫기", "닫음", "닫아요",
+        "닫기", "닫기 버튼", "광고 닫기", "팝업 닫기", "창 닫기", "닫음", "닫아요", "팝업창 닫기", "이벤트 닫기", "공지 닫기",
         "x", "×", "✕", "✖", "✗", "╳",
         "건너뛰기", "건너 뛰기", "건너뜀", "스킵", "skip", "skip ad",
         "오늘 그만 보기", "오늘 하루 보지 않기", "오늘 하루 그만 보기", "하루 동안 보지 않기",
         "다시 보지 않기", "그만 보기", "다시보지않기", "오늘하루보지않기",
         "괜찮아요", "관심 없음", "관심없음", "close", "dismiss", "no thanks", "hide ad",
+        // A popup the app already recognised as an interruption, whose single way on is an acknowledgement: it says
+        // nothing and does nothing else (an ad, an update note, a rate prompt), so the model is not spent on it.
+        "확인", "확인하기", "알겠습니다", "나중에 하기", "다음에 하기",
+        "ok", "okay", "got it", "later", "not now",
     )
 
     /** What a permission dialog says when it asks for a permission. */

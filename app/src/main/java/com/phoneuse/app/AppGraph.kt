@@ -161,6 +161,19 @@ object AppGraph {
                 android.util.Log.w("AppGraph", "seeding the default key failed", e)
             }
         }
+        // A personal build carries the owner's Gemini key the same way: it fills the Gemini/Live key once, and only
+        // when nothing is saved yet, so the main agent's direct lane (see HybridModel) works from the first run. A
+        // public build carries none, and the field stays empty until the user enters their own key.
+        scope.launch {
+            try {
+                val seeded = com.phoneuse.BuildConfig.GEMINI_LIVE_KEY
+                if (seeded.isNotBlank() && settings.liveApiKey.first().isBlank()) {
+                    settings.setLiveApiKey(seeded)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AppGraph", "seeding the Gemini key failed", e)
+            }
+        }
         // A failed read falls back to the system theme, and so does a read that takes too long: the activity holds
         // its first frame until this is known, so it must never stay null.
         val theme = MutableStateFlow<ThemeMode?>(null)

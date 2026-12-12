@@ -29,6 +29,18 @@ object LocalFastStart {
         "google" to "https://www.google.com/search?q=",
         "유튜브" to "https://www.youtube.com/results?search_query=",
         "youtube" to "https://www.youtube.com/results?search_query=",
+        // The shops and maps people name all day, with the links the apps themselves publish (see
+        // com.phoneuse.playbook.KoreaApps): a search opens their own results instead of a home screen.
+        "쿠팡" to "https://www.coupang.com/np/search?q=",
+        "coupang" to "https://www.coupang.com/np/search?q=",
+        "다음" to "https://search.daum.net/search?q=",
+        "daum" to "https://search.daum.net/search?q=",
+        "네이버지도" to "nmap://search?query=",
+        "네이버 지도" to "nmap://search?query=",
+        "카카오맵" to "kakaomap://search?q=",
+        "kakaomap" to "kakaomap://search?q=",
+        "티맵" to "tmap://search?name=",
+        "tmap" to "tmap://search?name=",
     )
 
     /** The words a message ends with when it asks for something to be opened. */
@@ -111,8 +123,7 @@ object LocalFastStart {
         return null
     }
 
-    /** A short message only: a real request is longer than this and was never one of these commands. */
-    private const val MAX_CHARS = 40
+    /** A short message only: a real request is longer than this and was never one of these commands. */    private const val MAX_CHARS = 40
 
     /** Words in a search: more than this is a sentence, not words to look for. */
     private const val MAX_WORDS = 5

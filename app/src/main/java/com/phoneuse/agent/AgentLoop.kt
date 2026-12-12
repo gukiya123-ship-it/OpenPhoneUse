@@ -1220,7 +1220,7 @@ class AgentLoop(
         const val TRIM_TARGET = 0.6
 
         /** Steps kept whole by a trim (halved while the input is still too big), and the least kept. */
-        const val KEEP_STEPS = 12
+        const val KEEP_STEPS = 10
         const val MIN_KEEP_STEPS = 2
 
         /** How much of an older tool result a trim keeps. */

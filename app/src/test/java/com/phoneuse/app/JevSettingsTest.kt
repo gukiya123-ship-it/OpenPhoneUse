@@ -19,7 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The defaults and settings: CheaperInference as the model server with gemini-3-flash at low effort, the Jev assistant
+ * The defaults and settings: CheaperInference as the model server with muse-ember-1.1 at low effort, the Jev assistant
  * off (it is a network round trip per judgement), the TypeSafe key stored like the provider keys, and what the agent
  * learns from a screen used right away.
  */
@@ -43,19 +43,29 @@ class JevSettingsTest {
     @Test fun aNewInstallStartsOnCheaperInferenceWithItsFastestModel() = runBlocking {
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
-        assertEquals("gemini-3-flash", settings.model.first())
+        assertEquals("muse-ember-1.1", settings.model.first())
         assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
     }
 
-    @Test fun theOldStartingModelIsMovedToTheNewOneOnceAndAChoiceIsKept() = runBlocking {
-        val moved = SettingsStore(MemoryPrefs(), PlainBox())
-        // A phone holding the old default (the default itself, which nobody chose) follows this build's model...
-        moved.setModel(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL)
-        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, moved.model.first())
-        // ...and a deliberate pick of the old one afterwards stays, because the move is made only once.
-        moved.setModel(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL)
-        assertEquals(CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL, moved.model.first())
+    @Test fun theStartingModelOfTheLastTwoBuildsGoesBackOnceAndAChoiceIsKept() = runBlocking {
+        val phone = SettingsStore(MemoryPrefs(), PlainBox())
+        // A phone holding gemini-3-flash, which 0.0.49 and 0.0.50 moved the starting model to (nobody chose it),
+        // follows this build's starting model again...
+        phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
+        assertEquals("gemini-3-flash", CompatibleEndpoints.OLD_DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, phone.model.first())
+        // ...and a deliberate pick of it afterwards stays, because the move is made only once.
+        phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.OLD_DEFAULT_MODEL, phone.model.first())
+    }
+
+    @Test fun theStartingModelOfTheLastTwoBuildsIsOnlyPutBackOnTheDefaultServer() = runBlocking {
+        val elsewhere = SettingsStore(MemoryPrefs(), PlainBox())
+        elsewhere.setCompatibleBaseUrl("https://openrouter.ai/api/v1/")
+        elsewhere.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
+        // Another server keeps the id it has; the move is for the starting model of the default server only.
+        assertEquals(CompatibleEndpoints.OLD_DEFAULT_MODEL, elsewhere.model.first())
     }
 
     @Test fun anotherServerKeepsItsOwnModelList() = runBlocking {

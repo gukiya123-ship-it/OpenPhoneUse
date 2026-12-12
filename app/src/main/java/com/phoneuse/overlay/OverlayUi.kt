@@ -1,12 +1,6 @@
 package com.phoneuse.overlay
 
 import com.phoneuse.i18n.tr
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +59,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -125,24 +119,18 @@ private const val CORNER_DP = 36f
 private const val EDGE_DP = 3f
 private const val GLOW_DP = 26f
 
+/** The working card's log block: [WorkCardLog.ROWS] rows of this line height, the same height on every step. */
+private val LOG_LINE = 19.5.sp
+
 @Composable
 fun BorderGlow(phase: AgentPhase) {
-    val pulsing = phase == AgentPhase.THINKING
-    // The animation exists only while THINKING; its value is read in the graphics layer (no recomposition).
-    val animated: State<Float>? = if (pulsing) {
-        rememberInfiniteTransition(label = "border").animateFloat(
-            initialValue = 0.5f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
-            label = "borderAlpha",
-        )
-    } else {
-        null
-    }
+    // The glow breathes only while THINKING, and a few frames a second: a full-screen layer redrawn on every frame
+    // is frame work taken from the app the agent is operating (see [Pulse]).
+    val pulse = rememberSlowPulse(active = phase == AgentPhase.THINKING)
     Box(
         Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = animated?.value ?: 0.75f }
+            .graphicsLayer { alpha = if (phase == AgentPhase.THINKING) pulse else 0.75f }
             .drawBehind { drawInnerGlow() },
     )
 }
@@ -543,7 +531,7 @@ private fun WorkCard(
                 Text(
                     if (state.paused) tr("The screen is yours; sending carries on", "화면은 당신 거예요. 보내면 이어서 할게요")
                     else tr("Type below to add an instruction while I work", "작업 중에도 아래 입력창에 바로 지시할 수 있어요"),
-                    fontSize = 11.5.sp, color = c.textSub,
+                    fontSize = 11.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         } else {
@@ -615,6 +603,9 @@ private fun StatusHeader(phase: AgentPhase, paused: Boolean, onStop: () -> Unit,
             fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium,
             color = c.text,
+            // One line whatever the phase says: a header that wrapped would change the card's height mid-run.
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Row(
             Modifier
@@ -884,34 +875,43 @@ private fun StopChip(onStop: () -> Unit) {
 /** A 9dp dot in the text colour with a soft blue halo that breathes while the agent works. */
 @Composable
 private fun StatusDot(live: Boolean) {
-    val halo: Float = if (live) {
-        val t = rememberInfiniteTransition(label = "dot")
-        val a by t.animateFloat(0.10f, 0.26f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "halo")
-        a
-    } else {
-        0.16f
-    }
+    // Stepped a few times a second rather than every frame (see [Pulse]): the dock then redraws as rarely as it can.
+    val halo: Float = if (live) 0.10f + 0.16f * rememberSlowPulse(active = true, periodMs = 1_000L) else 0.16f
     Box(Modifier.size(19.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.size(19.dp).clip(CircleShape).background(Halo.copy(alpha = halo)))
         Box(Modifier.size(9.dp).clip(CircleShape).background(pu.text))
     }
 }
 
+/**
+ * The last three lines of the run, in a block that is always [WorkCardLog.ROWS] rows tall. The rows are fixed, so a
+ * step that has nothing to add (or adds a line) never changes the card's height: the dock is as tall as its content
+ * and sits on the bottom edge of the screen, so every height change moved the whole card, and the instruction field in
+ * it, up and down while the agent worked.
+ */
 @Composable
 private fun LogLines(state: AgentUiState) {
     val c = pu
-    val lines = state.lines.takeLast(3)
-    if (lines.isEmpty()) return
-    Column(Modifier.padding(horizontal = 4.dp)) {
-        lines.forEachIndexed { i, line ->
-            Text(
-                line,
-                fontSize = 13.sp,
-                lineHeight = 19.5.sp,
-                color = if (i == lines.lastIndex) c.text else c.textSub,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val lines = state.lines
+    val slots = remember(lines) { WorkCardLog.slots(lines) }
+    val latest = remember(slots) { slots.indexOfLast { it.isNotEmpty() } }
+    val row: androidx.compose.ui.unit.Dp = with(LocalDensity.current) { LOG_LINE.toDp() }
+    Column(Modifier.padding(horizontal = 4.dp).height(row * slots.size)) {
+        slots.forEachIndexed { i, line ->
+            Box(Modifier.fillMaxWidth().height(row), contentAlignment = Alignment.CenterStart) {
+                // An empty row keeps its height: it is what holds the card still between steps.
+                if (line.isNotEmpty()) {
+                    Text(
+                        line,
+                        fontSize = 13.sp,
+                        lineHeight = LOG_LINE,
+                        color = if (i == latest) c.text else c.textSub,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

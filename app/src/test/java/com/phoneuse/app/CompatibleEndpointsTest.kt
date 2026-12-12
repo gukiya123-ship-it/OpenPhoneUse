@@ -51,7 +51,7 @@ class CompatibleEndpointsTest {
         val prefs = mutablePreferencesOf(ModelProviders.BASE_URL to "https://api.example.com/v1/")
         assertEquals("", ModelProviders.chosenModel(prefs, AuthMode.COMPATIBLE))
         assertEquals(
-            "gemini-3-flash",
+            CompatibleEndpoints.DEFAULT_MODEL,
             ModelProviders.chosenModel(mutablePreferencesOf(), AuthMode.COMPATIBLE),
         )
         assertEquals("llama3.2-vision" to null, ModelProviders.upgrades(AuthMode.COMPATIBLE, listOf("llama3.2-vision")))

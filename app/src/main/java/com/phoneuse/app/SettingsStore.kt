@@ -118,6 +118,7 @@ class SettingsStore internal constructor(
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data
         .onStart { migrateStartingModel() }
+        .onStart { migrateBackToStartingModel() }
         .map { ModelProviders.chosenModel(it, modeOf(it)) }
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
@@ -684,22 +685,33 @@ class SettingsStore internal constructor(
     }
 
     /**
-     * The model this build starts on moved from muse-ember-1.1 to gemini-3-flash. A saved value of the old default is
-     * the default nobody chose, so it is moved once, on the server that default belongs to. The one-time mark keeps a
-     * later deliberate pick of muse-ember-1.1 where the user put it.
+     * The model 0.0.49 and 0.0.50 started on was gemini-3-flash; 0.0.51 goes back to muse-ember-1.1, which ran a step
+     * faster on the phone (see [CompatibleEndpoints.DEFAULT_MODEL]). A phone that saved gemini-3-flash — the starting
+     * model those builds moved it to, which nobody chose — goes back once, on the server that default belongs to.
+     * A deliberate pick made after this is left alone, because the move is made only once.
      */
-    private suspend fun migrateStartingModel() {
-        if (store.data.first()[MODEL_MOVED] == true) return
+    private suspend fun migrateBackToStartingModel() {
+        if (store.data.first()[MODEL_REVERTED] == true) return
         store.edit { prefs ->
             val base = prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
             val key = ModelProviders.modelPref(AuthMode.COMPATIBLE)
             if (base.trimEnd('/') == CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/') &&
-                prefs[key] == CompatibleEndpoints.PREVIOUS_DEFAULT_MODEL
+                prefs[key] == CompatibleEndpoints.OLD_DEFAULT_MODEL
             ) {
                 prefs[key] = CompatibleEndpoints.DEFAULT_MODEL
             }
-            prefs[MODEL_MOVED] = true
+            prefs[MODEL_REVERTED] = true
         }
+    }
+
+    /**
+     * Older builds started on muse-ember-1.1 and 0.0.49 moved a saved default of it to gemini-3-flash. That move is
+     * no longer made (the starting model is muse-ember-1.1 again, see [migrateBackToStartingModel]); a phone that never
+     * ran 0.0.49 or 0.0.50 already holds what it should, so this only marks the move as behind us.
+     */
+    private suspend fun migrateStartingModel() {
+        if (store.data.first()[MODEL_MOVED] == true) return
+        store.edit { prefs -> prefs[MODEL_MOVED] = true }
     }
 
     /** Older versions stored the key in plaintext; move it into encrypted storage and drop the plaintext. */
@@ -762,8 +774,11 @@ class SettingsStore internal constructor(
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
         private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
 
-        /** Set once the move from the old starting model has been made (see migrateStartingModel). */
+        /** Set once the move of a starting model has been made (see migrateStartingModel, migrateBackToStartingModel). */
         private val MODEL_MOVED = booleanPreferencesKey("model_moved_to_gemini")
+
+        /** Set once a saved gemini-3-flash has been put back to this build's starting model (0.0.51). */
+        private val MODEL_REVERTED = booleanPreferencesKey("model_reverted_to_muse")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 50
-        versionName = "0.0.50"
+        versionCode = 51
+        versionName = "0.0.51"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -102,6 +102,16 @@ android {
             Properties().apply { file.inputStream().use { load(it) } }.getProperty("cheaperinference.apiKey")
         } ?: System.getenv("CHEAPERINFERENCE_API_KEY")).orEmpty()
         buildConfigField("String", "CHEAPERINFERENCE_KEY", "\"$ciKey\"")
+        // The owner's own Gemini (AI Studio) key, for a personal build only: it is the direct lane of the main agent
+        // (see HybridModel) and the call feature's Live key. Same rules as the key above: local.properties (never
+        // committed) or the environment, and empty in every build that leaves it out - a public release carries none.
+        val geminiKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("gemini.apiKey")
+        } ?: System.getenv("GEMINI_LIVE_API_KEY")).orEmpty()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "GEMINI_LIVE_KEY", "\"$geminiKey\"")
     }
 }
 

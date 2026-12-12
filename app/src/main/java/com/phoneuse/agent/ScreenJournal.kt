@@ -36,8 +36,8 @@ class ScreenJournal {
         const val DELTA_UNCHANGED = "Δ unchanged"
 
         private const val MAX_NAMED = 4
-        private const val DIGEST_LABELS = 8
-        private const val DIGEST_LABEL_CHARS = 24
+        private const val DIGEST_LABELS = 6
+        private const val DIGEST_LABEL_CHARS = 20
 
         fun fingerprint(screen: CompressedScreen): Int =
             (screen.packageName + "\n" + screen.text.replace(Regex("[0-9]"), "")).hashCode()

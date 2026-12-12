@@ -49,10 +49,26 @@ class LocalFastStartTest {
     }
 
     @Test
-    fun `a search inside an app opens the app and leaves the search to the agent`() {
-        val coupang = LocalFastStart.parse("쿠팡에서 무선 이어폰 검색해") as LocalFastStart.Command.AppSearch
-        assertEquals("쿠팡", coupang.app)
-        assertEquals("무선 이어폰", coupang.words)
+    fun `the shops and maps people name open their own results`() {
+        val encoded = URLEncoder.encode("무선 이어폰", "UTF-8")
+        val coupang = LocalFastStart.parse("쿠팡에서 무선 이어폰 검색해") as LocalFastStart.Command.WebSearch
+        assertEquals("https://www.coupang.com/np/search?q=$encoded", coupang.url)
+
+        val daum = LocalFastStart.parse("다음에서 날씨 검색해") as LocalFastStart.Command.WebSearch
+        assertTrue(daum.url.startsWith("https://search.daum.net/search?q="))
+
+        // The map apps' own links: the place is searched where the user will act on it.
+        val naverMap = LocalFastStart.parse("네이버 지도에서 강남역 찾아줘") as LocalFastStart.Command.WebSearch
+        assertTrue(naverMap.url.startsWith("nmap://search?query="))
+        val kakaoMap = LocalFastStart.parse("카카오맵에서 성수동 카페 찾아줘") as LocalFastStart.Command.WebSearch
+        assertTrue(kakaoMap.url.startsWith("kakaomap://search?q="))
+    }
+
+    @Test
+    fun `a search inside an app without a search link opens the app and leaves the search to the agent`() {
+        val baemin = LocalFastStart.parse("배민에서 치킨 검색해") as LocalFastStart.Command.AppSearch
+        assertEquals("배민", baemin.app)
+        assertEquals("치킨", baemin.words)
     }
 
     @Test

@@ -98,6 +98,33 @@ class IdleWaiterTest {
         assertTrue("returned at $currentTime", currentTime in 600..650)
     }
 
+    @Test fun aNewPageEndsTheWaitWithoutTheQuietPeriod() = runTest {
+        val w = waiter()
+        launch {
+            delay(20)
+            // A tap opened a page: the app says the window changed, which is a discrete event, not a screen
+            // changing in place. One clean sample after it is the new screen.
+            w.onEvent("com.app", IdleWaiter.TYPE_WINDOW_STATE_CHANGED)
+        }
+        val result = w.settle(policy, waitForChange = true, baseline = old.hash) { if (currentTime < 40) old else new }
+        assertEquals(Settled.PAGE, result)
+        // Well before the 150 ms quiet a content change needs (which would be ~180 ms here).
+        assertTrue("returned at $currentTime", currentTime < 175)
+    }
+
+    @Test fun aPageThatIsStillLoadingIsNotSettledByThePageChangeAlone() = runTest {
+        val w = waiter()
+        launch {
+            delay(20)
+            w.onEvent("com.app", IdleWaiter.TYPE_WINDOW_STATE_CHANGED)
+        }
+        val result = w.settle(policy, waitForChange = true, baseline = old.hash) {
+            if (currentTime < 400) ScreenSample(9, busy = true) else new
+        }
+        assertTrue(result.toString(), result == Settled.PAGE || result == Settled.STABLE || result == Settled.QUIET)
+        assertTrue("returned at $currentTime", currentTime >= 400)
+    }
+
     @Test fun quietOnTheUnchangedScreenWaitsForTheFirstEventWindow() = runTest {
         val w = waiter()
         launch {
@@ -289,7 +316,8 @@ class IdleWaiterTest {
         }
         val start = currentTime
         val result = w.settle(policy, waitForChange = true, baseline = old.hash) { delay(40); new }
-        assertTrue(result.toString(), result == Settled.QUIET || result == Settled.STABLE)
+        // A window change is a discrete event: PAGE (a clean sample after it) is as settled as QUIET or STABLE.
+        assertTrue(result.toString(), result == Settled.QUIET || result == Settled.STABLE || result == Settled.PAGE)
         assertTrue("took ${currentTime - start}", currentTime - start < 400)
         t.cancel()
     }

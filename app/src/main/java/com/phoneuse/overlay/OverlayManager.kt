@@ -154,9 +154,16 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var dockHideDepth = 0
     private var captureDepth = 0
 
+    /** What was last pushed to the window manager (see [DockWindowPlan]); null = the windows are not laid out yet. */
+    private var appliedWindows: DockWindowPlan.Applied? = null
+
     /** Uptime of the agent's last own action inside the app; the events just after it are not the user's touch. */
     @Volatile
     private var agentActionAt = 0L
+
+    /** The agent's last own scroll: a fling keeps sending scroll events long after the swipe itself ended. */
+    @Volatile
+    private var agentScrollAt = 0L
 
     private var closing = false
     private var panelDraft: PanelDraft? = null
@@ -360,6 +367,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         inputFocusable = false
         inputTyping = false
         dockLift = 0
+        appliedWindows = null
         foldedCard.value = null
         main.removeCallbacks(holdResume)
         touchHold.cancel()
@@ -436,6 +444,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         if (!shown) return block()
         var hidesDock = false
         var entered = false
+        var changed = DockWindowPlan.Changes(false, false, false)
         try {
             // Not cancellable: the increment and the finally below must stay balanced.
             withContext(NonCancellableMain) {
@@ -445,9 +454,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                 passDepth++
                 if (hidesDock) dockHideDepth++
                 entered = true
-                applyState()
+                changed = applyState()
             }
-            awaitBlockerApplied(alsoDock = hidesDock)
+            // Only a window that really changed has to reach the screen before the gesture: a tap that changes no
+            // flag used to wait for two frames and a fixed delay anyway, on every gesture of every step.
+            awaitApplied(changed)
             return block()
         } finally {
             if (entered) {
@@ -456,6 +467,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
                     if (hidesDock) dockHideDepth = (dockHideDepth - 1).coerceAtLeast(0)
                     // Its events may still arrive after the gesture returned: those are not the user's touch either.
                     agentActionAt = android.os.SystemClock.uptimeMillis()
+                    // A gesture that scrolled keeps sending scroll events while the list glides: cover the fling too.
+                    agentScrollAt = agentActionAt
                     applyState()
                 }
             }
@@ -465,15 +478,16 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     override suspend fun <T> hiddenForCapture(block: suspend () -> T): T {
         if (!shown) return block()
         var entered = false
+        var changed = DockWindowPlan.Changes(false, false, false)
         try {
             withContext(NonCancellableMain) {
                 captureDepth++
                 entered = true
-                applyState()
+                changed = applyState()
             }
             // The dock and glow must be gone from the screen, not just marked hidden: wait for their next frame.
-            awaitFramesCommitted(listOfNotNull(dock, border))
-            delay(APPLY_DELAY_MS)
+            // A capture inside another one changed nothing, so it has nothing to wait for.
+            awaitApplied(changed)
             return block()
         } finally {
             if (entered) {
@@ -486,14 +500,22 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
     /**
-     * Waits until the blocker's new flags reached the screen: its next frame is committed (the window was relaid
-     * out with them), then one more frame for input to follow. A fixed delay was not enough on a busy phone:
-     * the gesture landed on the blocker and was lost while it reported success.
+     * Waits until a window's new state reached the screen: its next frame is committed (the window was laid out with
+     * it), then one more frame for input to follow. A fixed delay was not enough on a busy phone: the gesture landed on
+     * a window that had been told to stop taking touches but had not yet, and was lost while the step reported success.
+     *
+     * Nothing is waited for when no window changed: that wait (two frames and a fixed delay) was the most expensive
+     * part of an ordinary gesture, and there was nothing for it to wait for.
      */
-    private suspend fun awaitBlockerApplied(alsoDock: Boolean = false) {
+    private suspend fun awaitApplied(changed: DockWindowPlan.Changes) {
+        val views = ArrayList<View>(3)
+        if (changed.blocker) blocker?.let { views += it }
         // A tap under the dock (a bottom bar's Delete, a camera shutter) also waits for the dock to stop taking
         // touches; waiting for the blocker alone let the gesture land on the dock and vanish while reporting OK.
-        awaitFramesCommitted(listOfNotNull(blocker, dock.takeIf { alsoDock }))
+        if (changed.dock) dock?.let { views += it }
+        if (changed.border) border?.let { views += it }
+        if (views.isEmpty()) return
+        awaitFramesCommitted(views)
         delay(APPLY_DELAY_MS)
     }
 
@@ -627,7 +649,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         onMain {
             if (!shown || closing || !blocking) return@onMain
             val now = android.os.SystemClock.uptimeMillis()
-            if (passDepth > 0 || now - agentActionAt < AGENT_ACTION_TAIL_MS) return@onMain
+            // A scroll keeps sending events while the list glides, well after the agent's swipe ended: those are the
+            // agent's (it caused the fling), and counting one as a hand on the phone stopped the run for the whole
+            // grace at every scroll step (see [TouchTail]).
+            val scrolling = type == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED
+            if (TouchTail.isAgentEvent(now, scrolling, agentActionAt, agentScrollAt, passDepth)) return@onMain
             // The hand went on the phone: a menu the floating button unfolded folds away, as an outside tap did.
             service.bubble?.onOutsideTap()
             // The run is held from this touch and the grace counts from it, so a scroll keeps it waiting and it goes
@@ -644,6 +670,11 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
      */
     override fun markAgentAction() {
         agentActionAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** The agent scrolled: the list keeps sending scroll events while it glides ([agentScrollAt] covers the fling). */
+    override fun markAgentScroll() {
+        agentScrollAt = android.os.SystemClock.uptimeMillis()
     }
 
     private fun setHandoff(id: Long?) {
@@ -747,36 +778,55 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
     /** Recomputes flags and visibility of all windows from the current counters. Main thread only. */
-    private fun applyState() {
+    private fun applyState(): DockWindowPlan.Changes {
         if (!shown) {
             onBubbleState(false, false)
-            return
+            return DockWindowPlan.Changes(false, false, false)
         }
-        blocker?.let { v ->
-            val p = blockerParams ?: return@let
-            val touchable = DockLayers.blockerTouchable(blocking, passDepth)
-            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !touchable)
-            update(v, p)
+        val cardOpen = state.value.card?.let { it.id != foldedCard.value } == true
+        val plan = DockWindowPlan.desired(
+            blocking = blocking,
+            passDepth = passDepth,
+            inputFocusable = inputFocusable,
+            cardOpen = cardOpen,
+            dockHideDepth = dockHideDepth,
+            captureDepth = captureDepth,
+        )
+        // Only what really changed is pushed: a window manager call per window per step (full-screen relayouts,
+        // surface transactions) was the dock's visible shaking and a large part of every step's delay.
+        val changed = DockWindowPlan.changes(appliedWindows, plan)
+        if (changed.any) appliedWindows = DockWindowPlan.Applied(
+            plan.blockerTouchable, plan.dockFocusable, plan.dockTouchable, plan.dockOpaque, plan.borderOpaque,
+        )
+        if (changed.blocker) {
+            blocker?.let { v ->
+                blockerParams?.let { p ->
+                    p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !plan.blockerTouchable)
+                    update(v, p)
+                }
+            }
         }
-        // Hidden for a capture by alpha, not visibility: the view keeps drawing (an empty frame), so the frame
-        // commit that awaitFramesCommitted waits for comes promptly.
-        border?.alpha = if (captureDepth > 0) 0f else 1f
-        dock?.let { v ->
-            val p = dockParams ?: return@let
-            // Focus follows the field, and a card on screen: a focused window is the only way a hardware or
-            // navigation-bar Back reaches the dock at all, and Back is what lowers the keyboard and folds the card
-            // (see onDockBack). Without a card and without the field, the app keeps the keys.
-            val cardOpen = state.value.card?.let { it.id != foldedCard.value } == true
-            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, !(inputFocusable || cardOpen))
-            val dockTouchable = DockLayers.dockTouchable(dockHideDepth)
-            p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !dockTouchable)
-            // Hidden by alpha, not visibility, like the border: it keeps drawing, so its frame commit comes promptly.
-            // A dictation is no reason to hide it: its panel is drawn in this same window, above its card.
-            v.alpha = if (DockLayers.dockOpaque(dockHideDepth, captureDepth)) 1f else 0f
-            update(v, p)
+        // Hidden for a capture by alpha, not visibility: the view keeps drawing an empty frame, so the frame commit
+        // that awaitFramesCommitted waits for comes promptly.
+        if (changed.border) border?.alpha = if (plan.borderOpaque) 1f else 0f
+        if (changed.dock) {
+            dock?.let { v ->
+                dockParams?.let { p ->
+                    // Focus follows the field, and a card on screen: a focused window is the only way a hardware or
+                    // navigation-bar Back reaches the dock at all, and Back is what lowers the keyboard and folds the
+                    // card (see onDockBack). Without a card and without the field, the app keeps the keys.
+                    p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, !plan.dockFocusable)
+                    p.flags = withFlag(p.flags, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, !plan.dockTouchable)
+                    // Hidden by alpha, not visibility, like the border: it keeps drawing, so its frame commit comes
+                    // promptly. A dictation is no reason to hide it: its panel is drawn in this same window.
+                    v.alpha = if (plan.dockOpaque) 1f else 0f
+                    update(v, p)
+                }
+            }
         }
         // Also while a gesture passes through: the button would otherwise take a tap aimed at the app.
         onBubbleState(blocking || passDepth > 0, captureDepth > 0)
+        return changed
     }
 
     private fun update(v: View, p: WindowManager.LayoutParams) {
@@ -808,8 +858,12 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
      * Keeps the dock out of the system navigation bar (home, back and recents). `fitInsetsTypes` already asks the system
      * for that, and on most devices it is enough; on some (Samsung's overlay windows) an accessibility overlay is laid
      * out inside the bar anyway, and the home button ends up under the dock. So the dock is measured where it really is
-     * and lifted by the overlap ([OverlayGeometry.dockLift]); once it clears the bar the measurement is 0 and nothing
-     * moves. The dock stays at the bottom centre either way. Main thread.
+     * and lifted clear of the bar ([nav]) when it overlaps.
+     *
+     * The lift is the bar's own height, never a sum of measurements: a measurement taken while the window is still
+     * being placed reads a position the window no longer has, and adding that to the lift walked the dock a little
+     * further up the screen on every step — the field drifting while the agent worked. Lifted once, the measurement
+     * reads 0 and nothing moves again. Main thread.
      */
     private fun fitDockAboveNavBar() {
         if (!shown) return
@@ -817,20 +871,23 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val v = dock ?: return
         // The hand-off bar lives at the top; its placement is computed against the windows it must avoid.
         if (handoffId != null) return
-        if (v.visibility != View.VISIBLE || v.height == 0) return
+        if (v.visibility != View.VISIBLE || v.height == 0 || v.width == 0) return
+        // Not while this size is still waiting for its layout: it has not been placed yet, so nothing can be measured.
+        if (v.isLayoutRequested) return
         // Measured where the window really is, not where the insets say it should be: on a Samsung an accessibility
         // overlay is laid out inside the navigation bar even when `fitInsetsTypes` asks it not to, and the home, back
-        // and recents buttons end up under the dock. The dock is lifted by however far it reaches into the bar.
+        // and recents buttons end up under the dock.
         val metrics = wm.currentWindowMetrics
         val nav = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
         val loc = IntArray(2)
         v.getLocationOnScreen(loc)
         val barTop = metrics.bounds.height() - nav.bottom
         val into = (loc[1] + v.height - barTop).coerceAtLeast(0)
-        if (into == 0 && p.y == dockLift) return
-        // Only ever grown within one placement: once lifted it clears the bar and the next measure reads 0, so the
-        // two cannot chase each other. relayout() starts the measurement over.
-        dockLift += into
+        if (into == 0) return
+        // It reaches into the bar: lift it by the bar's height, which puts its bottom edge exactly above the bar.
+        val target = nav.bottom.coerceAtLeast(0)
+        if (p.y == target) return
+        dockLift = target
         // With the window at the bottom, a positive y moves it up from that edge, clear of the bar.
         p.y = dockLift
         update(v, p)
@@ -903,9 +960,6 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SCROLLED,
             android.view.accessibility.AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED,
         )
-
-        /** How long after the agent's own action its events may still arrive; inside this they are not the user's. */
-        const val AGENT_ACTION_TAIL_MS = 400L
 
         /** How long the outline of the element being acted on stays (the layer fades it out before this). */
         const val ACTION_SPOT_MS = 1400L
