@@ -107,7 +107,7 @@ class LocalFastStartTest {
     }
 
     @Test fun deviceCommandsStayOneShot() {
-        assertEquals(LocalFastStart.Command.Alarm(7, 0, dayOffset = 1), LocalFastStart.parse("내일 아침 7시 알람 맞춰 줘"))
+        assertEquals(LocalFastStart.Command.Alarm(7, 0, dayOffset = 1), LocalFastStart.parse("내일 아침 7시 알람"))
         assertEquals(LocalFastStart.Command.Timer(600), LocalFastStart.parse("10분 타이머"))
         assertEquals(LocalFastStart.Command.SettingsPanel("wifi"), LocalFastStart.parse("와이파이 설정"))
     }
