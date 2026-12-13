@@ -8,143 +8,90 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What Explore offers: the six everyday errands, the routine templates, and the recent tasks, each with the
- * sentence a tap puts in the chat. */
+/** What 둘러보기 offers: the chips, Daisy's picks, and every card's one-tap sentence. */
 class ExploreCatalogTest {
 
-    @Test fun theScreenHasEverydayErrandsToTryNow() {
-        val now = ExploreCatalog.now()
-        assertEquals(QUICK_ACTIONS.size, now.size)
-        assertTrue("Explore needs cards to press", now.size >= 4)
-        assertEquals(now.size, now.map { it.id }.toSet().size)
-        for (card in now) {
-            assertTrue(card.title.isNotBlank())
-            assertTrue(card.prompt.isNotBlank())
-            assertFalse(card.routine)
+    @Test fun theChipsAreTheSixEverydayCategoriesPlusAll() {
+        val ids = ExploreCatalog.categories().map { it.id }
+        assertEquals(listOf("all", "benefit", "shopping", "travel", "plans", "life", "health"), ids)
+        // Every chip has a name and a one-line hint; nothing is left to the screen to invent.
+        for (c in ExploreCatalog.categories()) {
+            assertTrue(c.label.isNotBlank())
+            assertTrue(c.hint.isNotBlank())
+        }
+        // A full list is the first chip: opening the tab shows everything.
+        assertEquals(ExploreCatalog.ALL, ids.first())
+    }
+
+    @Test fun everyCategoryHasCards() {
+        for (c in ExploreCatalog.categories().filter { it.id != ExploreCatalog.ALL }) {
+            assertTrue("${c.id} needs cards", ExploreCatalog.cards(c.id).isNotEmpty())
         }
     }
 
-    @Test fun everyRoutineTemplateIsOfferedAsAnAutomation() {
-        val automations = ExploreCatalog.automations()
-        assertEquals(RoutineTemplates.all.size, automations.size)
-        assertTrue("Explore needs routine templates", automations.size >= 8)
-        assertEquals(automations.size, automations.map { it.id }.toSet().size)
-        for (card in automations) {
-            assertTrue(card.routine)
-            assertTrue(card.title.isNotBlank())
-            assertTrue(card.prompt.isNotBlank())
-            // The same template is not offered as both an errand and an automation.
-            assertTrue(card.id.startsWith("routine:"))
+    @Test fun theAllChipShowsEveryCardOnce() {
+        val all = ExploreCatalog.cards(ExploreCatalog.ALL)
+        assertEquals(all.size, all.map { it.id }.toSet().size)
+        // Every card names a chip that exists, so nothing falls out of the filtered views.
+        val ids = ExploreCatalog.categories().map { it.id }.toSet()
+        for (card in all) assertTrue("${card.id} has chip ${card.category}", card.category in ids)
+        // The chips partition the whole list: their cards add up to the same identities.
+        val perChip = ExploreCatalog.categories().filter { it.id != ExploreCatalog.ALL }
+            .flatMap { c -> ExploreCatalog.cards(c.id).map { it.id } }
+        assertEquals(all.map { it.id }.toSet(), perChip.toSet())
+    }
+
+    @Test fun daisysPicksAreTheFirstThreeAndRunInOneTap() {
+        val picks = ExploreCatalog.recommended()
+        assertEquals(3, picks.size)
+        assertTrue(picks.all { it.id.startsWith("rec:") })
+        // The picks are in the full list too, not a separate set that could drift.
+        val all = ExploreCatalog.cards(ExploreCatalog.ALL).map { it.id }.toSet()
+        for (p in picks) assertTrue(p.id in all)
+        for (pick in picks) {
+            assertTrue(pick.title.isNotBlank())
+            assertTrue(pick.prompt.isNotBlank())
+            assertEquals(ExploreCatalog.Tap.RUN, ExploreCatalog.tapAction(pick))
         }
     }
 
-    @Test fun theTwoSectionsDoNotRepeatASentence() {
-        val prompts = (ExploreCatalog.now() + ExploreCatalog.automations()).map { it.prompt }
-        assertEquals(prompts.size, prompts.toSet().size)
-    }
-
-    @Test fun aTapRunsTheCardInsteadOfStoppingInTheComposer() {
-        // Every card the screen ships is a whole order: its tap goes straight to the run.
-        for (card in ExploreCatalog.now() + ExploreCatalog.automations()) {
+    @Test fun aCardListIsOneOrderPerTapAndNamesNoBlank() {
+        for (card in ExploreCatalog.cards(ExploreCatalog.ALL)) {
+            assertTrue(card.title.isNotBlank())
+            assertTrue(card.detail.isNotBlank())
+            assertTrue(card.prompt.isNotBlank())
             assertEquals(card.title, ExploreCatalog.Tap.RUN, ExploreCatalog.tapAction(card))
-            assertFalse(card.title, ExploreCatalog.needsComposer(ExploreCatalog.sentenceFor(card)))
+            assertFalse(card.prompt, ExploreCatalog.needsComposer(card.prompt))
         }
+    }
+
+    @Test fun hiddenCardsLeaveTheListAndComeBackWhenUnhidden() {
+        val all = ExploreCatalog.cards(ExploreCatalog.ALL)
+        val removed = all.first()
+        val hidden = ExploreCatalog.cards(ExploreCatalog.ALL, hidden = setOf(removed.id))
+        assertEquals(all.size - 1, hidden.size)
+        assertFalse(hidden.any { it.id == removed.id })
+        // Removing an id that does not exist changes nothing.
+        assertEquals(all.size, ExploreCatalog.cards(ExploreCatalog.ALL, setOf("nope")).size)
+        assertEquals(all.size, ExploreCatalog.cards(ExploreCatalog.ALL, emptySet()).size)
+    }
+
+    @Test fun theQuickActionsAndRoutineTemplatesAreInTheList() {
+        val prompts = ExploreCatalog.cards(ExploreCatalog.ALL).map { it.prompt }.toSet()
+        for (qa in QUICK_ACTIONS) assertTrue(qa.prompt, qa.prompt in prompts)
+        for (t in RoutineTemplates.all) assertTrue(t.draft.prompt, t.draft.prompt in prompts)
+        // A routine template still asks for a routine when tapped.
+        val routine = ExploreCatalog.automations().first()
+        assertTrue(ExploreCatalog.sentenceFor(routine).startsWith("루틴 만들어줘"))
     }
 
     @Test fun onlyATemplateWithABlankWaitsInTheComposer() {
-        // A blank no model can fill for the user keeps the sentence in the composer, with the caret at its end.
         assertTrue(ExploreCatalog.needsComposer("내일 {시간}에 알람 맞춰줘"))
         assertTrue(ExploreCatalog.needsComposer("여기서 [장소]까지 걸리는 시간"))
         assertTrue(ExploreCatalog.needsComposer("매주 ___요일 오후 8시에 정리해줘"))
         val blank = ExploreCatalog.Card(id = "t:1", title = "알람", detail = "", prompt = "{시간}에 알람")
         assertEquals(ExploreCatalog.Tap.COMPOSE, ExploreCatalog.tapAction(blank))
-        // A plain sentence, and one that only mentions the time, runs.
         assertFalse(ExploreCatalog.needsComposer("내일 오전 7시에 알람 맞춰줘"))
-        assertFalse(ExploreCatalog.needsComposer("루틴 만들어줘: 매일 날씨 알려줘"))
-    }
-
-    @Test fun aRoutineCardRunsAsARoutineRequest() {
-        val routine = ExploreCatalog.automations().first()
-        val sentence = ExploreCatalog.sentenceFor(routine)
-        assertTrue(sentence.startsWith("루틴 만들어줘"))
-        assertTrue(sentence.contains(routine.prompt))
-        // An errand is run exactly as it is written on its card.
-        val errand = ExploreCatalog.now().first()
-        assertEquals(errand.prompt, ExploreCatalog.sentenceFor(errand))
-    }
-
-    @Test fun aTappedTemplateAsksForTheRoutine() {
-        val prompt = "매일 7시에 날씨 알려줘"
-        val sentence = ExploreCatalog.routineSentence(prompt)
-        assertTrue(sentence.contains(prompt))
-        assertTrue(sentence.startsWith("루틴 만들어줘"))
-    }
-
-    @Test fun theAppsPhoneOwnersUseEachHaveTheirOwnPage() {
-        val groups = ExploreCatalog.apps()
-        // The chips the screen shows: the everyday Korean apps, one page each.
-        assertEquals(
-            listOf("kakao", "kakaot", "baemin", "coupang", "navermap", "youtube", "danggeun", "naverpay", "toss", "melon", "instagram", "calendar"),
-            groups.map { it.id },
-        )
-        assertEquals(groups.size, groups.map { it.id }.toSet().size)
-        for (group in groups) {
-            assertTrue(group.label.isNotBlank())
-            assertTrue("${group.label} needs ideas", group.cards.size >= 3)
-            assertEquals(group.cards.size, group.cards.map { it.id }.toSet().size)
-            for (card in group.cards) {
-                assertTrue(card.title.isNotBlank())
-                assertTrue(card.detail.isNotBlank())
-                // The order says which app it is for, so the run opens the right one.
-                assertTrue(card.prompt, card.prompt.contains(group.label))
-                // A tap runs it: no blank, no composer in between.
-                assertEquals(card.title, ExploreCatalog.Tap.RUN, ExploreCatalog.tapAction(card))
-            }
-        }
-        // Two pages never offer the same order twice.
-        val prompts = groups.flatMap { it.cards }.map { it.prompt }
-        assertEquals(prompts.size, prompts.toSet().size)
-    }
-
-    @Test fun theTwoSectionsDoNotRepeatAnAppIdea() {
-        val errands = (ExploreCatalog.now() + ExploreCatalog.automations()).map { it.prompt }.toSet()
-        for (card in ExploreCatalog.apps().flatMap { it.cards }) {
-            assertFalse(card.prompt, card.prompt in errands)
-        }
-    }
-
-    @Test fun theEverydaySituationsEachHaveTheirOwnPage() {
-        val situations = ExploreCatalog.situations()
-        // The five situations a day is lived in, each with its own chip.
-        assertEquals(listOf("daily", "transit", "food", "used", "plans"), situations.map { it.id })
-        for (situation in situations) {
-            assertTrue(situation.label.isNotBlank())
-            assertTrue("${situation.label} needs ideas", situation.cards.size >= 3)
-            assertEquals(situation.cards.size, situation.cards.map { it.id }.toSet().size)
-            for (card in situation.cards) {
-                assertTrue(card.title.isNotBlank())
-                assertTrue(card.detail.isNotBlank())
-                assertFalse(card.routine)
-                // A whole order: its tap runs it, and it names no blank only the user could fill.
-                assertEquals(card.title, ExploreCatalog.Tap.RUN, ExploreCatalog.tapAction(card))
-                assertFalse(card.prompt, ExploreCatalog.needsComposer(card.prompt))
-            }
-        }
-        // No situation offers the same order twice, nor one the app pages or the two first sections already offer.
-        val prompts = situations.flatMap { it.cards }.map { it.prompt }
-        assertEquals(prompts.size, prompts.toSet().size)
-        val elsewhere = (ExploreCatalog.now() + ExploreCatalog.automations()).flatMap { listOf(it.prompt) } +
-            ExploreCatalog.apps().flatMap { it.cards }.map { it.prompt }
-        for (prompt in prompts) assertFalse(prompt, prompt in elsewhere)
-        // The chips stay one list of ids: a situation's id never shadows an app's.
-        assertTrue(situations.none { s -> ExploreCatalog.apps().any { it.id == s.id } })
-    }
-
-    @Test fun theIdeasTabStillHasItsApps() {
-        // The app pages the last build added stay, and the Korean services of this one (pay, bank, music, social,
-        // calendar) are added beside them.
-        assertEquals(12, ExploreCatalog.apps().size)
-        assertEquals(ExploreCatalog.ALL, "all")
     }
 
     @Test fun recentTasksAreNewestFirstOnePerTopicAndLimited() {
@@ -157,12 +104,15 @@ class ExploreCatalogTest {
         )
         val recent = ExploreCatalog.recent(conversations, limit = 3)
         assertEquals(listOf(5L, 2L, 1L), recent.map { it.id })
-        // An untitled conversation is not a "recent task" worth showing.
         assertFalse(recent.any { it.title.isBlank() })
     }
 
-    @Test fun recentIsEmptyWithNoConversations() {
-        assertTrue(ExploreCatalog.recent(emptyList()).isEmpty())
-        assertEquals(2, ExploreCatalog.recent(listOf(Conversation(1, "가", 1), Conversation(2, "나", 2))).size)
+    @Test fun everyHealthCardAsksThePhoneForSomethingReal() {
+        val health = ExploreCatalog.cards("health")
+        assertTrue(health.size >= 4)
+        for (card in health) {
+            assertEquals("health", card.category)
+            assertTrue(card.prompt, card.prompt.contains("줘"))
+        }
     }
 }

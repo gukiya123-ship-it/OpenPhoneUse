@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import java.time.format.TextStyle
 import java.util.Locale
 import com.phoneuse.i18n.Lang
+import com.phoneuse.ui.theme.DaisyCard
 
 /** Texts of the usage screens; pure so they can be tested. */
 object UsageText {
@@ -151,17 +152,12 @@ fun UsageScreen(
 
 @Composable
 private fun CardColumn(label: String, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(pu.surface)
-            .border(1.dp, pu.line, shape)
-            .semantics { contentDescription = label }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) { content() }
+    DaisyCard(
+        Modifier.semantics { contentDescription = label },
+        padding = 16.dp,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
+    }
 }
 
 /** The plan route reports no usage, so this only points to ChatGPT settings and states no percent or reset time. */
@@ -277,10 +273,7 @@ private fun DayBars(days: List<DayUsage>) {
 
 @Composable
 private fun SwitchGroup(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape),
-    ) { content() }
+    DaisyCard(padded = false, radius = 20.dp) { Column { content() } }
 }
 
 @Composable

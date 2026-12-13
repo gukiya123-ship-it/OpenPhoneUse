@@ -65,6 +65,7 @@ import com.phoneuse.ui.theme.PuRadio
 import com.phoneuse.ui.theme.PuSwitch
 import com.phoneuse.ui.theme.pu
 import java.time.LocalTime
+import com.phoneuse.ui.theme.DaisySubBar
 
 /** Choices of the board's value rows. */
 private val BRIEFING_TIMES = listOf(6 to 30, 7 to 0, 7 to 30, 8 to 0, 8 to 30, 9 to 0).map { (h, m) -> LocalTime.of(h, m) }
@@ -105,14 +106,7 @@ fun NudgeSettingsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Proactive help", "알아서 챙기기"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Proactive help", "알아서 챙기기"), onBack)
         Column(
             Modifier
                 .weight(1f)

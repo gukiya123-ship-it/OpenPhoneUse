@@ -60,8 +60,9 @@ class DaisyBrandTest {
     }
 
     @Test fun theHubAndTheTabAreNamedAfterTheSameDaisy() {
+        // The bar says 마이 and the hub's own title is the same word: one place, one name.
         assertEquals(DaisyBrand.mineTitle(), DaisyTabs.label(MainTab.MINE))
-        assertTrue(DaisyTabs.label(MainTab.MINE).contains(DaisyBrand.name()))
+        assertTrue(DaisyTabs.label(MainTab.MINE).isNotBlank())
     }
 
     /** The app's own package keeps its identity: the rename is a label, not a new application. */

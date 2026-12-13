@@ -80,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
+import com.phoneuse.ui.theme.DaisySubBar
 
 private val CLOCK = Regex("""([01]?\d|2[0-3]):([0-5]\d)""")
 private val RADII = listOf(150, 200, 300, 500, 1000)
@@ -172,8 +173,8 @@ fun RoutineBuilderScreen(
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconBtn(PuIcons.Close, tr("Close", "닫기"), onClose)
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 12.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Close, tr("Close", "닫기"), onClose)
             Text(if (editingSaved != null) tr("Edit routine", "루틴 고치기") else tr("New routine", "새 루틴"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
             if (editingSaved != null) IconBtn(PuIcons.Trash, tr("Delete routine", "루틴 삭제"), { confirmDelete = true }) else Spacer(Modifier.width(44.dp))
         }

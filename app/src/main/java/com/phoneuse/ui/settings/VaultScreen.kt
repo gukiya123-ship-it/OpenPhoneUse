@@ -56,6 +56,8 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.vault.VaultStore
 import com.phoneuse.vault.VaultSummary
+import com.phoneuse.ui.theme.DaisySubBar
+import com.phoneuse.ui.theme.DaisyCard
 
 /**
  * Settings › 금고: the sign-ins, payment cards and named secrets Daisy fills in for the user. Everything here is
@@ -80,14 +82,7 @@ fun VaultScreen(
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Vault", "금고"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Vault", "금고"), onBack)
         Column(
             Modifier
                 .weight(1f)
@@ -188,14 +183,9 @@ fun VaultScreen(
 @Composable
 private fun GroupCard(content: @Composable () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape),
-    ) { content() }
+    DaisyCard(padded = false, radius = 20.dp) {
+        Column { content() }
+    }
 }
 
 @Composable

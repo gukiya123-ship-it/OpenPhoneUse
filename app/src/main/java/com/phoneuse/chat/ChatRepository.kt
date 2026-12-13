@@ -37,6 +37,12 @@ interface ChatRepository {
     suspend fun delete(conversationId: Long)
 
     /**
+     * 보관함: every attachment the conversations keep, newest first. Repositories that do not index attachments (the
+     * in-memory ones in tests) return nothing, so the archive opens empty instead of failing.
+     */
+    suspend fun archive(): List<ArchivedAttachment> = emptyList()
+
+    /**
      * Whether a run of this conversation ever read text the user did not write: its history may carry
      * that text, so later runs start history-tainted. False for an unknown conversation.
      */

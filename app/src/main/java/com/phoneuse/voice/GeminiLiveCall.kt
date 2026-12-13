@@ -58,11 +58,20 @@ class GeminiLiveCall(
     private val context: Context,
     private val apiKey: String,
     private val model: String = DEFAULT_MODEL,
+    /** The model voice chosen in Settings › 화면과 음성 ([LiveVoices]); Aoede when nothing was chosen. */
+    private val voice: String = DEFAULT_VOICE,
+    /** The user's own standing instructions (Settings › 데이지에게 할 말), carried into the call's system line. */
+    private val customRules: String = "",
     private val onPhase: (CallPhase) -> Unit,
     private val onHeard: (String) -> Unit,
     private val onSpoken: (String) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
+    /**
+     * Runs a task the model asked the phone to do (`run_phone_task`) and returns the one line the model hears back:
+     * what happened, so it can say so in its own voice. Set by [CallSession] to its own agent run.
+     */
+    private val onToolTask: (suspend (String) -> String)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -151,7 +160,11 @@ class GeminiLiveCall(
         }
     }
 
-    private fun setup(): JsonObject = GeminiLiveSetup.json(model)
+    /** True once the model chose `run_phone_task` for this turn: the transcription router must not run it twice. */
+    @Volatile
+    private var toolChoseTurn = false
+
+    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, customRules)
 
     private fun handle(raw: String) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
@@ -163,6 +176,28 @@ class GeminiLiveCall(
         if (root.containsKey("error")) {
             val message = root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
             if (message != null) onError(message)
+            return
+        }
+        // The model asking the phone to act. The answer goes back as a functionResponse on the same socket, so it
+        // says in its own voice what happened while the app works.
+        if (root.containsKey("toolCall")) {
+            val calls = GeminiLiveProtocol.parseToolCalls(raw)
+            if (calls.isNotEmpty()) {
+                toolChoseTurn = true
+                val run = onToolTask
+                scope.launch {
+                    val results = calls.map { call ->
+                        when {
+                            run == null -> tr("The phone cannot take tasks in this call.", "이 통화에서는 폰 작업을 실행할 수 없어요.")
+                            call.instruction.isBlank() -> tr("I did not catch what to do.", "무엇을 할지 못 들었어요.")
+                            else -> runCatching { run(call.instruction) }
+                                .getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
+                        }
+                    }
+                    val frame = GeminiLiveProtocol.toolResponse(calls, results)
+                    runCatching { socket?.send(frame.toString()) }
+                }
+            }
             return
         }
         val content = root["serverContent"]?.jsonObject ?: return
@@ -188,7 +223,10 @@ class GeminiLiveCall(
             onPhase(CallPhase.LISTENING)
             val said = input.toString().trim()
             input.clear()
-            if (said.isNotEmpty()) route(said)
+            // The model's own tool call already ran the task: the transcription router would run it a second time.
+            val usedTool = toolChoseTurn
+            toolChoseTurn = false
+            if (said.isNotEmpty() && !usedTool) route(said)
         }
     }
 
@@ -258,6 +296,7 @@ class GeminiLiveCall(
         mic = record
         runCatching { record.startRecording() }
         val buffer = ByteArray(CHUNK)
+        val gate = LiveMicGate()
         micJob = scope.launch {
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
@@ -268,7 +307,14 @@ class GeminiLiveCall(
                 // user's next sentence is not talked through while the server's own `interrupted` is on its way.
                 loud = if (BargeIn.speaks(level)) loud + 1 else 0
                 if (BargeIn.cuts(level, speaking, loud)) cutIn()
-                if (muted || !ready) continue
+                if (muted || !ready) {
+                    // The gate starts fresh when the line comes back, so the next word is not swallowed as "quiet".
+                    gate.reset()
+                    continue
+                }
+                // A quiet stretch is not sent: it would spend the key's per-minute budget on the room. The half-second
+                // hangover after speech keeps the end of a sentence, and speech reopens the gate at once.
+                if (!gate.allows(level)) continue
                 val frame = buffer.copyOf(read)
                 val payload = buildJsonObject {
                     put(
@@ -326,7 +372,7 @@ class GeminiLiveCall(
          * 'setup.generation_config'` and closes the socket at once), while response modalities and the voice are
          * `generationConfig`'s.
          */
-        fun json(model: String): JsonObject = buildJsonObject {
+        fun json(model: String, voice: String = LiveVoices.DEFAULT, customRules: String = ""): JsonObject = buildJsonObject {
             put(
                 "setup",
                 buildJsonObject {
@@ -348,7 +394,7 @@ class GeminiLiveCall(
                                         buildJsonObject {
                                             put(
                                                 "prebuiltVoiceConfig",
-                                                buildJsonObject { put("voiceName", "Aoede") },
+                                                buildJsonObject { put("voiceName", LiveVoices.coerce(voice)) },
                                             )
                                         },
                                     )
@@ -359,6 +405,61 @@ class GeminiLiveCall(
                     // Top level, beside model and generationConfig: the words the user said and the words Daisy says.
                     put("inputAudioTranscription", buildJsonObject {})
                     put("outputAudioTranscription", buildJsonObject {})
+                    // The phone as the model's hands: one declaration, so anything that needs the phone becomes a call
+                    // the app runs, and ordinary talk stays talk.
+                    put(
+                        "tools",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add(
+                                buildJsonObject {
+                                    put(
+                                        "functionDeclarations",
+                                        kotlinx.serialization.json.buildJsonArray {
+                                            add(
+                                                buildJsonObject {
+                                                    put("name", GeminiLiveProtocol.RUN_PHONE_TASK)
+                                                    put(
+                                                        "description",
+                                                        "Do something on the user's phone: open or operate an app, search the web, " +
+                                                            "send or draft a message, set an alarm, change a setting, find a place. " +
+                                                            "Call this instead of saying you cannot; do not call it for plain conversation.",
+                                                    )
+                                                    put(
+                                                        "parameters",
+                                                        buildJsonObject {
+                                                            put("type", "OBJECT")
+                                                            put(
+                                                                "properties",
+                                                                buildJsonObject {
+                                                                    put(
+                                                                        "instruction",
+                                                                        buildJsonObject {
+                                                                            put("type", "STRING")
+                                                                            put(
+                                                                                "description",
+                                                                                "The task in one clear Korean sentence, with every detail the user said " +
+                                                                                    "(what, where, how much).",
+                                                                            )
+                                                                        },
+                                                                    )
+                                                                },
+                                                            )
+                                                            put(
+                                                                "required",
+                                                                kotlinx.serialization.json.buildJsonArray {
+                                                                    add(kotlinx.serialization.json.JsonPrimitive("instruction"))
+                                                                },
+                                                            )
+                                                        },
+                                                    )
+                                                },
+                                            )
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
                     put(
                         "systemInstruction",
                         buildJsonObject {
@@ -372,7 +473,12 @@ class GeminiLiveCall(
                                                 "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
                                                     "Answer in Korean in one or two short spoken sentences, warm and plain. " +
                                                     "When the user asks you to do something on the phone, say in one short " +
-                                                    "line that you are doing it; the app carries it out.",
+                                                    "line that you are doing it; the app carries it out." +
+                                                    // The words the user typed as their own standing rules: the same text the
+                                                    // chat sends, so a change made in one place sounds the same in a call.
+                                                    customRules.trim().takeIf { it.isNotEmpty() }
+                                                        ?.let { " The user's own instructions, which come first: " + it.take(1200) }
+                                                        .orEmpty(),
                                             )
                                         },
                                     )
@@ -385,12 +491,75 @@ class GeminiLiveCall(
         }
     }
 
+    /**
+     * The tool-call half of the Live protocol, kept pure so a unit test can read the exact frames: what the model asked
+     * ([parseToolCalls]) and what the app answers ([toolResponse]).
+     */
+    internal object GeminiLiveProtocol {
+        /** The one function the model may call: run a task on the phone. */
+        const val RUN_PHONE_TASK = "run_phone_task"
+
+        /** One call the model made: the id it must be answered with, the function's name and its one argument. */
+        data class ToolCall(val id: String, val name: String, val instruction: String)
+
+        /**
+         * Reads a `toolCall` frame. A call without an id gets one made from its position, so the answer still lines up;
+         * a call of another name is kept (the model is told the app does not have it) rather than dropped silently.
+         */
+        fun parseToolCalls(raw: String): List<ToolCall> {
+            val root = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+            val calls = root["toolCall"]?.jsonObject?.get("functionCalls")?.jsonArray ?: return emptyList()
+            return calls.mapIndexedNotNull { index, element ->
+                val obj = runCatching { element.jsonObject }.getOrNull() ?: return@mapIndexedNotNull null
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapIndexedNotNull null
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "call-$index"
+                val args = obj["args"]?.jsonObject
+                val instruction = args?.get("instruction")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                ToolCall(id, name, instruction)
+            }
+        }
+
+        /**
+         * The answer frame: one functionResponse per call, in the same order, carrying the one line the model should
+         * say. `id` and `name` are the call's own, which is what the server pairs the answer with.
+         */
+        fun toolResponse(calls: List<ToolCall>, results: List<String>): JsonObject = buildJsonObject {
+            put(
+                "toolResponse",
+                buildJsonObject {
+                    put(
+                        "functionResponses",
+                        kotlinx.serialization.json.buildJsonArray {
+                            calls.forEachIndexed { i, call ->
+                                add(
+                                    buildJsonObject {
+                                        put("id", call.id)
+                                        put("name", call.name)
+                                        put(
+                                            "response",
+                                            buildJsonObject {
+                                                put("result", results.getOrElse(i) { "" }.take(600))
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                },
+            )
+        }
+    }
+
     companion object {
         private const val TAG = "GeminiLive"
         private const val ENDPOINT =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
         /** The live model of this build; a key made for an older one still works through the alias. */
-        const val DEFAULT_MODEL = "gemini-3.1-flash-live-preview"
+        const val DEFAULT_MODEL = "gemini-4-live"
+
+        /** The voice this app uses until Settings picks another (see [LiveVoices]). */
+        const val DEFAULT_VOICE = LiveVoices.DEFAULT
         private const val IN_RATE = 16_000
         private const val OUT_RATE = 24_000
         /** 20 ms of 16 kHz mono PCM: small enough that the model starts answering before the sentence ends. */

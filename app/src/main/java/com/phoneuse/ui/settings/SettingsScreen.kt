@@ -127,6 +127,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import com.phoneuse.ui.theme.DaisySubBar
 
 /** Who the app talks to the model as. */
 data class AccountInfo(
@@ -248,6 +249,7 @@ fun SettingsScreen(
     val sttModel by settings.sttModel.collectAsState(com.phoneuse.voice.SttModels.DEFAULT)
     val voicePolish by settings.voicePolish.collectAsState(SettingsStore.DEFAULT_VOICE_POLISH)
     val liveKey by settings.liveApiKey.collectAsState("")
+    val liveVoice by settings.liveVoice.collectAsState(com.phoneuse.voice.LiveVoices.DEFAULT)
     var liveDialog by remember { mutableStateOf(false) }
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
     val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
@@ -286,14 +288,7 @@ fun SettingsScreen(
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Settings", "설정"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Settings", "설정"), onBack)
 
         Column(
             Modifier
@@ -536,10 +531,27 @@ fun SettingsScreen(
                     voicePolish,
                 ) { v -> scope.launch { settings.setVoicePolish(v) } }
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+                ValueRow(
+                    tr("Real-time call voice", "실시간 통화 목소리"),
+                    com.phoneuse.voice.LiveVoices.label(liveVoice),
+                    onClick = { choice = Choice.LIVE_VOICE },
+                    sub = if (liveKey.isNotBlank()) {
+                        tr("The voice Daisy answers in on a call", "통화에서 데이지가 말하는 목소리예요")
+                    } else {
+                        tr("Used once the Gemini Live key is in", "Gemini Live 키를 넣으면 이 목소리로 말해요")
+                    },
+                )
                 SubRow(
                     tr("Gemini Live API key", "Gemini Live API 키"),
                     if (liveKey.isNotBlank()) {
-                        tr("Saved · calls answer in about half a second", "저장됨 · 통화가 0.5초대에 답해요")
+                        if (com.phoneuse.voice.LiveKeys.count(liveKey) > 1) {
+                            tr(
+                                "${com.phoneuse.voice.LiveKeys.count(liveKey)} keys · rotates when one runs out",
+                                "키 ${com.phoneuse.voice.LiveKeys.count(liveKey)}개 · 한도가 차면 다음 키로",
+                            )
+                        } else {
+                            tr("Saved · calls answer in about half a second", "저장됨 · 통화가 0.5초대에 답해요")
+                        }
                     } else {
                         tr("Optional · a Google AI Studio key turns calls real-time", "선택 · 구글 AI 스튜디오 키를 넣으면 통화가 실시간이 돼요")
                     },
@@ -792,6 +804,16 @@ fun SettingsScreen(
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
             Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
+            Choice.LIVE_VOICE -> ChoiceDialog(
+                tr("Real-time call voice", "실시간 통화 목소리"),
+                LIVE_VOICE_LABELS,
+                liveVoice,
+                close,
+                note = tr(
+                    "Each voice is Google's own for the live call; the call keeps your tone and rules from above.",
+                    "구글 실시간 통화의 목소리예요. 위에서 정한 말투와 지침은 그대로 따라요.",
+                ),
+            ) { v -> scope.launch { settings.setLiveVoice(v) } }
             Choice.STT_MODEL -> ChoiceDialog(
                 tr("AI speech model", "AI 음성 인식 모델"),
                 STT_LABELS,
@@ -1048,18 +1070,30 @@ private fun LiveKeyDialog(initial: String, onSave: (String) -> Unit, onDismiss: 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     tr(
-                        "Optional. A free key from Google AI Studio (aistudio.google.com) makes a call real-time: the model's own voice over one connection, answering in about half a second. Without it the call keeps the app's own voice and recognizer. The key is stored encrypted on this device.",
-                        "선택이에요. 구글 AI 스튜디오(aistudio.google.com)에서 무료 키를 만들면 통화가 실시간이 돼요. 한 연결로 모델 목소리가 바로 오고 0.5초대에 답해요. 키가 없으면 지금처럼 앱 자체 음성·인식으로 통화해요. 키는 기기 안에 암호화해서 저장해요.",
+                        "Optional. A free key from Google AI Studio (aistudio.google.com) makes a call real-time: the model's own voice over one connection, answering in about half a second. Without it the call keeps the app's own voice and recognizer. The key is stored encrypted on this device. Several keys may be pasted here, separated by a comma or a new line: a call moves to the next one when a key runs out of quota.",
+                        "선택이에요. 구글 AI 스튜디오(aistudio.google.com)에서 무료 키를 만들면 통화가 실시간이 돼요. 한 연결로 모델 목소리가 바로 오고 0.5초대에 답해요. 키가 없으면 지금처럼 앱 자체 음성·인식으로 통화해요. 키는 기기 안에 암호화해서 저장해요. 여러 개는 쉼표나 줄바꿈으로 구분해 넣으면, 한 키의 한도가 차면 다음 키로 이어서 통화해요.",
                     ),
                     fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
                 )
                 DialogField(
-                    if (shown) text else text.map { if (it == ' ') ' ' else '•' }.joinToString(""),
+                    if (shown) text else text.map { if (it == ' ' || it == '\n') it else '•' }.joinToString(""),
                     { text = it },
-                    "AIza…",
-                    48.dp,
-                    singleLine = true,
+                    tr("AIza… or one per line", "AIza… 또는 한 줄에 하나씩"),
+                    96.dp,
+                    singleLine = false,
                     label = tr("Gemini Live API key", "Gemini Live API 키"),
+                )
+                Text(
+                    if (com.phoneuse.voice.LiveKeys.count(text) > 1) {
+                        tr(
+                            "${com.phoneuse.voice.LiveKeys.count(text)} keys · used in this order",
+                            "키 ${com.phoneuse.voice.LiveKeys.count(text)}개 · 이 순서로 써요",
+                        )
+                    } else {
+                        tr("One key is enough to start", "키 하나면 충분해요")
+                    },
+                    fontSize = 11.5.sp,
+                    color = c.textSub,
                 )
                 Text(
                     if (shown) tr("Hide", "가리기") else tr("Show", "보기"),
@@ -2098,14 +2132,7 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
     Column(modifier.fillMaxSize().background(c.bg)) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Phone permissions", "폰 권한"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Phone permissions", "폰 권한"), onBack)
         Column(
             Modifier
                 .weight(1f)
@@ -2114,18 +2141,18 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
         ) {
             val missingNow = current.filter { !it.granted }
             PuButton(
-                if (missingNow.isEmpty()) tr("All permissions are on", "모든 권한이 켜져 있어요")
-                else tr("Turn on all permissions at once", "모든 권한 한 번에 켜기"),
+                if (missingNow.isEmpty()) tr("Everything is allowed · limits are off", "모든 권한이 켜져 있고 제한도 꺼져 있어요")
+                else tr("Allow everything and lift every limit", "모든 권한·제한 한 번에 풀기"),
                 {
                     if (missingNow.isEmpty()) return@PuButton
                     granting = true
                     scope.launch {
-                        val still = Permissions.grantAll(context)
+                        val still = Permissions.releaseAll(context)
                         granting = false
                         current = Permissions.check(context)
                         val shell = com.phoneuse.virtual.ShellAccess.isShellUser()
                         when {
-                            still == null -> Toast.makeText(context, tr("All permissions turned on", "모든 권한을 켰어요"), Toast.LENGTH_SHORT).show()
+                            still == null -> Toast.makeText(context, tr("All permissions on · every limit lifted", "권한을 모두 켜고 제한도 모두 풀었어요"), Toast.LENGTH_SHORT).show()
                             shell -> {
                                 Toast.makeText(
                                     context,
@@ -2151,8 +2178,8 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
             )
             Text(
                 tr(
-                    "With the app's own wireless-debugging connection every switch is turned on at once. Without it, the missing Settings pages open one after another, with the accessibility notice first.",
-                    "앱 자체 무선 디버깅 연결이 있으면 모든 스위치를 한 번에 켜요. 없으면 꺼진 설정 화면을 차례대로 열어 드려요(접근성 고지가 먼저예요).",
+                    "With the app's own wireless-debugging connection every switch is turned on at once, and the app's own limits (send/payment confirmation, AI safety hold, a paused plan) are put back to off. Without it, the missing Settings pages open one after another, with the accessibility notice first.",
+                    "앱 자체 무선 디버깅 연결이 있으면 모든 스위치를 한 번에 켜고, 앱 안의 제한(보내기·결제 확인, AI 안전 검사, 멈춘 요금제)도 모두 꺼요. 없으면 꺼진 설정 화면을 차례대로 열어 드려요(접근성 고지가 먼저예요).",
                 ),
                 Modifier.padding(horizontal = 4.dp),
                 fontSize = 12.5.sp,

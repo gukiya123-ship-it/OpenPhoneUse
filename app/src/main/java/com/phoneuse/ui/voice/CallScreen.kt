@@ -1,9 +1,15 @@
 package com.phoneuse.ui.voice
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.i18n.tr
+import com.phoneuse.ui.theme.DaisyAvatar
+import com.phoneuse.ui.theme.DaisyCard
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
@@ -52,10 +61,9 @@ import com.phoneuse.voice.CallState
 import com.phoneuse.voice.VoiceModel
 
 /**
- * The call, full screen: the orb that swells with the user's voice, what the user just said, what Daisy is saying,
- * the voice being used (and the model's download when the first call is still fetching it) and two buttons —
- * the microphone and the end of the call. The whole screen is a call, so it is drawn in the app's own colours over
- * everything else; the assistant's answer is read aloud, and the text here is the same answer to read along.
+ * The call, full screen: the daisy at the centre breathing with the voice, one line of what the call is doing, the
+ * words that were said and the words coming back as live captions, and three round controls along the bottom — the
+ * microphone, the speaker and the end. Everything else stays off the screen, because a call is one thing at a time.
  */
 @Composable
 fun CallScreen(
@@ -68,33 +76,45 @@ fun CallScreen(
     onMinimize: (() -> Unit)? = null,
     /** Try the voice model's download again after it failed (the reason line is the tap target). */
     onRetryModel: (() -> Unit)? = null,
+    /** Switch between the speaker and the earpiece. */
+    onSpeaker: (() -> Unit)? = null,
 ) {
     val c = pu
     val speaking = state.phase == CallPhase.SPEAKING
-    val thinking = state.phase == CallPhase.THINKING
+    val listening = state.phase == CallPhase.LISTENING && !state.muted
     val halo by animateFloatAsState(
-        if (state.phase == CallPhase.LISTENING && !state.muted) 1f + 0.25f * state.level else if (speaking) 1.12f else 1f,
+        if (listening) 1f + 0.22f * state.level else if (speaking) 1.1f else 1f,
         spring(stiffness = Spring.StiffnessMediumLow),
         label = "callHalo",
     )
     val haloColor by animateColorAsState(
         when {
             state.muted -> c.inputBorder
-            speaking -> c.accent
+            speaking -> c.accent.copy(alpha = 0.32f)
             state.phase == CallPhase.ERROR -> c.dangerSoft
-            else -> c.accentBorder
+            else -> c.accentSoft
         },
         label = "callHaloColor",
     )
+    // A slow pulse behind the daisy while the call is thinking, so the screen never looks frozen.
+    val pulse = rememberInfiniteTransition(label = "callPulse")
+    val ring by pulse.animateFloat(
+        initialValue = 0.94f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "ring",
+    )
+
     Column(
         modifier
             .fillMaxSize()
             .background(c.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // The one line at the top: with whom, and how this call is carried.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("On a call with Daisy", "데이지와 통화 중"),
@@ -104,47 +124,73 @@ fun CallScreen(
                 color = c.textSub,
                 maxLines = 1,
             )
-            Text(
-                state.tts.ifEmpty { tr("Connecting", "연결 중") },
-                fontSize = 12.5.sp,
-                color = c.textSub,
-                maxLines = 1,
-            )
+            if (state.live) {
+                Text(
+                    tr("Live", "실시간"),
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(c.accentSoft)
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = c.accentText,
+                )
+            }
             if (state.phase != CallPhase.ERROR && onMinimize != null) {
                 Spacer(Modifier.width(4.dp))
                 IconBtn(PuIcons.ChevronDown, tr("Fold the call and keep talking", "통화는 두고 화면만 접기"), onMinimize, tint = c.textSub, iconSize = 20.dp)
             }
         }
+
         Spacer(Modifier.weight(1f))
-        Box(Modifier.size(150.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(150.dp).scale(halo).clip(CircleShape).background(haloColor))
+
+        // The daisy itself, which is the call: still when the line is quiet, leaning petal by petal while it speaks,
+        // swelling a little with the user's voice while it listens.
+        Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
             Box(
-                Modifier.size(118.dp).clip(CircleShape).background(c.primary),
+                Modifier
+                    .size(176.dp)
+                    .scale(if (state.phase == CallPhase.THINKING) ring else 1f)
+                    .clip(CircleShape)
+                    .background(haloColor.copy(alpha = if (speaking) 0.55f else 1f)),
+            )
+            Box(
+                Modifier.size(132.dp).scale(halo).clip(CircleShape).background(c.surface),
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    thinking -> CircularProgressIndicator(Modifier.size(34.dp), color = c.onPrimary, strokeWidth = 2.5.dp)
-                    state.phase == CallPhase.ERROR -> Icon(PuIcons.Alert, null, tint = c.onPrimary, modifier = Modifier.size(40.dp))
-                    state.muted -> Icon(PuIcons.Mic, null, tint = c.onPrimary, modifier = Modifier.size(40.dp))
-                    else -> VoiceWave(
-                        level = if (speaking) 0.8f else if (state.phase == CallPhase.LISTENING) state.level else 0f,
-                        color = c.onPrimary,
-                        modifier = Modifier.size(64.dp, 40.dp),
-                        bars = 11,
+                    state.phase == CallPhase.ERROR -> Icon(PuIcons.Alert, null, tint = c.danger, modifier = Modifier.size(40.dp))
+                    state.phase == CallPhase.THINKING -> CircularProgressIndicator(Modifier.size(34.dp), color = c.accentText, strokeWidth = 2.5.dp)
+                    else -> DaisyAvatar(size = 96.dp)
+                }
+            }
+            if (state.phase == CallPhase.LISTENING || speaking) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VoiceWave(
+                        level = if (speaking) 0.8f else if (listening) state.level else 0f,
+                        color = if (state.muted) c.textSub else c.accent,
+                        modifier = Modifier.size(88.dp, 20.dp),
+                        bars = 13,
                     )
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
+
+        Spacer(Modifier.height(18.dp))
         Text(
             phaseLine(state),
             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            fontSize = 17.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (state.phase == CallPhase.ERROR) c.accentText else c.text,
+            fontSize = 19.sp,
+            lineHeight = 25.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            color = if (state.phase == CallPhase.ERROR) c.danger else c.text,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         val retry = (model as? VoiceModel.Failed)?.let { onRetryModel }
         Text(
             modelLine(model, state.tts),
@@ -164,59 +210,60 @@ fun CallScreen(
                         Modifier
                     },
                 ),
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             color = if (model is VoiceModel.Failed) c.accentText else c.textSub,
             textAlign = TextAlign.Center,
             maxLines = 3,
         )
-        Spacer(Modifier.height(18.dp))
-        Column(
-            Modifier
-                .widthIn(max = 560.dp)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(c.surface)
-                .border(1.dp, c.line, RoundedCornerShape(20.dp))
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val said = state.heard
-            Text(
-                tr("You", "나"),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = c.textSub,
-            )
-            Text(
-                said.ifEmpty { tr("Say anything — I answer as soon as you stop.", "하고 싶은 말을 하세요. 말이 끝나면 바로 답해요.") },
-                fontSize = 14.5.sp,
-                lineHeight = 20.sp,
-                color = if (said.isEmpty()) c.textSub else c.text,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (state.reply.isNotEmpty()) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
+
+        Spacer(Modifier.height(16.dp))
+
+        // The captions: what was said, in the user's own words, and the answer as it is spoken.
+        DaisyCard(padding = 14.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("You", "나"), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.textSub)
+                    Spacer(Modifier.weight(1f))
+                    if (state.phase == CallPhase.ERROR && onMinimize != null) {
+                        // nothing: the error line is above
+                    }
+                }
                 Text(
-                    tr("Daisy", "데이지"),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.accentText,
-                )
-                Text(
-                    state.reply,
+                    state.heard.ifEmpty { tr("Say anything — I answer as soon as you stop.", "하고 싶은 말을 하세요. 말이 끝나면 바로 답해요.") },
                     fontSize = 14.5.sp,
                     lineHeight = 20.sp,
-                    color = c.text,
-                    maxLines = 5,
+                    color = if (state.heard.isEmpty()) c.textSub else c.text,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (state.reply.isNotEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("Daisy", "데이지"), Modifier.weight(1f), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.accentText)
+                        if (speaking) {
+                            VoiceWave(level = 0.7f, color = c.accent, modifier = Modifier.size(40.dp, 12.dp), bars = 5)
+                        }
+                    }
+                    Text(
+                        state.reply,
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        fontSize = 14.5.sp,
+                        lineHeight = 20.sp,
+                        color = c.text,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
+
         Spacer(Modifier.weight(1f))
+
+        // The controls: three circles, the end at the middle where the thumb lands, all the same size.
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
+            Modifier.fillMaxWidth().widthIn(max = 420.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (state.phase == CallPhase.ERROR) {
@@ -225,19 +272,26 @@ fun CallScreen(
                 CallButton(
                     if (state.muted) tr("Unmute", "마이크 켜기") else tr("Mute", "음소거"),
                     PuIcons.Mic,
-                    if (state.muted) c.accent else c.text,
-                    if (state.muted) c.accentBorder else c.sunken,
+                    if (state.muted) c.accentText else c.text,
+                    if (state.muted) c.accentSoft else c.sunken,
                     onMute,
                 )
-                Spacer(Modifier.width(40.dp))
-                CallButton(tr("End call", "통화 종료"), PuIcons.Phone, c.danger, c.dangerSoft, onEnd)
+                CallButton(
+                    if (state.speaker) tr("Earpiece", "수화부") else tr("Speaker", "스피커"),
+                    PuIcons.Phone,
+                    if (state.speaker) c.accentText else c.text,
+                    if (state.speaker) c.accentSoft else c.sunken,
+                    onSpeaker ?: {},
+                    enabled = onSpeaker != null,
+                )
+                CallButton(tr("End call", "통화 종료"), PuIcons.Close, c.onPrimary, c.danger, onEnd)
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
-/** The one line under the orb: what the call is doing, in the user's words. */
+/** The one line under the daisy: what the call is doing, in the user's words. */
 private fun phaseLine(state: CallState): String = when (state.phase) {
     CallPhase.STARTING -> tr("Opening the microphone…", "마이크를 여는 중…")
     CallPhase.LISTENING ->
@@ -262,22 +316,30 @@ private fun modelLine(model: VoiceModel, tts: String): String = when (model) {
     VoiceModel.Missing -> tr("Supertonic 3 voice starts on the first call", "Supertonic 3 음성은 첫 통화에서 준비돼요")
 }
 
+/** One round control: 68dp, its icon, and its name under it — the same shape for every control on the call. */
 @Composable
-private fun CallButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, background: Color, onClick: () -> Unit) {
+private fun CallButton(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    background: Color,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
     val c = pu
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             Modifier
-                .size(64.dp)
+                .size(68.dp)
                 .clip(CircleShape)
-                .background(background)
-                .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+                .background(if (enabled) background else c.sunken)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
+            Icon(icon, null, tint = if (enabled) tint else c.textSub, modifier = Modifier.size(27.dp))
         }
-        Text(label, fontSize = 12.sp, color = c.textSub, maxLines = 1)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.textSub, maxLines = 1)
     }
 }
 
@@ -293,6 +355,7 @@ fun CallPill(
     onEnd: () -> Unit,
     modifier: Modifier = Modifier,
     onStop: () -> Unit = {},
+    onOpen: (() -> Unit)? = null,
 ) {
     if (!state.active) return
     val c = pu
@@ -314,32 +377,38 @@ fun CallPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(Modifier.padding(start = 6.dp, end = 4.dp)) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .then(if (onOpen != null) Modifier.clickable(role = Role.Button, onClickLabel = tr("Open the call", "통화 화면 열기"), onClick = onOpen) else Modifier)
+                .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             VoiceWave(
                 level = if (state.phase == CallPhase.LISTENING) state.level else if (state.phase == CallPhase.SPEAKING) 0.7f else 0f,
                 color = if (state.muted) c.textSub else c.accent,
                 modifier = Modifier.size(26.dp, 16.dp),
                 bars = 6,
             )
-        }
-        Column(Modifier.padding(end = 4.dp)) {
-            Text(
-                if (state.live) tr("$line · Live", "$line · 실시간") else line,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (state.muted) c.textSub else c.accentText,
-                maxLines = 1,
-            )
-            if (words.isNotEmpty()) {
+            Column(Modifier.padding(start = 6.dp, end = 2.dp)) {
                 Text(
-                    words,
+                    if (state.live) tr("$line · Live", "$line · 실시간") else line,
                     fontSize = 11.sp,
                     lineHeight = 13.sp,
-                    color = c.text2,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.muted) c.textSub else c.accentText,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
+                if (words.isNotEmpty()) {
+                    Text(
+                        words,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        color = c.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         IconBtn(

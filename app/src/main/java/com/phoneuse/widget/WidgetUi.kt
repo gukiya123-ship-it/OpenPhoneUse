@@ -50,16 +50,16 @@ import java.util.Locale
  * Light and dark follow the system.
  */
 object WidgetTheme {
-    private val ACCENT = Color(0xFF00CEC8)
+    private val ACCENT = Color(0xFF45C4C0)
 
     private val light = lightColorScheme(
         primary = ACCENT, onPrimary = Color(0xFF04302F),
-        primaryContainer = Color(0xFFE4F8F7), onPrimaryContainer = Color(0xFF00706C),
+        primaryContainer = Color(0xFFE8F8F7), onPrimaryContainer = Color(0xFF1B8A86),
         secondary = Color(0xFF5E6B74), onSecondary = Color.White,
         secondaryContainer = Color(0xFFEDF2F4), onSecondaryContainer = Color(0xFF0C1418),
         // One accent only: tertiary repeats it so nothing falls back to Material's default purple.
         tertiary = ACCENT, onTertiary = Color(0xFF04302F),
-        tertiaryContainer = Color(0xFFE4F8F7), onTertiaryContainer = Color(0xFF00706C),
+        tertiaryContainer = Color(0xFFE8F8F7), onTertiaryContainer = Color(0xFF1B8A86),
         background = Color(0xFFFFFFFF), onBackground = Color(0xFF171816),
         surface = Color(0xFFFFFFFF), onSurface = Color(0xFF171816),
         surfaceVariant = Color(0xFFF2F6F7), onSurfaceVariant = Color(0xFF5E6B74),

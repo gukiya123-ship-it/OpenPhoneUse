@@ -276,6 +276,10 @@
         <receiver
             android:name=".routine.ReminderReceiver"
             android:exported="false" />
+        <!-- In-app update: the system's answer to a PackageInstaller session (installed, declined, failed). -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
         <!-- Settings "오늘 요약 받기": the daily summary alarm. -->
         <receiver
             android:name=".app.DailySummaryReceiver"

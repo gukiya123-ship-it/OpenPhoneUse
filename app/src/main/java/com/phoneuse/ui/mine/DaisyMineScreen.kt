@@ -1,17 +1,14 @@
 package com.phoneuse.ui.mine
 
-import com.phoneuse.i18n.tr
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,18 +28,25 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.phoneuse.i18n.tr
 import com.phoneuse.ui.theme.DaisyAvatar
+import com.phoneuse.ui.theme.DaisyBadge
 import com.phoneuse.ui.theme.DaisyBrand
+import com.phoneuse.ui.theme.DaisyCard
+import com.phoneuse.ui.theme.DaisyRow
+import com.phoneuse.ui.theme.DaisySectionLabel
+import com.phoneuse.ui.theme.DaisyStyle
+import com.phoneuse.ui.theme.DaisyTopBar
 import com.phoneuse.ui.theme.FastTag
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
+import com.phoneuse.ui.theme.RoundGlassButton
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.usage.TokenStore
 import com.phoneuse.usage.TokenSummary
@@ -96,17 +100,17 @@ object DaisyStatus {
 
     fun allOn(checks: List<DaisyCheck>): Boolean = checks.isNotEmpty() && checks.all { it.on }
 
-    /** "2/3 켜짐" — the one line above the rows. */
+    /** \"2/3 켜짐\" — the one line above the rows. */
     fun summary(checks: List<DaisyCheck>): String =
         tr("${onCount(checks)} of ${checks.size} on", "${checks.size}개 중 ${onCount(checks)}개 켜짐")
 
     /** The rows to offer first: the ones that are off. */
     fun needsAttention(checks: List<DaisyCheck>): List<DaisyCheck> = checks.filter { !it.on }
 
-    /** A count with its noun: "12 saved", or the Korean counter right after the number ("12개"). */
+    /** A count with its noun: \"12 saved\", or the Korean counter right after the number (\"12개\"). */
     fun count(n: Int, en: String, ko: String): String = tr("$n $en", "$n$ko")
 
-    /** "3개 중 1개" for the routines line (how many are switched on). */
+    /** \"3개 중 1개\" for the routines line (how many are switched on). */
     fun onOf(on: Int, all: Int): String = tr("$on of $all on", "${all}개 중 ${on}개 켜짐")
 
     /** The assistant row: whether this app is the phone's default digital assistant. */
@@ -135,15 +139,15 @@ object DaisyStatus {
         tr("Google, Notion, MCP servers", "Google, Notion, MCP 서버")
     }
 
-    /** The model line: the name the app is set to, plus "빠름" when fast mode is on. */
+    /** The model line: the name the app is set to, plus \"빠름\" when fast mode is on. */
     fun modelLine(model: String, fast: Boolean): String =
         model.ifBlank { tr("Automatic", "자동") } + if (fast) " · " + tr("Fast", "빠름") else ""
 }
 
 /**
- * Board 나의 데이지: the avatar and the model, the three things the phone must allow, what Daisy keeps for the user
- * (memories, routines, scheduled tasks, vault items), and the app's own version and settings. Every row goes
- * somewhere; nothing here is only a number on a card.
+ * 마이: today's use at the top, then the daisy itself and the model it answers with, the three things the phone must
+ * allow, and one grouped list of everything the user can open — profile, connections, vault, memory, routines,
+ * notifications, display and voice, help. Every row goes somewhere; nothing here is only a number on a card.
  */
 @Composable
 fun DaisyMineScreen(
@@ -160,7 +164,7 @@ fun DaisyMineScreen(
     /** What each model call cost; the hub shows today's call count and tokens. */
     tokens: TokenStore,
     onFix: (DaisyCheckKey) -> Unit,
-    /** "한 번에 켜기": turns every missing switch on through the app's own ADB connection. */
+    /** \"한 번에 켜기\": turns every missing switch on through the app's own ADB connection. */
     onGrantAll: () -> Unit,
     onOpenAssistant: () -> Unit,
     onOpenVault: () -> Unit,
@@ -176,234 +180,306 @@ fun DaisyMineScreen(
     /** The routes saved for one tap: the hub is where the user looks for what Daisy has learned to do. */
     macros: List<com.phoneuse.macro.Macro> = emptyList(),
     onMacro: (com.phoneuse.macro.Macro) -> Unit = {},
+    /** 알림 설정 (proactive nudges, summaries, quiet hours). */
+    onOpenNudges: (() -> Unit)? = null,
+    /** 보관함: the files and photos the chats kept. */
+    onOpenArchive: (() -> Unit)? = null,
 ) {
     val tokenVersion by tokens.version.collectAsState()
     val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.summary() }
     val c = pu
     LazyColumn(
-        modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "topbar") {
-            com.phoneuse.ui.theme.DaisyTopBar(
+            DaisyTopBar(
                 onLeft = onMenu,
                 leftLabel = tr("Menu", "메뉴"),
-                right = {
-                    com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Gear, tr("Settings", "설정"), onOpenSettings)
-                },
+                right = { RoundGlassButton(PuIcons.Gear, tr("Settings", "설정"), onOpenSettings) },
             )
         }
-        if (macros.isNotEmpty()) {
-            item(key = "macros-title") {
-                SectionLabel(tr("ONE TAP", "원탭 실행"))
-            }
-            items(macros.take(4), key = { "macro:" + it.id }) { macro ->
-                Card {
-                    Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { onMacro(macro) }
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        com.phoneuse.ui.theme.AppIconTile(macro.packageName, macro.appLabel.ifBlank { macro.title }, size = 36.dp)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text("⚡ " + macro.shortTitle(22), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (macro.runs > 0) tr("${macro.runs} runs · no AI call", "${macro.runs}번 실행 · AI 없이") else tr("One tap, no AI call", "AI 없이 원탭"),
-                                fontSize = 11.5.sp, color = c.textSub,
-                            )
-                        }
-                        Text(tr("Run", "실행"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+        item(key = "title") {
+            Text(
+                tr("Me", "마이"),
+                Modifier.padding(start = 4.dp, top = 2.dp),
+                fontSize = 24.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                color = c.text,
+            )
+        }
+
+        // Today, at a glance: what was asked, what it used, and one tap for the detail.
+        item(key = "usage") {
+            DaisyCard(onClick = onOpenTokens) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr("Today", "오늘"),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.textSub,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (usage.todayCalls <= 0) tr("Nothing used yet", "아직 쓴 기록이 없어요") else tr("${usage.todayCalls} requests", "${usage.todayCalls}번 요청"),
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            color = c.text,
+                        )
+                        Text(
+                            DaisyStatus.usageLine(usage.todayCalls, usage.todayInput + usage.todayOutput),
+                            fontSize = 12.sp,
+                            color = c.textSub,
+                        )
                     }
+                    if (usage.todayCalls > 0) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(tokenCount(usage.todayInput), style = MonoStyle, fontSize = 12.sp, color = c.accentText, fontWeight = FontWeight.SemiBold)
+                            Text(tr("in", "입력"), fontSize = 10.5.sp, color = c.textSub)
+                            Spacer(Modifier.height(2.dp))
+                            Text(tokenCount(usage.todayOutput), style = MonoStyle, fontSize = 12.sp, color = c.text2, fontWeight = FontWeight.SemiBold)
+                            Text(tr("out", "출력"), fontSize = 10.5.sp, color = c.textSub)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(16.dp))
                 }
             }
         }
+
+        // Who answers, in what voice, with which model: the one card that changes the daisy itself.
         item(key = "profile") {
-            Card {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DaisyAvatar(size = 56.dp)
+            DaisyCard(onClick = onOpenModel) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DaisyAvatar(size = 54.dp)
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Text(
-                            DaisyBrand.name(),
-                            fontSize = 22.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.4).sp,
-                            color = c.text,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                DaisyBrand.name(),
+                                fontSize = 20.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp,
+                                color = c.text,
+                            )
+                            if (fast) {
+                                Spacer(Modifier.width(6.dp))
+                                FastTag()
+                            }
+                        }
                         Text(DaisyBrand.tagline(), fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub)
+                        Text(
+                            DaisyStatus.modelLine(model, fast),
+                            fontSize = 12.sp,
+                            color = c.accentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button, onClick = onOpenModel)
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(PuIcons.Bolt, null, tint = c.accentText, modifier = Modifier.size(16.dp))
-                    Text(
-                        tr("Model", "모델"),
-                        Modifier.padding(start = 8.dp),
-                        fontSize = 13.sp,
-                        color = c.textSub,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        DaisyStatus.modelLine(model, fast),
-                        Modifier.weight(1f),
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (fast) FastTag(Modifier.padding(end = 6.dp))
                     Text(tr("Change", "변경"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
                 }
             }
         }
 
         item(key = "status") {
-            Card {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            tr("Ready to work", "일할 준비"),
-                            Modifier.weight(1f),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = c.text,
+            DaisyCard(padding = 16.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tr("Ready to work", "일할 준비"),
+                        Modifier.weight(1f),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.text,
+                    )
+                    DaisyBadge(
+                        DaisyStatus.summary(checks),
+                        tone = if (DaisyStatus.allOn(checks)) "accent" else "danger",
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                for (check in checks) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(9.dp).clip(CircleShape)
+                                .background(if (check.on) c.primary else c.switchOff),
                         )
-                        Text(
-                            DaisyStatus.summary(checks),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (DaisyStatus.allOn(checks)) c.accentText else c.textSub,
-                        )
-                    }
-                    for (check in checks) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Button, onClick = { onFix(check.key) })
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(if (check.on) c.primary else c.switchOff),
-                            )
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(check.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
-                                Text(check.detail, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(check.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
+                            Text(check.detail, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (!check.on) {
                             Text(
-                                if (check.on) tr("On", "켜짐") else tr("Turn on", "켜기"),
-                                fontSize = 12.5.sp,
+                                tr("Turn on", "켜기"),
+                                Modifier
+                                    .clip(RoundedCornerShape(DaisyStyle.Pill))
+                                    .background(c.accentSoft)
+                                    .clickable(role = Role.Button, onClick = { onFix(check.key) })
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (check.on) c.textSub else c.accentText,
+                                color = c.accentText,
                             )
+                        } else {
+                            Text(tr("On", "켜짐"), fontSize = 12.sp, color = c.textSub)
                         }
                     }
-                    if (DaisyStatus.needsAttention(checks).isNotEmpty()) {
-                        Text(
-                            tr("Turn everything on at once", "한 번에 켜기"),
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 42.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(c.accentSoft)
-                                .clickable(role = Role.Button, onClickLabel = tr("Allow everything Daisy needs", "데이지에게 필요한 권한을 한 번에 허용"), onClick = onGrantAll)
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = c.accentText,
-                        )
-                    }
                 }
-            }
-        }
-
-        item(key = "counts-label") { SectionLabel(tr("What Daisy keeps", "데이지가 기억하는 것")) }
-        item(key = "counts") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CountCard(
-                        PuIcons.Daisy,
-                        tr("Memories", "기억"),
-                        DaisyStatus.count(counts.memories, "saved", "개"),
-                        Modifier.weight(1f).fillMaxHeight(),
-                        onOpenMemory,
-                    )
-                    CountCard(
-                        PuIcons.Bolt,
-                        tr("Routines", "루틴"),
-                        DaisyStatus.onOf(counts.routinesOn, counts.routines),
-                        Modifier.weight(1f).fillMaxHeight(),
-                        onOpenRoutines,
+                if (DaisyStatus.needsAttention(checks).isNotEmpty()) {
+                    Text(
+                        tr("Allow everything · lift every limit", "권한·제한 모두 풀기"),
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(c.accentSoft)
+                            .clickable(role = Role.Button, onClick = onGrantAll)
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.accentText,
                     )
                 }
             }
         }
 
-        item(key = "links-label") { SectionLabel(tr("Connections and records", "연결과 기록")) }
-        item(key = "links") {
-            Card {
-                Column {
-                    LinkRow(
-                        PuIcons.Phone,
-                        tr("Default assistant", "기본 어시스턴트"),
-                        DaisyStatus.assistantLine(assistantHeld),
-                        onOpenAssistant,
-                    )
-                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
-                    LinkRow(
-                        PuIcons.Step,
-                        tr("Connectors", "커넥터"),
-                        DaisyStatus.connectorsLine(connectorsSummary),
-                        onOpenConnectors,
-                    )
-                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
-                    LinkRow(
-                        PuIcons.Lock,
-                        tr("Vault", "금고"),
-                        DaisyStatus.vaultLine(vaultCount),
-                        onOpenVault,
-                    )
-                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
-                    LinkRow(
-                        PuIcons.Lines,
-                        tr("Token usage", "토큰 사용량"),
-                        DaisyStatus.usageLine(usage.todayCalls, usage.todayInput + usage.todayOutput),
-                        onOpenTokens,
+        if (macros.isNotEmpty()) {
+            item(key = "macros-label") { DaisySectionLabel(tr("One tap", "원탭 실행")) }
+            items(macros.take(4), key = { "macro:" + it.id }) { macro ->
+                DaisyRow(
+                    title = "⚡ " + macro.shortTitle(22),
+                    detail = if (macro.runs > 0) tr("${macro.runs} runs · no AI call", "${macro.runs}번 실행 · AI 없이") else tr("One tap, no AI call", "AI 없이 원탭"),
+                    icon = PuIcons.Bolt,
+                    onClick = { onMacro(macro) },
+                    value = tr("Run", "실행"),
+                )
+            }
+        }
+
+        item(key = "account-label") { DaisySectionLabel(tr("My account", "내 정보")) }
+        item(key = "account") {
+            DaisyCard(padded = false, radius = 18.dp) {
+                DaisyRow(
+                    tr("Daisy profile", "데이지 프로필"),
+                    tr("Name, look, tone, voice and model", "이름·외형·말투·음성·모델"),
+                    icon = PuIcons.Daisy,
+                    onClick = onOpenModel,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Default assistant", "기본 어시스턴트"),
+                    DaisyStatus.assistantLine(assistantHeld),
+                    icon = PuIcons.Phone,
+                    onClick = onOpenAssistant,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Settings", "설정"),
+                    tr("Model, API key, theme, permissions, updates", "모델·API 키·테마·권한·업데이트"),
+                    icon = PuIcons.Gear,
+                    onClick = onOpenSettings,
+                )
+            }
+        }
+
+        item(key = "connect-label") { DaisySectionLabel(tr("Connections", "연결")) }
+        item(key = "connect") {
+            DaisyCard(padded = false, radius = 18.dp) {
+                DaisyRow(
+                    tr("Connectors", "커넥터"),
+                    DaisyStatus.connectorsLine(connectorsSummary),
+                    icon = PuIcons.Step,
+                    onClick = onOpenConnectors,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Vault", "금고"),
+                    DaisyStatus.vaultLine(vaultCount),
+                    icon = PuIcons.Lock,
+                    onClick = onOpenVault,
+                )
+                if (onOpenArchive != null) {
+                    RowDivider()
+                    DaisyRow(
+                        tr("Archive", "보관함"),
+                        tr("Files and photos from the chats", "대화에서 오간 파일과 사진"),
+                        icon = PuIcons.Folder,
+                        onClick = onOpenArchive,
                     )
                 }
             }
         }
 
-        item(key = "rows") {
-            Card {
-                Column {
-                    LinkRow(
-                        PuIcons.Gear,
-                        tr("Settings", "설정"),
-                        tr("Model, API key, theme, permissions, updates", "모델, API 키, 테마, 권한, 업데이트"),
-                        onOpenSettings,
+        item(key = "keeps-label") { DaisySectionLabel(tr("What Daisy keeps", "데이지가 기억하는 것")) }
+        item(key = "keeps") {
+            DaisyCard(padded = false, radius = 18.dp) {
+                DaisyRow(
+                    tr("Memory", "기억"),
+                    DaisyStatus.count(counts.memories, "saved", "개"),
+                    icon = PuIcons.Lines,
+                    onClick = onOpenMemory,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Routines and automations", "루틴 & 자동화"),
+                    DaisyStatus.onOf(counts.routinesOn, counts.routines),
+                    icon = PuIcons.Bolt,
+                    onClick = onOpenRoutines,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Token usage", "토큰 사용량"),
+                    DaisyStatus.usageLine(usage.todayCalls, usage.todayInput + usage.todayOutput),
+                    icon = PuIcons.Lines,
+                    onClick = onOpenTokens,
+                )
+            }
+        }
+
+        item(key = "app-label") { DaisySectionLabel(tr("App", "앱")) }
+        item(key = "app") {
+            DaisyCard(padded = false, radius = 18.dp) {
+                if (onOpenNudges != null) {
+                    DaisyRow(
+                        tr("Notifications", "알림 설정"),
+                        tr("What Daisy tells you first, and when it stays quiet", "무엇을 먼저 알려줄지, 언제 조용할지"),
+                        icon = PuIcons.Phone,
+                        onClick = onOpenNudges,
                     )
-                    Box(Modifier.fillMaxWidth().padding(start = 52.dp).height(1.dp).background(c.lineSoft))
-                    LinkRow(
-                        PuIcons.Plus,
-                        tr("App update", "앱 업데이트"),
-                        "v$versionName",
-                        onOpenUpdate,
-                    )
+                    RowDivider()
                 }
+                DaisyRow(
+                    tr("Display and voice", "화면 및 음성"),
+                    tr("Theme, text size, voice and the call voice", "테마·글자 크기·음성·통화 목소리"),
+                    icon = PuIcons.Screen,
+                    onClick = onOpenSettings,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("App update", "앱 업데이트"),
+                    tr("Version $versionName", "버전 $versionName"),
+                    icon = PuIcons.Plus,
+                    onClick = onOpenUpdate,
+                )
+                RowDivider()
+                DaisyRow(
+                    tr("Help and licences", "도움말"),
+                    tr("What leaves the phone, open-source licences", "폰을 떠나는 정보, 오픈소스 라이선스"),
+                    icon = PuIcons.Question,
+                    onClick = onOpenSettings,
+                )
             }
         }
 
@@ -419,71 +495,8 @@ fun DaisyMineScreen(
     }
 }
 
+/** The hairline between two rows of a group, starting after the icon as on every other list. */
 @Composable
-private fun SectionLabel(text: String) {
-    Text(
-        text,
-        Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.3.sp,
-        color = pu.textSub,
-    )
-}
-
-/** The hub's one card shape: a surface with a hairline, as on the home screen. */
-@Composable
-private fun Card(content: @Composable () -> Unit) {
-    val c = pu
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .shadow(8.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape),
-    ) { content() }
-}
-
-/** One of the four counts: an icon, its name, and how many. */
-@Composable
-private fun CountCard(icon: ImageVector, label: String, value: String, modifier: Modifier, onClick: () -> Unit) {
-    val c = pu
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier
-            .heightIn(min = 82.dp)
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, c.line, shape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(icon, null, tint = c.accentText, modifier = Modifier.size(17.dp))
-        Text(label, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, style = MonoStyle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
-    }
-}
-
-/** A settings-style row that goes somewhere. */
-@Composable
-private fun LinkRow(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
-    val c = pu
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, tint = c.text2, modifier = Modifier.size(17.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
-            Text(detail, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(16.dp))
-    }
+private fun RowDivider() {
+    Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(1.dp).background(pu.lineSoft))
 }

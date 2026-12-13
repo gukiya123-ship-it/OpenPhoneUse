@@ -1,6 +1,5 @@
 package com.phoneuse.ui.chat
 
-import com.phoneuse.i18n.tr
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -24,6 +24,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,26 +39,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.chat.Conversation
+import com.phoneuse.i18n.tr
 import com.phoneuse.ui.MainTab
+import com.phoneuse.ui.theme.DaisyAvatar
 import com.phoneuse.ui.theme.DaisyBrand
-import com.phoneuse.ui.theme.DaisyLogo
+import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import java.time.ZoneId
 
 /**
- * The Drawer board: app name + 새 대화, conversations grouped by day, settings with the sign-in line.
+ * The menu board: who Daisy is and a search over the chats at the top, the four places of the app, the things that
+ * wait for the user (routines and a call), then the conversations grouped by day, and settings at the bottom.
  * Long-press a conversation to delete it.
+ *
+ * [onSearch] narrows the conversation list as the user types; the search field keeps its own text, so the list can be
+ * filtered without a second screen.
  */
 @Composable
 fun DrawerContent(
@@ -67,74 +81,108 @@ fun DrawerContent(
     onDelete: (Long) -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    /** The board's "루틴 n" tool button; [routinesOn] is how many are switched on. */
+    /** The 예약·할 일 row; [routinesOn] is how many routines are switched on. */
     onRoutines: (() -> Unit)? = null,
     routinesOn: Int = 0,
-    /** The four places the app is entered from: 채팅, 아이디어, 나의 데이지, 설정 (there is no Space tab). */
+    /** The four places the app is entered from: 채팅, 둘러보기, 보관함, 마이. */
     onTab: ((MainTab) -> Unit)? = null,
     currentTab: MainTab? = null,
+    /** 통화 기록: the last call in one line, and a tap that starts (or returns to) a call. */
+    onCall: (() -> Unit)? = null,
+    callLine: String = "",
 ) {
     val c = pu
     var confirmDelete by remember { mutableStateOf<Conversation?>(null) }
+    var query by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
     val now = remember(conversations) { System.currentTimeMillis() }
     val zone = remember { ZoneId.systemDefault() }
-    val groups = remember(conversations, now) { groupConversations(conversations, now, zone) }
+    val filtered = remember(conversations, query) {
+        val q = query.trim()
+        if (q.isEmpty()) conversations else conversations.filter {
+            it.title.contains(q, ignoreCase = true)
+        }
+    }
+    val groups = remember(filtered, now) { groupConversations(filtered, now, zone) }
 
-    Column(modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars)) {
+    Column(modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars).background(c.surface)) {
+        // Who this is, and one tap to start something new.
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                DaisyLogo(size = 26.dp, description = null)
-                Spacer(Modifier.width(9.dp))
-                Column {
-                    Text(
-                        DaisyBrand.drawerTitle(),
-                        fontSize = 17.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp,
-                        color = c.text,
-                    )
-                    Text(DaisyBrand.drawerSubtitle(), fontSize = 10.5.sp, lineHeight = 13.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            DaisyAvatar(size = 40.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    DaisyBrand.name(),
+                    fontSize = 16.5.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    color = c.text,
+                )
+                Text(
+                    DaisyBrand.tagline(),
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
+                    color = c.textSub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            val pill = RoundedCornerShape(20.dp)
-            Row(
-                Modifier
-                    .height(40.dp)
-                    .clip(pill)
-                    .background(c.accentSoft)
-                    .border(1.dp, c.accentBorder, pill)
-                    .clickable(role = Role.Button, onClick = onNewChat)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(PuIcons.Plus, null, tint = c.accentText, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(tr("New chat", "새 대화"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+            IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat, tint = c.accentText)
+        }
+
+        // 대화 검색: the field filters the list under it as it is typed.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .height(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(c.sunken)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(PuIcons.Search, null, tint = c.textSub, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(tr("Search chats", "대화 검색"), fontSize = 13.5.sp, color = c.textSub)
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.5.sp, color = c.text),
+                    cursorBrush = SolidColor(c.accentText),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconBtn(PuIcons.Close, tr("Clear the search", "검색 지우기"), { query = "" }, tint = c.textSub, iconSize = 15.dp, size = 28.dp)
             }
         }
 
-
         if (onTab != null) {
-            // The same four places as the bottom bar and the settings entry, in one quiet list: the drawer is the map
-            // of the app, not only a history of chats.
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp)) {
+            // The four places, in the bar's own order, in one quiet list: the drawer is the map of the app.
+            Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                 val entries = listOf(
                     Triple(MainTab.CHAT, PuIcons.Chat, tr("Chat", "채팅")),
-                    Triple(MainTab.EXPLORE, PuIcons.Compass, tr("Ideas", "아이디어")),
-                    Triple(MainTab.MINE, PuIcons.Daisy, tr("My Daisy", "나의 데이지")),
+                    Triple(MainTab.EXPLORE, PuIcons.Compass, tr("Explore", "둘러보기")),
+                    Triple(MainTab.ARCHIVE, PuIcons.Folder, tr("Archive", "보관함")),
+                    Triple(MainTab.MINE, PuIcons.Daisy, tr("Me", "마이")),
                 )
                 for ((tab, icon, label) in entries) {
                     val on = tab == (currentTab ?: MainTab.CHAT)
-                    val shape = RoundedCornerShape(14.dp)
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(shape)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .background(if (on) c.accentSoft else Color.Transparent)
                             .clickable(role = Role.Button) { onTab(tab) }
                             .padding(horizontal = 12.dp),
@@ -142,45 +190,52 @@ fun DrawerContent(
                     ) {
                         Icon(icon, null, tint = if (on) c.accentText else c.textSub, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(label, Modifier.weight(1f), fontSize = 14.5.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, color = if (on) c.accentText else c.text)
+                        Text(
+                            label,
+                            Modifier.weight(1f),
+                            fontSize = 14.5.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (on) c.accentText else c.text,
+                        )
+                        if (on) Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(c.accent))
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(c.lineSoft))
         }
 
-        if (onRoutines != null) {
-            val tool = RoundedCornerShape(14.dp)
-            Row(
-                Modifier
-                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 4.dp)
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(tool)
-                    .background(c.sunken)
-                    .border(1.dp, c.line, tool)
-                    .clickable(role = Role.Button, onClick = onRoutines)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(tr("Routines", "루틴"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
-                Text("$routinesOn", fontSize = 13.sp, color = c.textSub, style = com.phoneuse.ui.theme.MonoStyle)
+        // What waits for the user: the routines that run on their own, and the last call.
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            if (onRoutines != null) {
+                DrawerAction(PuIcons.Bolt, tr("Routines and plans", "예약·할 일"), if (routinesOn > 0) tr("$routinesOn on", "${routinesOn}개 켜짐") else "", onRoutines)
+            }
+            if (onCall != null) {
+                DrawerAction(PuIcons.Phone, tr("Call", "통화"), callLine, onCall)
             }
         }
 
         if (groups.isEmpty()) {
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
-                Text(tr("No chats yet", "아직 대화가 없어요"), fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Text(
+                    if (query.isNotEmpty()) tr("No chat matches that", "그 검색과 맞는 대화가 없어요") else tr("No chats yet", "아직 대화가 없어요"),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.text,
+                )
                 Spacer(Modifier.height(4.dp))
-                Text(tr("Chats pile up here once you ask for something.", "할 일을 말하면 여기에 쌓여요."), fontSize = 13.sp, color = c.textSub)
+                Text(
+                    if (query.isNotEmpty()) tr("Try another word.", "다른 낱말로 찾아보세요.") else tr("Chats pile up here once you ask for something.", "할 일을 말하면 여기에 쌓여요."),
+                    fontSize = 13.sp,
+                    color = c.textSub,
+                )
             }
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                 for ((label, list) in groups) {
                     item(key = "sec-$label") {
                         Text(
                             label,
-                            Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
+                            Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.4.sp,
@@ -200,19 +255,16 @@ fun DrawerContent(
             }
         }
 
-        // The bottom of the menu: settings pinned to the left corner, where a thumb reaches it, and the signed-in
-        // account's line beside it.
+        // The floor of the menu: settings where a thumb reaches, and the signed-in account's line beside it.
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.lineSoft))
         Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 16.dp),
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val shape = RoundedCornerShape(14.dp)
             Row(
                 Modifier
-                    .height(46.dp)
+                    .height(44.dp)
                     .clip(shape)
                     .background(c.accentSoft)
                     .border(1.dp, c.accentBorder, shape)
@@ -250,6 +302,33 @@ fun DrawerContent(
     }
 }
 
+/** One row of the drawer's own shortcuts (routines, a call): an icon, a name and a quiet value on the right. */
+@Composable
+private fun DrawerAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    val c = pu
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = c.accentText, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(title, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
+        if (value.isNotEmpty()) {
+            Text(value, fontSize = 12.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConversationRow(conv: Conversation, selected: Boolean, time: String, onClick: () -> Unit, onLongClick: () -> Unit) {
@@ -258,8 +337,8 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(13.dp))
             .background(if (selected) c.accentSoft else Color.Transparent)
             .combinedClickable(
                 onClick = onClick,
@@ -269,20 +348,20 @@ private fun ConversationRow(conv: Conversation, selected: Boolean, time: String,
                     onLongClick()
                 },
             )
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             conv.title.ifBlank { tr("New chat", "새 대화") },
             Modifier.weight(1f),
-            fontSize = 14.5.sp,
+            fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) c.text else c.text2,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.width(8.dp))
-        Text(time, style = MonoStyle, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.textSub)
+        Text(time, style = MonoStyle, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = c.textSub)
     }
 }
 

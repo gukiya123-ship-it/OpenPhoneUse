@@ -114,6 +114,42 @@ class SqliteChatRepository(private val helper: ChatDb, private val attachmentsDi
         }
     }
 
+    /**
+     * 보관함: every attachment the conversations keep, newest first. The message's attachments are stored as one JSON
+     * array per row, so the join reads them here and flattens them; a row whose JSON does not parse contributes nothing.
+     */
+    override suspend fun archive(): List<ArchivedAttachment> = withContext(Dispatchers.IO) {
+        helper.readableDatabase.rawQuery(
+            "SELECT m.id, m.conversation_id, c.title, m.created_at, m.attachments_json " +
+                "FROM messages m JOIN conversations c ON c.id = m.conversation_id " +
+                "WHERE m.attachments_json IS NOT NULL ORDER BY m.created_at DESC, m.id DESC",
+            null,
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val messageId = c.getLong(0)
+                    val conversationId = c.getLong(1)
+                    val title = c.getString(2) ?: ""
+                    val at = c.getLong(3)
+                    for (a in AttachmentsColumn.decode(c.getString(4))) {
+                        add(
+                            ArchivedAttachment(
+                                id = "$messageId:${a.id}",
+                                conversationId = conversationId,
+                                conversationTitle = title,
+                                at = at,
+                                kind = a.kind,
+                                name = a.name,
+                                file = a.file,
+                                preview = a.text?.trim()?.takeIf { it.isNotEmpty() }?.replace(Regex("\\s+"), " ")?.take(120),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     override suspend fun delete(conversationId: Long) {
         // One transaction: the conversation and its messages go together; their files go once the rows are gone.
         val files = write { db ->

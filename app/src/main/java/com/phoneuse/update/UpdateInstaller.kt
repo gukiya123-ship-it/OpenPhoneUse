@@ -4,7 +4,9 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.app.PendingIntent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
@@ -164,24 +166,73 @@ object UpdateInstaller {
     /**
      * Opens the system installer on [file]; false when the phone has nothing that can install an APK.
      *
-     * The URI goes in three ways on purpose. The data URI is what the system installer reads; the clip data is what
+     * Three ways, strongest first:
+     *  1. `PackageInstaller`: a session the app writes the APK into, committed with a [android.app.PendingIntent]. The
+     *     system shows its own "설치?" dialog for the file it already holds, so an installer app never opens empty
+     *     ("0 files selected") and the round trip through a content URI is skipped entirely.
+     *  2. `ACTION_INSTALL_PACKAGE` with the [FileProvider] URI, as data, clip data and EXTRA_STREAM. This is the path
+     *     the system installer reads for a plain APK.
+     *  3. `ACTION_VIEW`, the oldest contract, for a phone whose package installer refused the session.
+     *
+     * The URI goes in three ways on purpose: the data URI is what the system installer reads, the clip data is what
      * an installer app ("Install with Options" and the like) reads the incoming file from, and without it the screen
      * opens with "0 files selected"; EXTRA_STREAM is the older contract for the same thing.
      */
     fun openInstaller(context: Context, file: File): Boolean {
-        val uri = FileProvider.getUriForFile(context, authority(context), file)
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, APK_TYPE)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        intent.clipData = ClipData.newRawUri(file.name, uri)
-        intent.putExtra(Intent.EXTRA_STREAM, uri)
-        return try {
+        if (installWithSession(context, file)) return true
+        val uri = runCatching { FileProvider.getUriForFile(context, authority(context), file) }.getOrNull() ?: return false
+        val clip = ClipData.newUri(context.contentResolver, file.name, uri)
+        fun launch(intent: Intent): Boolean = try {
             context.startActivity(intent)
             true
         } catch (e: ActivityNotFoundException) {
             false
         }
+        val install = Intent(Intent.ACTION_INSTALL_PACKAGE)
+            .setData(uri)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, false)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        install.clipData = clip
+        if (launch(install)) return true
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, APK_TYPE)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        view.clipData = clip
+        return launch(view)
     }
+
+    /**
+     * The system's own install flow for an APK the app already has: a `PackageInstaller` session, the file written
+     * into it, and a `PendingIntent` that opens the confirm dialog. False when the session cannot be opened (no
+     * "install unknown apps" permission, a phone that refuses sessions), so [openInstaller] can fall back.
+     */
+    private fun installWithSession(context: Context, file: File): Boolean = runCatching {
+        if (!canInstall(context)) return false
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setSize(file.length())
+        }
+        val id = installer.createSession(params)
+        installer.openSession(id).use { session ->
+            file.inputStream().use { input ->
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    input.copyTo(out, 64 * 1024)
+                    session.fsync(out)
+                }
+            }
+            val result = Intent(context, UpdateInstallReceiver::class.java)
+                .setAction(UpdateInstallReceiver.ACTION_INSTALLED)
+                .putExtra(UpdateInstallReceiver.EXTRA_SESSION, id)
+            // Mutable on Android 12+: the system fills in the status; immutable is all older versions need.
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+            val pending = PendingIntent.getBroadcast(context, id, result, flags)
+            session.commit(pending.intentSender)
+        }
+        true
+    }.getOrDefault(false)
 
     private fun signers(pm: PackageManager, packageName: String): Set<String> = runCatching {
         val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)

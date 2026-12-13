@@ -215,7 +215,10 @@ private fun sharePhotos(context: Context, uris: List<String>) {
         Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(photos))
     }
     send.type = "image/*"
-    send.clipData = ClipData.newRawUri(null, photos[0]).also { clip -> photos.drop(1).forEach { clip.addItem(ClipData.Item(it)) } }
+    // A content URI, not a bare one: the receiving app gets a grant it can actually read (a raw Uri carries none, so
+    // some apps opened the share with nothing attached). The rest of the photos ride in the same clip.
+    send.clipData = ClipData.newUri(context.contentResolver, null, photos[0])
+        .also { clip -> photos.drop(1).forEach { clip.addItem(ClipData.Item(it)) } }
     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     start(context, Intent.createChooser(send, tr("Send photos", "사진 보내기")).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 }

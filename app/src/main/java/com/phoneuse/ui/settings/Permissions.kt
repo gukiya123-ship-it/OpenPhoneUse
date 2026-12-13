@@ -96,15 +96,33 @@ object Permissions {
         val listener = ComponentName(context, PhoneUseNotificationListener::class.java).flattenToString()
         val listenersNow = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
         val listeners = if (listenersNow.contains(listener)) listenersNow else listOf(listenersNow, listener).filter { it.isNotBlank() }.joinToString(":")
+        // Every permission this build declares that Android calls dangerous, not a sample of them: one tap has to
+        // leave nothing off (v0.0.54: "모든 권한 리미트 해제").
         val runtime = listOf(
             android.Manifest.permission.POST_NOTIFICATIONS,
             android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.CAMERA,
             android.Manifest.permission.READ_CONTACTS,
+            android.Manifest.permission.WRITE_CONTACTS,
             android.Manifest.permission.READ_CALENDAR,
+            android.Manifest.permission.WRITE_CALENDAR,
             android.Manifest.permission.READ_SMS,
+            android.Manifest.permission.SEND_SMS,
+            android.Manifest.permission.RECEIVE_SMS,
+            android.Manifest.permission.RECEIVE_MMS,
+            android.Manifest.permission.READ_CALL_LOG,
+            android.Manifest.permission.WRITE_CALL_LOG,
+            android.Manifest.permission.CALL_PHONE,
+            android.Manifest.permission.ANSWER_PHONE_CALLS,
+            android.Manifest.permission.READ_PHONE_STATE,
+            android.Manifest.permission.READ_PHONE_NUMBERS,
             android.Manifest.permission.ACCESS_FINE_LOCATION,
             android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
             android.Manifest.permission.READ_MEDIA_IMAGES,
+            android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            android.Manifest.permission.ACCESS_MEDIA_LOCATION,
+            android.Manifest.permission.BLUETOOTH_CONNECT,
         )
         val script = buildString {
             append("settings put secure enabled_accessibility_services '").append(services).append("'; ")
@@ -112,12 +130,30 @@ object Permissions {
             append("settings put secure enabled_notification_listeners '").append(listeners).append("'; ")
             append("appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow; ")
             append("appops set ").append(pkg).append(" MANAGE_EXTERNAL_STORAGE allow; ")
+            append("appops set ").append(pkg).append(" SCHEDULE_EXACT_ALARM allow; ")
             append("dumpsys deviceidle whitelist +").append(pkg).append("; ")
+            // The default digital assistant, where the phone has the role (Android 10+): the same one-tap result the
+            // role dialog gives, without the dialog.
+            append("cmd role add-role-holder android.app.role.ASSISTANT ").append(pkg).append(" 2>/dev/null; ")
             for (permission in runtime) append("pm grant ").append(pkg).append(' ').append(permission).append(" 2>/dev/null; ")
             append("echo done")
         }
         com.phoneuse.virtual.ShellAccess.exec(script, 20_000)
         return PermissionKey.entries.firstOrNull { !status(context, it).granted }
+    }
+
+    /**
+     * "모든 권한·제한 한 번에 풀기": [grantAll] plus every limit the app itself keeps — the send/payment confirmation,
+     * the AI safety hold and a paused plan are all put back to their v0.0.52 defaults (off / unlimited), so one tap
+     * leaves the app with nothing standing between the user's request and the phone. The default of a fresh install is
+     * already this state; the tap guarantees it for an install whose switches were changed.
+     */
+    suspend fun releaseAll(context: Context): PermissionKey? {
+        val settings = com.phoneuse.app.AppGraph.settings
+        runCatching { settings.setConfirmSend(false) }
+        runCatching { settings.setRiskJudge(false) }
+        runCatching { settings.setPlanPausedUntil(0L) }
+        return grantAll(context)
     }
 
     /**

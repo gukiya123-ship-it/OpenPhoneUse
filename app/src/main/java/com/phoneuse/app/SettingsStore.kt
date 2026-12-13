@@ -8,12 +8,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
 import com.phoneuse.agent.ScreenshotMode
 import com.phoneuse.security.KeystoreSecretBox
 import com.phoneuse.security.SecretBox
+import com.phoneuse.voice.LiveVoices
 import com.phoneuse.voice.SttModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -260,6 +262,11 @@ class SettingsStore internal constructor(
      */
     val liveApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_LIVE) ?: "" }
 
+    /** The Live keys as a list: one key, or several for rotation (see [com.phoneuse.voice.LiveKeys]). */
+    val liveKeys: Flow<List<String>> = store.data.map { prefs ->
+        com.phoneuse.voice.LiveKeys.parse(openStored(prefs, KEY_LIVE) ?: "")
+    }
+
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
     /**
      * Settings "데이지에게 할 말": the owner's own standing rules for how Daisy behaves, in his words, put into every
@@ -353,6 +360,26 @@ class SettingsStore internal constructor(
             it[FLOATING_X] = (x.coerceIn(0f, 1f) * SPOT_SCALE).roundToInt()
             it[FLOATING_Y] = (y.coerceIn(0f, 1f) * SPOT_SCALE).roundToInt()
         }
+    }
+
+    /**
+     * 보관함 › 둘러보기에서 지운 카드. The ideas are built from the app's own catalogue, so "지우기" remembers the
+     * ids the user put away instead of deleting anything: the card stops appearing and comes back if the id is removed.
+     */
+    val hiddenIdeas: Flow<Set<String>> = store.data.map { prefs -> prefs[HIDDEN_IDEAS] ?: emptySet() }
+
+    suspend fun setHiddenIdeas(ids: Set<String>) {
+        store.edit { it[HIDDEN_IDEAS] = ids }
+    }
+
+    /** 화면과 음성 › 실시간 통화 목소리: the Gemini Live voice's name, one of [LiveVoices]. */
+    val liveVoice: Flow<String> = store.data.map { prefs ->
+        prefs[LIVE_VOICE]?.takeIf { it in LiveVoices.names } ?: LiveVoices.DEFAULT
+    }
+
+    suspend fun setLiveVoice(name: String) {
+        val v = name.takeIf { it in LiveVoices.names } ?: LiveVoices.DEFAULT
+        store.edit { it[LIVE_VOICE] = v }
     }
 
     /** Settings "오늘 요약 받기": minute of the day for the daily digest notification; -1 = off. */
@@ -611,7 +638,10 @@ class SettingsStore internal constructor(
     }
 
     suspend fun setLiveApiKey(v: String) {
-        writeSecret(KEY_LIVE, cleanKey(v).ifEmpty { null })
+        // Several keys may be pasted at once (comma or newline apart); they are kept one per line so the order is the
+        // rotation order, and a single key reads back exactly as it was typed (without the whitespace a copy brings).
+        val keys = com.phoneuse.voice.LiveKeys.parse(v)
+        writeSecret(KEY_LIVE, keys.joinToString("\n").ifEmpty { null })
     }
 
     suspend fun setPersonalization(v: Personalization) {
@@ -857,6 +887,10 @@ class SettingsStore internal constructor(
         private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
         private val FLOATING_Y = intPreferencesKey("floating_button_y")
+        /** 둘러보기에서 지운 카드의 id (see [hiddenIdeas]). */
+        private val HIDDEN_IDEAS = stringSetPreferencesKey("hidden_ideas")
+        /** 실시간 통화 목소리 (see [liveVoice]). */
+        private val LIVE_VOICE = stringPreferencesKey("live_voice")
 
         /** Stored places are fractions of the usable screen in 1/10000 steps (DataStore has no float key). */
         private const val SPOT_SCALE = 10_000

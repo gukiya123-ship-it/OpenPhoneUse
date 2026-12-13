@@ -16,8 +16,9 @@ class DrawerContentTest {
     private val source: String by lazy { file("src/main/java/com/phoneuse/ui/chat/DrawerContent.kt").readText() }
 
     @Test fun theMenuOpensWithTheDaisy() {
-        assertTrue(source.contains("DaisyLogo("))
-        assertTrue(source.contains("DaisyBrand.drawerTitle()"))
+        assertTrue(source.contains("DaisyAvatar("))
+        assertTrue(source.contains("DaisyBrand.name()"))
+        assertTrue(source.contains("DaisyBrand.tagline()"))
         // The menu no longer says the old name anywhere.
         assertFalse(source.contains("OpenPhoneUse"))
         assertFalse(source.contains("\"폰유즈\""))

@@ -492,20 +492,26 @@ class AgentLoop(
             // What this step needs (see StepEffort): ordinary work at MEDIUM, recovery and a planned start at HIGH,
             // the step after a payment or send at MAX; all inside what the provider takes ([StepEffort.clamp]).
             // A LOW run keeps its speed until it is really blocked (two failures or two still screens in a row).
+            // A mechanical step that came back OK onto a short screen needs no thought to act on (v0.0.54): this is
+            // the one kind of step that never pays for deep reasoning, whatever the setting or an earlier raise.
+            val simpleStep = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
+                SimpleStep.of(lastTool, lastOutput, current)
+            // A scroll through a plain list is the plainest step there is: no thinking at all.
+            val trivialStep = lastTool == "scroll" && simpleStep
             val wanted = StepEffort.of(
                 effort, planning = step == 1 && harness?.plan != null,
                 recovering = consecutiveFailures > 0 || unchanged > 0 || restarts > 0 || resumes > 0,
                 complex = message.length >= TaskComplexity.LONG_CHARS, risky = executor.takeRisk() != null,
                 blocked = StepEffort.blocked(consecutiveFailures, unchanged),
-                // A mechanical step that came back OK onto a short screen needs no thought to act on.
-                simple = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
-                    SimpleStep.of(lastTool, lastOutput, current),
-                // A scroll through a plain list is the plainest step there is: no thinking at all.
-                trivial = lastTool == "scroll" && consecutiveFailures == 0 && unchanged == 0 &&
-                    SimpleStep.of(lastTool, lastOutput, current),
+                simple = simpleStep,
+                trivial = trivialStep,
             )
-            // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest.
-            val stepEffort = StepEffort.clamp(effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted, effortCap)
+            // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest —
+            // except on an obvious step, which stays fast so the deep level is spent where a decision is.
+            val stepEffort = StepEffort.clamp(
+                if (simpleStep) wanted else effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted,
+                effortCap,
+            )
             stepModel = clientForLevel?.let { factory ->
                 clients.getOrPut(stepEffort) {
                     try {
@@ -769,8 +775,10 @@ class AgentLoop(
                     }
                     if (raised != null) {
                         activeModel = raised
-                        // The raised level is the floor from here on, so a per-step client never drops below it.
-                        effortFloor = EffortPolicy.raise(effort)
+                        // The raised level is the floor from here on, so a per-step client never drops below it. It is
+                        // one step above what this step used, not above the run's setting: a MAX setting with a single
+                        // risky step would otherwise pin every later step at MAX.
+                        effortFloor = EffortPolicy.raise(stepEffort)
                     }
                 }
                 if (failedStep && consecutiveFailures >= EffortPolicy.FAILURES && onStuck != null && stepPackage != null &&

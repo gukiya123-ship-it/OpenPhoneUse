@@ -75,6 +75,7 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
+import com.phoneuse.ui.theme.DaisySubBar
 
 /**
  * Texts and prompts of the digest screen; pure so they can be tested. Prompts name an item by its group and
@@ -160,14 +161,7 @@ fun DigestScreen(onBack: () -> Unit, onPrompt: (String) -> Boolean, resumeTick: 
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Notification summary", "알림 요약"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Notification summary", "알림 요약"), onBack)
         Column(
             Modifier
                 .weight(1f)

@@ -249,6 +249,23 @@ fun UpdateCard(
                 }
             }
 
+            // A build with the owner's keys compiled in: the automatic updater stays out of its way, and the card says
+            // why, so a public (keyless) release can never replace it by itself.
+            com.phoneuse.update.UpdateChannel.personalNote(com.phoneuse.i18n.Lang.korean)?.let { note ->
+                Text(
+                    note,
+                    Modifier
+                        .padding(top = 10.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.accentSoft)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = c.accentText,
+                )
+            }
+
             // The one switch: off means an update is only installed when this button is pressed.
             Row(
                 Modifier.padding(top = 8.dp).fillMaxWidth(),

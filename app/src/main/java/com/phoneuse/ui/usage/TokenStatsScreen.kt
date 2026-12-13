@@ -53,6 +53,7 @@ import com.phoneuse.usage.TokenStore
 import com.phoneuse.usage.TokenSummary
 import com.phoneuse.usage.tokenCount
 import kotlinx.coroutines.launch
+import com.phoneuse.ui.theme.DaisySubBar
 
 /**
  * Settings › 토큰 통계: what each model call cost, kept on the phone only. Today's use, all of it so far, how much of
@@ -77,14 +78,7 @@ fun TokenStatsScreen(
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Token usage", "토큰 통계"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Token usage", "토큰 사용량"), onBack)
         Column(
             Modifier
                 .weight(1f)

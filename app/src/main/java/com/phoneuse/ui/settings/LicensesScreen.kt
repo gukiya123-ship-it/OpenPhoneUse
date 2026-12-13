@@ -48,6 +48,8 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.phoneuse.ui.theme.DaisySubBar
+import com.phoneuse.ui.theme.DaisyCard
 
 /**
  * "오픈소스 라이선스" (Settings → 정보): the libraries bundled in this build, grouped into sections with a line
@@ -217,18 +219,18 @@ private fun LicenseDetail(lib: LicensedLibrary, notices: LicenseNotices, onBack:
 
 @Composable
 private fun PageHeader(title: String, onBack: () -> Unit, subtitle: String = "") {
-    Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = pu.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MonoStyle, fontSize = 11.sp, color = pu.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+    Column {
+        DaisySubBar(title, onBack)
+        if (subtitle.isNotEmpty()) {
+            Text(
+                subtitle,
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                style = MonoStyle,
+                fontSize = 11.sp,
+                color = pu.textSub,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
         }
-        Spacer(Modifier.width(44.dp))
     }
 }
 
@@ -278,8 +280,7 @@ private fun LibraryRow(lib: LicensedLibrary, licenses: String, first: Boolean, o
 // Same look as the Settings groups, which are private to that file.
 @Composable
 private fun LicenseGroup(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape), content = content)
+    DaisyCard(padded = false, radius = 20.dp) { Column { content() } }
 }
 
 @Composable

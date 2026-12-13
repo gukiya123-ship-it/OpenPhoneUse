@@ -67,6 +67,8 @@ data class CallState(
     val muted: Boolean = false,
     /** "Supertonic 3" or the phone's own voice, once something has been said. */
     val tts: String = "",
+    /** True while the answer comes out of the speaker rather than the earpiece (the default for a call). */
+    val speaker: Boolean = true,
     /** True while this call runs over the Gemini Live API (the model's own voice, a half-second turn). */
     val live: Boolean = false,
     val error: String? = null,
@@ -134,6 +136,10 @@ object CallSession {
     @Volatile
     private var appContext: Context? = null
 
+    /** When the running call started, for the one line of call history the menu shows. */
+    @Volatile
+    private var startedAt: Long = 0L
+
     /**
      * True once the user has talked over the reply being read: the sentences still queued are dropped, not spoken
      * after the sentence they interrupted. Set by the microphone's barge-in, reset when a new reply starts.
@@ -154,6 +160,7 @@ object CallSession {
         scope = s
         active = true
         muted = false
+        startedAt = System.currentTimeMillis()
         _state.value = CallState(phase = CallPhase.STARTING)
         SupertonicVoices.sync(app)
         job = s.launch {
@@ -182,6 +189,16 @@ object CallSession {
         _state.update { it.copy(muted = muted) }
     }
 
+    /**
+     * Routes the call's sound between the speaker and the earpiece; the reply playing now follows at once.
+     */
+    fun toggleSpeaker() {
+        if (!active) return
+        val on = !_state.value.speaker
+        ear?.setSpeaker(on)
+        _state.update { it.copy(speaker = on) }
+    }
+
     /** Stops the reply being spoken (the bar's 정지 button); the call keeps listening. */
     fun stopSpeaking() {
         voice?.stop()
@@ -192,6 +209,13 @@ object CallSession {
 
     /** Ends the call now: the microphone closes, the sound stops, nothing else is sent. */
     fun stop() {
+        // The history keeps calls that actually ran; a call that never started is not written.
+        if (active && startedAt > 0) {
+            val seconds = ((System.currentTimeMillis() - startedAt) / 1000).toInt()
+            val entry = CallEntry(startedAt, seconds.coerceAtLeast(0), _state.value.live)
+            appContext?.let { ctx -> runCatching { CallLog.add(ctx, entry) } }
+            startedAt = 0L
+        }
         val scope = scope
         job?.cancel()
         job = null
@@ -358,21 +382,54 @@ object CallSession {
      * the recognised words straight from the stream; a sentence that asks for something on the phone is handed to the
      * agent and the call stays open, so the user hears Daisy say it is doing it while the app works.
      *
+     * [rawKeys] is everything the settings field holds: one key, or several. A key that is out of quota (or cannot open
+     * the socket at all) passes the call to the next one, so a free key's limit does not end the real-time voice while
+     * another key is left. Only when every key has been tried does the call fall back to the app's own voice.
+     *
      * True when the Live call was up and is over (the user ended it, or it dropped after it had been working). False
-     * when the socket never became ready — a refused key, a model this key cannot run, no network — and the caller
-     * carries on with the app's own voice instead of leaving a dead line (v0.0.52).
+     * when no key could bring the socket up — and the caller carries on with the app's own voice instead of leaving a
+     * dead line (v0.0.52).
      */
-    private suspend fun runLive(key: String): Boolean {
-        val context = appContext ?: return false
+    private suspend fun runLive(rawKeys: String): Boolean {
+        val keys = LiveKeys.parse(rawKeys)
+        if (keys.isEmpty()) return false
+        for ((index, key) in keys.withIndex()) {
+            if (!currentCoroutineContext().isActive) return false
+            when (val attempt = runLiveOnce(key)) {
+                LiveAttempt.ENDED -> return true
+                LiveAttempt.QUOTA -> {
+                    // The next key picks the call up; the error stays off screen, because the call has not failed.
+                    if (index == keys.lastIndex) return false
+                    _state.update { it.copy(live = true, phase = CallPhase.STARTING, error = null) }
+                }
+                LiveAttempt.FAILED -> {
+                    if (index == keys.lastIndex) return false
+                }
+            }
+            delay(300)
+        }
+        return false
+    }
+
+    /** What one key's Live attempt came to, for [runLive]'s rotation. */
+    private enum class LiveAttempt { ENDED, QUOTA, FAILED }
+
+    /** One key's socket, start to end: whether it came up, why it failed, and how the call ended. */
+    private suspend fun runLiveOnce(key: String): LiveAttempt {
+        val context = appContext ?: return LiveAttempt.FAILED
         _state.value = CallState(phase = CallPhase.STARTING, live = true)
         // Set by the first LISTENING (the server's setupComplete) or by an error before it.
         val up = CompletableDeferred<Boolean>()
         // Set when the Live call ends after it was working (a dropped socket): the loop below has to stop so the
         // microphone and the audio track are released, even though `fail` already put the error on screen.
         val ended = CompletableDeferred<Unit>()
+        // The server's own words for the failure, so a quota error can be told from a refused key.
+        val lastError = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val call = GeminiLiveCall(
             context = context,
             apiKey = key,
+            voice = runCatching { AppGraph.settings.liveVoice.first() }.getOrDefault(LiveVoices.DEFAULT),
+            customRules = runCatching { AppGraph.settings.customRules.first() }.getOrDefault(""),
             onPhase = { phase ->
                 _state.update { it.copy(phase = phase) }
                 if (phase == CallPhase.LISTENING) up.complete(true)
@@ -381,8 +438,10 @@ object CallSession {
             onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
             onError = { message ->
+                lastError.set(message)
                 if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
             },
+            onToolTask = { instruction -> runPhoneTask(instruction) },
         )
         liveCall = call
         call.start()
@@ -392,7 +451,7 @@ object CallSession {
             if (liveCall === call) liveCall = null
             // Back to the app's own voice: the call is not over, only this way of running it is.
             _state.update { it.copy(live = false, phase = CallPhase.STARTING, error = null) }
-            return false
+            return if (LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.FAILED
         }
         try {
             // Until the user ends the call (the job is cancelled) or the socket drops after it was up.
@@ -401,7 +460,42 @@ object CallSession {
             call.close()
             if (liveCall === call) liveCall = null
         }
-        return true
+        // A call that was up and then hit a quota error may continue on the next key; any other ending is the end.
+        return if (lastError.get() != null && LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.ENDED
+    }
+
+    /**
+     * A task the live model asked the phone to do (`run_phone_task`): it goes to the same agent the chat uses, in the
+     * conversation the call is in, and the model hears back one line about what happened. The call stays open, so the
+     * model can say it is doing it and then say how it went.
+     *
+     * Long tasks do not hold the socket: the wait for the run is capped, and a run still going after that answers
+     * "still working" so the voice keeps talking instead of going silent for a minute.
+     */
+    private suspend fun runPhoneTask(instruction: String): String {
+        val text = instruction.trim()
+        if (text.isEmpty()) return tr("There was nothing to do.", "할 일이 비어 있었어요.")
+        val conversation = conversationNow()
+        _state.update { it.copy(heard = text) }
+        val sent = runCatching { AppGraph.runner.sendOrSteer(conversation, text, Source.APP) }.getOrDefault(false)
+        if (!sent) return tr("The phone is busy with another task.", "폰이 다른 작업 중이라 지금은 할 수 없어요.")
+        val deadline = System.currentTimeMillis() + TOOL_WAIT_MS
+        while (System.currentTimeMillis() < deadline && currentCoroutineContext().isActive) {
+            if (!AppGraph.runner.running.value) break
+            delay(CONVERSATION_POLL_MS)
+        }
+        if (AppGraph.runner.running.value) {
+            return tr("It is still working on that.", "아직 하고 있어요.")
+        }
+        // The reply is stored a moment after the run ends; read the newest one for the model to summarise.
+        delay(250)
+        val id = conversation ?: AppGraph.runner.activeConversation.value
+        val answer = id?.let { cid ->
+            runCatching {
+                AppGraph.chats.messages(cid).first().lastOrNull { it.role == MessageRole.ASSISTANT }?.text
+            }.getOrNull()
+        }.orEmpty().trim()
+        return answer.take(400).ifEmpty { tr("Done.", "했어요.") }
     }
 
     /** The conversation a spoken instruction belongs to: the run's own, else the chat the user is looking at. */
@@ -682,6 +776,9 @@ object CallSession {
 
     /** A reply longer than this is read to its first sentence end; a call is not an audiobook. */
     private const val SPOKEN_MAX = 700
+
+    /** How long the live model's phone task may run before the answer back is "still working". */
+    private const val TOOL_WAIT_MS = 20_000L
 
     private val NUMBER_WORDS = listOf("1", "2", "3", "4", "5")
 

@@ -84,6 +84,8 @@ import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import com.phoneuse.ui.theme.DaisySubBar
+import com.phoneuse.ui.theme.DaisyCard
 
 /** One "폰 안" tile: a phone data source and whether the app may read it. */
 private data class PhoneSource(val title: String, val state: String?, val granted: Boolean, val open: (Context) -> Unit)
@@ -230,14 +232,7 @@ fun ConnectorsScreen(connectors: Connectors, resumeTick: Int, onBack: () -> Unit
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
-        Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack)
-            Text(tr("Connectors", "커넥터"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-            Spacer(Modifier.width(44.dp))
-        }
+        DaisySubBar(tr("Connectors", "커넥터"), onBack)
         Column(
             Modifier
                 .weight(1f)
@@ -454,8 +449,7 @@ private fun SectionLabel(title: String, top: Int = 6) {
 
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape), content = content)
+    DaisyCard(padded = false, radius = 20.dp) { Column { content() } }
 }
 
 @Composable

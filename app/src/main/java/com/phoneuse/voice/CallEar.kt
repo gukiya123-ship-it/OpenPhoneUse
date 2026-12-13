@@ -195,6 +195,14 @@ class CallEar(
     }
 
     /** Closes the microphone and puts the audio route back the way it was. */
+    /**
+     * Routes the call's sound: the speaker (the default, so the answer is heard without holding the phone to an ear),
+     * or the earpiece. Applied to the call's own audio manager, which [stop] puts back as it was.
+     */
+    fun setSpeaker(on: Boolean) {
+        audio?.let { manager -> runCatching { manager.isSpeakerphoneOn = on } }
+    }
+
     fun stop() {
         running = false
         thread?.let { worker ->

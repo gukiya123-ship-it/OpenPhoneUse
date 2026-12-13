@@ -1015,11 +1015,19 @@ class AgentRunner(
                 null
             }
             st.jevOn = jevJudge != null
-            // The model the user chose runs every step itself (v0.0.52): the free Gemini key is no longer put in front
-            // of it as a `gemini-3.5-flash-lite` lane, which made a run that was set to `muse-ember-1.1` think with a
-            // small model instead ("데이지 너무멍청해 판단이 삐꾸야"). The key still serves Gemini Live Call
-            // (GeminiLiveCall).
-            val lane = HybridModel.lane(backend, http)
+            // v0.0.54: the free fast model takes only the steps with nothing to decide (a mechanical step that came back
+            // OK on a short screen, at StepEffort.MINIMAL/NONE); every step that has to judge — the first plan, a
+            // recovery, a choice between candidates, a risky check, ordinary work — goes straight to the model the user
+            // chose (v0.0.52's fix), so a run set to `muse-ember-1.1` is never judged by a small model behind its back.
+            // The same key still serves Gemini Live Call (GeminiLiveCall).
+            val geminiKey = try {
+                HybridModel.key(settings.liveApiKey.first(), settings.providerKey(AuthMode.GEMINI).first())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ""
+            }
+            val lane = HybridModel.lane(backend, http, geminiKey)
             val model = lane.client(options)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).

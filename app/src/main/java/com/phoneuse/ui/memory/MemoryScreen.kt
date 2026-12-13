@@ -84,6 +84,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import com.phoneuse.ui.theme.DaisySubBar
 
 /** Texts of the memory screen; pure so they can be tested. */
 object MemoryLabels {
@@ -195,13 +196,27 @@ fun MemoryScreen(
             .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)),
     ) {
         if (!wide) {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 6.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onBack != null) IconBtn(PuIcons.Back, tr("Back", "뒤로"), onBack) else Spacer(Modifier.width(44.dp))
-                Text(tr("Memory", "메모리"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
-                IconBtn(PuIcons.Plus, tr("Add memory", "기억 추가"), { adding = true })
+            if (onBack != null) {
+                DaisySubBar(tr("Memory", "기억"), onBack, right = {
+                    com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Plus, tr("Add memory", "기억 추가"), onClick = { adding = true })
+                })
+            } else {
+                // The wide layout shows the list beside the settings, with no screen to go back to: a plain heading,
+                // not a menu button that would do nothing.
+                Row(
+                    Modifier.fillMaxWidth().height(64.dp).padding(start = 20.dp, end = 12.dp, top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        tr("Memory", "기억"),
+                        Modifier.weight(1f),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        color = pu.text,
+                    )
+                    com.phoneuse.ui.theme.RoundGlassButton(PuIcons.Plus, tr("Add memory", "기억 추가"), onClick = { adding = true })
+                }
             }
         }
 

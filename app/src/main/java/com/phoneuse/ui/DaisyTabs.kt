@@ -1,9 +1,13 @@
 package com.phoneuse.ui
 
-/** Which of the three bottom tabs a screen is: chat, explore, or the Daisy hub. */
+/**
+ * Which of the four bottom tabs a screen is: the chat, things to explore, what the chat and the phone kept, or me.
+ * The order here is the order of the bar, of back handling and of the tests.
+ */
 enum class MainTab {
     CHAT,
     EXPLORE,
+    ARCHIVE,
     MINE,
 }
 
@@ -15,6 +19,7 @@ enum class MainTab {
 internal enum class Screen(val tab: MainTab?) {
     CHAT(MainTab.CHAT),
     EXPLORE(MainTab.EXPLORE),
+    ARCHIVE(MainTab.ARCHIVE),
     MINE(MainTab.MINE),
     SETTINGS(null),
     USAGE(null),
@@ -28,23 +33,25 @@ internal enum class Screen(val tab: MainTab?) {
 }
 
 /**
- * The bottom navigation: the three places the app is entered from, kept in one order for the bar, the back
+ * The bottom navigation: the four places the app is entered from, kept in one order for the bar, the back
  * handling and the tests. Chat is home, so tapping a tab always lands on its root; tapping the tab already open
  * leaves the screen where it is (the bar only shows on roots, so there is nowhere else to go).
  */
 internal object DaisyTabs {
-    val order: List<MainTab> = listOf(MainTab.CHAT, MainTab.EXPLORE, MainTab.MINE)
+    val order: List<MainTab> = listOf(MainTab.CHAT, MainTab.EXPLORE, MainTab.ARCHIVE, MainTab.MINE)
 
     fun label(tab: MainTab): String = when (tab) {
         MainTab.CHAT -> com.phoneuse.i18n.tr("Chat", "채팅")
-        MainTab.EXPLORE -> com.phoneuse.i18n.tr("Ideas", "아이디어")
-        MainTab.MINE -> com.phoneuse.i18n.tr("My Daisy", "나의 데이지")
+        MainTab.EXPLORE -> com.phoneuse.i18n.tr("Explore", "둘러보기")
+        MainTab.ARCHIVE -> com.phoneuse.i18n.tr("Archive", "보관함")
+        MainTab.MINE -> com.phoneuse.i18n.tr("Me", "마이")
     }
 
     /** The screen a tab opens. */
     fun root(tab: MainTab): Screen = when (tab) {
         MainTab.CHAT -> Screen.CHAT
         MainTab.EXPLORE -> Screen.EXPLORE
+        MainTab.ARCHIVE -> Screen.ARCHIVE
         MainTab.MINE -> Screen.MINE
     }
 
@@ -61,11 +68,11 @@ internal object DaisyTabs {
     fun reselects(current: MainTab, tapped: MainTab): Boolean = current == tapped
 
     /**
-     * Where back goes from a tab root: explore and the hub return to the chat, and the chat is the app's home
-     * (back leaves the app, as before).
+     * Where back goes from a tab root: every other tab returns to the chat, and the chat is the app's home (back
+     * there leaves the app, as before).
      */
     fun backTarget(screen: Screen): Screen? = when (screen) {
-        Screen.EXPLORE, Screen.MINE -> Screen.CHAT
+        Screen.EXPLORE, Screen.ARCHIVE, Screen.MINE -> Screen.CHAT
         else -> null
     }
 }

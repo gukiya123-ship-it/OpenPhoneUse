@@ -91,6 +91,9 @@ object AutoUpdater {
      */
     fun start(context: Context, http: OkHttpClient) {
         val app = context.applicationContext
+        // A personal build (its keys are compiled in) is never replaced by a public, keyless release: the download
+        // would throw the keys away. The owner installs a public build by hand if they ever want one.
+        if (UpdateChannel.personal()) return
         // An update already downloaded and waiting for the install permission is not replaced by a second check.
         if (pending != null) return
         if (!running.compareAndSet(false, true)) return

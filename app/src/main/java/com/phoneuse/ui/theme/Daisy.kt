@@ -59,11 +59,11 @@ object DaisyBrand {
     fun drawerSubtitle(): String = tagline()
 
     /** The third tab: ready-made things to have Daisy do, each one a tap from running. */
-    fun exploreTitle(): String = tr("Ideas", "아이디어")
+    fun exploreTitle(): String = tr("Explore", "둘러보기")
 
     fun exploreSubtitle(): String = tr("One tap and Daisy does it", "한 번 누르면 데이지가 해 줘요")
 
-    fun mineTitle(): String = tr("My Daisy", "나의 데이지")
+    fun mineTitle(): String = tr("Me", "마이")
 }
 
 /**

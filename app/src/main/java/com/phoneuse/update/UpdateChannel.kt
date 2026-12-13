@@ -1,0 +1,24 @@
+package com.phoneuse.update
+
+import com.phoneuse.BuildConfig
+
+/**
+ * Which kind of build this is, for updates. A build made for the owner has the model server's key and the Gemini live
+ * key compiled in (BuildConfig); the public releases on GitHub carry none. Installing a public APK over a personal
+ * build would wipe those keys, so the automatic updater never replaces a personal build on its own — only the owner,
+ * who knows the keys, downloads a public build by hand.
+ */
+object UpdateChannel {
+    /** True when this build carries an embedded key (see the buildConfigFields in app/build.gradle.kts). */
+    fun personal(
+        cheaperKey: String = BuildConfig.CHEAPERINFERENCE_KEY,
+        geminiKey: String = BuildConfig.GEMINI_LIVE_KEY,
+    ): Boolean = cheaperKey.isNotBlank() || geminiKey.isNotBlank()
+
+    /** The one line the update card shows on a personal build. */
+    fun personalNote(korean: Boolean, personal: Boolean = personal()): String? = if (!personal) null else if (korean) {
+        "개인용 키 내장 빌드예요 · 공개 릴리스로 자동 덮어쓰지 않아요"
+    } else {
+        "Personal build with keys built in · public releases are never installed over it automatically"
+    }
+}

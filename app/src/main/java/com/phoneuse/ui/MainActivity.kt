@@ -294,6 +294,7 @@ class MainActivity : ComponentActivity() {
                             model = callModel,
                             onMute = { CallSession.toggleMute() },
                             onEnd = { CallSession.stop() },
+                            onSpeaker = { CallSession.toggleSpeaker() },
                             modifier = Modifier.fillMaxSize(),
                             onMinimize = { callOpen = false },
                             // A failed voice download says why; tapping it fetches again without ending the call.
@@ -735,6 +736,31 @@ private fun AppRoot(
     val macroTick by com.phoneuse.macro.MacroStore.current().changes.collectAsState()
     val macros = remember(macroTick) { com.phoneuse.macro.MacroStore.current().all() }
 
+    // The ideas the user put away from 둘러보기; the cards stop appearing until the id is removed.
+    val hiddenIdeas by settings.hiddenIdeas.collectAsState(emptySet())
+    // The board's "보관함" is the same list the archive tab reads.
+
+    // The read is a single join, off the main thread; a repository that does not index attachments opens empty.
+    val archiveItems by produceState(emptyList<com.phoneuse.chat.ArchivedAttachment>(), conversations) {
+        value = runCatching { withContext(Dispatchers.IO) { AppGraph.chats.archive() } }.getOrDefault(emptyList())
+    }
+    // 통화 기록: the last call's line in the menu, re-read whenever a call ends (or while one is going).
+    val callTick by produceState(0, callActive, resumeTick) {
+        // A call that just ended is written in stop(); the small delay lets that write land before the line is read.
+        kotlinx.coroutines.delay(if (callActive) 0 else 120)
+        value = resumeTick
+    }
+    val callLine = remember(callTick, resumeTick, callActive) {
+        if (callActive) {
+            tr("On a call now", "지금 통화 중")
+        } else {
+            com.phoneuse.voice.CallLog.line(
+                com.phoneuse.voice.CallLog.read(context), System.currentTimeMillis(), java.time.ZoneId.systemDefault(),
+                com.phoneuse.i18n.Lang.korean,
+            )
+        }
+    }
+
     val draftState = rememberConversationDraft(current)
     // A home-screen widget's prompt: started like text from the composer (typed) or a card button (chips, tiles),
     // so every confirmation still applies. While a run is going it waits in the composer instead.
@@ -884,6 +910,11 @@ private fun AppRoot(
                 scope.launch { drawerState.close() }
             },
             currentTab = screen.tab ?: MainTab.CHAT,
+            onCall = {
+                onCall()
+                scope.launch { drawerState.close() }
+            },
+            callLine = callLine,
         )
 
         @Composable
@@ -1077,9 +1108,43 @@ private fun AppRoot(
                         modifier = Modifier.widthIn(max = 640.dp),
                         macros = macros,
                         onMacro = { macro -> openTab(MainTab.CHAT); runMacro(macro, vm, draftState) },
+                        hidden = hiddenIdeas,
+                        onHide = { id ->
+                            scope.launch { settings.setHiddenIdeas(hiddenIdeas + id) }
+                            Toast.makeText(context, tr("Removed from the list", "목록에서 지웠어요"), Toast.LENGTH_SHORT).show()
+                        },
                     )
                 }
                     DaisyBottomBar(selected = MainTab.EXPLORE, onSelect = { openTab(it) })
+                }
+            }
+            Screen.ARCHIVE -> withDrawer {
+                Column(Modifier.fillMaxSize().background(c.bg)) {
+                    Box(
+                        Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        com.phoneuse.ui.archive.ArchiveScreen(
+                            items = archiveItems,
+                            attachmentsDir = java.io.File(context.filesDir, com.phoneuse.chat.AttachmentFiles.DIR),
+                            onOpenConversation = { id ->
+                                vm.select(id)
+                                openTab(MainTab.CHAT)
+                            },
+                            onNewTask = {
+                                vm.newChat()
+                                openTab(MainTab.CHAT)
+                            },
+                            onCompose = { text ->
+                                vm.newChat()
+                                openTab(MainTab.CHAT)
+                                draftState.value = TextFieldValue(text, TextRange(text.length))
+                            },
+                            onMenu = { scope.launch { drawerState.open() } },
+                            modifier = Modifier.widthIn(max = 640.dp),
+                        )
+                    }
+                    DaisyBottomBar(selected = MainTab.ARCHIVE, onSelect = { openTab(it) })
                 }
             }
             Screen.MINE -> withDrawer {
@@ -1100,7 +1165,7 @@ private fun AppRoot(
                         tokens = AppGraph.tokens,
                         onGrantAll = {
                             scope.launch {
-                                val left = Permissions.grantAll(context)
+                                val left = Permissions.releaseAll(context)
                                 permissionTick++
                                 if (left != null) Permissions.open(context, left)
                             }
@@ -1125,6 +1190,8 @@ private fun AppRoot(
                         modifier = Modifier.widthIn(max = 640.dp),
                         macros = macros,
                         onMacro = { macro -> openTab(MainTab.CHAT); runMacro(macro, vm, draftState) },
+                        onOpenNudges = { go(Screen.NUDGES) },
+                        onOpenArchive = { openTab(MainTab.ARCHIVE) },
                     )
                 }
                     DaisyBottomBar(selected = MainTab.MINE, onSelect = { openTab(it) })

@@ -41,18 +41,29 @@ object HybridModel {
 
         fun client(options: ModelOptions): ModelClient {
             val provider = chosen.client(options, http)
-            // Nothing to add: no key, the chosen provider is Gemini itself, or the run already moved over.
+            // Nothing to add: no key, the chosen provider is Gemini itself, or this lane already moved over.
             if (geminiKey.isBlank() || switched.get() || chosen.mode == AuthMode.GEMINI) return provider
+            // v0.0.54: the free fast model takes only the steps with nothing to decide (see [StepEffort]: a mechanical
+            // step that came back OK on a short screen). Plans, recovery, choices between candidates, risky checks and
+            // ordinary judgement stay with the model the user chose.
+            if (!simpleStep(options.effort)) return provider
             val endpoint = ModelProviders.endpoint(AuthMode.GEMINI) ?: return provider
             val direct = ModelBackend.Chat(AuthMode.GEMINI, endpoint, geminiKey)
             val first = direct.client(options.copy(model = DIRECT_MODEL), http)
-            return FallbackModelClient(first, provider, switched)
+            // One step's turn-over, not the run's: a refusal here must not take the lane away from every later step.
+            return FallbackModelClient(first, provider, AtomicBoolean(false))
         }
     }
 
+    /** The levels a step has when it has nothing to decide: the fast lane may take these, and only these. */
+    fun simpleStep(effort: String?): Boolean {
+        val level = effort?.trim()?.lowercase() ?: return false
+        return level == "none" || level == "minimal"
+    }
+
     /**
-     * The run's lane for the provider [chosen]: the chosen model alone. Any [intercept] key (null or blank = none)
-     * would put the free Gemini lane back in front, which no default path does.
+     * The run's lane for the provider [chosen]: the chosen model for every step that has to decide, and — with an
+     * [intercept] key — the free fast model for the obvious ones. No key: the chosen model alone.
      */
     fun lane(chosen: ModelBackend, http: OkHttpClient, intercept: String? = null): Lane =
         Lane(intercept?.trim().orEmpty(), chosen, http)
