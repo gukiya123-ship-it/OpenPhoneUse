@@ -20,6 +20,12 @@ data class PairingScreenReading(val code: String?, val port: Int?) {
 object PairingScreenText {
     private val CODE = Regex("""\d{6}""")
 
+    /** Six digits on their own inside a line that names the code: "Wi-Fi 페어링 코드 123456", "Pairing code: 123456". */
+    private val CODE_IN_LINE = Regex("""(?<!\d)(\d{6})(?!\d)""")
+
+    /** The words a line carries next to the code on the pairing window, in either language. */
+    private val CODE_WORDS = listOf("페어링", "pairing", "코드", "code")
+
     /** 192.168.0.5:37123 */
     private val IPV4_PORT = Regex("""(?<![\w.:])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})(?![\w.:])""")
 
@@ -36,9 +42,23 @@ object PairingScreenText {
     private val WIRELESS_WORDS = listOf("무선 디버깅", "wireless debugging", "페어링", "pairing")
 
     fun read(texts: List<String>): PairingScreenReading {
-        val codes = texts.mapNotNull { t -> t.filterNot(Char::isWhitespace).takeIf { CODE.matches(it) } }.toSet()
+        val codes = texts.flatMap(::codes).toSet()
         val ports = texts.flatMap(::ports).toSet()
         return PairingScreenReading(codes.singleOrNull(), ports.singleOrNull())
+    }
+
+    /**
+     * The code(s) one node carries. A node that is only the six digits is the plain case; Samsung One UI and several
+     * other builds put the label on the same node ("Wi-Fi 페어링 코드 123456"), which used to read as no code at all.
+     * The number is taken only from a node that names the code, so an address, a port or an unrelated number never
+     * turns into a code.
+     */
+    private fun codes(text: String): List<String> {
+        val compact = text.filterNot(Char::isWhitespace)
+        if (CODE.matches(compact)) return listOf(compact)
+        val lower = text.lowercase()
+        if (CODE_WORDS.none { lower.contains(it) }) return emptyList()
+        return CODE_IN_LINE.findAll(text).map { it.groupValues[1] }.toList()
     }
 
     /**

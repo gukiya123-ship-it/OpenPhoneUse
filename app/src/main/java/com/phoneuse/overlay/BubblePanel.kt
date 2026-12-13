@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -120,6 +121,19 @@ internal fun BubbleSheet(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
+    // The second screen: the floating button is where the owner turns it on and looks at it, without opening the app.
+    val bgOn by com.phoneuse.virtual.BackgroundDisplay.active.collectAsState()
+    val bgPrefer by com.phoneuse.virtual.BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    var bgBusy by remember { mutableStateOf(false) }
+    var bgPreview by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        com.phoneuse.virtual.BackgroundDisplay.initState(context)
+        if (com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
+            com.phoneuse.virtual.BackgroundDisplay.displayId == null
+        ) {
+            com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(context)
+        }
+    }
     val main = remember { Handler(Looper.getMainLooper()) }
     val scope = rememberCoroutineScope()
     var voiceRequest by remember { mutableStateOf<Int?>(null) }
@@ -279,6 +293,56 @@ internal fun BubbleSheet(
                 }
             }
 
+            // 백그라운드 화면: on/off and a small picture of it, so the owner sees what the second screen is doing.
+            BackgroundRow(
+                on = bgOn,
+                prefer = bgPrefer,
+                busy = bgBusy,
+                preview = bgPreview,
+                onToggle = {
+                    if (!bgBusy) {
+                    bgBusy = true
+                    scope.launch {
+                        if (bgOn) {
+                            com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, false)
+                            val result = com.phoneuse.virtual.BackgroundDisplay.disable(context)
+                            if (result.isFailure) Toast.makeText(context, result.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                            bgPreview = null
+                        } else {
+                            val result = com.phoneuse.virtual.BackgroundDisplay.enable(context)
+                            if (result.isSuccess) {
+                                com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
+                            } else {
+                                Toast.makeText(context, result.exceptionOrNull()?.message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        bgBusy = false
+                    }
+                    }
+                },
+                onPreview = {
+                    if (!bgBusy && bgOn) {
+                    bgBusy = true
+                    scope.launch {
+                        val shot = com.phoneuse.virtual.BackgroundDisplay.screenshot(context)
+                        bgPreview = shot.getOrNull()?.let { bytes ->
+                            runCatching {
+                                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        if (bgPreview == null) {
+                            Toast.makeText(
+                                context,
+                                shot.exceptionOrNull()?.message ?: tr("No picture yet", "아직 화면이 없어요"),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        bgBusy = false
+                    }
+                    }
+                },
+            )
+
             // What people ask of this kind of app, one tap each: the whole request goes, not just the words.
             if (chips.isNotEmpty() && text.isEmpty()) {
                 Row(
@@ -378,6 +442,67 @@ internal fun BubbleSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * The background display's row: a toggle pill (백그라운드 · 켜짐), a picture button and the last picture taken, at the
+ * size of a thumbnail. Only drawn when the phone has the shell user (the display needs it) or the display is up.
+ */
+@Composable
+private fun BackgroundRow(
+    on: Boolean,
+    prefer: Boolean,
+    busy: Boolean,
+    preview: androidx.compose.ui.graphics.ImageBitmap?,
+    onToggle: () -> Unit,
+    onPreview: () -> Unit,
+) {
+    val c = pu
+    if (!com.phoneuse.virtual.ShellAccess.isShellUser() && !on) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (on) c.accentSoft else c.chip)
+                .border(1.dp, if (on) c.accentBorder else c.line, RoundedCornerShape(18.dp))
+                .clickable(role = Role.Button, onClickLabel = tr("Background display", "백그라운드 화면"), onClick = onToggle)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when {
+                    busy -> tr("Working…", "처리 중…")
+                    on && prefer -> tr("Background ON", "백그라운드 켜짐")
+                    on -> tr("Background ON", "백그라운드 켜짐")
+                    else -> tr("Background", "백그라운드")
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (on) c.accentText else c.text2,
+            )
+        }
+        if (on) {
+            Text(
+                if (preview == null) tr("Preview", "미리보기") else tr("Refresh", "새로고침"),
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.sunken)
+                    .clickable(role = Role.Button, onClick = onPreview)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = c.text2,
+            )
+            preview?.let { bitmap ->
+                androidx.compose.foundation.Image(
+                    bitmap,
+                    contentDescription = tr("Background display preview", "백그라운드 화면 미리보기"),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.size(40.dp, 64.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, c.line, RoundedCornerShape(8.dp)),
+                )
+            }
         }
     }
 }

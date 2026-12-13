@@ -45,6 +45,18 @@ object AgentPrompt {
             "prices, hours, news, weather — instead of guessing or opening a browser. Beyond a quick fact, search again " +
             "with other words and cross-check the key numbers."
 
+    /**
+     * The background display: a second screen beside the user's own. Kept short and only about when to use it, so the
+     * prompt stays small; the tools' own descriptions carry the arguments.
+     */
+    const val BACKGROUND_HINT =
+        "- background_mode(on=true) creates a second screen the phone drives (needs the shell user). Then use ONLY " +
+            "background_open_app, background_tap, background_long_press, background_swipe, background_text, " +
+            "background_key and background_screenshot for that screen: they never take or block the user's own screen. " +
+            "When the user asks for something to run in the background, or a note says background mode is on, use " +
+            "these instead of open_app/get_screen/screenshot/tap, and end with finish(stay_in_app=true). " +
+            "background_status says whether the display is up; background_mode(on=false) takes it down."
+
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
 
     /** Settings "모델에 보내는 화면 내용: 자동": the picture comes only where the list cannot carry the screen. */
@@ -172,6 +184,8 @@ Settings, cards and calls:
         }
         // Only when the hosted web search tool is on (settings "웹 검색").
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
+        // The second screen: a fixed line, so the prompt cache keeps hitting.
+        append("\n\nBackground display:\n").append(BACKGROUND_HINT)
         // AUTO sends the picture by itself only where the list is thin; OFF needs the opposite. ALWAYS is what the
         // fixed "every screen comes twice" line describes.
         when (screenshots) {

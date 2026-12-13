@@ -54,6 +54,9 @@ internal object ToolRegistry {
             d.context?.let { SettingsModule(AppGraph.settings) },
             // The app's own background browser (WebView): pages read and driven without the user's screen.
             d.context?.let { BrowserModule(it) },
+            // A second screen the phone drives (an overlay display through the shell user): apps run there while the
+            // user keeps their own screen (v0.0.54 restored; the tools were removed in 0.0.50 by mistake).
+            d.context?.let { BackgroundModule(it) },
             // The 30 Korean apps this phone knows by heart, and the system intents that skip an app's UI altogether.
             KoreaAppModule(),
             SystemShortcutModule { spec -> ShortcutLauncher.open(d.context, { uri -> d.device.openUri(uri) }, spec) },

@@ -501,6 +501,37 @@ fun SettingsScreen(
                 ValueRow(tr("Theme", "테마"), THEME_OPTIONS.first { it.first == theme }.second, onClick = { themeDialog = true }, first = true)
                 ValueRow(tr("Text size", "글자 크기"), label(FONT_LABELS, fontSize), onClick = { choice = Choice.FONT })
                 ValueRow(tr("On the unfolded screen", "펼친 화면에서"), label(UNFOLDED_LABELS, unfolded), onClick = { choice = Choice.UNFOLDED })
+                // 백그라운드 화면: a second screen the phone drives while the user keeps their own (needs the shell user).
+                val bgOn by com.phoneuse.virtual.BackgroundDisplay.active.collectAsState()
+                val bgPrefer by com.phoneuse.virtual.BackgroundDisplay.preferBackgroundFlow.collectAsState()
+                LaunchedEffect(Unit) { com.phoneuse.virtual.BackgroundDisplay.initState(context) }
+                SwitchRow(
+                    tr("Background display", "백그라운드 화면"),
+                    if (bgOn) {
+                        tr(
+                            "On · apps run on a second screen while you keep using the phone",
+                            "켜짐 · 다른 앱을 쓰는 동안 앱이 두 번째 화면에서 돌아요",
+                        )
+                    } else {
+                        tr(
+                            "Needs the wireless-debugging connection · the floating button can turn it on too",
+                            "무선 디버깅 연결이 필요해요 · 플로팅 버튼에서도 켤 수 있어요",
+                        )
+                    },
+                    bgOn,
+                ) { v ->
+                    scope.launch {
+                        val result = if (v) {
+                            com.phoneuse.virtual.BackgroundDisplay.enable(context).also {
+                                if (it.isSuccess) com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
+                            }
+                        } else {
+                            com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, false)
+                            com.phoneuse.virtual.BackgroundDisplay.disable(context)
+                        }
+                        result.exceptionOrNull()?.let { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
+                    }
+                }
                 ValueRow(tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
                 SwitchRow(
                     tr("AI speech recognition", "AI 음성 인식"),

@@ -36,6 +36,9 @@ class PhoneUseApp : Application() {
         }
         // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
         com.phoneuse.virtual.ShellAccess.init(this)
+        // A phone that was paired once stays paired: the adb connection is picked up again at launch and kept warm
+        // while the app runs (wireless debugging drops idle peers), so the background display works when it is asked.
+        appScope.launch { com.phoneuse.virtual.ShellAccess.keepConnected() }
         com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)
         // The built-in guides for the 30 Korean apps, once per install: the first task in each starts from a guide.
         appScope.launch {

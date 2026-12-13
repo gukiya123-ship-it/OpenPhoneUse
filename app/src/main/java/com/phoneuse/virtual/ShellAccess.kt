@@ -56,6 +56,39 @@ object ShellAccess {
         }
     }
 
+    /**
+     * Keeps a paired connection paired: at app start a connection the system dropped while the app was closed is
+     * picked up again (mDNS finds the new port), and while the app runs an idle connection is re-established and a
+     * cheap command keeps it from going stale. Wireless debugging drops idle peers by itself, so without this the
+     * first background-display tap after a while had to pair all over again.
+     *
+     * A phone whose wireless debugging was switched off (a restart, Wi-Fi off) cannot be reached: this then waits and
+     * tries less often, and nothing is shown — the screens that need the shell user say so when they are used.
+     */
+    suspend fun keepConnected(): Nothing {
+        var backoff = RETRY_SOON_MS
+        while (true) {
+            if (AdbLink.isPaired()) {
+                if (!AdbLink.isConnected()) {
+                    val ok = runCatching { AdbLink.connect() }.isSuccess
+                    backoff = if (ok) RETRY_SLOW_MS else minOf(backoff * 2, RETRY_MAX_MS)
+                } else {
+                    // A heartbeat instead of a new connection: the same exec path, and a dead socket is replaced by it.
+                    runCatching { exec("echo 1", 5_000) }
+                    backoff = RETRY_SLOW_MS
+                }
+            } else {
+                backoff = RETRY_MAX_MS
+            }
+            kotlinx.coroutines.delay(backoff)
+        }
+    }
+
+    /** How soon a dropped connection is retried first, then slower: the port changes, mDNS is not free. */
+    private const val RETRY_SOON_MS = 15_000L
+    private const val RETRY_SLOW_MS = 120_000L
+    private const val RETRY_MAX_MS = 300_000L
+
     /** Runs [script] with `sh -c` and returns its exit code and output (stdout and stderr together). */
     suspend fun exec(script: String, timeoutMs: Long = 15_000): ShellResult = withContext(Dispatchers.IO) {
         if (AdbLink.isPaired()) return@withContext AdbLink.exec(script, timeoutMs)

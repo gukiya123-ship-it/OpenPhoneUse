@@ -93,4 +93,26 @@ class PairingScreenTextTest {
         assertEquals("654321", reading.code)
         assertEquals(37123, reading.port)
     }
+
+    @Test
+    fun `a label and the code in one node are read`() {
+        // Samsung One UI (and some others) print the label and the digits as one text node.
+        assertEquals("123456", PairingScreenText.read(listOf("Wi-Fi 페어링 코드 123456", "192.168.0.5:37123")).code)
+        assertEquals("654321", PairingScreenText.read(listOf("Pairing code: 654321")).code)
+        assertEquals("482913", PairingScreenText.read(listOf("페어링 코드 482 913")).code)
+        // The same node and the plain node are one code, not two.
+        assertEquals("123456", PairingScreenText.read(listOf("페어링 코드 123456", "123456")).code)
+    }
+
+    @Test
+    fun `a number without a code word is never a code`() {
+        assertNull(PairingScreenText.read(listOf("배터리 87", "저장 공간 128", "192.168.0.5:37123")).code)
+        // A port or an address is not a code even next to the pairing title.
+        assertNull(PairingScreenText.read(listOf("페어링 코드로 기기 페어링", "192.168.0.5:37123")).code)
+    }
+
+    @Test
+    fun `two labeled codes still yield none`() {
+        assertNull(PairingScreenText.read(listOf("페어링 코드 111111", "페어링 코드 222222")).code)
+    }
 }
