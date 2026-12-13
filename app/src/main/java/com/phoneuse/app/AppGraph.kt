@@ -154,12 +154,17 @@ object AppGraph {
         // Runs at every start and does nothing once they are gone; a failure just tries again next start.
         scope.launch { runCatching { settings.dropRetiredSecrets() } }
         scope.launch { runCatching { settings.dropRetiredPrefs() } }
+        // A personal build's keys can also arrive as assets/personal.properties (see [PersonalSeed]): read once here,
+        // before the seeding below asks for them.
+        runCatching { PersonalSeed.load(app) }
         // A personal build carries the owner's CheaperInference key as a starting value: it fills the field once, and
         // only when nothing is saved yet, so a key the user later changes is never overwritten. A public build has
         // none (the field is empty), and the app waits for the user's own key.
         scope.launch {
             try {
-                val seeded = com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
+                val seeded = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
+                    com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
+                }
                 if (seeded.isNotBlank() && settings.providerKey(AuthMode.COMPATIBLE).first().isBlank()) {
                     settings.setProviderKey(AuthMode.COMPATIBLE, seeded)
                 }
@@ -172,7 +177,9 @@ object AppGraph {
         // rotating them on the next call without touching a field the user edited. A public build carries none.
         scope.launch {
             try {
-                val seeded = com.phoneuse.BuildConfig.GEMINI_LIVE_KEY
+                val seeded = PersonalSeed.get("gemini.apiKey").ifBlank {
+                    com.phoneuse.BuildConfig.GEMINI_LIVE_KEY
+                }
                 if (seeded.isNotBlank()) {
                     val existing = settings.liveApiKey.first()
                     val merged = com.phoneuse.voice.LiveKeys.merge(existing, seeded)

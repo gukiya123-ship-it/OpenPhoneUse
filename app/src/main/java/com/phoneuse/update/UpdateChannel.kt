@@ -9,10 +9,10 @@ import com.phoneuse.BuildConfig
  * who knows the keys, downloads a public build by hand.
  */
 object UpdateChannel {
-    /** True when this build carries an embedded key (see the buildConfigFields in app/build.gradle.kts). */
+    /** True when this build carries an embedded key (BuildConfig, or the packaged assets file; see PersonalSeed). */
     fun personal(
-        cheaperKey: String = BuildConfig.CHEAPERINFERENCE_KEY,
-        geminiKey: String = BuildConfig.GEMINI_LIVE_KEY,
+        cheaperKey: String = BuildConfig.CHEAPERINFERENCE_KEY.ifBlank { com.phoneuse.app.PersonalSeed.get("cheaperinference.apiKey") },
+        geminiKey: String = BuildConfig.GEMINI_LIVE_KEY.ifBlank { com.phoneuse.app.PersonalSeed.get("gemini.apiKey") },
     ): Boolean = cheaperKey.isNotBlank() || geminiKey.isNotBlank()
 
     /**

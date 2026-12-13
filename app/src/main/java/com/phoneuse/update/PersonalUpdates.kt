@@ -57,9 +57,12 @@ object PersonalUpdates {
         )
     }
 
-    /** The address this build was given, or "" for a public build (see the PERSONAL_UPDATE_URL build field). */
-    fun url(configured: String = com.phoneuse.BuildConfig.PERSONAL_UPDATE_URL): String =
-        configured.trim().takeIf { it.startsWith("https://") }.orEmpty()
+    /** The address this build was given, or "" for a public build (BuildConfig, else the packaged assets file). */
+    fun url(
+        configured: String = com.phoneuse.BuildConfig.PERSONAL_UPDATE_URL.ifBlank {
+            com.phoneuse.app.PersonalSeed.get("personal.updateUrl")
+        },
+    ): String = configured.trim().takeIf { it.startsWith("https://") }.orEmpty()
 
     /** The file's own name in the shared folder, so the owner knows what to replace. */
     const val FILE = "latest.json"
