@@ -212,6 +212,10 @@ object AppGraph {
         scope.launch {
             settings.controlSpeed.catch { emit(ControlSpeed.DEFAULT) }.collect { SettleSpeed.scale = it.waitScale }
         }
+        // Settings "빠른 스크롤": the controller prefers ACTION_SCROLL_FORWARD for a list that takes it.
+        scope.launch {
+            settings.fastScroll.catch { emit(true) }.collect { FastScroll.on = it }
+        }
         http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)

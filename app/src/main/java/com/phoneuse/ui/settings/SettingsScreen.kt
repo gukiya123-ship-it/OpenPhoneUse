@@ -259,6 +259,12 @@ fun SettingsScreen(
     var floatingGuide by remember { mutableStateOf(false) }
     val hotword by settings.hotword.collectAsState(false)
     var hotwordGuide by remember { mutableStateOf(false) }
+    // v0.0.55: back to the chat after a task, the fast scroll, and the run that unlocks the phone with its PIN.
+    val returnChat by settings.returnToChat.collectAsState(true)
+    val fastScroll by settings.fastScroll.collectAsState(true)
+    val autoUnlock by settings.autoUnlock.collectAsState(false)
+    val devicePin by settings.devicePin.collectAsState("")
+    var pinDialog by remember { mutableStateOf(false) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             Toast.makeText(context, tr("The wake word needs the microphone", "호출어를 쓰려면 마이크 권한을 허용해 주세요"), Toast.LENGTH_LONG).show()
@@ -436,6 +442,34 @@ fun SettingsScreen(
                             hotwordGuide = true
                         }
                     }
+                }
+                // v0.0.55: the run hands the screen back when it is done, the fast scroll, and the PIN unlock.
+                SwitchRow(
+                    tr("Back to chat when a task ends", "작업 끝나면 채팅으로"),
+                    tr("A finished task brings Daisy's chat forward instead of leaving the app it worked in", "일이 끝나면 그 앱에 멈춰 있지 않고 데이지 채팅으로 돌아와요"),
+                    returnChat,
+                ) { v -> scope.launch { settings.setReturnToChat(v) } }
+                SwitchRow(
+                    tr("Fast scroll", "빠른 스크롤"),
+                    tr("Lists that can move themselves jump a screen at once; a swipe is kept for screens that swallow it", "스스로 넘길 수 있는 목록은 한 번에 한 화면씩 빨리 넘겨요 · 제스처를 먹는 화면만 손가락 스와이프"),
+                    fastScroll,
+                ) { v -> scope.launch { settings.setFastScroll(v) } }
+                SwitchRow(
+                    tr("Unlock the phone for a task", "잠금 자동 해제"),
+                    when {
+                        devicePin.isBlank() -> tr("Needs the lock PIN below · typing it is the user's own choice", "아래에 잠금 PIN을 저장해야 해요 · 본인 PIN을 맡기는 선택이에요")
+                        else -> tr("A locked phone is woken and its PIN typed before the task starts · never a fingerprint", "잠긴 화면을 깨워 PIN을 눌러 풀고 작업을 시작해요 · 지문은 쓰지 않아요")
+                    },
+                    autoUnlock,
+                ) { v ->
+                    if (v && devicePin.isBlank()) pinDialog = true else scope.launch { settings.setAutoUnlock(v) }
+                }
+                if (devicePin.isNotBlank()) {
+                    SubRow(
+                        tr("Lock PIN", "잠금 PIN"),
+                        tr("Saved · ${devicePin.length} digits · tap to change", "저장됨 · ${devicePin.length}자리 · 눌러서 변경"),
+                        onClick = { pinDialog = true },
+                    )
                 }
                 // What the service is doing, live. A wake word that is not heard and a phone where the microphone
                 // is held look the same from outside, so the state and the one thing blocking it are shown here
@@ -946,6 +980,19 @@ fun SettingsScreen(
             initial = liveKey,
             onSave = { v -> scope.launch { settings.setLiveApiKey(v) } },
             onDismiss = { liveDialog = false },
+        )
+    }
+    if (pinDialog) {
+        LockPinDialog(
+            saved = devicePin.isNotBlank(),
+            onSave = { v ->
+                scope.launch {
+                    settings.setDevicePin(v)
+                    // Saving a PIN is the user saying yes to the unlock; clearing it turns the switch off too.
+                    settings.setAutoUnlock(v.isNotBlank())
+                }
+            },
+            onDismiss = { pinDialog = false },
         )
     }
     if (jevDialog) {
@@ -2077,6 +2124,17 @@ private fun WirelessPairingDialog(onDismiss: () -> Unit) {
                     ) { Text(tr("Pair from notification", "알림으로 페어링"), color = c.accentText, fontSize = 13.sp) }
                     TextButton(
                         onClick = {
+                            // v0.0.55: walk to Wireless debugging and its pairing window instead of sending the user
+                            // through four menus. Needs the accessibility service; without it Developer options open.
+                            status = tr("Opening the pairing window…", "페어링 창을 여는 중…")
+                            scope.launch {
+                                val r = com.phoneuse.virtual.WirelessDebugNavigator.open(context, pairing = true)
+                                status = r.message
+                            }
+                        },
+                    ) { Text(tr("Open it for me", "알아서 열기"), color = c.accentText, fontSize = 13.sp) }
+                    TextButton(
+                        onClick = {
                             val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(intent) }.onFailure {
@@ -2366,4 +2424,67 @@ private fun PermissionRow(p: PermissionStatus, first: Boolean, onOpen: () -> Uni
             )
         }
     }
+}
+
+/**
+ * Settings › 잠금 자동 해제 › 잠금 PIN (v0.0.55).
+ *
+ * The PIN is written to the sealed settings store and never shown again: the field starts empty, and a saved PIN is
+ * described only by its length. Saving one turns the unlock on; clearing the field removes both the PIN and the
+ * switch, because an unlock with nothing to type cannot happen.
+ */
+@Composable
+private fun LockPinDialog(saved: Boolean, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    val c = pu
+    var pin by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.surface,
+        shape = RoundedCornerShape(22.dp),
+        title = { Text(tr("Lock PIN", "잠금 PIN"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr(
+                        "The phone's own lock PIN or password, kept sealed on this phone only. A task that needs the " +
+                            "screen wakes the phone and presses these digits on its lock screen. It is never sent to " +
+                            "a model and never shown again. Leave it empty to remove it.",
+                        "휴대폰 잠금에 쓰는 PIN(또는 비밀번호)을 이 폰 안에만 봉인해 저장해요. 화면이 필요한 작업이 시작될 때 " +
+                            "폰을 깨워 잠금 화면에 이 숫자를 눌러요. 모델에는 보내지 않고 다시 보여 주지도 않아요. " +
+                            "비우고 저장하면 지워져요.",
+                    ),
+                    fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
+                )
+                if (saved) {
+                    Text(
+                        tr("A PIN is saved. Type a new one to replace it.", "PIN이 저장돼 있어요. 바꾸려면 새로 입력하세요."),
+                        fontSize = 12.5.sp, color = c.success,
+                    )
+                }
+                DialogField(
+                    pin,
+                    { v -> pin = v.filter(Char::isDigit).take(16) },
+                    tr("e.g. 1234", "예: 1234"),
+                    48.dp,
+                    singleLine = true,
+                    label = tr("Lock PIN", "잠금 PIN"),
+                )
+                if (pin.isNotEmpty()) {
+                    Text(
+                        tr("${pin.length} digits", "${pin.length}자리"),
+                        fontSize = 12.sp, color = c.textSub,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(pin)
+                onDismiss()
+            }) { Text(tr("Save", "저장"), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "취소"), color = c.text, fontSize = 15.sp) }
+        },
+    )
 }

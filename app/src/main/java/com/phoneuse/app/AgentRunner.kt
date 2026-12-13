@@ -1027,7 +1027,17 @@ class AgentRunner(
             } catch (e: Exception) {
                 ""
             }
-            val lane = HybridModel.lane(backend, http, geminiKey)
+            // Settings › 치퍼 끊김 failsafe: a run on CheaperInference that fails twice in a row finishes the step on the
+            // Gemini key already in the app, at once (see GeminiFailsafeClient).
+            val cheaper = try {
+                backend.mode == AuthMode.COMPATIBLE &&
+                    settings.compatibleBaseUrl.first().contains("cheaperinference", ignoreCase = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            val lane = HybridModel.lane(backend, http, geminiKey, failsafe = if (cheaper) geminiKey else "")
             val model = lane.client(options)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).
@@ -1205,6 +1215,26 @@ class AgentRunner(
                     AgentEvent.DeviceUse -> {
                         st.deviceUsed = true
                         if (!engage()) throw NoServiceException()
+                        // Settings › 잠금 자동 해제 (v0.0.55): a locked phone is woken and its PIN typed before the first
+                        // step touches anything. Off, without a saved PIN, or on a keypad Android will not let this
+                        // service press, the run goes on and the user is told once.
+                        if (runCatching { settings.autoUnlock.first() }.getOrDefault(false) &&
+                            com.phoneuse.security.ScreenUnlock.locked(context)
+                        ) {
+                            val pin = runCatching { settings.devicePin.first() }.getOrDefault("")
+                            val unlock = if (pin.isBlank()) null else {
+                                runCatching { com.phoneuse.security.ScreenUnlock.ensure(context, pin) }.getOrNull()
+                            }
+                            if (unlock?.unlocked != true) {
+                                publishStep(
+                                    st.runSteps,
+                                    tr(
+                                        "Couldn't unlock the phone · check the lock PIN in Settings",
+                                        "잠금을 풀지 못했어요 · 설정의 잠금 PIN을 확인해 주세요",
+                                    ),
+                                )
+                            }
+                        }
                     }
                     is AgentEvent.Acting -> publishStep(st.runSteps, event.description)
                     // This text was also streamed as deltas; it is kept once, as a step.
@@ -1612,7 +1642,15 @@ class AgentRunner(
         // (see ReturnPolicy — the model's stay_in_app no longer keeps the user there): a failure, a stop or a
         // sign-in wall leaves them on the app they were looking at, with the reply as a notification.
         val usedDevice = e.deviceUsed && !uiVisible.value
-        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
+        val shouldReturn = ReturnPolicy.shouldReturn(
+            e.source,
+            usedDevice,
+            e.stayInApp,
+            e.outcome,
+            enabled = runCatching { settings.returnToChat.first() }.getOrDefault(true),
+            // Settings › 백그라운드 실행: work that ran off-screen does not take the screen when it ends.
+            background = com.phoneuse.virtual.BackgroundDisplay.preferBackgroundFlow.value,
+        )
         // Finish any open dictation before bringing another activity forward or reading the reply aloud.
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {

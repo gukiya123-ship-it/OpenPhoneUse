@@ -9,8 +9,10 @@ import kotlin.random.Random
 /**
  * When and how long to retry a failed model call; shared by the main loop and the delegate helper.
  *
- * - A network error (no status) is retried [NETWORK_RETRIES] times, but only once when the stream had already sent
- *   output (a long turn that broke midway would run, and bill, all over again).
+ * - A network error (no status) is retried [NETWORK_RETRIES] times; a stream that had already sent output keeps
+ *   trying too ([STREAM_RETRIES]), because a dropped connection on this model server was cutting long answers short
+ *   and the user had to ask again. The turn is re-sent from the same input, and the text already shown is reset before
+ *   the retry ([AgentEvent.TextReset]), so no word is said twice.
  * - A 429 or 5xx is retried [RATE_RETRIES] times with exponential backoff and jitter, waiting at least what the server
  *   asked for (Retry-After or a rate-limit reset header), never more than [MAX_WAIT_MS] at a time.
  * - A usage cap (the subscription is exhausted for hours), any other 4xx, a context overflow and a response the
@@ -18,6 +20,8 @@ import kotlin.random.Random
  */
 internal object ModelRetry {
     const val NETWORK_RETRIES = 2
+    /** Retries for a connection that broke after the stream had already sent text (was one; the owner's demand). */
+    const val STREAM_RETRIES = 3
     const val RATE_RETRIES = 4
     const val BASE_MS = 1000L
     const val MAX_WAIT_MS = 30_000L
@@ -38,7 +42,7 @@ internal object ModelRetry {
         if (!e.retryable || usageLimit(e) || contextOverflow(e)) return false
         val status = e.status
         return when {
-            status == null -> attempt < (if (e.afterOutput) 1 else NETWORK_RETRIES)
+            status == null -> attempt < (if (e.afterOutput) STREAM_RETRIES else NETWORK_RETRIES)
             status == 429 || status >= 500 -> attempt < RATE_RETRIES
             else -> false
         }

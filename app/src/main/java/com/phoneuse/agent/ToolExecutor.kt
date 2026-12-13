@@ -335,6 +335,8 @@ class ToolExecutor(
         sameTried = 0
         unchangedStreak = 0
         lastFingerprint = null
+        deadTaps.reset()
+        tapTarget = null
     }
 
     suspend fun observe(grid: Boolean = false, asked: Boolean = false): ToolResult {
@@ -342,8 +344,16 @@ class ToolExecutor(
         return screenResult("", refresh(), grid = grid, asked = asked)
     }
 
-    /** Taps in a row that changed nothing on the same app; drives the candidate-box fallback ([CandidateBoxes]). */
+    /**
+     * Taps in a row that changed nothing on the same app; drives the candidate-box fallback ([CandidateBoxes]).
+     */
     private var unchangedStreak = 0
+
+    /** Places on this screen that did nothing when tapped (see [DeadTargets]); the tap guard's list. */
+    private val deadTaps = DeadTargets()
+
+    /** The target of the tap the running step is making; the screen read that follows records what it did. */
+    private var tapTarget: String? = null
 
     /** The screen of the last step, for the change counts of the candidate-box fallback. */
     private var lastFingerprint: Int? = null
@@ -562,6 +572,7 @@ class ToolExecutor(
         live: CompressedScreen? = null,
     ): String? {
         actedOn = null
+        tapTarget = null
         when (tool) {
             "tap", "long_press" -> {
                 val seen = need(screenOrNull)
@@ -570,12 +581,25 @@ class ToolExecutor(
                 checkInside(t, now)
                 // A point on a page that never stops loading is a guess at a moving target (the tap is refused).
                 if (now.busy && t.index == null) throw StepFail("the screen is still loading; wait a moment")
+                val long = tool == "long_press"
+                // The tap guard (v0.0.55, see [AntiMisfire]): a place this screen already ignored twice is refused
+                // before anything is touched, and a screen the tree cannot name is not tapped by a guessed point.
+                val label = t.index?.let { now.fullLabels[it] }?.takeIf { it.isNotBlank() }
+                deadTaps.onScreen(ScreenJournal.fingerprint(now))
+                val key = deadTaps.key(if (long) "long_press" else "tap", label, t.x, t.y)
+                if (deadTaps.isDead(key)) return AntiMisfire.deadRefusal(label, t.x, t.y)
+                if (t.index == null && CandidateBoxes.labelled(now) <= CandidateBoxes.POOR_LABELS) {
+                    val boxes = CandidateBoxes.of(now)
+                    if (boxes.isNotEmpty() && boxes.none { it.contains(t.x, t.y) }) {
+                        return AntiMisfire.blindTapRefusal()
+                    }
+                }
                 // A point, or an element with no label, is also judged by what is around it.
                 val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
                 if (allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null) == Gate.DENIED) return null
                 // An element is clicked as itself first (works under the touch blocker); a point, or an element
                 // that cannot be clicked that way, gets a real touch.
-                val long = tool == "long_press"
+                tapTarget = key
                 val clicked = t.index?.let { now.elements[it] }?.let { device.click(it, long) } == true
                 val ok = clicked || if (long) device.longPress(t.x, t.y) else device.tap(t.x, t.y)
                 if (!ok) throw StepFail("$tool failed")
@@ -1407,6 +1431,12 @@ class ToolExecutor(
         val print = ScreenJournal.fingerprint(screen)
         unchangedStreak = if (print == lastFingerprint) unchangedStreak + 1 else 0
         lastFingerprint = print
+        // What the tap that just ran did: a screen that did not move makes its target dead (see [DeadTargets]).
+        val tapped = tapTarget
+        if (tapped != null) {
+            tapTarget = null
+            if (previous != null && ScreenJournal.fingerprint(previous) == print) deadTaps.miss(tapped) else deadTaps.hit(tapped)
+        }
         val boxes = if (CandidateBoxes.needed(screen, unchangedStreak)) CandidateBoxes.of(screen) else emptyList()
         // Auto mode sends the picture only where the list cannot carry the screen (see [ScreenshotPolicy]);
         // Always sends it every step and Off never does.

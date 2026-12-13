@@ -10,7 +10,10 @@ import android.content.IntentFilter
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityWindowInfo
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import com.phoneuse.BuildConfig
 import com.phoneuse.overlay.AgentPhase
@@ -258,6 +261,49 @@ class PhoneUseAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    /**
+     * Volume-up and volume-down pressed together: the hardware way into Daisy (v0.0.55). The keys are only watched —
+     * every event is returned unhandled, so the volume rocker still changes the volume exactly as before, and no key
+     * from a keyboard or a text field ever reaches this service (the config filters the volume keys alone).
+     */
+    private var volumeUpAt = 0L
+    private var volumeDownAt = 0L
+    private var chordFired = false
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        val down = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (!up && !down) return false
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (event.repeatCount > 0) return false
+                val now = SystemClock.uptimeMillis()
+                if (up) volumeUpAt = now else volumeDownAt = now
+                val both = volumeUpAt > 0 && volumeDownAt > 0 && kotlin.math.abs(volumeUpAt - volumeDownAt) <= CHORD_MS
+                if (both && !chordFired) {
+                    chordFired = true
+                    openVoiceByChord()
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                if (up) volumeUpAt = 0L else volumeDownAt = 0L
+                // Armed again only when both keys were let go (not between two presses of one key).
+                if (volumeUpAt == 0L && volumeDownAt == 0L) chordFired = false
+            }
+        }
+        return false
+    }
+
+    /** Opens the voice sheet over whatever app is in front, the same one the tile opens; a tick says it heard. */
+    private fun openVoiceByChord() {
+        val vibrator = getSystemService(Vibrator::class.java)
+        runCatching { vibrator?.vibrate(VibrationEffect.createOneShot(28, 120)) }
+        val intent = Intent(this, com.phoneuse.assist.AssistVoiceActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        runCatching { startActivity(intent) }
+            .onFailure { Log.w(TAG, "the voice sheet could not open from the volume keys", it) }
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
         clear()
         return super.onUnbind(intent)
@@ -479,6 +525,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
 
     companion object {
         const val TAG = "PhoneUse"
+        /** The two volume keys must go down this close together to count as one press. */
+        private const val CHORD_MS = 220L
         /** A magnifier read waits for the window events of one app switch to settle, and two never come closer. */
         const val CHIP_DEBOUNCE_MS = 450L
         const val CHIP_GAP_MS = 2_000L

@@ -419,6 +419,47 @@ class SettingsStore internal constructor(
 
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
+
+    /**
+     * Settings "작업 끝나면 채팅으로": a finished device task brings Daisy's chat back to the front instead of leaving
+     * the user on whatever app was worked in (see com.phoneuse.app.ReturnPolicy). On by default, as the owner asked:
+     * a run that is over must not leave the phone on someone else's screen.
+     */
+    val returnToChat: Flow<Boolean> = store.data.map { it[RETURN_TO_CHAT] ?: true }
+
+    suspend fun setReturnToChat(v: Boolean) {
+        store.edit { it[RETURN_TO_CHAT] = v }
+    }
+
+    /**
+     * Settings "빠른 스크롤": a list that can move itself does (ACTION_SCROLL_FORWARD), which crosses a screen in one
+     * step; a swipe is kept for views that swallow it. On by default; off keeps every scroll a finger's swipe.
+     */
+    val fastScroll: Flow<Boolean> = store.data.map { it[FAST_SCROLL] ?: true }
+
+    suspend fun setFastScroll(v: Boolean) {
+        store.edit { it[FAST_SCROLL] = v }
+    }
+
+    /**
+     * Settings "잠금 자동 해제": a run that needs the phone unlocks it with the PIN saved here when the phone is
+     * locked (see com.phoneuse.security.ScreenUnlock). Off by default: it is the user's own lock screen.
+     */
+    val autoUnlock: Flow<Boolean> = store.data.map { it[AUTO_UNLOCK] ?: false }
+
+    suspend fun setAutoUnlock(v: Boolean) {
+        store.edit { it[AUTO_UNLOCK] = v }
+    }
+
+    /** The device lock PIN or password, sealed like every other secret; empty when none is saved. */
+    val devicePin: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_DEVICE_PIN).orEmpty() }
+
+    suspend fun setDevicePin(v: String) {
+        val pin = v.trim().take(MAX_DEVICE_PIN)
+        writeSecret(KEY_DEVICE_PIN, pin.ifEmpty { null })
+        // Nothing to unlock with: leaving the switch on would promise an unlock that cannot happen.
+        if (pin.isEmpty()) store.edit { it[AUTO_UNLOCK] = false }
+    }
     /**
      * Settings "모델에 보내는 화면 내용": the adaptive screenshot mode (see [ScreenshotMode]). A value saved by an
      * older build is read as its nearest mode: "ALL" (every step) as [ScreenshotMode.ALWAYS], "TEXT_ONLY" as
@@ -876,6 +917,9 @@ class SettingsStore internal constructor(
         private val STT_MODEL = stringPreferencesKey("stt_model")
         private val POLISH_ON = booleanPreferencesKey("voice_polish")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
+        private val RETURN_TO_CHAT = booleanPreferencesKey("return_to_chat")
+        private val FAST_SCROLL = booleanPreferencesKey("fast_scroll")
+        private val AUTO_UNLOCK = booleanPreferencesKey("auto_unlock")
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val PC_REMOTE_URL = stringPreferencesKey("pc_remote_url")
         private val PC_AUTO_DISCOVER = booleanPreferencesKey("pc_remote_auto_discover")
@@ -891,6 +935,11 @@ class SettingsStore internal constructor(
         private val HIDDEN_IDEAS = stringSetPreferencesKey("hidden_ideas")
         /** 실시간 통화 목소리 (see [liveVoice]). */
         private val LIVE_VOICE = stringPreferencesKey("live_voice")
+
+        /** The device lock PIN (see [devicePin]); kept sealed and never shown again once saved. */
+        private const val KEY_DEVICE_PIN = "device_pin"
+        /** A PIN is 4 to 16 characters on every Android lock screen; anything longer is a paste accident. */
+        private const val MAX_DEVICE_PIN = 16
 
         /** Stored places are fractions of the usable screen in 1/10000 steps (DataStore has no float key). */
         private const val SPOT_SCALE = 10_000

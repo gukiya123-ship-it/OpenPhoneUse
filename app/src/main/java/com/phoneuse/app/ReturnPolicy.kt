@@ -47,10 +47,22 @@ object ReturnPolicy {
      *
      * [stayInApp] is still passed (the model's finish says the result was the other app on screen) but it does not
      * decide any more: a finished task comes back so the user sees what was done.
+     *
+     * [enabled] is Settings › "작업 끝나면 채팅으로" (on unless the user turned it off), and [background] says the
+     * phone is set to work on its background display: a task that ran without taking the screen must not take it
+     * when it ends either.
      */
     @Suppress("UNUSED_PARAMETER")
-    fun shouldReturn(source: Source, usedDevice: Boolean, stayInApp: Boolean, outcome: RunOutcome): Boolean {
+    fun shouldReturn(
+        source: Source,
+        usedDevice: Boolean,
+        stayInApp: Boolean,
+        outcome: RunOutcome,
+        enabled: Boolean = true,
+        background: Boolean = false,
+    ): Boolean {
         if (source == Source.ROUTINE || !usedDevice) return false
+        if (!enabled || background) return false
         return outcome == RunOutcome.FINISHED
     }
 

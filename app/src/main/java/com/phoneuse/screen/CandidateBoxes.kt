@@ -44,7 +44,14 @@ object CandidateBoxes {
         val x: Int get() = (left + right) / 2
         val y: Int get() = (top + bottom) / 2
         val name: String get() = "C$index"
+
+        /** Whether a tap at [x], [y] lands on this box, with [slack] pixels of give for a thumb-sized guess. */
+        fun contains(x: Int, y: Int, slack: Int = SLACK): Boolean =
+            x >= left - slack && x <= right + slack && y >= top - slack && y <= bottom + slack
     }
+
+    /** A point within this many pixels of a box counts as that box: a model aimed at the middle, not at a pixel. */
+    const val SLACK = 10
 
     /**
      * Whether the fallback is due: the last [unchangedStreak] taps did nothing, or the tree lists so few labelled
@@ -54,8 +61,24 @@ object CandidateBoxes {
         screen ?: return false
         if (screen.captureBlocked || screen.elements.isEmpty()) return false
         if (unchangedStreak >= UNCHANGED_TRIGGER) return true
-        return labelled(screen) <= poorLabels && screen.elements.size >= 6
+        if (labelled(screen) <= poorLabels && screen.elements.size >= 6) return true
+        // A web view, a canvas or a game that exposes one giant clickable node (v0.0.55): the list cannot say where
+        // inside it to tap, so the boxes are the way to aim before a first blind guess, not after two misses.
+        return dominant(screen)
     }
+
+    /** Whether one element covers most of the screen, which is what a tree-blind page looks like. */
+    fun dominant(screen: CompressedScreen): Boolean {
+        val area = screen.displayWidth.toLong() * screen.displayHeight.toLong()
+        if (area <= 0) return false
+        return screen.elements.values.any { n ->
+            val b = n.bounds
+            (b.right - b.left).toLong() * (b.bottom - b.top).toLong() >= area * DOMINANT_SHARE
+        }
+    }
+
+    /** Share of the screen one element must cover to be "the whole page". */
+    const val DOMINANT_SHARE = 0.6
 
     /** Labelled actionable controls: what the model can already act on by number. */
     fun labelled(screen: CompressedScreen): Int = screen.elements.entries.count { (i, n) ->

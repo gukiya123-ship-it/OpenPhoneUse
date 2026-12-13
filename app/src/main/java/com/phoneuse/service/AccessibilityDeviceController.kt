@@ -619,6 +619,13 @@ class AccessibilityDeviceController(
         // A scroll it does itself (a gesture or the accessibility action below) is not the user scrolling.
         overlay?.markAgentAction()
         val display = displayBounds(s)
+        // Settings "빠른 스크롤" (v0.0.55): a list that can move itself crosses a screen in one step, which is the
+        // fastest a scroll can be. The swipe stays for views that refuse the action (they swallow touches or draw
+        // their own scrolling), and for the setting turned off.
+        if (com.phoneuse.app.FastScroll.on && scrollByAction(node, direction, s)) {
+            chain.scroll(SmoothScroll.Move(direction, 1f, 0L))
+            return true
+        }
         // Like a finger: 50%-60% of the box per swipe, ease-out over 220-280 ms, so the list moves a long way in
         // one breath and a form's earlier choice stays put. (The controller draws it as three stroke segments; see
         // line().)
@@ -628,28 +635,42 @@ class AccessibilityDeviceController(
             return true
         }
         // A view that will not take a gesture (it swallows touches): the accessibility action, as before.
-        val live = node?.let { AccessibilityTreeReader(s).resolve(it) } ?: s.rootInActiveWindow
-        if (live != null) {
-            val directional = when (direction) {
-                "up" -> AccessibilityAction.ACTION_SCROLL_UP
-                "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
-                "left" -> AccessibilityAction.ACTION_SCROLL_LEFT
-                else -> AccessibilityAction.ACTION_SCROLL_RIGHT
-            }
-            val done = if (live.actionList.contains(directional)) {
-                live.performAction(directional.id)
-            } else {
-                val generic = if (direction == "down" || direction == "right") {
-                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                } else {
-                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                }
-                live.performAction(generic)
-            }
-            if (done) return true
-        }
+        if (scrollByAction(node, direction, s)) return true
         val m = display
         return swipeInside(0, 0, m.width(), m.height(), direction)
+    }
+
+    /**
+     * The screen-at-a-time scroll, through the accessibility action when the view offers it: the named element's
+     * closest scrollable ancestor, else the window's own scrollable view. False when nothing took it.
+     */
+    private fun scrollByAction(node: UiNode?, direction: String, s: PhoneUseAccessibilityService): Boolean {
+        val live = node?.let { AccessibilityTreeReader(s).resolve(it) } ?: s.rootInActiveWindow ?: return false
+        val scrollable = closestScrollable(live) ?: return false
+        val directional = when (direction) {
+            "up" -> AccessibilityAction.ACTION_SCROLL_UP
+            "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
+            "left" -> AccessibilityAction.ACTION_SCROLL_LEFT
+            else -> AccessibilityAction.ACTION_SCROLL_RIGHT
+        }
+        if (scrollable.actionList.contains(directional) && scrollable.performAction(directional.id)) return true
+        val generic = if (direction == "down" || direction == "right") {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        } else {
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        }
+        return scrollable.performAction(generic)
+    }
+
+    /** The element itself when it scrolls, else the nearest ancestor that does (an image inside a list, a row). */
+    private fun closestScrollable(start: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = start
+        repeat(6) {
+            val n = cur ?: return null
+            if (n.isScrollable) return n
+            cur = n.parent
+        }
+        return null
     }
 
     /**

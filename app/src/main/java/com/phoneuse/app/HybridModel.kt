@@ -1,6 +1,7 @@
 package com.phoneuse.app
 
 import com.phoneuse.agent.FallbackModelClient
+import com.phoneuse.agent.GeminiFailsafeClient
 import com.phoneuse.model.ModelClient
 import com.phoneuse.model.ModelOptions
 import okhttp3.OkHttpClient
@@ -32,6 +33,8 @@ object HybridModel {
         private val geminiKey: String,
         private val chosen: ModelBackend,
         private val http: OkHttpClient,
+        /** The Gemini key the CheaperInference failsafe may answer with; blank = no failsafe. */
+        private val failsafeKey: String = "",
     ) {
         /** Set by the first fallback of the run; every later level client is built on the chosen provider. */
         private val switched = AtomicBoolean(false)
@@ -39,8 +42,28 @@ object HybridModel {
         /** Whether this run is on the direct Gemini lane (false when there is no key, or after a fallback). */
         val direct: Boolean get() = geminiKey.isNotBlank() && !switched.get()
 
+        /** One run's consecutive CheaperInference failures, shared by every level client of the run. */
+        private val failsafeFailures = java.util.concurrent.atomic.AtomicInteger(0)
+        private val failsafeOn = java.util.concurrent.atomic.AtomicBoolean(false)
+
         fun client(options: ModelOptions): ModelClient {
             val provider = chosen.client(options, http)
+            // The failsafe (v0.0.55): the chosen server answers first, and two failures in a row in this run move it
+            // onto the Gemini key without a wait. The same key the direct lane would use; never in front of the step.
+            if (failsafeKey.isNotBlank() && chosen.mode != AuthMode.GEMINI) {
+                val gemini = ModelProviders.endpoint(AuthMode.GEMINI)?.let { endpoint ->
+                    ModelBackend.Chat(AuthMode.GEMINI, endpoint, failsafeKey)
+                }
+                if (gemini != null) {
+                    val spare = gemini.client(options.copy(webSearch = false), http)
+                    return GeminiFailsafeClient(
+                        primary = provider,
+                        fallback = spare,
+                        failures = failsafeFailures,
+                        state = failsafeOn,
+                    )
+                }
+            }
             // Nothing to add: no key, the chosen provider is Gemini itself, or this lane already moved over.
             if (geminiKey.isBlank() || switched.get() || chosen.mode == AuthMode.GEMINI) return provider
             // v0.0.54: the free fast model takes only the steps with nothing to decide (see [StepEffort]: a mechanical
@@ -65,8 +88,8 @@ object HybridModel {
      * The run's lane for the provider [chosen]: the chosen model for every step that has to decide, and — with an
      * [intercept] key — the free fast model for the obvious ones. No key: the chosen model alone.
      */
-    fun lane(chosen: ModelBackend, http: OkHttpClient, intercept: String? = null): Lane =
-        Lane(intercept?.trim().orEmpty(), chosen, http)
+    fun lane(chosen: ModelBackend, http: OkHttpClient, intercept: String? = null, failsafe: String? = null): Lane =
+        Lane(intercept?.trim().orEmpty(), chosen, http, failsafe?.trim().orEmpty())
 
     /**
      * The key an opt-in direct lane may use: the call feature's Gemini key, else the Gemini provider key, else none.

@@ -90,4 +90,23 @@ class CandidateBoxesTest {
             assertTrue(b.left < b.right && b.top < b.bottom)
         }
     }
+
+    @Test fun oneGiantClickableNodeAsksForTheBoxesBeforeTheFirstTap() {
+        // A web view that exposes the whole page as one clickable node: nothing named to aim at, so the boxes (and the
+        // grid) are the way in from the first step, not after two misses (v0.0.55, AntiMisfire rule 3).
+        val s = screen(listOf(node(null, 0, clickable = true, height = 2400)))
+        assertTrue(CandidateBoxes.dominant(s))
+        assertTrue(CandidateBoxes.needed(s, unchangedStreak = 0))
+        // An ordinary dialog with one big sheet but named controls is not "dominant" by itself when the tree is rich.
+        val rich = screen((1..8).map { node("버튼 $it", it * 200, clickable = true, height = 100) })
+        assertFalse(CandidateBoxes.dominant(rich))
+    }
+
+    @Test fun aBoxKnowsWhetherATapLandsOnIt() {
+        val s = screen(listOf(node(null, 300, clickable = true, height = 80)))
+        val box = CandidateBoxes.of(s).first()
+        assertTrue(box.contains(box.x, box.y))
+        assertTrue(box.contains(box.left - 5, box.top - 5))
+        assertFalse(box.contains(box.right + CandidateBoxes.SLACK + 1, box.y))
+    }
 }

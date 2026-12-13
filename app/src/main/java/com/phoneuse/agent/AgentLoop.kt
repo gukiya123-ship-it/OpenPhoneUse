@@ -752,6 +752,11 @@ class AgentLoop(
                 consecutiveFailures = if (failedStep) consecutiveFailures + 1 else 0
                 val sameScreen = result.screen != null && previousPrint != null && ScreenJournal.fingerprint(result.screen) == previousPrint
                 unchanged = if (sameScreen) unchanged + 1 else 0
+                // v0.0.55 (AntiMisfire rule 1): a touch that left the screen exactly as it was is told out loud right
+                // away, not only after a long unchanged streak: the model must not quietly repeat the same dead tap.
+                if (sameScreen && call.name in TOUCH_TOOLS && unchanged <= WARNED_UNCHANGED_STEPS) {
+                    input += InputItem.UserText(AntiMisfire.unchangedWarning())
+                }
                 // No step cap: a run that circles on one unchanged screen is the one case that could go on forever.
                 // Every [STUCK_REPEAT_STEPS] such steps the model is told plainly and pointed at the user.
                 if (unchanged > 0 && unchanged % STUCK_REPEAT_STEPS == 0) {
@@ -1270,6 +1275,12 @@ class AgentLoop(
 
         /** Tools whose result is a scrolled screen: a much bigger move than asked for is a jump worth a note. */
         private val SCROLL_TOOLS = setOf("scroll", "swipe")
+
+        /** Steps that touch the screen: an unchanged screen after one of them is a misfire (see [AntiMisfire]). */
+        private val TOUCH_TOOLS = setOf("tap", "long_press", "type_text", "batch", "batch_actions", "press_key")
+
+        /** How many unchanged steps in a row carry the blunt warning; after these the streak note below takes over. */
+        private const val WARNED_UNCHANGED_STEPS = 2
 
         /** Sent to the model when a scroll jumped far more than it asked for. */
         const val JUMP_NOTE =
