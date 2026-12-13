@@ -40,6 +40,18 @@ class LiveKeysTest {
         assertFalse(LiveKeys.quota(null))
     }
 
+    @Test fun anUpdateAddsOnlyTheKeysAnInstallIsMissing() {
+        // The field has the first key; the build now carries three. The two new ones join the end, in order.
+        assertEquals("a\nb\nc", LiveKeys.merge("a", "a,b,c"))
+        // Nothing saved yet: the build's keys are the field.
+        assertEquals("a\nb", LiveKeys.merge("", "a,b"))
+        // The user's own key stays first and is never reordered or dropped.
+        assertEquals("mine\na\nb", LiveKeys.merge("mine", "a,b"))
+        // Same list: no change at all.
+        assertEquals("a\nb", LiveKeys.merge("a\nb", "a,b"))
+        assertEquals("", LiveKeys.merge("", ""))
+    }
+
     @Test fun rotationWalksTheListAndWraps() {
         assertEquals(1, LiveKeys.next(0, 3))
         assertEquals(2, LiveKeys.next(1, 3))

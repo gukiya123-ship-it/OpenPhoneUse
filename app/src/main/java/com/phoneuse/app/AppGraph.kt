@@ -167,14 +167,18 @@ object AppGraph {
                 android.util.Log.w("AppGraph", "seeding the default key failed", e)
             }
         }
-        // A personal build carries the owner's Gemini key the same way: it fills the Gemini/Live key once, and only
-        // when nothing is saved yet, so the main agent's direct lane (see HybridModel) works from the first run. A
-        // public build carries none, and the field stays empty until the user enters their own key.
+        // A personal build carries the owner's Gemini keys the same way: a key the field does not have yet is added,
+        // and one it already has is left where the user put it. So an update that ships a second and third key starts
+        // rotating them on the next call without touching a field the user edited. A public build carries none.
         scope.launch {
             try {
                 val seeded = com.phoneuse.BuildConfig.GEMINI_LIVE_KEY
-                if (seeded.isNotBlank() && settings.liveApiKey.first().isBlank()) {
-                    settings.setLiveApiKey(seeded)
+                if (seeded.isNotBlank()) {
+                    val existing = settings.liveApiKey.first()
+                    val merged = com.phoneuse.voice.LiveKeys.merge(existing, seeded)
+                    if (merged != com.phoneuse.voice.LiveKeys.parse(existing).joinToString("\n")) {
+                        settings.setLiveApiKey(merged)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("AppGraph", "seeding the Gemini key failed", e)

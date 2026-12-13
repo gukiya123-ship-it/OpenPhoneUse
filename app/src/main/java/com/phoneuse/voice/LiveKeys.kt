@@ -35,6 +35,16 @@ object LiveKeys {
             "exceeded" in text
     }
 
+    /**
+     * [existing] keys with any of [seed] that are missing added at the end: an update that carries a new key list adds
+     * the new keys to an install that already saved some, and never drops or reorders what the user has.
+     */
+    fun merge(existing: String, seed: String): String {
+        val have = parse(existing)
+        val add = parse(seed).filterNot { it in have }
+        return (have + add).joinToString("\n")
+    }
+
     /** The key after [index], wrapping to the first: a call that has tried them all starts over only when told to. */
     fun next(index: Int, size: Int): Int = if (size <= 0) 0 else (index + 1) % size
 }
