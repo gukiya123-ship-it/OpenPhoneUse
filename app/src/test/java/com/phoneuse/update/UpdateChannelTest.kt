@@ -19,6 +19,22 @@ class UpdateChannelTest {
         assertFalse(UpdateChannel.personal(cheaperKey = "  ", geminiKey = "\n"))
     }
 
+    @Test fun aPersonalBuildInstallsOnlyItsOwnChannel() {
+        val public = AppRelease(
+            tag = "v0.0.55",
+            version = SemVer.parse("0.0.55")!!,
+            title = "v0.0.55",
+            notes = "",
+            pageUrl = "https://github.com/example/releases/tag/v0.0.55",
+            apk = UpdateAsset("app.apk", "https://example.com/app.apk", 1),
+        )
+        val personal = public.copy(pageUrl = null)
+        assertFalse(UpdateChannel.installable(public, personal = true))
+        assertTrue(UpdateChannel.installable(personal, personal = true))
+        assertTrue(UpdateChannel.installable(public, personal = false))
+        assertTrue(UpdateChannel.installable(personal, personal = false))
+    }
+
     @Test fun theCardSaysWhyAPersonalBuildIsNotOverwritten() {
         assertNull(UpdateChannel.personalNote(korean = true, personal = false))
         assertNull(UpdateChannel.personalNote(korean = false, personal = false))

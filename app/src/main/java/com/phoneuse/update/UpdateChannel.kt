@@ -15,6 +15,14 @@ object UpdateChannel {
         geminiKey: String = BuildConfig.GEMINI_LIVE_KEY,
     ): Boolean = cheaperKey.isNotBlank() || geminiKey.isNotBlank()
 
+    /**
+     * Whether [release] may be installed on this build. A personal build carries the owner's keys, so it may only
+     * install a build from its own channel (a [AppRelease] read from the personal JSON has no release page); a public
+     * GitHub release has one and would replace the keys with a keyless APK.
+     */
+    fun installable(release: AppRelease, personal: Boolean = personal()): Boolean =
+        !personal || release.pageUrl == null
+
     /** The one line the update card shows on a personal build. */
     fun personalNote(korean: Boolean, personal: Boolean = personal()): String? = if (!personal) null else if (korean) {
         "개인용 키 내장 빌드예요 · 공개 릴리스로 자동 덮어쓰지 않아요"

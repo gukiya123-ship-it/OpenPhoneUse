@@ -114,9 +114,9 @@ fun UpdateCard(
     }
 
     fun install(release: AppRelease) {
-        // A personal build is never replaced by a public, keyless release: its own channel (PERSONAL_UPDATE_URL) is
-        // the only thing it installs by itself, and the button says so instead of quietly losing the keys.
-        if (com.phoneuse.update.UpdateChannel.personal() && com.phoneuse.update.PersonalUpdates.url().isBlank()) {
+        // A personal build is never replaced by a public, keyless release: only its own channel (PERSONAL_UPDATE_URL)
+        // may be installed, and the button says so instead of quietly losing the keys.
+        if (!com.phoneuse.update.UpdateChannel.installable(release)) {
             state = UpdateState.Failed(
                 tr(
                     "Personal build with keys built in · a public release would remove them, so it is not installed",
