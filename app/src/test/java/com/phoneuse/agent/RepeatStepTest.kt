@@ -33,7 +33,7 @@ class RepeatStepTest {
         assertEquals(2, dev.calls.count { it.startsWith("tap(") })
     }
 
-    @Test fun aDifferentStepOnTheSameScreenStillRuns() = runTest {
+    @Test fun aDifferentStepRunsButADeadPlaceStaysBlocked() = runTest {
         val dev = FakeDeviceController(listOf(stuck))
         val ex = ToolExecutor(dev, FakeUserGate())
         val screen = TreeCompressor.compress(stuck)
@@ -42,8 +42,10 @@ class RepeatStepTest {
         val other = ex.execute(call("tap", "{\"index\":2}"), screen)
         assertTrue(other.output, other.output.startsWith("OK"))
         assertEquals(3, dev.calls.count { it.startsWith("tap(") })
+        // The place that ignored two taps is refused now, even after a different step ran (v0.0.55, AntiMisfire).
         val again = ex.execute(call("tap", "{\"index\":1}"), screen)
-        assertTrue(again.output, again.output.startsWith("OK"))
+        assertTrue(again.output, again.output.startsWith("STOPPED"))
+        assertEquals(3, dev.calls.count { it.startsWith("tap(") })
     }
 
     @Test fun theCounterResetsWhenTheScreenChanges() = runTest {

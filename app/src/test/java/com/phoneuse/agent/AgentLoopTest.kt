@@ -396,10 +396,12 @@ class AgentLoopTest {
         }
     }
 
-    @Test fun aTimeoutAfterOutputBeganIsRetriedOnlyOnce() = runTest {
-        val model = FakeModelClient(List(3) { ModelException(null, "Network error: timeout", afterOutput = true) })
+    @Test fun aTimeoutAfterOutputIsRetriedThreeTimes() = runTest {
+        // v0.0.55: a stream that broke after it had already sent text is retried three times (was once): the same
+        // request from the same input, with the text shown reset before each retry.
+        val model = FakeModelClient(List(4) { ModelException(null, "Network error: timeout", afterOutput = true) })
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
-        assertEquals(2, model.calls)
+        assertEquals(4, model.calls)
         assertTrue(events.last() is AgentEvent.Failed)
         val before = FakeModelClient(List(2) { ModelException(null, "Network error: timeout") } + listOf(finish()))
         rig(before).loop.run(emptyList(), "t", observeFirst = true).toList()
@@ -786,8 +788,11 @@ class AgentLoopTest {
         assertEquals(third.toString(), 1, third.count { "# Screen\napp: com.app" in it })
         val digest = "# Screen\n[earlier screen: com.app · A | B | C | D]"
         assertEquals(third.toString(), 2, third.count { it.endsWith(digest) })
-        // The newest one is the last tool result, and the result line before a cut screen stays.
-        assertTrue(third.last(), third.last().startsWith("OK\n\nSeen before") && third.last().contains("# Screen\napp: com.app"))
+        // The newest one is the last tool result, and the result line before a cut screen stays; the misfire warning
+        // follows that result as the newest item (v0.0.55).
+        val results = model.inputs[2].filterIsInstance<InputItem.FunctionOutput>()
+        assertTrue(results.last().output, results.last().output.startsWith("OK\n\nSeen before") && results.last().output.contains("# Screen\napp: com.app"))
+        assertTrue(third.last(), third.last().contains("WARNING") || third.last().contains("경고"))
         assertTrue(third.any { it.startsWith("OK\n\nSeen before") && it.endsWith(digest) })
         // What an earlier request sent is not changed afterwards.
         assertEquals(1, texts(model.inputs[0]).count { "# Screen\napp: com.app" in it })

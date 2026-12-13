@@ -588,15 +588,18 @@ class ToolExecutor(
                 deadTaps.onScreen(ScreenJournal.fingerprint(now))
                 val key = deadTaps.key(if (long) "long_press" else "tap", label, t.x, t.y)
                 if (deadTaps.isDead(key)) return AntiMisfire.deadRefusal(label, t.x, t.y)
-                if (t.index == null && CandidateBoxes.labelled(now) <= CandidateBoxes.POOR_LABELS) {
+                // A point, or an element with no label, is also judged by what is around it.
+                val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
+                val gated = allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null)
+                if (gated == Gate.DENIED) return null
+                // A screen the tree cannot name is not tapped by a guessed point (v0.0.55): a risky tap the user was
+                // asked about still goes through, but a plain guess is answered with the numbered boxes instead.
+                if (t.index == null && gated == Gate.PASSED && CandidateBoxes.labelled(now) <= CandidateBoxes.POOR_LABELS) {
                     val boxes = CandidateBoxes.of(now)
                     if (boxes.isNotEmpty() && boxes.none { it.contains(t.x, t.y) }) {
                         return AntiMisfire.blindTapRefusal()
                     }
                 }
-                // A point, or an element with no label, is also judged by what is around it.
-                val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
-                if (allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null) == Gate.DENIED) return null
                 // An element is clicked as itself first (works under the touch blocker); a point, or an element
                 // that cannot be clicked that way, gets a real touch.
                 tapTarget = key
