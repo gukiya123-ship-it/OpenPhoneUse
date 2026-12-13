@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -92,8 +94,11 @@ object AutoUpdater {
     fun start(context: Context, http: OkHttpClient) {
         val app = context.applicationContext
         // A personal build (its keys are compiled in) is never replaced by a public, keyless release: the download
-        // would throw the keys away. The owner installs a public build by hand if they ever want one.
-        if (UpdateChannel.personal()) return
+        // would throw the keys away. It may take its updates from its own channel instead (PERSONAL_UPDATE_URL), and
+        // without one it simply does not update by itself; the owner installs a build by hand when they want one.
+        val personalUrl = PersonalUpdates.url()
+        val personal = UpdateChannel.personal()
+        if (personal && personalUrl.isBlank()) return
         // An update already downloaded and waiting for the install permission is not replaced by a second check.
         if (pending != null) return
         if (!running.compareAndSet(false, true)) return
@@ -107,6 +112,11 @@ object AutoUpdater {
                 if (!session.begin(auto)) return@launch
                 val current = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
                 _state.value = State.Checking
+                // The owner's own channel first: one small JSON beside the personal APK.
+                if (personal) {
+                    checkPersonal(app, http, personalUrl)
+                    return@launch
+                }
                 when (val outcome = UpdateChecker(http, current).check()) {
                     is UpdateChecker.Outcome.Available -> {
                         val version = outcome.release.version.toString()
@@ -136,6 +146,48 @@ object AutoUpdater {
                 running.set(false)
             }
         }
+    }
+
+    /**
+     * The personal channel: one GET of a tiny JSON (versionCode/versionName/downloadUrl), and the same download and
+     * install path as a public release. A file that is missing, unreadable or not newer leaves the app quiet.
+     */
+    private suspend fun checkPersonal(context: Context, http: OkHttpClient, url: String) {
+        val body = try {
+            withContext(Dispatchers.IO) {
+                val request = Request.Builder().url(url).header("User-Agent", UpdateChecker.USER_AGENT).build()
+                http.newCall(request).execute().use { response -> if (response.isSuccessful) response.body.string() else null }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        val entry = body?.let(PersonalUpdates::parse)
+        if (entry == null) {
+            session.settled()
+            _state.value = State.Idle
+            return
+        }
+        val installed = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+        }.getOrDefault(0L)
+        val release = PersonalUpdates.newer(entry, installed)
+        if (release == null) {
+            session.settled()
+            _state.value = State.Idle
+            return
+        }
+        val now = System.currentTimeMillis()
+        val prefs = prefs(context)
+        val offered = prefs.getString(KEY_OFFERED_VERSION, null)
+        val offeredAt = prefs.getLong(KEY_OFFERED_AT, 0L)
+        if (!shouldOffer(entry.versionName, offered, offeredAt, now) || !session.claim(entry.versionName)) {
+            _state.value = State.Idle
+            return
+        }
+        prefs.edit().putString(KEY_OFFERED_VERSION, entry.versionName).putLong(KEY_OFFERED_AT, now).apply()
+        download(context, http, release)
     }
 
     /** The app came back to the front: the install permission may have been granted while it was away. */

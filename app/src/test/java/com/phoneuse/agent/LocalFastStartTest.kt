@@ -90,4 +90,24 @@ class LocalFastStartTest {
         assertNull(LocalFastStart.parse(long))
         assertEquals(LocalFastStart.Command.OpenApp("설정"), LocalFastStart.parse("설정 열어"))
     }
+
+    @Test fun aSearchInAKoreanAppOpensThatAppsOwnResults() {
+        // The app's own URI template wins over a web search: one tap lands on its results, not its home screen.
+        val baemin = LocalFastStart.parse("배민에서 치킨 검색해")
+        assertTrue(baemin is LocalFastStart.Command.WebSearch)
+        assertTrue((baemin as LocalFastStart.Command.WebSearch).url.startsWith("baemin://search?keyword="))
+        val coupang = LocalFastStart.parse("쿠팡에서 이어폰 검색해") as LocalFastStart.Command.WebSearch
+        assertTrue(coupang.url.startsWith("https://www.coupang.com/np/search?q="))
+        val karrot = LocalFastStart.parse("당근에서 자전거 검색해") as LocalFastStart.Command.WebSearch
+        assertTrue(karrot.url.startsWith("daangn://search?q="))
+        // An app with no template in the registry still opens by name for the agent to search in.
+        val et = LocalFastStart.parse("에브리타임에서 장학금 검색해")
+        assertTrue(et is LocalFastStart.Command.AppSearch)
+    }
+
+    @Test fun deviceCommandsStayOneShot() {
+        assertEquals(LocalFastStart.Command.Alarm(7, 0), LocalFastStart.parse("내일 아침 7시 알람 맞춰 줘"))
+        assertEquals(LocalFastStart.Command.Timer(600), LocalFastStart.parse("10분 타이머"))
+        assertEquals(LocalFastStart.Command.SettingsPanel("wifi"), LocalFastStart.parse("와이파이 설정 열어"))
+    }
 }

@@ -112,6 +112,14 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "GEMINI_LIVE_KEY", "\"$geminiKey\"")
+        // A personal build's own update channel (a small JSON with versionCode/versionName/downloadUrl). It is empty
+        // unless this machine passes it, so the public build never points anywhere but GitHub releases.
+        val personalUpdate = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("personal.updateUrl")
+        } ?: System.getenv("PERSONAL_UPDATE_URL")).orEmpty().trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "PERSONAL_UPDATE_URL", "\"$personalUpdate\"")
     }
 }
 

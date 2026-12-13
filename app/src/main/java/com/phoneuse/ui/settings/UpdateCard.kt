@@ -114,6 +114,17 @@ fun UpdateCard(
     }
 
     fun install(release: AppRelease) {
+        // A personal build is never replaced by a public, keyless release: its own channel (PERSONAL_UPDATE_URL) is
+        // the only thing it installs by itself, and the button says so instead of quietly losing the keys.
+        if (com.phoneuse.update.UpdateChannel.personal() && com.phoneuse.update.PersonalUpdates.url().isBlank()) {
+            state = UpdateState.Failed(
+                tr(
+                    "Personal build with keys built in · a public release would remove them, so it is not installed",
+                    "개인용 키 내장 빌드예요 · 공개 릴리스는 키를 지우므로 설치하지 않아요",
+                ),
+            )
+            return
+        }
         // The one-time system permission first: without it the install screen cannot open at all.
         if (!UpdateInstaller.canInstall(context)) {
             pending = release

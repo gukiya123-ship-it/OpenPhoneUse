@@ -148,6 +148,7 @@ object KoreaApps {
                 "검색은 홈 위쪽 돋보기. 동네를 먼저 확인한다.",
                 "채팅은 '채팅' 탭, 판매글은 홈 오른쪽 아래 + 버튼.",
             ),
+            search = "daangn://search?q=<words>",
         ),
         KoreaApp(
             "com.nhn.android.navercafe", "네이버 카페", "Naver Cafe", KoreaAppGroup.SOCIAL,
@@ -173,6 +174,7 @@ object KoreaApps {
                 "가게 검색은 위쪽 검색창, 메뉴는 가게 화면에서 담는다.",
                 "장바구니에서 최소주문 금액과 배달팁을 확인하고 '주문하기'로 넘어간다. 결제는 결제수단을 고른 뒤 사용자가 비밀번호를 넣는다.",
             ),
+            search = "baemin://search?keyword=<words>",
             aliases = listOf("배민"),
         ),
         KoreaApp(
@@ -182,6 +184,7 @@ object KoreaApps {
                 "메뉴 담기 → 장바구니에서 최소주문·배달팁 확인 → 주문하기.",
                 "결제수단 선택 화면은 사용자가 확인한다.",
             ),
+            search = "coupangeats://search?keyword=<words>",
         ),
         KoreaApp(
             "com.fineapp.yogiyo", "요기요", "Yogiyo", KoreaAppGroup.FOOD,

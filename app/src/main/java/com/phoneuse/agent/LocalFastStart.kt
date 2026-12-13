@@ -112,8 +112,16 @@ object LocalFastStart {
             val site = cleanName(m.groupValues[1])
             val words = m.groupValues[2].trim()
             if (site.isEmpty() || words.isEmpty()) return null
+            val encoded = URLEncoder.encode(words, "UTF-8")
+            // The app's own search route first (KoreanApps' URI templates: 쿠팡, 배민, 당근, 유튜브 …): one tap opens
+            // the app on its results, with no model round trip and no home screen in between.
+            val template = com.phoneuse.playbook.KoreaApps.byName(site)?.search
+            if (template != null) {
+                val filled = if (template.contains("<words>")) template.replace("<words>", encoded) else template + encoded
+                return Command.WebSearch(site, words, filled)
+            }
             val url = SEARCH_SITES.firstOrNull { it.first.equals(site, ignoreCase = true) }?.second
-            return if (url != null) Command.WebSearch(site, words, url + URLEncoder.encode(words, "UTF-8"))
+            return if (url != null) Command.WebSearch(site, words, url + encoded)
             else Command.AppSearch(site, words)
         }
 
