@@ -58,7 +58,8 @@ object PairingScreenText {
         if (CODE.matches(compact)) return listOf(compact)
         val lower = text.lowercase()
         if (CODE_WORDS.none { lower.contains(it) }) return emptyList()
-        return CODE_IN_LINE.findAll(text).map { it.groupValues[1] }.toList()
+        // Look for the digits with the spaces a build may put between them removed: "페어링 코드 482 913" is one code.
+        return CODE_IN_LINE.findAll(compact.replace(Regex("[^0-9]"), " ")).map { it.groupValues[1] }.toList()
     }
 
     /**

@@ -50,12 +50,10 @@ object AgentPrompt {
      * prompt stays small; the tools' own descriptions carry the arguments.
      */
     const val BACKGROUND_HINT =
-        "- background_mode(on=true) creates a second screen the phone drives (needs the shell user). Then use ONLY " +
-            "background_open_app, background_tap, background_long_press, background_swipe, background_text, " +
-            "background_key and background_screenshot for that screen: they never take or block the user's own screen. " +
-            "When the user asks for something to run in the background, or a note says background mode is on, use " +
-            "these instead of open_app/get_screen/screenshot/tap, and end with finish(stay_in_app=true). " +
-            "background_status says whether the display is up; background_mode(on=false) takes it down."
+        "- For work that must not take the user's screen: background_mode(on=true) creates a second screen, then use " +
+            "only background_open_app, background_tap, background_long_press, background_swipe, background_text, " +
+            "background_key and background_screenshot, and end with finish(stay_in_app=true). background_mode(on=false) " +
+            "takes it down; background_status says whether it is up."
 
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
 

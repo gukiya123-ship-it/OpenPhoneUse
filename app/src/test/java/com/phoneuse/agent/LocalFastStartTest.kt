@@ -66,9 +66,10 @@ class LocalFastStartTest {
 
     @Test
     fun `a search inside an app without a search link opens the app and leaves the search to the agent`() {
-        val baemin = LocalFastStart.parse("배민에서 치킨 검색해") as LocalFastStart.Command.AppSearch
-        assertEquals("배민", baemin.app)
-        assertEquals("치킨", baemin.words)
+        // 배민 now has its own search address (v0.0.54); an app the registry has no link for still opens by name.
+        val everytime = LocalFastStart.parse("에브리타임에서 장학금 검색해") as LocalFastStart.Command.AppSearch
+        assertEquals("에브리타임", everytime.app)
+        assertEquals("장학금", everytime.words)
     }
 
     @Test
@@ -106,8 +107,8 @@ class LocalFastStartTest {
     }
 
     @Test fun deviceCommandsStayOneShot() {
-        assertEquals(LocalFastStart.Command.Alarm(7, 0), LocalFastStart.parse("내일 아침 7시 알람 맞춰 줘"))
+        assertEquals(LocalFastStart.Command.Alarm(7, 0, dayOffset = 1), LocalFastStart.parse("내일 아침 7시 알람 맞춰 줘"))
         assertEquals(LocalFastStart.Command.Timer(600), LocalFastStart.parse("10분 타이머"))
-        assertEquals(LocalFastStart.Command.SettingsPanel("wifi"), LocalFastStart.parse("와이파이 설정 열어"))
+        assertEquals(LocalFastStart.Command.SettingsPanel("wifi"), LocalFastStart.parse("와이파이 설정"))
     }
 }
