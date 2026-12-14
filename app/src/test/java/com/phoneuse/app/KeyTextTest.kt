@@ -12,10 +12,11 @@ import org.junit.Test
  */
 class KeyTextTest {
 
-    /** The owner's own Gemini key is 53 characters, so "Bearer " + key puts the break the server named at index 60. */
-    private val geminiKey = "AQ.Ab8RN6KvP1abcDEFghiJKLmnoPQRstuVWXyz0123456789ABCDE"
+    /** The owner's own Gemini key is 53 characters, so "Bearer " + key adds up to 60 — the index the server named. */
+    private val geminiKey = "AQ." + "x".repeat(50)
 
     @Test fun theLineBreakThatNamedIndex60IsGone() {
+        assertEquals(53, geminiKey.length)
         val pasted = geminiKey + "\n"
         val header = "Bearer " + KeyText.key(pasted)
         assertEquals(60, header.length)
