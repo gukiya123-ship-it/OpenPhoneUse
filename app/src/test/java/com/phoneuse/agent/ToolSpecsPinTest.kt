@@ -122,9 +122,10 @@ class ToolSpecsPinTest {
             "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop",
             "mcp__notion__search",
         )
+        // v0.0.59: korea_apps names 32 apps now (지그재그·컬리 added), so the two hashes moved on purpose.
         // v0.0.53: pc_open_link (the phone's link opened on the PC) joins the PC tools, and show_card gains the
         // receipt kind (title, app, lines, total, rerun), so both lists moved on purpose.
-        const val BARE_HASH = "21090e5c6476504adefca2e7d58fdcdba9aab15ef9c7b9b823d779fc20a7eab6"
-        const val FULL_HASH = "d9d4459f0613f1a1adfb49a9e6e801afd0ff8978c051309513d4e2d094c8260c"
+        const val BARE_HASH = "99233bc24325612017d40019d532e75746641606633e1f855b2e5c18b4e92d94"
+        const val FULL_HASH = "3c0e1ef5202e51aa698f962baa4f4e453ef0a7828996cf88057cf383c4c24a1b"
     }
 }
