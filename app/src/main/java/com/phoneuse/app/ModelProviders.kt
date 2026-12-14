@@ -15,7 +15,11 @@ object ModelProviders {
 
     /** Fallbacks until the user picks from the provider's own list. */
     const val GROK_DEFAULT = "grok-4"
-    const val GEMINI_DEFAULT = "gemini-flash-latest"
+    /**
+     * Gemini's starting model (v0.0.60): `gemini-3-flash-preview` answered the owner's key in 1.18 s, where the alias
+     * `gemini-flash-latest` it replaced timed out past 20 s. It is also the failsafe's model (see [com.phoneuse.app.HybridModel]).
+     */
+    const val GEMINI_DEFAULT = "gemini-3-flash-preview"
 
     const val XAI_BASE_URL = "https://api.x.ai/v1/"
     const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"

@@ -110,9 +110,11 @@ class SettingsStore internal constructor(
 ) {
     constructor(context: Context, secrets: SecretBox = KeystoreSecretBox()) : this(context.applicationContext.dataStore, secrets)
 
-    val authMode: Flow<AuthMode> = store.data.map { prefs ->
-        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
-    }
+    val authMode: Flow<AuthMode> = store.data
+        .onStart { migrateOffTheRetiredMuse() }
+        .map { prefs ->
+            prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
+        }
 
     /**
      * The key is cleaned when it is read as well as when it is saved (v0.0.56): a value stored before keys were
@@ -124,6 +126,7 @@ class SettingsStore internal constructor(
 
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data
+        .onStart { migrateOffTheRetiredMuse() }
         .onStart { migrateStartingModel() }
         .onStart { migrateBackToStartingModel() }
         .map { ModelProviders.chosenModel(it, modeOf(it)) }
@@ -213,6 +216,14 @@ class SettingsStore internal constructor(
         if (name == KEY_API) return apiKey
         return store.data.map { prefs -> KeyText.key(openStored(prefs, name)) }
     }
+
+    /**
+     * The key a run on [mode] makes its calls with (v0.0.60): the provider's own field, and for Gemini the Gemini Live
+     * keys this build is seeded with when that field is still empty — one and the same Google AI Studio key, so a
+     * personal build runs on Gemini without the owner typing the key twice.
+     */
+    suspend fun agentKey(mode: AuthMode): String =
+        providerKey(mode).first().ifBlank { if (mode == AuthMode.GEMINI) KeyText.first(liveApiKey.first()) else "" }
 
     /**
      * [AuthMode.COMPATIBLE]'s server, a base URL ending with a slash; a new install starts on the one whose free
@@ -797,6 +808,24 @@ class SettingsStore internal constructor(
     }
 
     /**
+     * v0.0.60: CheaperInference's free starting model `muse-ember-1.1` was retired, so a phone still pointing at it
+     * moves to the Gemini lane once — the key this build is seeded with, and the model it starts on. A phone whose
+     * compatible server holds a model of the owner's own (a paid pick) stays where it is, and the move is made only
+     * once: a later return to CheaperInference with a model he picked is never touched.
+     */
+    private suspend fun migrateOffTheRetiredMuse() {
+        if (store.data.first()[MIGRATED_OFF_MUSE] == true) return
+        store.edit { prefs ->
+            val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
+            if (mode == AuthMode.COMPATIBLE && ModelProviders.chosenModel(prefs, AuthMode.COMPATIBLE) == RETIRED_MUSE) {
+                prefs[AUTH_MODE] = AuthMode.GEMINI.name
+                prefs[ModelProviders.modelPref(AuthMode.GEMINI)] = ModelProviders.GEMINI_DEFAULT
+            }
+            prefs[MIGRATED_OFF_MUSE] = true
+        }
+    }
+
+    /**
      * The model 0.0.49 and 0.0.50 started on was gemini-3-flash; 0.0.51 goes back to muse-ember-1.1, which ran a step
      * faster on the phone (see [CompatibleEndpoints.DEFAULT_MODEL]). A phone that saved gemini-3-flash — the starting
      * model those builds moved it to, which nobody chose — goes back once, on the server that default belongs to.
@@ -843,10 +872,14 @@ class SettingsStore internal constructor(
         const val DEFAULT_MODEL = "gpt-6.1-terra"
 
         /**
-         * A new install talks to CheaperInference with muse-ember-1.1: the model is free, holds 1M tokens of
-         * context, and its key alone also turns on the Jev assistant. A saved choice always wins over this.
+         * A new install talks to Gemini (v0.0.60): `gemini-3-flash-preview` answers a step in about a second on the key
+         * this build is seeded with, where CheaperInference's free `muse-ember-1.1` was retired. A saved choice always
+         * wins over this.
          */
-        val DEFAULT_AUTH_MODE: AuthMode = AuthMode.COMPATIBLE
+        val DEFAULT_AUTH_MODE: AuthMode = AuthMode.GEMINI
+
+        /** The free CheaperInference model every build before 0.0.60 started on; retired at the server (v0.0.60). */
+        const val RETIRED_MUSE = "muse-ember-1.1"
         const val DEFAULT_FAST_MODE = true
         /** Dictation follows the device language until the user picks one. */
         val DEFAULT_VOICE_LANGUAGE: VoiceLanguage = VoiceLanguage.SYSTEM
@@ -891,6 +924,9 @@ class SettingsStore internal constructor(
 
         /** Set once a saved gemini-3-flash has been put back to this build's starting model (0.0.51). */
         private val MODEL_REVERTED = booleanPreferencesKey("model_reverted_to_muse")
+
+        /** Set once a phone on the retired `muse-ember-1.1` has been moved to Gemini (v0.0.60). */
+        private val MIGRATED_OFF_MUSE = booleanPreferencesKey("moved_off_muse_to_gemini")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

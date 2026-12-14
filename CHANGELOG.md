@@ -4,9 +4,11 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [0.0.60] - 2026-12-15
 
-- **비상 백업이 다시 살아났어요.** CheaperInference가 두 번 연속 실패하면 Gemini 키로 그 스텝을 마저 끝내는 비상 백업이, v0.0.59에서는 **고른 모델 이름을 그대로 Google에 보내서** 같이 죽었어요 — `모델 호출 실패: models/muse-ember-1.1 is not found for API version v1main, or is not supported for generateContent`. 이제 백업은 **Gemini 자기 모델(`gemini-flash-latest`)**을 물어봐요. `muse-ember-1.1`을 고른 실행이 끊겨도 백업이 대신 끝내요.
+- **비상 백업이 다시 살아났어요.** CheaperInference가 두 번 연속 실패하면 Gemini 키로 그 스텝을 마저 끝내는 비상 백업이, v0.0.59에서는 **고른 모델 이름을 그대로 Google에 보내서** 같이 죽었어요 — `모델 호출 실패: models/muse-ember-1.1 is not found for API version v1main, or is not supported for generateContent`. 이제 백업은 **Gemini 자기 모델**을 물어봐요. `muse-ember-1.1`을 고른 실행이 끊겨도 백업이 대신 끝내요.
+- **기본 모델이 Gemini로 바뀌었어요.** `muse-ember-1.1`이 서버에서 사라져서, 새로 깔면 **Gemini · `gemini-3-flash-preview`**로 시작해요. 앱에 이미 들어 있는 Gemini 키로 바로 돌아가서 따로 키를 넣을 필요가 없어요(키를 직접 넣었다면 그 키를 먼저 써요).
+- **업데이트하면 알아서 옮겨가요.** `muse-ember-1.1`을 쓰던 폰은 이번 업데이트에서 한 번만 Gemini · `gemini-3-flash-preview`로 옮겨요. CheaperInference의 다른 모델(`minimax-m4`·`glm-5.4` 같은 유료 모델)을 골라 둔 폰은 그대로 있어요.
 - 고른 모델은 그대로예요. 백업은 두 번 실패한 뒤에만, 그 실행이 끝날 때까지예요.
-- 단위 테스트: `AuthMode.COMPATIBLE` + `muse-ember-1.1`로 만든 lane의 백업 요청이 `muse-ember-1.1`이 아니라 `ModelProviders.GEMINI_DEFAULT`를 쓰는지 고정했어요.
+- 단위 테스트: `AuthMode.COMPATIBLE` + `muse-ember-1.1`로 만든 lane의 백업 요청이 `muse-ember-1.1`이 아니라 `ModelProviders.GEMINI_DEFAULT`를 쓰는지, 기본 제공자가 Gemini인지, `muse-ember-1.1` 폰이 한 번만 옮겨가고 유료 모델은 그대로인지 고정했어요.
 
 ## [0.0.59] - 2026-12-15
 

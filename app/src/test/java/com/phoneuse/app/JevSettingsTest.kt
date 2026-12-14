@@ -40,17 +40,44 @@ class JevSettingsTest {
         override fun open(sealed: String): String? = sealed.removePrefix("sealed:").takeIf { sealed.startsWith("sealed:") }
     }
 
-    @Test fun aNewInstallStartsOnCheaperInferenceWithItsFastestModel() = runBlocking {
-        assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
+    @Test fun aNewInstallStartsOnGeminiWithItsFastPreview() = runBlocking {
+        // v0.0.60: CheaperInference's free `muse-ember-1.1` was retired, so a fresh install talks to Gemini — the model
+        // the owner's key answered in about a second (`gemini-3-flash-preview`).
+        assertEquals(AuthMode.GEMINI, settings.authMode.first())
         assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
-        assertEquals("muse-ember-1.1", settings.model.first())
+        assertEquals("gemini-3-flash-preview", settings.model.first())
         // v0.0.52: a fresh install thinks at MAX.
         assertEquals(ReasoningEffort.MAX, settings.reasoningEffort.first())
-        assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
+        assertEquals(AuthMode.GEMINI, SettingsStore.DEFAULT_AUTH_MODE)
+        assertEquals(ModelProviders.GEMINI_DEFAULT, settings.model.first())
+    }
+
+    @Test fun aPhoneOnTheRetiredFreeModelMovesToGeminiOnce() = runBlocking {
+        // v0.0.60: a phone still pointing at `muse-ember-1.1` (its key also served the Jev assistant) would fail every
+        // step, so it is moved to Gemini on the build's own model, once.
+        val phone = SettingsStore(prefs, PlainBox())
+        phone.setAuthMode(AuthMode.COMPATIBLE)
+        phone.setModel(SettingsStore.RETIRED_MUSE)
+        assertEquals(AuthMode.GEMINI, phone.authMode.first())
+        assertEquals(ModelProviders.GEMINI_DEFAULT, phone.model.first())
+        // A model of his own picked afterwards is left alone: the move is made only once.
+        phone.setAuthMode(AuthMode.COMPATIBLE)
+        phone.setModel("minimax-m4")
+        assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
+        assertEquals("minimax-m4", phone.model.first())
+    }
+
+    @Test fun aPaidCompatibleModelIsNotMovedOffTheServer() = runBlocking {
+        val phone = SettingsStore(MemoryPrefs(), PlainBox())
+        phone.setAuthMode(AuthMode.COMPATIBLE)
+        phone.setModel("glm-5.4")
+        assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
+        assertEquals("glm-5.4", phone.model.first())
     }
 
     @Test fun theStartingModelOfTheLastTwoBuildsGoesBackOnceAndAChoiceIsKept() = runBlocking {
         val phone = SettingsStore(MemoryPrefs(), PlainBox())
+        phone.setAuthMode(AuthMode.COMPATIBLE)
         // A phone holding gemini-3-flash, which 0.0.49 and 0.0.50 moved the starting model to (nobody chose it),
         // follows this build's starting model again...
         phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
@@ -63,6 +90,7 @@ class JevSettingsTest {
 
     @Test fun theStartingModelOfTheLastTwoBuildsIsOnlyPutBackOnTheDefaultServer() = runBlocking {
         val elsewhere = SettingsStore(MemoryPrefs(), PlainBox())
+        elsewhere.setAuthMode(AuthMode.COMPATIBLE)
         elsewhere.setCompatibleBaseUrl("https://openrouter.ai/api/v1/")
         elsewhere.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
         // Another server keeps the id it has; the move is for the starting model of the default server only.
@@ -70,6 +98,7 @@ class JevSettingsTest {
     }
 
     @Test fun anotherServerKeepsItsOwnModelList() = runBlocking {
+        settings.setAuthMode(AuthMode.COMPATIBLE)
         settings.setCompatibleBaseUrl("http://localhost:11434/v1/")
         assertEquals("", settings.model.first())
     }

@@ -54,7 +54,11 @@ internal suspend fun SettingsStore.chosenBackend(planAuth: ModelAuth): ModelBack
     AuthMode.CHATGPT -> if (SettingsPlanStore(this).load() != null) ModelBackend.OpenAi(mode, planAuth, lightModel.first()) else null
     AuthMode.API_KEY -> apiKey.first().takeIf { it.isNotBlank() }?.let { ModelBackend.OpenAi(mode, ApiKeyAuth(it), lightModel.first()) }
     AuthMode.CLAUDE -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { ModelBackend.Claude(it, lightModel.first()) }
-    AuthMode.GROK, AuthMode.GEMINI -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
+    AuthMode.GROK -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
+        ModelBackend.Chat(mode, ModelProviders.endpoint(mode)!!, key)
+    }
+    // Gemini's own field, else the Live keys a personal build is seeded with (v0.0.60): the same Google AI Studio key.
+    AuthMode.GEMINI -> agentKey(mode).takeIf { it.isNotBlank() }?.let { key ->
         ModelBackend.Chat(mode, ModelProviders.endpoint(mode)!!, key)
     }
     // A local server may take no key; anywhere else a key is what makes the server usable at all.

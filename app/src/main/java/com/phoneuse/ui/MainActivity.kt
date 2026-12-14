@@ -429,7 +429,7 @@ internal suspend fun loadAccount(settings: SettingsStore): AccountInfo {
         mode = mode,
         chatGptSignedIn = plan != null,
         email = plan?.email,
-        hasApiKey = settings.providerKey(mode).first().isNotBlank(),
+        hasApiKey = settings.agentKey(mode).isNotBlank(),
         planEnabled = plan?.canUsePlan == true,
         compatibleBaseUrl = settings.compatibleBaseUrl.first(),
         hasModel = settings.model.first().isNotBlank(),
@@ -631,7 +631,7 @@ private fun AppRoot(
                 plan.accessToken
             }
         } else {
-            settings.providerKey(mode).first()
+            settings.agentKey(mode)
         }
         // A compatible server is reached by its address; a local one may take no key.
         val baseUrl = if (mode == com.phoneuse.app.AuthMode.COMPATIBLE) settings.compatibleBaseUrl.first() else ""

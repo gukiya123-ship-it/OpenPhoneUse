@@ -250,6 +250,10 @@ class RetiredSignInTest {
     }
 
     @Test fun everyPersistedModeNameStillReads() = runBlocking {
+        // v0.0.60 moves a phone on the retired `muse-ember-1.1` off CheaperInference, so this phone keeps a model of
+        // its own there; the mode names are what is read here.
+        settings.setAuthMode(AuthMode.COMPATIBLE)
+        settings.setModel("minimax-m4")
         for (mode in AuthMode.entries) {
             prefs.edit { it[modeKey] = mode.name }
             assertEquals(mode, settings.authMode.first())
@@ -259,7 +263,7 @@ class RetiredSignInTest {
     @Test fun anUnknownPersistedModeNameFallsBackWithoutCrashing() = runBlocking {
         for (name in listOf("CODEX", "CHATGPT_CODEX", "chatgpt", "")) {
             prefs.edit { it[modeKey] = name }
-            // An unknown name reads as the build's default provider (CheaperInference since 0.0.28).
+            // An unknown name reads as the build's default provider (Gemini since 0.0.60).
             assertEquals(SettingsStore.DEFAULT_AUTH_MODE, settings.authMode.first())
             assertTrue(settings.model.first().isNotBlank())
             assertTrue(settings.routineModel.first().isNotBlank())
