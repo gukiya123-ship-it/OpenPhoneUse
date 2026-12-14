@@ -13,10 +13,10 @@
   · canPerformGestures — the taps, swipes and typing the user asked for.
   · canTakeScreenshot — only when a task needs the screen seen; the user can leave it to text only.
   · canRequestFilterKeyEvents (v0.0.55) — the two volume keys are watched so that pressing both together opens the
-    voice sheet (a hardware way in when the screen cannot be reached or spoken to). keyEventFilterKeyCodes names those
-    two keys and nothing else (v0.0.56), so typing is never routed through this service — filtering every key event
-    sits in the keyboard's path and made the whole phone feel slow. Every key that does arrive is returned unhandled:
-    nothing is swallowed or changed, and typed text is never read.
+    voice sheet (a hardware way in when the screen cannot be reached or spoken to). Every key is returned unhandled:
+    nothing is swallowed or changed, and typed text is never read. (Android has no manifest attribute that limits this
+    to chosen key codes — `keyEventFilterKeyCodes` is not one — so the service sees every key and ignores all but the
+    two volume keys. v0.0.56 removed the invalid attribute: it failed resource linking.)
   · isAccessibilityTool=true — the app is an assistive tool for voice and hands-free use of the phone, for people
     who find touching or reading the screen hard or cannot reach it at that moment, which is what the policy
     requires of an app that turns accessibility into actions.
@@ -31,7 +31,6 @@
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews|flagRequestFilterKeyEvents"
     android:canPerformGestures="true"
     android:canRequestFilterKeyEvents="true"
-    android:keyEventFilterKeyCodes="KEYCODE_VOLUME_UP|KEYCODE_VOLUME_DOWN"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
     android:isAccessibilityTool="true"
