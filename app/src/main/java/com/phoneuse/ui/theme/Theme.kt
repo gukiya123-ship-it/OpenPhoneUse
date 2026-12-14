@@ -202,25 +202,51 @@ val PlexMono = FontFamily(
 /** Tabular figures, as the boards' `.mono` class. */
 val MonoStyle = TextStyle(fontFamily = PlexMono, fontFeatureSettings = "tnum")
 
-private val BaseText = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, lineHeight = 24.sp)
+/**
+ * The type scale (v0.0.59): one body size for messages and cards, one caption size for step lines and metadata, and
+ * Hangul tracking a hair tight so a line of Korean does not read as spaced out. Everything else is built on these.
+ */
+private val BaseText = TextStyle(
+    fontFamily = PlexSans,
+    fontSize = 15.5.sp,
+    lineHeight = 23.sp,
+    letterSpacing = (-0.1).sp,
+)
+
+/** Step lines, timestamps, counts: small but still a comfortable line for Hangul. */
+private val CaptionText = TextStyle(
+    fontFamily = PlexSans,
+    fontSize = 12.5.sp,
+    lineHeight = 18.sp,
+    letterSpacing = 0.sp,
+)
+
+/** A button or a chip label: 14sp medium, so it reads as a control and not as body text. */
+private val ControlText = TextStyle(
+    fontFamily = PlexSans,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    fontWeight = FontWeight.Medium,
+    letterSpacing = 0.sp,
+)
 
 private val PuTypography = Typography().let { t ->
     Typography(
         displayLarge = t.displayLarge.copy(fontFamily = PlexSans),
         displayMedium = t.displayMedium.copy(fontFamily = PlexSans),
         displaySmall = t.displaySmall.copy(fontFamily = PlexSans),
-        headlineLarge = t.headlineLarge.copy(fontFamily = PlexSans),
-        headlineMedium = t.headlineMedium.copy(fontFamily = PlexSans),
-        headlineSmall = t.headlineSmall.copy(fontFamily = PlexSans),
-        titleLarge = t.titleLarge.copy(fontFamily = PlexSans),
-        titleMedium = t.titleMedium.copy(fontFamily = PlexSans),
-        titleSmall = t.titleSmall.copy(fontFamily = PlexSans),
+        headlineLarge = t.headlineLarge.copy(fontFamily = PlexSans, fontWeight = FontWeight.SemiBold),
+        headlineMedium = t.headlineMedium.copy(fontFamily = PlexSans, fontWeight = FontWeight.SemiBold),
+        headlineSmall = t.headlineSmall.copy(fontFamily = PlexSans, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold),
+        titleLarge = t.titleLarge.copy(fontFamily = PlexSans, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+        titleMedium = t.titleMedium.copy(fontFamily = PlexSans, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+        titleSmall = t.titleSmall.copy(fontFamily = PlexSans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium),
         bodyLarge = BaseText,
         bodyMedium = BaseText,
-        bodySmall = t.bodySmall.copy(fontFamily = PlexSans),
-        labelLarge = t.labelLarge.copy(fontFamily = PlexSans),
-        labelMedium = t.labelMedium.copy(fontFamily = PlexSans),
-        labelSmall = t.labelSmall.copy(fontFamily = PlexSans),
+        bodySmall = CaptionText,
+        labelLarge = ControlText,
+        labelMedium = t.labelMedium.copy(fontFamily = PlexSans, fontSize = 12.5.sp, lineHeight = 17.sp),
+        labelSmall = t.labelSmall.copy(fontFamily = PlexSans, fontSize = 11.5.sp, lineHeight = 16.sp),
     )
 }
 

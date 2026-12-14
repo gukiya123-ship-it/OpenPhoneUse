@@ -1,6 +1,7 @@
 package com.phoneuse.agent
 
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.AuthMode
 import com.phoneuse.app.ModelProviders
 import com.phoneuse.files.DocumentStore
 import com.phoneuse.phone.AndroidNotificationSource
@@ -47,9 +48,19 @@ internal object ToolRegistry {
                     version = { pkg -> versionOf(it, pkg) },
                 )
             },
-            // Web page as text, a web search in one step, and a short local script: work that is not a tap on the screen.
+            // Web page as text, a web search in one step, the connected server's own model rates, and a short local
+            // script: work that is not a tap on the screen.
             d.context?.let {
-                WebModule(it, searchKey = { ModelProviders.searchKey(AppGraph.settings.liveApiKey.first()) })
+                WebModule(
+                    it,
+                    searchKey = { ModelProviders.searchKey(AppGraph.settings.liveApiKey.first()) },
+                    serverBase = { AppGraph.settings.compatibleBaseUrl.first() },
+                    serverKey = { AppGraph.settings.providerKey(AuthMode.COMPATIBLE).first() },
+                )
+            },
+            // A video on the phone, watched by the model: what happens, its scenes, what is said.
+            d.context?.let {
+                VideoModule(it, geminiKey = { ModelProviders.searchKey(AppGraph.settings.liveApiKey.first()) })
             },
             // The app's own settings, read and changed from the turn itself ("모델 바꿔", "음성 보정 꺼").
             d.context?.let { SettingsModule(AppGraph.settings) },

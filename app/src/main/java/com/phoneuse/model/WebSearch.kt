@@ -44,10 +44,12 @@ object WebSearch {
                                             "text",
                                             if (lang == "ko") {
                                                 "$query\n\n지금 웹에서 찾아 사실만 3~5문장으로 답해 줘. " +
-                                                    "가격·날짜·영업시간은 숫자로 적고, 출처가 있으면 함께 알려 줘."
+                                                    "가격·날짜·영업시간은 숫자로 적고, 출처가 있으면 함께 알려 줘. " +
+                                                    "가격·API 요금은 어느 제공업체(서버)의 값인지와 출처 주소를 그 숫자 옆에 붙이고, 출처가 다르면 한 숫자로 섞지 마."
                                             } else {
                                                 "$query\n\nSearch the web now and answer in 3-5 sentences with the facts only. " +
-                                                    "Give prices, dates and opening hours as numbers, with sources when there are any."
+                                                    "Give prices, dates and opening hours as numbers, with sources when there are any. " +
+                                                    "For a price or an API rate, name the provider it belongs to and the source URL beside the number, and never blend figures from different sources into one."
                                             },
                                         )
                                     },

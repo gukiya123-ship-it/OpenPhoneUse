@@ -4,7 +4,9 @@ import android.content.Context
 import com.phoneuse.i18n.Lang
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.FastSearch
+import com.phoneuse.model.ModelCatalog
 import com.phoneuse.model.ToolSpec
+import com.phoneuse.model.WebSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -20,6 +22,9 @@ import java.util.concurrent.TimeUnit
  *   lookup never opens a search app or Chrome.
  * - `web_read` fetches one page and returns its readable text, so a lookup does not need a browser and its tabs. It
  *   is the fetch half of the built-in browser assist; opening a page for the user is still `open_uri`.
+ * - `model_prices` reads the model server this app is connected to for that server's own rates, so a model or API
+ *   price is never taken from a marketplace, an aggregator or the maker's page and blended with them (see
+ *   [ModelCatalog]).
  * - `run_script` runs a short `sh` script in the app's own files directory and returns what it printed. It is the
  *   local mini-app/automation hook: the phone's own tools (curl, awk, date) without a tap on the screen.
  *
@@ -29,6 +34,9 @@ internal class WebModule(
     private val context: Context,
     /** The Gemini key the app keeps for the live call; blank when there is none (the keyless route is then used). */
     private val searchKey: suspend () -> String = { "" },
+    /** The model server this app is connected to (`…/v1/`) and its key: its own catalog holds the rates it bills. */
+    private val serverBase: suspend () -> String = { "" },
+    private val serverKey: suspend () -> String = { "" },
 ) : ToolModule {
     override val specs: List<ToolSpec> = listOf(
         ToolSpec(
@@ -56,6 +64,22 @@ internal class WebModule(
                 props = mapOf(
                     "url" to prop("string", "An http or https address."),
                     "max_chars" to prop("integer", "How much text to keep (default 16000, at most 60000). The whole article usually fits in the default."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            "model_prices",
+            "The models of the server this app is connected to right now, with that server's own rates: input and " +
+                "output price per 1M tokens, its discount, the maker's list price beside it, context and features. " +
+                "This is the first thing to call before quoting, choosing or comparing a model or an API price, " +
+                "because this server's own rate is the only one that applies to this app's calls. Prices from a " +
+                "marketplace, an aggregator or the maker's page are other sources: name them as such and never put " +
+                "their numbers in the same figure or the same table column as this server's.",
+            schema(
+                required = listOf("model"),
+                props = mapOf(
+                    "model" to prop("string", "Model ids, comma separated (\"glm-5.4\" or \"glm-5.4,gpt-6.3-astra\"); \"all\" lists what the server has."),
+                    "limit" to prop("integer", "How many models to show (default 6, at most 20)."),
                 ),
             ),
         ),
@@ -103,6 +127,11 @@ internal class WebModule(
             val result = FastSearch.search(query, key, if (Lang.korean) "ko" else "en", limit)
             ToolResult(result.render(), null, null, null)
         }
+        "model_prices" -> {
+            val model = args.str("model").orEmpty()
+            val limit = (args.int("limit") ?: 6).coerceIn(1, 20)
+            ToolResult(catalog(model, limit), null, null, null)
+        }
         "web_read" -> {
             val url = args.str("url") ?: throw ArgException("url required")
             val max = (args.int("max_chars") ?: 16000).coerceIn(500, 60000)
@@ -121,6 +150,61 @@ internal class WebModule(
         "sandbox_info" -> ToolResult(sandboxInfo(), null, null, null)
         else -> ToolResult(tr("ERROR: unknown tool ", "ERROR: 알 수 없는 도구 ") + name, null, null, null)
     }
+
+    /**
+     * The connected server's own catalog, asked with the app's own key: the exact rates this app is billed, one
+     * source. The catalog is one long JSON (several megabytes), so it gets a larger cap than a page and only the
+     * models asked for are parsed (see [ModelCatalog]).
+     */
+    private suspend fun catalog(query: String, limit: Int): String = withContext(Dispatchers.IO) {
+        val base = runCatching { serverBase() }.getOrDefault("").trim().trimEnd('/')
+        if (base.isEmpty()) {
+            return@withContext tr(
+                "ERROR: no model server is set, so there is no catalog to read",
+                "ERROR: 모델 서버가 설정돼 있지 않아 읽을 카탈로그가 없어요",
+            )
+        }
+        val key = runCatching { serverKey() }.getOrDefault("").trim()
+        val url = "$base/models"
+        val page = fetch(url, key, CATALOG_BYTES)
+        val body = page.text
+            ?: return@withContext tr(
+                "ERROR: the catalog could not be read (${page.error})",
+                "ERROR: 카탈로그를 읽지 못했어요 (${page.error})",
+            )
+        ModelCatalog.rates(body, query, limit, WebSearch.linkLabel(url))
+    }
+
+    /** One GET with JSON in mind: the body, or null and [Page.error] saying what the server answered. */
+    private fun fetch(rawUrl: String, bearer: String, maxBytes: Int): Page {
+        val connection = try {
+            (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 25_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) PhoneUse")
+                setRequestProperty("Accept", "application/json")
+                if (bearer.isNotBlank()) setRequestProperty("Authorization", "Bearer $bearer")
+            }
+        } catch (e: Exception) {
+            return Page(null, e.message ?: "bad address")
+        }
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                Page(null, "HTTP $code")
+            } else {
+                Page(connection.inputStream.use { readUpTo(it, maxBytes) }.toString(Charsets.UTF_8), "")
+            }
+        } catch (e: Exception) {
+            Page(null, e.message ?: "connection failed")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** What one fetch brought back: the body, or the reason there is none. */
+    private class Page(val text: String?, val error: String)
 
     private suspend fun readPage(rawUrl: String, maxChars: Int): String = withContext(Dispatchers.IO) {
         val url = try {
@@ -282,6 +366,8 @@ internal class WebModule(
 
     private companion object {
         const val MAX_BYTES = 4_000_000
+        // A model catalog is one long JSON (4.5 MB when written in December 2026); it has to fit whole.
+        const val CATALOG_BYTES = 16_000_000
         const val MAX_OUTPUT = 8000
         const val MAX_SCRIPT = 4000
     }
