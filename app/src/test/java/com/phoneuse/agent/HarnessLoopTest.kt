@@ -138,9 +138,9 @@ class HarnessLoopTest {
         assertEquals(1, events.count { it is AgentEvent.Finished })
         assertTrue(events.last() is AgentEvent.Finished)
         assertTrue(worker.inputs.any { input -> input.any { it is InputItem.DeveloperText && it.text.contains("NOT finished yet") } })
-        // Every supervisor call in this run is a verification, at the commander's own level.
+        // Every supervisor call in this run is a verification, at the commander level the loop was given (HIGH here).
         assertTrue(commander.levels.toString(), commander.levels.isNotEmpty())
-        assertTrue(commander.levels.toString(), commander.levels.all { it == StepEffort.MEDIUM })
+        assertTrue(commander.levels.toString(), commander.levels.all { it == StepEffort.HIGH })
     }
 
     @Test fun theStepAfterAPaymentThinksHardest() = runTest {
