@@ -78,12 +78,14 @@ class JevSettingsTest {
     @Test fun theStartingModelOfTheLastTwoBuildsGoesBackOnceAndAChoiceIsKept() = runBlocking {
         val phone = SettingsStore(MemoryPrefs(), PlainBox())
         phone.setAuthMode(AuthMode.COMPATIBLE)
-        // A phone holding gemini-3-flash, which 0.0.49 and 0.0.50 moved the starting model to (nobody chose it),
-        // follows this build's starting model again...
+        // A phone holding gemini-3-flash, which 0.0.49 and 0.0.50 moved the starting model to (nobody chose it), is
+        // put back to this build's starting model first and then (v0.0.60) moved off the retired `muse-ember-1.1`.
         phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
         assertEquals("gemini-3-flash", CompatibleEndpoints.OLD_DEFAULT_MODEL)
-        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, phone.model.first())
-        // ...and a deliberate pick of it afterwards stays, because the move is made only once.
+        assertEquals(AuthMode.GEMINI, phone.authMode.first())
+        assertEquals(ModelProviders.GEMINI_DEFAULT, phone.model.first())
+        // A deliberate pick afterwards stays where it was put, because each move is made only once.
+        phone.setAuthMode(AuthMode.COMPATIBLE)
         phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
         assertEquals(CompatibleEndpoints.OLD_DEFAULT_MODEL, phone.model.first())
     }

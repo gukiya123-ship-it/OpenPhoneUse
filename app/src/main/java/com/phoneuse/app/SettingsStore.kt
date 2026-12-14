@@ -111,7 +111,7 @@ class SettingsStore internal constructor(
     constructor(context: Context, secrets: SecretBox = KeystoreSecretBox()) : this(context.applicationContext.dataStore, secrets)
 
     val authMode: Flow<AuthMode> = store.data
-        .onStart { migrateOffTheRetiredMuse() }
+        .onStart { migrateSavedModel() }
         .map { prefs ->
             prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
         }
@@ -126,9 +126,7 @@ class SettingsStore internal constructor(
 
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data
-        .onStart { migrateOffTheRetiredMuse() }
-        .onStart { migrateStartingModel() }
-        .onStart { migrateBackToStartingModel() }
+        .onStart { migrateSavedModel() }
         .map { ModelProviders.chosenModel(it, modeOf(it)) }
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
@@ -805,6 +803,17 @@ class SettingsStore internal constructor(
         }
         if (key !in PLAIN_FALLBACK) return null
         return prefs[plainKey(key)]?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * The moves an update makes to a model a phone already saved, in the one order that is safe: the 0.0.51 revert
+     * first, so a phone that never chose its starting model is on `muse-ember-1.1` when the v0.0.60 move looks at it.
+     * Both the provider and the model are read through this, whichever the app reads first.
+     */
+    private suspend fun migrateSavedModel() {
+        migrateStartingModel()
+        migrateBackToStartingModel()
+        migrateOffTheRetiredMuse()
     }
 
     /**
