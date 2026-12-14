@@ -4,7 +4,7 @@ import android.content.Context
 import com.phoneuse.i18n.Lang
 import com.phoneuse.i18n.tr
 import com.phoneuse.model.FastSearch
-import com.phoneuse.model.ModelCatalog
+import com.phoneuse.model.ModelRates
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.model.WebSearch
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  *   is the fetch half of the built-in browser assist; opening a page for the user is still `open_uri`.
  * - `model_prices` reads the model server this app is connected to for that server's own rates, so a model or API
  *   price is never taken from a marketplace, an aggregator or the maker's page and blended with them (see
- *   [ModelCatalog]).
+ *   [ModelRates]).
  * - `run_script` runs a short `sh` script in the app's own files directory and returns what it printed. It is the
  *   local mini-app/automation hook: the phone's own tools (curl, awk, date) without a tap on the screen.
  *
@@ -154,7 +154,7 @@ internal class WebModule(
     /**
      * The connected server's own catalog, asked with the app's own key: the exact rates this app is billed, one
      * source. The catalog is one long JSON (several megabytes), so it gets a larger cap than a page and only the
-     * models asked for are parsed (see [ModelCatalog]).
+     * models asked for are parsed (see [ModelRates]).
      */
     private suspend fun catalog(query: String, limit: Int): String = withContext(Dispatchers.IO) {
         val base = runCatching { serverBase() }.getOrDefault("").trim().trimEnd('/')
@@ -172,7 +172,7 @@ internal class WebModule(
                 "ERROR: the catalog could not be read (${page.error})",
                 "ERROR: 카탈로그를 읽지 못했어요 (${page.error})",
             )
-        ModelCatalog.rates(body, query, limit, WebSearch.linkLabel(url))
+        ModelRates.rates(body, query, limit, WebSearch.linkLabel(url))
     }
 
     /** One GET with JSON in mind: the body, or null and [Page.error] saying what the server answered. */

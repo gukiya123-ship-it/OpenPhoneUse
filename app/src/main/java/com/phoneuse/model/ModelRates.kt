@@ -20,7 +20,7 @@ import java.util.Locale
  * [com.phoneuse.agent.WebModule] holds the transport and the key. A catalog is several megabytes of one line of JSON,
  * so the whole tree is never built: the body is scanned, and only the objects of the models asked for are parsed.
  */
-object ModelCatalog {
+object ModelRates {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     /** One call shows at most this many models, however many ids were asked for. */
@@ -141,9 +141,8 @@ object ModelCatalog {
     private fun endpoints(model: JsonObject): String {
         val all = (model["supported_endpoints"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
-            .map { it.removePrefix("/v1") }
         if (all.isEmpty()) return ""
-        val first = model.string("endpoint")?.removePrefix("/v1")?.takeIf { it.isNotEmpty() } ?: return all.joinToString(" ")
+        val first = model.string("endpoint")?.takeIf { it.isNotEmpty() } ?: return all.joinToString(" ")
         val others = all.filter { it != first }
         return first + if (others.isEmpty()) "" else " +" + others.size
     }
@@ -195,14 +194,14 @@ object ModelCatalog {
     /** A rate as a price page writes it: $0.91, $1.40, $0.026 — never a rounded $0.03 for a real fraction of a cent. */
     fun money(raw: String?): String? {
         val value = raw?.trim()?.toDoubleOrNull() ?: return null
-        val text = when {
-            value == 0.0 -> "0"
-            value >= 1 -> String.format(Locale.US, "%.2f", value)
-            else -> {
-                val four = String.format(Locale.US, "%.4f", value).trimEnd('0').trimEnd('.')
-                if (four != "0" && four.isNotEmpty()) four
-                else String.format(Locale.US, "%.8f", value).trimEnd('0').trimEnd('.').ifEmpty { "0" }
-            }
+        // At least two decimals (1.40, 0.60) and at most four (0.026, 0.1386): the page's own precision, never rounded
+        // to a cent the rate does not have.
+        val four = String.format(Locale.US, "%.4f", value)
+        val trimmed = four.trimEnd('0')
+        val text = if (trimmed.substringAfter('.', "").length < 2) {
+            four.substring(0, four.indexOf('.') + 3)
+        } else {
+            trimmed.trimEnd('.')
         }
         return "$" + text
     }
