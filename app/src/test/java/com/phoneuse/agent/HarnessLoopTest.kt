@@ -124,8 +124,8 @@ class HarnessLoopTest {
             .firstOrNull { it.text.startsWith("[Supervisor] You are stuck") }
         assertTrue("no supervisor note in ${worker.inputs.size} inputs", correction != null)
         assertTrue(correction!!.text, correction.text.contains("search box"))
-        // The correction comes back at XHIGH at least.
-        assertTrue(commander.levels.toString(), commander.levels.contains(StepEffort.XHIGH))
+        // The correction comes back at HIGH at least (v0.0.57; XHIGH before, which cost a second on every unstick).
+        assertTrue(commander.levels.toString(), commander.levels.contains(StepEffort.HIGH))
     }
 
     @Test fun aFinishTheSupervisorSaysIsNotDoneGoesBackToWork() = runTest {

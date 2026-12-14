@@ -20,7 +20,7 @@ class KeyFilterTest {
 
     @Test
     fun turningItOffLeavesTheOtherFlagsAsTheyWere() {
-        val others = 0x00000089 // some made-up flags that are not the key filter
+        val others = 0x00000091 // made-up flags that do not include the key filter's bit
         val on = KeyFilter.with(others, on = true)
         assertEquals(others or KeyFilter.FLAG, on)
         assertEquals(others, KeyFilter.with(on, on = false))
@@ -28,7 +28,7 @@ class KeyFilterTest {
     }
 
     @Test
-    fun asettingThatIsAlreadyOffIsLeftAlone() {
+    fun aSettingThatIsOffIsLeftAlone() {
         assertEquals(0, KeyFilter.with(0, on = false))
         assertFalse(KeyFilter.enabled(0))
     }
