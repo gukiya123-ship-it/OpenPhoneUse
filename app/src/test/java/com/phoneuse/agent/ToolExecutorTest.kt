@@ -126,15 +126,16 @@ class ToolExecutorTest {
         assertTrue(ex.execute(call("screenshot", "{}"), null).output.startsWith("ERROR: screenshots are off"))
     }
 
-    @Test fun autoModeLeavesARichScreenAsTextAlone() = runTest {
-        // Four named controls: the list carries the screen, so no picture and no capture at all.
+    @Test fun autoModeSendsThePictureWithEveryReadOfARichScreen() = runTest {
+        // Four named controls: v0.0.58 sends the picture anyway — the model judges from the screen and the list, so an
+        // element list that "looks complete" is not a reason to hide the screen it describes.
         val device = FakeDeviceController(listOf(base, base))
         val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
         val first = ex.observe()
-        assertNull(first.screenshot)
+        assertNotNull(first.screenshot)
         val tap = ex.observe()
-        assertNull(tap.screenshot)
-        assertTrue(device.marks.toString(), device.marks.isEmpty())
+        assertNotNull(tap.screenshot)
+        assertTrue(device.marks.toString(), device.marks.isNotEmpty())
     }
 
     @Test fun autoModeAddsThePictureWhereTheTreeCannotNameTheScreen() = runTest {
@@ -147,12 +148,15 @@ class ToolExecutorTest {
         assertTrue(result.output, result.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))
     }
 
-    @Test fun autoModeAddsThePictureAfterTwoStepsThatChangedNothing() = runTest {
+    @Test fun autoModeAddsTheNumberedBoxesAfterTwoStepsThatChangedNothing() = runTest {
         val device = FakeDeviceController(listOf(base))
         val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
-        assertNull(ex.observe().screenshot)
-        assertNull(ex.observe().screenshot)
-        // The third read of the same unchanged screen: the list could not move it, so the picture comes along.
+        // Every read carries the picture (v0.0.58); the numbered boxes are what two still steps add.
+        assertNotNull(ex.observe().screenshot)
+        val second = ex.observe()
+        assertNotNull(second.screenshot)
+        assertFalse("boxes on the second read", second.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))
+        // The third read of the same unchanged screen: the list could not move it, so the boxes come along.
         val stuck = ex.observe()
         assertNotNull(stuck.screenshot)
         assertTrue(stuck.output, stuck.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))

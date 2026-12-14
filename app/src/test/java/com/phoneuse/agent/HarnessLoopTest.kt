@@ -96,15 +96,17 @@ class HarnessLoopTest {
         supervisorEffort = StepEffort.HIGH,
     )
 
-    @Test fun aComplexRequestGetsItsPlanAtTheEndOfTheInput() = runTest {
+    @Test fun aComplexRequestStartsWithoutAPlanCall() = runTest {
+        // v0.0.58: the commander no longer writes a plan before the worker's first step (AgentHarness.PLAN_FIRST is
+        // off), so a long request's first action goes out at once; the supervisor is called when the worker is stuck.
         val worker = LoopWorker(finish())
         val commander = LoopCommander("1. 쿠팡을 연다\n2. 이어폰을 검색한다\n3. 장바구니에 담는다")
         run(worker, commander).run(emptyList(), "쿠팡에서 무선 이어폰 찾아서 최저가 비교해 담아줘", observeFirst = true).toList()
-        val last = worker.inputs[0].last() as InputItem.DeveloperText
-        assertTrue(last.text, last.text.startsWith("[Harness plan]"))
-        assertTrue(last.text, last.text.contains("3. 장바구니에 담는다"))
-        // One plan call at the commander's level.
-        assertEquals(listOf(StepEffort.HIGH), commander.levels)
+        assertTrue(
+            worker.inputs.flatten().none { it is InputItem.DeveloperText && it.text.startsWith("[Harness plan]") },
+        )
+        // No plan call was made: the scripted plan line is never used.
+        assertTrue(commander.levels.toString(), commander.levels.isEmpty())
     }
 
     @Test fun aShortRequestGetsNoPlanAndNoSupervisorCall() = runTest {
@@ -135,7 +137,8 @@ class HarnessLoopTest {
         assertEquals(1, events.count { it is AgentEvent.Finished })
         assertTrue(events.last() is AgentEvent.Finished)
         assertTrue(worker.inputs.any { input -> input.any { it is InputItem.DeveloperText && it.text.contains("NOT finished yet") } })
-        assertTrue(commander.levels.size >= 2)
+        // One supervisor call: the verification (v0.0.58 has no plan call before the first step).
+        assertEquals(1, commander.levels.size)
     }
 
     @Test fun theStepAfterAPaymentThinksHardest() = runTest {
