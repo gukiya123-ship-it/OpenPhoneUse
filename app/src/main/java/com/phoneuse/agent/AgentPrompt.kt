@@ -57,13 +57,11 @@ object AgentPrompt {
 
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
 
-    /** Settings "모델에 보내는 화면 내용: 자동": the picture comes only where the list cannot carry the screen. */
+    /** Settings "모델에 보내는 화면 내용: 자동": the picture comes with every screen read (v0.0.58). */
     const val AUTO_SCREENSHOT =
-        "- Screenshots (Auto): a step carries the picture only when the element list cannot carry the screen (a web view, a map, " +
-            "an image or video, a canvas, a screen loading) or when a step changed nothing twice, so most steps are the list alone " +
-            "and that is faster; a missing picture does not mean a missing screen.\n" +
-            "- To see the picture anyway (an icon, a chart, a photo, a layout, a video frame), call screenshot or get_screen " +
-            "with screenshot=true."
+        "- Screenshots (Auto): every step carries the picture of the screen beside the numbered element list, so judge from " +
+            "both — the list says what can be tapped, the picture says what it looks like.\n" +
+            "- To see the picture of another app or another moment, call screenshot or get_screen with screenshot=true."
 
     /** Settings "모델에 보내는 화면 내용: 끄기": no picture at all, only the element list. */
     const val NO_SCREENSHOT =
@@ -184,8 +182,8 @@ Settings, cards and calls:
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
         // The second screen: a fixed line, so the prompt cache keeps hitting.
         append("\n\nBackground display:\n").append(BACKGROUND_HINT)
-        // AUTO sends the picture by itself only where the list is thin; OFF needs the opposite. ALWAYS is what the
-        // fixed "every screen comes twice" line describes.
+        // AUTO sends the picture with every screen read since v0.0.58; OFF needs the opposite. ALWAYS is what the
+        // fixed "every screen comes twice" line already describes.
         when (screenshots) {
             ScreenshotMode.AUTO -> append("\n\nScreenshots:\n").append(AUTO_SCREENSHOT)
             ScreenshotMode.OFF -> append("\n\nScreenshots:\n").append(NO_SCREENSHOT)

@@ -902,7 +902,7 @@ fun SettingsScreen(
             ) { v -> scope.launch { settings.setSttModel(v) } }
             Choice.SCREEN -> ChoiceDialog(
                 tr("Screen content sent to the model", "모델에 보내는 화면 내용"), SCREEN_LABELS, screenshotMode, close,
-                note = tr("With ‘Auto’, a screenshot goes only when the element list cannot carry the screen (images, maps, web pages, or a tap that changed nothing); the model can still ask to see the picture. ‘Always on’ sends one at every step, ‘Off’ sends none.", "‘자동’이면 요소 목록만으로 알 수 없는 화면(그림·지도·웹 화면, 누른 뒤 화면이 그대로일 때)에만 캡처를 보내요. 필요할 때 모델이 직접 보기를 요청할 수도 있어요. ‘항상 켜짐’은 매 단계, ‘끄기’는 캡처를 전혀 보내지 않아요."),
+                note = tr("‘Auto’ and ‘Always on’ both send a screenshot at every step, so the model sees the picture with the element list; the model can also ask to see it. ‘Off’ sends none.", "‘자동’과 ‘항상 켜짐’ 모두 매 단계 화면 캡처를 요소 목록과 함께 보내요. 모델이 직접 보기를 요청할 수도 있어요. ‘끄기’는 캡처를 전혀 보내지 않아요."),
             ) { v -> scope.launch { settings.setScreenshotMode(v) } }
             Choice.SUPERVISOR -> ChoiceDialog(
                 tr("Supervisor model", "상위 지휘 모델"),

@@ -10,8 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The adaptive screenshot mode's rule (settings "모델에 보내는 화면 내용: 자동"): the picture goes with a step only
- * where the element list cannot carry the screen, and never at all when the user chose text only.
+ * The screenshot mode's rule (settings "모델에 보내는 화면 내용: 자동"): since v0.0.58 the picture goes with the tree at
+ * every step a screen was read on — an ordinary app screen is exactly where the model needs to see what it is acting on
+ * — and never at all when the user chose text only.
  */
 class ScreenshotPolicyTest {
     private fun node(text: String?, y: Int, clickable: Boolean = true) = UiNode(
@@ -34,21 +35,24 @@ class ScreenshotPolicyTest {
     /** Not one element: an image-only screen the accessibility tree does not describe. */
     private val empty = screen()
 
-    @Test fun aRichTreeGoesTextOnlyInAutoMode() {
-        assertFalse(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 0))
-    }
-
-    @Test fun aThinTreeCarriesItsPictureInAutoMode() {
+    @Test fun everyScreenReadCarriesItsPictureInAutoMode() {
+        // v0.0.58: no step is "too plain" for the picture. A rich app screen used to go text-only, which is what the
+        // model then had to judge from.
+        assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 0))
         assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, poor, unchangedStreak = 0))
         assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, nameless, unchangedStreak = 0))
         assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, empty, unchangedStreak = 0))
+        // A step after a tap that changed nothing is not different from any other step any more.
+        assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 2))
     }
 
-    @Test fun twoStepsThatChangedNothingAskForThePicture() {
-        // No change at all after the first: the second answer carries it.
-        assertFalse(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 0))
-        assertFalse(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 1))
-        assertTrue(ScreenshotPolicy.attach(ScreenshotMode.AUTO, rich, unchangedStreak = 2))
+    @Test fun aThinTreeIsStillWhatTheBoxesAreFor() {
+        // The rule still says where the numbered candidate boxes and the pixel grid are needed.
+        assertFalse(ScreenshotPolicy.treeIsThin(rich, unchangedStreak = 0))
+        assertTrue(ScreenshotPolicy.treeIsThin(poor, unchangedStreak = 0))
+        assertTrue(ScreenshotPolicy.treeIsThin(nameless, unchangedStreak = 0))
+        assertTrue(ScreenshotPolicy.treeIsThin(empty, unchangedStreak = 0))
+        assertTrue(ScreenshotPolicy.treeIsThin(rich, unchangedStreak = 2))
     }
 
     @Test fun theModelCanAskForThePictureAtAnyStep() {

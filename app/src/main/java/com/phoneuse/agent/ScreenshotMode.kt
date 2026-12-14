@@ -7,11 +7,12 @@ import com.phoneuse.screen.CompressedScreen
  * Settings "모델에 보내는 화면 내용" — the adaptive (auto) screenshot mode: when a step's answer carries the screen
  * picture beside the numbered element list.
  *
- * [AUTO] is the default. A step pays for no image unless the picture is what decides it: a screen the element list
- * cannot carry (a web view, a map, an image or a video, a canvas, a screen still loading) or a tap that changed
- * nothing [CandidateBoxes.UNCHANGED_TRIGGER] times. The model can still ask for the picture itself at any step
- * (the screenshot tool, or get_screen with screenshot=true). [ALWAYS] sends it every step, [OFF] sends none at all
- * (text only: the screenshot tool refuses, so the privacy promise holds).
+ * [AUTO] is the default, and since v0.0.58 it sends the picture at **every** step a screen was read on: the model the
+ * user chose judges from the picture and the element list together, the way a person looking at the phone would. v0.0.54
+ * made perfect sense on paper and was wrong in practice — an ordinary app screen (KakaoTalk, Settings, Coupang) has
+ * enough named controls for the accessibility tree to look "rich", so the run went text-only for almost every step, and
+ * the model answered over a screen it had never seen ("개멍청해진 이유"). [OFF] sends none at all (text only: the
+ * screenshot tool refuses, so the privacy promise holds); [ALWAYS] is kept for a stored value of the old build.
  *
  * The three settings live where the old on/off switch did ([com.phoneuse.app.SettingsStore]), and the old stored
  * names are read as their nearest new mode.
@@ -36,12 +37,15 @@ enum class ScreenshotMode {
  */
 object ScreenshotPolicy {
     /**
-     * A screen the element list cannot carry, so the picture is what the model has to act by:
+     * A screen the element list cannot carry, so the list alone would leave the model guessing:
      *  - the list is empty (an image-only or drawn screen the accessibility tree does not describe at all),
      *  - a tap changed nothing [CandidateBoxes.UNCHANGED_TRIGGER] times in a row (the list cannot say what to tap),
      *  - many nodes but almost no nameable control (a web view, a map, a canvas that draws its own buttons), or
      *  - nothing on the screen can be named at all (an image, a photo, a video, a screen still loading).
      * Never on a withheld screen: the picture would be of nothing.
+     *
+     * Still used for the numbered candidate boxes and the pixel grid; the picture itself no longer waits for it (see
+     * [attach]).
      */
     fun treeIsThin(screen: CompressedScreen, unchangedStreak: Int): Boolean {
         if (screen.captureBlocked) return false
@@ -52,22 +56,21 @@ object ScreenshotPolicy {
 
     /**
      * Whether this step's answer carries a screenshot. [requested] is the model asking for it itself (the screenshot
-     * tool, get_screen with screenshot=true, or a pixel grid), which [ScreenshotMode.AUTO] honours at that step and
-     * [ScreenshotMode.OFF] never does.
+     * tool, get_screen with screenshot=true, or a pixel grid), which every mode but [ScreenshotMode.OFF] honours.
+     *
+     * v0.0.58: [ScreenshotMode.AUTO] attaches it on every step where a screen was read — no step is "too plain" to
+     * deserve the picture (the skip a brief called "화면을 안 보고 판단"). Only a withheld screen is never pictured.
      */
     fun attach(
         mode: ScreenshotMode,
         screen: CompressedScreen?,
         unchangedStreak: Int,
         requested: Boolean = false,
-        /** The next move is plainly obvious (see SimpleStep): the list alone is enough and the picture is skipped. */
-        simple: Boolean = false,
     ): Boolean = when (mode) {
         ScreenshotMode.ALWAYS -> true
         ScreenshotMode.OFF -> false
-        // On the default (auto) a plain step goes text-only: the picture is for the screen the list cannot carry.
-        // A screen the list cannot carry keeps its picture whatever the step looked like; a plain step on a clean
-        // screen goes text-only (the list alone carries it).
-        ScreenshotMode.AUTO -> requested || (screen != null && treeIsThin(screen, unchangedStreak))
+        // The default: the picture goes with the tree on every step. A withheld screen is checked by the capture
+        // itself ([ToolExecutor.checkedScreen]), which never publishes a picture of one.
+        ScreenshotMode.AUTO -> screen != null && !screen.captureBlocked
     }
 }

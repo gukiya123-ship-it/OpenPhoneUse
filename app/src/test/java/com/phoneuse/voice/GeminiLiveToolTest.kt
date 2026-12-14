@@ -38,6 +38,25 @@ class GeminiLiveToolTest {
         assertTrue(frame.containsKey("outputAudioTranscription"))
     }
 
+    @Test fun theLateTaskResultGoesBackAsAUserTurn() {
+        // v0.0.58: a phone task that outlived the wait is answered "still working", and its real result is handed to
+        // the model later in the same call as one closed user turn, which is what makes it speak.
+        val frame = GeminiLiveCall.GeminiLiveProtocol.clientContent("[폰 작업 결과] 쿠팡에서 택배 조회 끝났어요")
+        val content = frame["clientContent"]!!.jsonObject
+        assertEquals("true", content["turnComplete"]!!.jsonPrimitive.content)
+        val turn = content["turns"]!!.jsonArray[0].jsonObject
+        assertEquals("user", turn["role"]!!.jsonPrimitive.content)
+        assertEquals(
+            "[폰 작업 결과] 쿠팡에서 택배 조회 끝났어요",
+            turn["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content,
+        )
+        // A long reply is cut to what one spoken turn can carry.
+        val long = GeminiLiveCall.GeminiLiveProtocol.clientContent("가".repeat(2_000))
+        val text = long["clientContent"]!!.jsonObject["turns"]!!.jsonArray[0].jsonObject["parts"]!!.jsonArray[0]
+            .jsonObject["text"]!!.jsonPrimitive.content
+        assertEquals(600, text.length)
+    }
+
     @Test fun anUnknownVoiceFallsBackToTheDefault() {
         val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "NotAVoice")
         val speech = setup["setup"]!!.jsonObject["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject

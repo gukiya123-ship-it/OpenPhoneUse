@@ -956,8 +956,8 @@ class AgentRunner(
             // or a connector failing still changes them, and costs that message its cache hit.
             // Settings "지휘 하네스": a supervisor plans a long task once, corrects the worker and checks the finish.
             val harnessOn = settings.harnessOn.first()
-            // Settings "모델에 보내는 화면 내용": auto sends the picture only where the element list cannot carry the
-            // screen, always sends it every step, off never (see [ScreenshotMode]).
+            // Settings "모델에 보내는 화면 내용": auto sends the picture with every screen read (v0.0.58), always
+            // does the same, off never (see [ScreenshotMode]).
             val screenshotMode = settings.screenshotMode.first()
             val supervisorModelSetting = settings.supervisorModel.first()
             val commanderLevel = settings.supervisorEffort.first().wire
@@ -1015,11 +1015,10 @@ class AgentRunner(
                 null
             }
             st.jevOn = jevJudge != null
-            // v0.0.54: the free fast model takes only the steps with nothing to decide (a mechanical step that came back
-            // OK on a short screen, at StepEffort.MINIMAL/NONE); every step that has to judge — the first plan, a
-            // recovery, a choice between candidates, a risky check, ordinary work — goes straight to the model the user
-            // chose (v0.0.52's fix), so a run set to `muse-ember-1.1` is never judged by a small model behind its back.
-            // The same key still serves Gemini Live Call (GeminiLiveCall).
+            // v0.0.58: the model the user chose judges every step. v0.0.56's fast lane sent the mechanical-looking ones
+            // (1 to 60 controls, which is an ordinary app screen) to `gemini-3.5-flash-lite` behind the user's back —
+            // the run they saw as the assistant getting stupid. The key below now serves only the failsafe and Gemini
+            // Live Call (GeminiLiveCall).
             val geminiKey = try {
                 HybridModel.key(settings.liveApiKey.first(), settings.providerKey(AuthMode.GEMINI).first())
             } catch (e: CancellationException) {
@@ -1037,7 +1036,7 @@ class AgentRunner(
             } catch (e: Exception) {
                 false
             }
-            val lane = HybridModel.lane(backend, http, geminiKey, failsafe = if (cheaper) geminiKey else "")
+            val lane = HybridModel.lane(backend, http, failsafe = if (cheaper) geminiKey else "")
             val model = lane.client(options)
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).

@@ -126,10 +126,15 @@ class HarnessSession(
     var tokens: Usage = Usage(0, 0, 0)
         private set
 
-    /** Whether this run still wants its one plan call. */
-    val wantsPlan: Boolean get() = complex && planCalls == 0
+    /**
+     * Whether this run still wants its one plan call. v0.0.58: only when a build turns planning first back on
+     * ([AgentHarness.PLAN_FIRST]). A plan written before the worker's first step is one more model call in front of
+     * the first action the user is waiting for — and a run at [StepEffort.LOW] was already the fastest it could be
+     * until the plan call ended.
+     */
+    val wantsPlan: Boolean get() = AgentHarness.PLAN_FIRST && complex && planCalls == 0
 
-    /** The one plan call, at the commander's plan level (HIGH by default). Null when the worker should go ahead. */
+    /** The one plan call, at the commander's plan level (MEDIUM by default). Null when the worker should go ahead. */
     suspend fun makePlan(screen: CompressedScreen?): HarnessPlan? {
         if (!complex || planCalls > 0) return null
         planCalls++
@@ -273,6 +278,14 @@ class HarnessSession(
  * cache nothing (the supervisor has no cache to keep).
  */
 object AgentHarness {
+    /**
+     * Whether a run plans before its first step. Off since v0.0.58: the plan call ran in front of every step of a long
+     * request, so the first thing the user watched was the commander thinking instead of the phone moving ("속도도
+     * 그렇고"). The worker starts at once; the supervisor still steps in when it is stuck ([HarnessSession.escalate]),
+     * which is where a plan earns its call — written from a screen that is actually blocking the run.
+     */
+    const val PLAN_FIRST = false
+
     const val MIN_CHECKPOINTS = 3
     const val MAX_CHECKPOINTS = 6
 

@@ -114,6 +114,18 @@ class GeminiLiveCall(
         muted = value
     }
 
+    /**
+     * Hands the model something it did not ask for — the end of a phone task it was told was still running — as a
+     * user turn, so it says the result in its own voice (v0.0.58). A socket that is not up drops it: the call is on
+     * the app's own voice then, and that voice reads the reply itself.
+     */
+    fun tell(text: String) {
+        val said = text.trim()
+        if (said.isEmpty() || closed.get() || !ready) return
+        val frame = GeminiLiveProtocol.clientContent(said)
+        runCatching { socket?.send(frame.toString()) }
+    }
+
     /** Cuts the reply being spoken; the next turn is heard from the first word. */
     fun stopSpeaking() {
         speaking = false
@@ -297,7 +309,6 @@ class GeminiLiveCall(
         mic = record
         runCatching { record.startRecording() }
         val buffer = ByteArray(CHUNK)
-        val gate = LiveMicGate()
         micJob = scope.launch {
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
@@ -308,14 +319,12 @@ class GeminiLiveCall(
                 // user's next sentence is not talked through while the server's own `interrupted` is on its way.
                 loud = if (BargeIn.speaks(level)) loud + 1 else 0
                 if (BargeIn.cuts(level, speaking, loud)) cutIn()
-                if (muted || !ready) {
-                    // The gate starts fresh when the line comes back, so the next word is not swallowed as "quiet".
-                    gate.reset()
-                    continue
-                }
-                // A quiet stretch is not sent: it would spend the key's per-minute budget on the room. The half-second
-                // hangover after speech keeps the end of a sentence, and speech reopens the gate at once.
-                if (!gate.allows(level)) continue
+                if (muted || !ready) continue
+                // Every frame goes up, the quiet ones included (v0.0.58). The server's own voice detection ends a
+                // sentence on the silence it hears; a stream that stopped on a quiet stretch never told it the
+                // sentence was over (the gate's silence was not an `audioStreamEnd`, and that frame only means
+                // anything with automatic detection off), so the call sat there hearing nothing to answer. The price
+                // is the quiet audio the old gate saved: an answer that arrives is worth more than a thinner bill.
                 val frame = buffer.copyOf(read)
                 val payload = buildJsonObject {
                     put(
@@ -547,6 +556,36 @@ class GeminiLiveCall(
                             }
                         },
                     )
+                },
+            )
+        }
+
+        /**
+         * A turn the model is given mid-call: one user text part with the turn closed, which is what makes it answer.
+         * Used for a phone task that outlived the wait (v0.0.58): the model was told "still working", the task then
+         * finished, and this is how the result reaches it in the same call.
+         */
+        fun clientContent(text: String): JsonObject = buildJsonObject {
+            put(
+                "clientContent",
+                buildJsonObject {
+                    put(
+                        "turns",
+                        kotlinx.serialization.json.buildJsonArray {
+                            add(
+                                buildJsonObject {
+                                    put("role", "user")
+                                    put(
+                                        "parts",
+                                        kotlinx.serialization.json.buildJsonArray {
+                                            add(buildJsonObject { put("text", text.take(600)) })
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                    put("turnComplete", true)
                 },
             )
         }

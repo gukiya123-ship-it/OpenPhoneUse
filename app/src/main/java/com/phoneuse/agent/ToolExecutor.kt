@@ -1443,12 +1443,10 @@ class ToolExecutor(
             if (previous != null && ScreenJournal.fingerprint(previous) == print) deadTaps.miss(tapped) else deadTaps.hit(tapped)
         }
         val boxes = if (CandidateBoxes.needed(screen, unchangedStreak)) CandidateBoxes.of(screen) else emptyList()
-        // Auto mode sends the picture only where the list cannot carry the screen (see [ScreenshotPolicy]);
-        // Always sends it every step and Off never does.
+        // Auto mode sends the picture with every screen read (v0.0.58: the model judges from the picture and the list
+        // together); Always sends it every step and Off never does.
         val shot = ScreenshotPolicy.attach(
             screenshotMode, screen, unchangedStreak, requested = asked || grid,
-            // A short, still screen is a plain step: the numbered list carries it and the picture is skipped.
-            simple = unchangedStreak == 0 && screen.elements.values.count { it.isActionable } in 1..SimpleStep.MAX_ACTIONS,
         )
         // The boxes go before the tree, so the tree stays the last thing in the item (older screens are then cut to
         // their digest as usual, and the boxes of an old screen go with it, see AgentLoop.elideScreen).

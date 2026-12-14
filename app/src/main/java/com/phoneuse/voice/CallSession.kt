@@ -71,6 +71,11 @@ data class CallState(
     val speaker: Boolean = true,
     /** True while this call runs over the Gemini Live API (the model's own voice, a half-second turn). */
     val live: Boolean = false,
+    /**
+     * Something about how the call is running that the user should see: today, that the real-time line could not be
+     * opened and the app's own voice took over (v0.0.58). Null on an ordinary call.
+     */
+    val note: String? = null,
     val error: String? = null,
 ) {
     val active: Boolean get() = phase != CallPhase.IDLE && phase != CallPhase.ERROR
@@ -127,6 +132,13 @@ object CallSession {
     /** True while the wake word service was put down for this call, so it is picked up again when the call ends. */
     @Volatile
     private var wakeWordPaused = false
+
+    /**
+     * Why the last Live attempt failed, as the server said it: shown on screen when every key failed and the call
+     * carries on in the app's own voice (v0.0.58, see [run]).
+     */
+    @Volatile
+    private var liveFailure: String? = null
 
     /** The turn being answered, for the one log line that says where its seconds went (see [TurnClock]). */
     @Volatile
@@ -260,7 +272,11 @@ object CallSession {
                 return
             }
             if (runLive(liveKey)) return
-            // The Live socket never came up: the app's own voice and recognizer take the call, below.
+            // The Live socket never came up on any key. The call carries on in the app's own voice — a call that dies
+            // because the real-time route failed is worse than one that says so — but the switch is no longer silent:
+            // the bar shows why (v0.0.58). Until now the user heard the slow turn-based voice and took it for the
+            // real-time call not working at all.
+            _state.update { it.copy(live = false, phase = CallPhase.STARTING, note = liveFallbackNote()) }
         }
         val stt = runCatching { AppGraph.sttConfigNow() }.getOrNull()
         if (stt == null || !stt.usable) {
@@ -393,6 +409,7 @@ object CallSession {
     private suspend fun runLive(rawKeys: String): Boolean {
         val keys = LiveKeys.parse(rawKeys)
         if (keys.isEmpty()) return false
+        liveFailure = null
         for ((index, key) in keys.withIndex()) {
             if (!currentCoroutineContext().isActive) return false
             when (val attempt = runLiveOnce(key)) {
@@ -447,12 +464,17 @@ object CallSession {
         call.start()
         val ready = withTimeoutOrNull(LIVE_READY_MS) { up.await() } ?: false
         if (!ready) {
+            // Kept for the screen: when every key has failed, the call says on the bar why it is on the slow voice.
+            liveFailure = lastError.get()
+                ?: tr("No answer from the real-time line in ${LIVE_READY_MS / 1000}s", "${LIVE_READY_MS / 1000}초 안에 실시간 연결이 열리지 않았어요")
             call.close()
             if (liveCall === call) liveCall = null
             // Back to the app's own voice: the call is not over, only this way of running it is.
             _state.update { it.copy(live = false, phase = CallPhase.STARTING, error = null) }
             return if (LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.FAILED
         }
+        // The line is up: nothing failed, whatever an earlier key said.
+        liveFailure = null
         try {
             // Until the user ends the call (the job is cancelled) or the socket drops after it was up.
             ended.await()
@@ -485,6 +507,10 @@ object CallSession {
             delay(CONVERSATION_POLL_MS)
         }
         if (AppGraph.runner.running.value) {
+            // The model hears "still working" now so it can keep talking, and the real answer when the run lands: a
+            // task that finished minutes into the call used to finish into nothing (the tool answer was already
+            // sent), so the last word the user had was "아직 하고 있어요" (v0.0.58).
+            reportLateResult(conversation)
             return tr("It is still working on that.", "아직 하고 있어요.")
         }
         // The reply is stored a moment after the run ends; read the newest one for the model to summarise.
@@ -496,6 +522,51 @@ object CallSession {
             }.getOrNull()
         }.orEmpty().trim()
         return answer.take(400).ifEmpty { tr("Done.", "했어요.") }
+    }
+
+    /**
+     * The phone task the live model asked for outlived [TOOL_WAIT_MS]: this waits for the run to land and hands its
+     * reply back into the same call as a user turn, so the model can say in its own voice how it went (v0.0.58).
+     * Watches for at most [LATE_RESULT_WAIT_MS]; a call that ended, or a run with nothing to say, drops it.
+     */
+    private fun reportLateResult(conversation: Long?) {
+        val s = scope ?: return
+        s.launch {
+            val deadline = System.currentTimeMillis() + LATE_RESULT_WAIT_MS
+            while (System.currentTimeMillis() < deadline && isActive) {
+                if (!active || liveCall == null) return@launch
+                if (!AppGraph.runner.running.value) break
+                delay(LATE_RESULT_POLL_MS)
+            }
+            if (!active || liveCall == null) return@launch
+            // The reply is stored a moment after the run ends.
+            delay(250)
+            val id = conversation ?: AppGraph.runner.activeConversation.value
+            val answer = id?.let { cid ->
+                runCatching {
+                    AppGraph.chats.messages(cid).first().lastOrNull { it.role == MessageRole.ASSISTANT }?.text
+                }.getOrNull()
+            }.orEmpty().trim()
+            if (answer.isBlank()) return@launch
+            val line = tr(
+                "[Phone task result] The task you started in this call has finished. Tell the user in one or two short " +
+                    "spoken sentences how it went: ",
+                "[폰 작업 결과] 아까 시킨 폰 작업이 방금 끝났어요. 아래 결과를 사용자에게 한두 문장으로 말해 주세요: ",
+            ) + answer.take(400)
+            liveCall?.tell(line)
+        }
+    }
+
+    /**
+     * What the bar says when no Live key could open the real-time line and the app's own voice took the call: the
+     * reason the server gave, cut short so it fits under the orb (v0.0.58).
+     */
+    private fun liveFallbackNote(): String {
+        val reason = liveFailure?.trim()?.takeIf { it.isNotEmpty() }?.take(80)
+        return tr(
+            "The real-time line did not open, so this call runs on the app's own voice" + (reason?.let { " ($it)" } ?: "") + ".",
+            "실시간 연결이 안 돼서 앱 음성으로 통화하고 있어요" + (reason?.let { " · $it" } ?: "") + ".",
+        )
     }
 
     /** The conversation a spoken instruction belongs to: the run's own, else the chat the user is looking at. */
@@ -769,7 +840,7 @@ object CallSession {
     private const val CONVERSATION_POLL_MS = 20L
 
     /** How long the Live socket has to come up (a refused key or model fails at once; a slow network gets this long). */
-    private const val LIVE_READY_MS = 8_000L
+    private const val LIVE_READY_MS = 12_000L
 
     /** How long a spoken instruction waits for a brand-new conversation's id before giving up on its reply. */
     private const val CONVERSATION_WAIT_MS = 2_500L
@@ -779,6 +850,12 @@ object CallSession {
 
     /** How long the live model's phone task may run before the answer back is "still working". */
     private const val TOOL_WAIT_MS = 20_000L
+
+    /** How long a task that outlived [TOOL_WAIT_MS] is still followed, so its result reaches the call (v0.0.58). */
+    private const val LATE_RESULT_WAIT_MS = 5 * 60_000L
+
+    /** How often that late result looks for the run to land: a fifth of a second is not worth more. */
+    private const val LATE_RESULT_POLL_MS = 200L
 
     private val NUMBER_WORDS = listOf("1", "2", "3", "4", "5")
 

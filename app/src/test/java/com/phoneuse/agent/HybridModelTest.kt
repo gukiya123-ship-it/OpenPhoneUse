@@ -1,32 +1,20 @@
 package com.phoneuse.agent
 
+import com.phoneuse.app.AuthMode
 import com.phoneuse.app.HybridModel
+import com.phoneuse.app.ModelBackend
+import com.phoneuse.model.ChatCompletionsClient
+import com.phoneuse.model.ModelOptions
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Which steps the free fast lane may take: only the ones with nothing to decide. */
+/**
+ * Which model answers a step (v0.0.58): the one the user chose, every step, with the CheaperInference failsafe behind
+ * it. The free `gemini-3.5-flash-lite` lane that v0.0.56 put in front of the mechanical-looking steps is gone — on an
+ * ordinary app screen it took almost every step, which the user saw as the assistant getting stupid.
+ */
 class HybridModelTest {
-
-    @Test fun onlyTheObviousStepsGoToTheFastLane() {
-        assertTrue(HybridModel.simpleStep(StepEffort.MINIMAL))
-        assertTrue(HybridModel.simpleStep(StepEffort.NONE))
-        assertTrue(HybridModel.simpleStep(" MINIMAL "))
-    }
-
-    @Test fun everyJudgementStepStaysWithTheChosenModel() {
-        for (level in listOf(
-            StepEffort.LOW, StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.XHIGH, StepEffort.MAX,
-            "", null, "nonsense",
-        )) {
-            assertFalse("$level", HybridModel.simpleStep(level))
-        }
-    }
-
-    @Test fun theFastModelIsTheSameOneAsBefore() {
-        assertEquals("gemini-3.5-flash-lite", HybridModel.DIRECT_MODEL)
-    }
 
     @Test fun aKeyIsTakenFromTheLiveFieldFirst() {
         assertEquals("live", HybridModel.key("live", "provider"))
@@ -43,63 +31,46 @@ class HybridModelTest {
         assertEquals(KEY, HybridModel.key("$KEY\n", "provider"))
     }
 
-    @Test fun theFastLaneIsStillInFrontWhenTheFailsafeIsSet() {
-        // v0.0.55 returned the failsafe client before the fast-lane branch, so every step of a run with a Gemini key
-        // went to the chosen server: a simple click took seconds instead of half a second ("속도도 개구려지고").
-        // v0.0.56 wraps the chosen lane only, so a simple step still goes to gemini-3.5-flash-lite first and falls
-        // back to the failsafe-wrapped chosen server, and only a step that has to judge starts on the chosen server.
-        val lane = HybridModel.lane(
-            com.phoneuse.app.ModelBackend.Chat(
-                com.phoneuse.app.AuthMode.COMPATIBLE,
-                com.phoneuse.model.ChatCompletionsClient.Endpoint("https://api.cheaperinference.com/v1/", "check"),
-                "ci_key",
-            ),
-            okhttp3.OkHttpClient(),
-            intercept = KEY,
-            failsafe = KEY,
-        )
-        val simple = lane.client(
-            com.phoneuse.model.ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MINIMAL),
-        )
-        assertTrue("simple step: ${simple.javaClass.simpleName}", simple is FallbackModelClient)
-        val judging = lane.client(
-            com.phoneuse.model.ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MAX),
-        )
+    @Test fun everyStepIsJudgedByTheChosenModelAndOnlyTheFailsafeWrapsIt() {
+        val lane = laneWith(failsafe = KEY)
+        // An obvious step (MINIMAL) used to go to gemini-3.5-flash-lite first; it now reaches the chosen server, with
+        // the Gemini key behind it only as the failsafe.
+        val simple = lane.client(ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MINIMAL))
+        assertTrue("simple step: ${simple.javaClass.simpleName}", simple is GeminiFailsafeClient)
+        val judging = lane.client(ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MAX))
         assertTrue("judging step: ${judging.javaClass.simpleName}", judging is GeminiFailsafeClient)
+        // Same wrapper for both: the effort no longer picks a different model.
+        assertEquals(simple.javaClass, judging.javaClass)
     }
 
-    @Test fun aRunWithoutAKeyHasNoFastLaneButKeepsItsFailsafe() {
-        val lane = HybridModel.lane(
-            com.phoneuse.app.ModelBackend.Chat(
-                com.phoneuse.app.AuthMode.COMPATIBLE,
-                com.phoneuse.model.ChatCompletionsClient.Endpoint("https://api.cheaperinference.com/v1/", "check"),
-                "ci_key",
-            ),
-            okhttp3.OkHttpClient(),
-            intercept = "",
-            failsafe = "",
+    @Test fun aRunWithoutAFailsafeKeyUsesTheChosenServerAlone() {
+        val client = laneWith(failsafe = "").client(
+            ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MINIMAL),
         )
-        val client = lane.client(
-            com.phoneuse.model.ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MINIMAL),
-        )
-        // No Gemini key: the chosen server alone, with no wrapper in between.
-        assertTrue("${client.javaClass.simpleName}", client is com.phoneuse.model.ChatCompletionsClient)
-        assertFalse(lane.direct)
+        assertTrue("${client.javaClass.simpleName}", client is ChatCompletionsClient)
     }
+
+    @Test fun theChosenProviderBeingGeminiNeedsNoFailsafe() {
+        val lane = HybridModel.lane(
+            ModelBackend.Chat(AuthMode.GEMINI, ChatCompletionsClient.Endpoint("https://example.invalid/v1/", "check"), "g_key"),
+            okhttp3.OkHttpClient(),
+            failsafe = KEY,
+        )
+        val client = lane.client(ModelOptions(model = "gemini-3.1-pro", fast = false, effort = StepEffort.LOW))
+        assertTrue("${client.javaClass.simpleName}", client is ChatCompletionsClient)
+    }
+
+    private fun laneWith(failsafe: String): HybridModel.Lane = HybridModel.lane(
+        ModelBackend.Chat(
+            AuthMode.COMPATIBLE,
+            ChatCompletionsClient.Endpoint("https://api.cheaperinference.com/v1/", "check"),
+            "ci_key",
+        ),
+        okhttp3.OkHttpClient(),
+        failsafe = failsafe,
+    )
 
     private companion object {
         const val KEY = "AQ.Ab8RN6KvP1abcDEFghiJKLmnoPQRstuVWXyz0123456789ABCDE"
-    }
-
-    @Test fun theStepLevelDecidesTheLaneNotTheSetting() {
-        // The two facts are read together: an obvious step is MINIMAL/NONE, and only those reach the fast lane.
-        for (setting in listOf(StepEffort.LOW, StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.MAX)) {
-            val obvious = StepEffort.of(setting, simple = true)
-            assertTrue("$setting -> $obvious", HybridModel.simpleStep(obvious))
-            // A recovery or a risky step never lands in the fast lane, whatever the setting.
-            assertFalse(HybridModel.simpleStep(StepEffort.of(setting, recovering = true)))
-            assertFalse(HybridModel.simpleStep(StepEffort.of(setting, risky = true)))
-            assertFalse(HybridModel.simpleStep(StepEffort.of(setting, complex = true)))
-        }
     }
 }

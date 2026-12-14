@@ -191,6 +191,18 @@ fun CallScreen(
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
+        // Why the call is not on the real-time line, when it fell back to the app's own voice (v0.0.58).
+        state.note?.let { note ->
+            Text(
+                note,
+                Modifier.padding(horizontal = 24.dp),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = c.textSub,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+        }
         val retry = (model as? VoiceModel.Failed)?.let { onRetryModel }
         Text(
             modelLine(model, state.tts),

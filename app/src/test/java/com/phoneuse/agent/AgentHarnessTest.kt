@@ -110,7 +110,9 @@ class AgentHarnessTest {
     @Test fun theSessionRunsPlanAtTheCommanderLevelAndRecordsItsTokens() = runTest {
         val model = SharedSupervisor(ArrayDeque(listOf("1. 열기\n2. 검색\n3. 담기", null)))
         val session = HarnessSession(model.factory(), "쿠팡에서 이어폰 담아줘", complex = true)
-        assertTrue(session.wantsPlan)
+        // v0.0.58: nothing plans before the worker's first step (AgentHarness.PLAN_FIRST is off), so the first
+        // action goes out at once; the plan call is still there for any caller that asks for one explicitly.
+        assertFalse(session.wantsPlan)
         val plan = session.makePlan(null)
         assertNotNull(plan)
         assertEquals(listOf("열기", "검색", "담기"), plan!!.checkpoints)
