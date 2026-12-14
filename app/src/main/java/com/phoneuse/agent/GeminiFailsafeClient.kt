@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class GeminiFailsafeClient(
     private val primary: ModelClient,
-    private val fallback: ModelClient,
+    /** The lane the run answers on once it has switched (see [switched]); Gemini at its own model id. */
+    val fallback: ModelClient,
     private val threshold: Int = DEFAULT_THRESHOLD,
     private val state: AtomicBoolean = AtomicBoolean(false),
     private val failures: AtomicInteger = AtomicInteger(0),

@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 59
-        versionName = "0.0.59"
+        versionCode = 60
+        versionName = "0.0.60"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }

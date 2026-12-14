@@ -42,7 +42,12 @@ object HybridModel {
             val gemini = ModelProviders.endpoint(AuthMode.GEMINI)?.let { endpoint ->
                 ModelBackend.Chat(AuthMode.GEMINI, endpoint, failsafeKey)
             } ?: return provider
-            val spare = gemini.client(options.copy(webSearch = false), http)
+            // The failsafe is Google's own lane, not the chosen server's (v0.0.60): handing it `options` whole sent the
+            // chosen id to Google, and a run on CheaperInference's `muse-ember-1.1` died on the very step the failsafe
+            // was meant to save — `models/muse-ember-1.1 is not found for API version v1main, or is not supported for
+            // generateContent`. It always asks for [ModelProviders.GEMINI_DEFAULT].
+            val backup = options.copy(model = ModelProviders.GEMINI_DEFAULT, webSearch = false)
+            val spare = gemini.client(backup, http)
             return GeminiFailsafeClient(
                 primary = provider,
                 fallback = spare,

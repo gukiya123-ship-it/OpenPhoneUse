@@ -53,6 +53,9 @@ class ChatCompletionsClient(
     /** [baseUrl] ends with a slash; `chat/completions` and `models` are relative to it. */
     data class Endpoint(val baseUrl: String, val unauthorizedMessage: String)
 
+    /** The model id every call of this client asks for — the one lane this client is, readable when a run says which. */
+    val model: String get() = options.model
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Which response each call came from, so a turn's calls go back as one assistant message. */

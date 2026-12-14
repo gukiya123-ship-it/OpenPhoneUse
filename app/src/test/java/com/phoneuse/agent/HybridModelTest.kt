@@ -3,6 +3,7 @@ package com.phoneuse.agent
 import com.phoneuse.app.AuthMode
 import com.phoneuse.app.HybridModel
 import com.phoneuse.app.ModelBackend
+import com.phoneuse.app.ModelProviders
 import com.phoneuse.model.ChatCompletionsClient
 import com.phoneuse.model.ModelOptions
 import org.junit.Assert.assertEquals
@@ -41,6 +42,18 @@ class HybridModelTest {
         assertTrue("judging step: ${judging.javaClass.simpleName}", judging is GeminiFailsafeClient)
         // Same wrapper for both: the effort no longer picks a different model.
         assertEquals(simple.javaClass, judging.javaClass)
+    }
+
+    @Test fun theEmergencyBackupAsksGeminiForItsOwnModelNotTheChosenOne() {
+        // v0.0.59 handed the failsafe the run's own options, so a run on CheaperInference's `muse-ember-1.1` sent that
+        // id to Google and the backup died too: "models/muse-ember-1.1 is not found for API version v1main, or is not
+        // supported for generateContent". The spare lane always asks for Gemini's own default (v0.0.60).
+        val client = laneWith(failsafe = KEY).client(
+            ModelOptions(model = "muse-ember-1.1", fast = false, effort = StepEffort.MINIMAL),
+        ) as GeminiFailsafeClient
+        val backup = client.fallback as ChatCompletionsClient
+        assertEquals(ModelProviders.GEMINI_DEFAULT, backup.model)
+        assertEquals("gemini-flash-latest", backup.model)
     }
 
     @Test fun aRunWithoutAFailsafeKeyUsesTheChosenServerAlone() {

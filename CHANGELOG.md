@@ -2,6 +2,12 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.60] - 2026-12-15
+
+- **비상 백업이 다시 살아났어요.** CheaperInference가 두 번 연속 실패하면 Gemini 키로 그 스텝을 마저 끝내는 비상 백업이, v0.0.59에서는 **고른 모델 이름을 그대로 Google에 보내서** 같이 죽었어요 — `모델 호출 실패: models/muse-ember-1.1 is not found for API version v1main, or is not supported for generateContent`. 이제 백업은 **Gemini 자기 모델(`gemini-flash-latest`)**을 물어봐요. `muse-ember-1.1`을 고른 실행이 끊겨도 백업이 대신 끝내요.
+- 고른 모델은 그대로예요. 백업은 두 번 실패한 뒤에만, 그 실행이 끝날 때까지예요.
+- 단위 테스트: `AuthMode.COMPATIBLE` + `muse-ember-1.1`로 만든 lane의 백업 요청이 `muse-ember-1.1`이 아니라 `ModelProviders.GEMINI_DEFAULT`를 쓰는지 고정했어요.
+
 ## [0.0.59] - 2026-12-15
 
 - **가격은 한 곳에서만 가져와요.** 모델·API 요금을 물으면 **실제 연결된 제공업체(CheaperInference)의 카탈로그 단가**만 써요. 새 도구 `model_prices`가 그 서버의 `/v1/models`를 앱 키로 직접 읽어 `glm-5.4 $0.91 in / $2.86 out · list $1.40 / $4.40 · 35% off list · ctx 1M`처럼 한 줄로 돌려줘요. 4.5MB짜리 카탈로그에서 물어본 모델 객체만 잘라 읽어서 폰에서도 1~2초예요.
