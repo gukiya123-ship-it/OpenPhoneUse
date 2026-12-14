@@ -69,6 +69,9 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         _connected.value = true
         rebuildOverlay()
         watchFloatingButton()
+        // The volume-chord key filter is asked for only while the user wants the chord (v0.0.57): every key event
+        // this service filters is a little delay on every keystroke of the phone.
+        watchVolumeChord()
         debugReceiver?.let { runCatching { unregisterReceiver(it) } }
         debugReceiver = null
         if (BuildConfig.DEBUG) registerDebugReceiver()
@@ -110,6 +113,38 @@ class PhoneUseAccessibilityService : AccessibilityService() {
             com.phoneuse.app.AppGraph.settings.floatingButton.collect { on ->
                 if (on) showBubble() else hideBubble()
             }
+        }
+    }
+
+    /** Follows the "볼륨키로 부르기" setting for the life of this connection (see [KeyFilter]). */
+    private var chordJob: kotlinx.coroutines.Job? = null
+
+    /** Whether the chord is on right now: onKeyEvent returns at once while it is off. */
+    @Volatile
+    private var volumeChordOn = false
+
+    private fun watchVolumeChord() {
+        chordJob?.cancel()
+        chordJob = scope.launch {
+            com.phoneuse.app.AppGraph.settings.volumeChord.collect { on -> applyKeyFilter(on) }
+        }
+    }
+
+    /** Asks the system for key events (or stops asking) without touching any other service flag. */
+    private fun applyKeyFilter(on: Boolean) {
+        volumeChordOn = on
+        val info = try {
+            serviceInfo
+        } catch (e: RuntimeException) {
+            null
+        } ?: return
+        val flags = KeyFilter.with(info.flags, on)
+        if (flags == info.flags) return
+        info.flags = flags
+        try {
+            setServiceInfo(info)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the key-event filter could not be changed", e)
         }
     }
 
@@ -263,14 +298,17 @@ class PhoneUseAccessibilityService : AccessibilityService() {
 
     /**
      * Volume-up and volume-down pressed together: the hardware way into Daisy (v0.0.55). The keys are only watched —
-     * every event is returned unhandled, so the volume rocker still changes the volume exactly as before, and no key
-     * from a keyboard or a text field ever reaches this service (the config filters the volume keys alone).
+     * every event is returned unhandled, so the volume rocker still changes the volume exactly as before. Since
+     * v0.0.57 the service asks for key events only while the chord is switched on (Settings › 볼륨키로 부르기), so a
+     * phone that does not use it pays nothing for it.
      */
     private var volumeUpAt = 0L
     private var volumeDownAt = 0L
     private var chordFired = false
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        // The filter is only asked for while the chord is on; a key that arrives anyway is none of our business.
+        if (!volumeChordOn) return false
         val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
         val down = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
         if (!up && !down) return false
@@ -318,6 +356,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     private fun clear() {
         dismissPeek()
         bubbleJob?.cancel()
+        chordJob?.cancel()
         bubbleJob = null
         hideBubble()
         overlay?.destroy()

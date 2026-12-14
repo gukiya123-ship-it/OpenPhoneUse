@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Camera shots land here (TakePicture needs a content URI) before they are downscaled into files/attachments. -->
+<!-- Camera shots land here (TakePicture needs a content URI) before they are downscaled into files/attachments;
+     documents the app makes for the user live in files/documents and are handed to other apps from there. -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <files-path name="documents" path="documents/" />
 </paths>

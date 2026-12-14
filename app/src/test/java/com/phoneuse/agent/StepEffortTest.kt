@@ -6,8 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The per-step reasoning policy: an ordinary step runs at the user's own level (LOW stays LOW through a long message or
- * one still screen), a real block raises it, recovery and a planned start at HIGH for the levels above LOW, and the step
- * after a payment at MAX, all kept inside what the provider takes. */
+ * one still screen), a real block raises it one level, recovery and a planned start at MEDIUM, and the step after a
+ * payment at HIGH (v0.0.57: the spikes to HIGH/MAX on every recovery and every risky step were the delay the user felt),
+ * all kept inside what the provider takes. */
 class StepEffortTest {
 
     @Test fun anUnknownOrBlankSettingReadsAsMedium() {
@@ -30,12 +31,12 @@ class StepEffortTest {
         // A plainly simple step goes below LOW now: the fastest thought, or none at all for a scroll.
         assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.LOW, simple = true))
         assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.LOW, simple = true, trivial = true))
-        // Two failures or two unchanged screens in a row are: the step thinks harder, then returns to LOW.
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.LOW, blocked = true))
+        // Two failures or two unchanged screens in a row: one level up (MEDIUM), then back to LOW.
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, blocked = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, blocked = false))
-        // The check after a risky step is above the setting, as before.
-        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.LOW, risky = true))
-        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.LOW, risky = true, blocked = true))
+        // The check after a risky step is one level up too, never the top (v0.0.57).
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, risky = true))
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, risky = true, blocked = true))
     }
 
     @Test fun blockedMeansTwoInARowEitherWay() {
@@ -45,11 +46,13 @@ class StepEffortTest {
         assertFalse(StepEffort.blocked(0, 0))
     }
 
-    @Test fun recoveryAndAPlannedStartThinkHarderAboveLow() {
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, recovering = true))
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, planning = true))
-        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, complex = true))
-        // A block does not lower the levels that already think harder than HIGH.
+    @Test fun recoveryAndAPlannedStartStayAtMedium() {
+        // v0.0.57: MEDIUM is enough for a recovery, a planned start and a long request; it was HIGH before, which
+        // made one ordinary step cost like a plan.
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM, recovering = true))
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM, planning = true))
+        assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM, complex = true))
+        // Only a real block goes above the setting.
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, blocked = true))
     }
 
@@ -70,9 +73,10 @@ class StepEffortTest {
         assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.MAX))
     }
 
-    @Test fun theStepAfterAPaymentThinksHardest() {
-        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.MEDIUM, risky = true))
-        assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.XHIGH, risky = true))
+    @Test fun theStepAfterAPaymentThinksHarderNotHardest() {
+        assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, risky = true))
+        // A level the user chose higher than HIGH keeps it.
+        assertEquals(StepEffort.XHIGH, StepEffort.of(StepEffort.XHIGH, risky = true))
     }
 
     @Test fun aLevelIsKeptInsideWhatTheProviderTakes() {
@@ -88,14 +92,18 @@ class StepEffortTest {
     }
 
     @Test fun theCommanderPlansAtItsOwnLevelAndUnsticksOneLevelAbove() {
-        assertEquals(StepEffort.MAX, CommanderEffort.plan(null))
+        // v0.0.57: the commander plans and checks at MEDIUM unless the user chose higher (MAX before).
+        assertEquals(StepEffort.MEDIUM, CommanderEffort.plan(null))
         assertEquals(StepEffort.HIGH, CommanderEffort.plan(StepEffort.HIGH))
         assertEquals(StepEffort.MAX, CommanderEffort.plan(StepEffort.MAX))
-        // A level that is not offered reads as the default, MAX.
-        assertEquals(StepEffort.MAX, CommanderEffort.plan(StepEffort.LOW))
-        assertEquals(StepEffort.XHIGH, CommanderEffort.escalate(StepEffort.HIGH))
+        // A level that is not offered reads as the default, MEDIUM.
+        assertEquals(StepEffort.MEDIUM, CommanderEffort.plan(StepEffort.LOW))
+        // Unsticking and a re-plan are one level up, HIGH, not the top of the ladder.
+        assertEquals(StepEffort.HIGH, CommanderEffort.escalate(StepEffort.MEDIUM))
+        assertEquals(StepEffort.HIGH, CommanderEffort.escalate(StepEffort.HIGH))
         assertEquals(StepEffort.XHIGH, CommanderEffort.escalate(StepEffort.XHIGH))
         assertEquals(StepEffort.MAX, CommanderEffort.escalate(StepEffort.MAX))
-        assertEquals(StepEffort.MAX, CommanderEffort.replan(StepEffort.HIGH))
+        assertEquals(StepEffort.HIGH, CommanderEffort.replan(StepEffort.HIGH))
+        assertEquals(StepEffort.HIGH, CommanderEffort.replan(null))
     }
 }

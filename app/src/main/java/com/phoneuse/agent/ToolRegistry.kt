@@ -2,6 +2,7 @@ package com.phoneuse.agent
 
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ModelProviders
+import com.phoneuse.files.DocumentStore
 import com.phoneuse.phone.AndroidNotificationSource
 import com.phoneuse.phone.NotificationStore
 import com.phoneuse.playbook.PlaybookStore
@@ -54,6 +55,8 @@ internal object ToolRegistry {
             d.context?.let { SettingsModule(AppGraph.settings) },
             // The app's own background browser (WebView): pages read and driven without the user's screen.
             d.context?.let { BrowserModule(it) },
+            // Documents: a .docx/.pdf/text the user gets as a file card in the chat, and reading one back.
+            d.context?.let { DocumentModule(DocumentStore(it)) },
             // A second screen the phone drives (an overlay display through the shell user): apps run there while the
             // user keeps their own screen (v0.0.54 restored; the tools were removed in 0.0.50 by mistake).
             d.context?.let { BackgroundModule(it) },

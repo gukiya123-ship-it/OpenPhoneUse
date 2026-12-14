@@ -17,12 +17,15 @@ package com.phoneuse.agent
  * - at [LOW] nothing raises the step but a real block ([blocked]: two failures or two unchanged screens in a row) or
  *   the check after a risky step: a long message or one unchanged screen never costs the user their fast run;
  * - a step that has to recover (the step before failed, changed nothing, was stopped or came back to a known screen),
- *   the first step of a request worth a plan, and any choice between similar candidates run at [HIGH];
- * - the step after a payment, a send, a deletion or a security change runs at [MAX]: it is the step that checks that
- *   the risky thing did what it should and not more.
+ *   the first step of a request worth a plan, and any choice between similar candidates run at [MEDIUM];
+ * - the step after a payment, a send, a deletion or a security change runs at [HIGH]: it is the step that checks that
+ *   the risky thing did what it should and not more;
+ * - a run at [LOW] never jumps past [MEDIUM] for any of those, and a run really stuck ([blocked]) goes one level up
+ *   from its own setting rather than to the top: v0.0.57 took the remaining spikes out, because a MAX/HIGH call on
+ *   every recovery and after every risky step was the pause the user felt ("속도 개느리네", "뮤즈로 추론 바꿀때 너무 높다").
  *
- * The commander's levels are [CommanderEffort]'s: a plan or a verification at [HIGH], getting the worker out of a
- * loop at [XHIGH], a full re-plan at [MAX].
+ * The commander's levels are [CommanderEffort]'s: a plan or a verification at the user's level ([MEDIUM] unless they
+ * chose higher), getting the worker out of a loop at [HIGH] at least.
  *
  * [clamp] keeps a level inside what the chosen provider accepts ([cap]): a server that knows only three levels still
  * gets the highest one it has instead of a 400 for the fourth. It is the same ladder the app sends settings on
@@ -94,19 +97,21 @@ object StepEffort {
     ): String {
         val base = normalize(setting)
         val low = rank(base) <= rank(LOW)
-        // At least HIGH, never below what was already chosen: a MAX run that is blocked does not come down.
-        fun harder() = if (rank(base) >= rank(HIGH)) base else HIGH
+        // One level up from what was chosen, never below it: a MAX run stays MAX.
+        fun harder(to: String) = atLeast(base, to)
         return when {
-            risky -> MAX
-            // Two failures or two still screens in a row: think at least at HIGH.
-            blocked -> harder()
-            // v0.0.52: the step after a payment or a send checks at the deepest level, and so does every step that has
-            // to decide something; only a step with nothing to decide keeps the v0.0.51 fast lane, whatever the
-            // setting (a scroll or a tap on a plain list is not judgement, and slowing it down buys nothing).
+            // v0.0.57: the check after a payment or a send thinks at HIGH, not at the deepest level — one level up
+            // catches what went wrong, and MAX there was the slowest call of the run.
+            risky -> if (low) MEDIUM else harder(HIGH)
+            // Two failures or two still screens in a row: one level up (MEDIUM on a LOW run, which stays fast).
+            blocked -> if (low) MEDIUM else harder(HIGH)
+            // v0.0.52: a step with nothing to decide keeps the fast lane whatever the setting (a scroll or a tap on
+            // a plain list is not judgement, and slowing it down buys nothing).
             simple -> if (trivial) NONE else MINIMAL
             // The user's fastest setting stays fastest, as it has since v0.0.29.
             low -> base
-            planning || recovering || complex -> harder()
+            // Recovery, a planned start and a long request: MEDIUM, not HIGH, unless the user already chose higher.
+            planning || recovering || complex -> harder(MEDIUM)
             else -> base
         }
     }
@@ -115,19 +120,20 @@ object StepEffort {
 /**
  * What the supervisor (the commander) is asked with, per kind of call: the user's setting is its floor and its own
  * level is added on top of it.
- * - [plan] and [verify]: [StepEffort.HIGH] at least, or the user's higher choice (a plan is one call for a whole task,
- *   and a wrong finish is the most expensive mistake a run can make);
- * - [escalate]: [StepEffort.XHIGH] at least (the worker already failed at its own level: the answer has to be a
+ * - [plan] and [verify]: the user's own level, [StepEffort.MEDIUM] unless they chose higher (v0.0.57; HIGH at least,
+ *   and MAX by default before it — a plan is one call per task, so the deepest level bought latency, not answers);
+ * - [escalate]: [StepEffort.HIGH] at least (the worker already failed at its own level: the answer has to be a
  *   different one);
- * - [replan]: [StepEffort.MAX] (the plan itself was wrong, so the whole strategy is rebuilt from the screen).
+ * - [replan]: [StepEffort.HIGH] at least (the plan itself was wrong, so the strategy is rebuilt from the screen — the
+ *   re-plan's prompt is what makes it one, not a deeper level).
  */
 object CommanderEffort {
-    /** Where the commander starts when the user did not choose: MAX since v0.0.52, so a run is planned and checked by
-     *  the deepest level the model takes. */
-    const val DEFAULT = StepEffort.MAX
+    /** Where the commander starts when the user did not choose: MEDIUM since v0.0.57 (MAX since v0.0.52 before it),
+     *  so a plan and a check answer quickly and the deeper levels are the user's own choice. */
+    const val DEFAULT = StepEffort.MEDIUM
 
-    /** The three levels offered for the commander (Settings "지휘관 추론 수준"). */
-    val CHOICES = listOf(StepEffort.HIGH, StepEffort.XHIGH, StepEffort.MAX)
+    /** The levels offered for the commander (Settings "지휘관 추론 수준"). */
+    val CHOICES = listOf(StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.XHIGH, StepEffort.MAX)
 
     /** [setting] as a commander level: one of [CHOICES], [DEFAULT] when it is anything else. */
     fun normalize(setting: String?): String {
@@ -139,7 +145,9 @@ object CommanderEffort {
 
     fun verify(setting: String?): String = normalize(setting)
 
-    fun escalate(setting: String?): String = StepEffort.atLeast(normalize(setting), StepEffort.XHIGH)
+    /** Getting the worker unstuck: one level up (HIGH), never the top of the ladder for every correction. */
+    fun escalate(setting: String?): String = StepEffort.atLeast(normalize(setting), StepEffort.HIGH)
 
-    fun replan(setting: String?): String = StepEffort.MAX
+    /** A full re-plan: its prompt is what makes it a re-plan, not a deeper level than [escalate]. */
+    fun replan(setting: String?): String = StepEffort.atLeast(normalize(setting), StepEffort.HIGH)
 }

@@ -3,24 +3,33 @@ package com.phoneuse.agent
 import com.phoneuse.screen.CompressedScreen
 
 /**
- * Whether the next decision is plainly simple, so the worker can think at [StepEffort.LOW] instead of [StepEffort.MEDIUM].
+ * Whether the next decision is plainly simple, so the worker can think at [StepEffort.MINIMAL] instead of its own
+ * level — the fast lane ([StepEffort.of]).
  *
- * The signal is the step that just ran and the screen it left: a mechanical step (a tap, a key, a scroll, an app
- * opened) that came back OK and a screen with only a handful of actionable controls. On such a screen the next
- * move is nearly always one of the few things to tap, so the fuller effort mostly buys latency — which is exactly
- * what a user watching the phone notices.
+ * The signal is the step that just ran and the screen it left: a mechanical step (a tap, typing, a key, a scroll, an
+ * app opened) that came back OK on a screen that is not still loading and not a long list. On such a screen the next
+ * move is nearly always one of the things already listed, so the fuller effort mostly buys latency — which is exactly
+ * what a user watching the phone notices. v0.0.57 lifted the control count from 12 to [MAX_ACTIONS]: a real app
+ * screen (KakaoTalk, Settings, Coupang, a browser) lists 20 to 80 buttons, so the old bound sent almost every step to
+ * the slow model.
  *
  * It is only ever a lower bound: a step that has to recover, a first step worth a plan, a long request or a risky
- * one goes up to [StepEffort.HIGH]/[StepEffort.MAX] whatever this says (see [StepEffort.of]), and a user who chose a
- * higher effort keeps it. A screen with many controls, a screen the app could not read, and any step that did not
- * come back OK are never simple: there the choice between similar controls is what the effort is for.
+ * one still goes up (see [StepEffort.of]), and a user who chose a higher effort keeps it. A screen the app could not
+ * read, a list that continues past the screen and any step that did not come back OK are never simple: there the
+ * choice between similar controls is what the effort is for.
  */
 object SimpleStep {
-    /** At most this many actionable controls make a screen's next move obvious. */
-    const val MAX_ACTIONS = 12
+    /**
+     * At most this many actionable controls make a screen's next move obvious. v0.0.57: 12 was below an ordinary app
+     * screen (20-80 controls), so the fast lane almost never ran; 60 covers a busy chat or shop screen while a long,
+     * paging list still keeps the normal effort.
+     */
+    const val MAX_ACTIONS = 60
 
     /** Steps that only move the screen along; anything else (a batch, a card, a question) keeps the normal effort. */
-    private val MECHANICAL = setOf("tap", "long_press", "scroll", "press_key", "wait", "open_app", "open_uri", "swipe")
+    private val MECHANICAL = setOf(
+        "tap", "long_press", "type_text", "scroll", "press_key", "wait", "open_app", "open_uri", "swipe",
+    )
 
     /**
      * [lastTool] is the tool of the last step that ran, [lastOutput] its result and [screen] the screen it left

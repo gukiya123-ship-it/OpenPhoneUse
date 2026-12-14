@@ -223,7 +223,7 @@ fun SettingsScreen(
     var shorten by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val modelAuto by settings.modelAuto.collectAsState(true)
     val supervisor by settings.supervisorModel.collectAsState("")
-    val supervisorEffort by settings.supervisorEffort.collectAsState(ReasoningEffort.HIGH)
+    val supervisorEffort by settings.supervisorEffort.collectAsState(ReasoningEffort.MIDDLE)
     val harnessOn by settings.harnessOn.collectAsState(SettingsStore.DEFAULT_HARNESS_ON)
     val autoUpdate by settings.autoUpdate.collectAsState(true)
     val retention by settings.retentionDays.collectAsState(0)
@@ -419,6 +419,17 @@ fun SettingsScreen(
                     scope.launch { settings.setFloatingButton(v) }
                     if (v && !accessibilityOn) floatingGuide = true
                 }
+                // The volume-key chord: the hardware way in, off unless it is wanted (it makes the service ask for
+                // every key event, which costs a little on every keystroke).
+                val volumeChord by settings.volumeChord.collectAsState(SettingsStore.DEFAULT_VOLUME_CHORD)
+                SwitchRow(
+                    tr("Open with both volume keys", "볼륨키로 부르기"),
+                    tr(
+                        "Press volume up and down together in any app to open the voice sheet · off keeps the phone's typing at full speed",
+                        "어느 앱에서든 볼륨 위·아래를 함께 누르면 음성 입력창이 열려요 · 꺼 두면 평소 타이핑 속도에 영향이 없어요",
+                    ),
+                    volumeChord,
+                ) { v -> scope.launch { settings.setVolumeChord(v) } }
                 // The wake word: a microphone foreground service that listens while the app is closed.
                 SwitchRow(
                     tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""),

@@ -36,7 +36,15 @@ class SimpleStepTest {
 
     @Test fun aLongScreenIsNot() {
         assertFalse(SimpleStep.of("tap", "OK", screen(SimpleStep.MAX_ACTIONS + 1)))
-        assertFalse(SimpleStep.of("tap", "OK", screen(40)))
+        assertFalse(SimpleStep.of("tap", "OK", screen(200)))
+    }
+
+    @Test fun anOrdinaryAppScreenIsSimple() {
+        // v0.0.57: a chat or shop screen lists 20 to 80 buttons. At the old bound of 12 almost every real screen took
+        // the slow model; a busy one is still the fast lane now.
+        assertTrue(SimpleStep.of("tap", "OK", screen(30)))
+        assertTrue(SimpleStep.of("type_text", "OK", screen(48)))
+        assertTrue("a busy screen at the cap", SimpleStep.of("scroll", "OK", screen(SimpleStep.MAX_ACTIONS)))
     }
 
     @Test fun aStepThatFailedOrChangedNothingIsNot() {
@@ -49,7 +57,7 @@ class SimpleStepTest {
 
     @Test fun aStepThatWasNotMechanicalIsNot() {
         // A batch, a card, a question and a screen read are decisions the effort belongs to.
-        for (tool in listOf("batch", "batch_actions", "get_screen", "screenshot", "finish", "show_card", "system_shortcut")) {
+        for (tool in listOf("batch", "batch_actions", "get_screen", "screenshot", "finish", "show_card", "system_shortcut", "delegate")) {
             assertFalse(tool, SimpleStep.of(tool, "OK", screen(3)))
         }
         assertFalse(SimpleStep.of(null, "OK", screen(3)))

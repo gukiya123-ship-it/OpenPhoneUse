@@ -95,6 +95,7 @@ private fun CardContent(card: CardSpec, onAction: (CardAction) -> Unit, modifier
         is com.phoneuse.cards.ReceiptCard -> ReceiptCardView(card, onAction, modifier)
         is ParcelCard -> ParcelCardView(card, onAction, modifier)
         is PermissionCard -> PermissionCardView(card, onAction, modifier)
+        is com.phoneuse.cards.FileCard -> FileCardView(card, modifier)
         is RoutineCard -> RoutineCardView(card, onAction, modifier)
     }
 }

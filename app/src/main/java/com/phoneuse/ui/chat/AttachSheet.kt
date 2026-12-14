@@ -223,6 +223,8 @@ private val FULL get() = tr("You can attach up to ${Attachment.MAX_PER_MESSAGE} 
 
 private val DOCUMENT_TYPES = arrayOf(
     "text/*", "application/pdf", "application/json", "application/xml", "application/octet-stream",
+    // Word documents are read on the phone and sent to the model as text (see AttachmentStore.importDocument).
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword",
 )
 
 /** The ChatPhoto board's sheet above the composer: 카메라 / 앨범 / 방금 화면 / 파일. */

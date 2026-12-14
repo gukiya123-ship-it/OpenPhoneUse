@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import com.phoneuse.chat.Attachment
 import com.phoneuse.chat.AttachmentFiles
+import com.phoneuse.files.doc.DocxReader
 import com.phoneuse.model.InputItem
 import com.phoneuse.service.AccessibilityDeviceController
 import com.phoneuse.service.PhoneUseAccessibilityService
@@ -105,6 +106,8 @@ class AttachmentStore(context: Context) {
         try {
             when {
                 mime == "application/pdf" || name.endsWith(".pdf", ignoreCase = true) -> pdf(uri, name)
+                mime == DOCX_MIME || name.endsWith(".docx", ignoreCase = true) -> docx(uri, name)
+                name.endsWith(".doc", ignoreCase = true) -> Result.Refused(DOC)
                 isText(mime, name) -> text(uri, name)
                 else -> Result.Refused(UNSUPPORTED)
             }
@@ -177,6 +180,30 @@ class AttachmentStore(context: Context) {
         }
         if (pages.isEmpty()) return Result.Refused(tr("This PDF is empty", "빈 PDF예요"))
         return Result.Added(pages, if (total > PDF_PAGES) tr("Attached only the first $PDF_PAGES pages of the PDF", "PDF는 앞 ${PDF_PAGES}쪽만 붙였어요") else null)
+    }
+
+    /** A Word document becomes its text, structure and all (headings, lists and tables as Markdown-lite). */
+    private fun docx(uri: Uri, name: String): Result {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: return Result.Refused(tr("Couldn't read the file", "파일을 읽지 못했어요"))
+        val bytes = stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var read = 0
+            while (read < DOCX_MAX_BYTES) {
+                val n = input.read(buffer, 0, minOf(buffer.size, DOCX_MAX_BYTES - read))
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                read += n
+            }
+            out.toByteArray()
+        }
+        val text = DocxReader.text(bytes) ?: return Result.Refused(DOC_UNREADABLE)
+        if (text.isBlank()) return Result.Refused(tr("This document is empty", "빈 문서예요"))
+        val cut = text.length > Attachment.MAX_TEXT_CHARS
+        return Result.Added(
+            listOf(Attachment.text(if (cut) tr("$name (first 20,000 characters)", "$name (앞 20,000자)") else name, text)),
+        )
     }
 
     private fun text(uri: Uri, name: String): Result {
@@ -254,9 +281,18 @@ class AttachmentStore(context: Context) {
     companion object {
         private const val TAG = "AttachmentStore"
         const val PDF_PAGES = 3
+
+        /** A .docx larger than this is not a document a phone should unzip. */
+        private const val DOCX_MAX_BYTES = 24 * 1024 * 1024
+        private const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        val DOC get() = tr("Old .doc files can't be read: save it as .docx and attach that", "예전 .doc 파일은 읽을 수 없어요. .docx로 저장해서 붙여 주세요")
+        val DOC_UNREADABLE get() = tr("This Word file can't be read", "이 워드 파일은 읽을 수 없어요")
         val USE_SIDE_BUTTON get() = tr("Use the side button sheet for the screen you just saw", "방금 본 화면은 측면 버튼 시트에서 쓰세요")
         val NEED_SERVICE get() = tr("Turn on the accessibility service to use the last screen", "방금 화면을 쓰려면 접근성 서비스를 켜 주세요")
-        val UNSUPPORTED get() = tr("Only text or PDF files can be attached", "텍스트나 PDF 파일만 붙일 수 있어요")
+        val UNSUPPORTED get() = tr(
+            "Only text, PDF or Word (.docx) files can be attached",
+            "텍스트·PDF·워드(.docx) 파일만 붙일 수 있어요",
+        )
         val UNREADABLE get() = tr("The text in this file can't be read", "글자를 읽을 수 없는 파일이에요")
 
         private val TEXT_TYPES = setOf(

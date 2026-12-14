@@ -164,14 +164,17 @@ class SettingsStore internal constructor(
     }
 
     /**
-     * The commander's reasoning level (Settings "지휘관 추론 수준"): the floor of every supervisor call (plan,
-     * correction, verification). MAX by default (v0.0.52); the user may still pick HIGH or EXTRA_HIGH.
+     * The commander's reasoning level (Settings "지휘관 추론 수준"): the level of every supervisor call (plan,
+     * correction, verification). MEDIUM by default (v0.0.57; MAX since v0.0.52 planned and checked every run at the
+     * slowest level); the user may pick HIGH, EXTRA_HIGH or MAX.
      */
     val supervisorEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
-        when (prefs[SUPERVISOR_EFFORT]?.let { s -> ReasoningEffort.entries.firstOrNull { it.name == s } }) {
+        when (ReasoningEffort.parse(prefs[SUPERVISOR_EFFORT])) {
             ReasoningEffort.HIGH -> ReasoningEffort.HIGH
             ReasoningEffort.EXTRA_HIGH -> ReasoningEffort.EXTRA_HIGH
-            else -> ReasoningEffort.MAX
+            ReasoningEffort.MAX -> ReasoningEffort.MAX
+            // LOW was never offered for the commander; it plans at the default.
+            ReasoningEffort.LOW, ReasoningEffort.MIDDLE, null -> ReasoningEffort.MIDDLE
         }
     }
 
@@ -341,6 +344,18 @@ class SettingsStore internal constructor(
 
     suspend fun setHotword(v: Boolean) {
         store.edit { it[HOTWORD] = v }
+    }
+
+    /**
+     * Settings "볼륨키로 부르기" (화면 및 음성): pressing both volume keys together opens the voice sheet anywhere.
+     * Off by default (v0.0.57): while it is on the accessibility service asks the system to filter every key event,
+     * which puts a small cost on every keystroke the user makes, so the hardware way in is switched on only when it is
+     * wanted. See PhoneUseAccessibilityService for the flag it sets.
+     */
+    val volumeChord: Flow<Boolean> = store.data.map { it[VOLUME_CHORD] ?: DEFAULT_VOLUME_CHORD }
+
+    suspend fun setVolumeChord(v: Boolean) {
+        store.edit { it[VOLUME_CHORD] = v }
     }
 
     /**
@@ -936,6 +951,7 @@ class SettingsStore internal constructor(
         private const val LEGACY_SCREEN_ALL = "ALL"
         private const val LEGACY_SCREEN_TEXT_ONLY = "TEXT_ONLY"
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
+        private val VOLUME_CHORD = booleanPreferencesKey("volume_chord")
         private val HOTWORD = booleanPreferencesKey("hotword")
         private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
@@ -955,6 +971,9 @@ class SettingsStore internal constructor(
 
         /** The floating button is part of the phone control the app exists for: it starts switched on. */
         const val DEFAULT_FLOATING_BUTTON = true
+
+        /** Both volume keys open the voice sheet: off unless the user turns it on (see [volumeChord]). */
+        const val DEFAULT_VOLUME_CHORD = false
 
         private inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

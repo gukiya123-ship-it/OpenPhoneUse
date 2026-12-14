@@ -51,9 +51,10 @@ fun supervisorOptions(mode: AuthMode, current: String, baseUrl: String = ""): Li
 
 /** Settings "지휘관 추론 수준": the offered levels, cheapest first (see CommanderEffort). */
 val SUPERVISOR_EFFORT_LABELS get() = listOf(
+    ReasoningEffort.MIDDLE to tr("Medium · the default", "보통 · 기본"),
     ReasoningEffort.HIGH to tr("High · plan and check", "높음 · 계획과 검증"),
     ReasoningEffort.EXTRA_HIGH to tr("Extra high · also unstick", "아주 높음 · 구출까지"),
-    ReasoningEffort.MAX to tr("Max · also re-plan", "최대 · 재수립까지"),
+    ReasoningEffort.MAX to tr("Max · deepest thinking", "최대 · 가장 깊게"),
 )
 
 /** "오늘 요약 받기" times (minutes of the day); -1 = off. */

@@ -137,6 +137,10 @@ object CardJson {
             (card.total?.let { " = $it" } ?: "") +
             (if (card.rerun == null) "" else " [${tr("Run again", "다시 실행")}]")
         is PermissionCard -> tr("Permission card: ${card.label} [Allow permission]", "권한 요청 카드: ${card.label} [권한 허용]")
+        is FileCard -> tr(
+            "Document '${card.name}' (${com.phoneuse.files.DocumentFiles.sizeText(card.size)}) [Open]",
+            "문서 '${card.name}' (${com.phoneuse.files.DocumentFiles.sizeText(card.size)}) [열기]",
+        )
         is RoutineCard -> card.parsed()?.let { r ->
             tr("Routine preview '${r.title}': ", "루틴 미리보기 '${r.title}': ") + "${com.phoneuse.routine.RoutineText.whenText(r.trigger)} → " +
                 com.phoneuse.routine.RoutineText.steps(r.action).joinToString(", ") { it.text } + " [${tr("Save routine", "루틴 저장")}]"

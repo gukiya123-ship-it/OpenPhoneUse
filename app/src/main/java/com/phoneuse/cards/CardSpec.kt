@@ -271,6 +271,27 @@ data class StatCard(val label: String, val value: String, val delta: String? = n
 }
 
 /**
+ * A document the app made for the user — a .docx, .pdf or text file in its own folder (`files/documents`) — drawn
+ * as a file card with its name, its size and one tap to open or share it. Made by the document tool, never by
+ * show_card: [name] is a file that is really there.
+ */
+@Serializable
+@SerialName("file")
+data class FileCard(
+    val name: String,
+    val size: Long = 0,
+    val mime: String = "",
+    val title: String? = null,
+) : CardSpec {
+    override fun validate(): String? {
+        if (name.isBlank()) return "name이 비었어요"
+        if (name.contains('/') || name.contains('\\') || name.startsWith(".")) return "name은 파일 이름만이어야 해요"
+        if (size < 0) return "size가 잘못됐어요"
+        return null
+    }
+}
+
+/**
  * Made by the app, never by the model (show_card does not accept the kind): a tool needed a runtime permission
  * the app does not have. [label] names it in Korean ("위치"); the button requests [permissions]. [settings] is
  * the settings page to open when they cannot be asked for (permanently denied, or nothing to request, such as
@@ -297,7 +318,6 @@ data class PermissionCard(val label: String, val permissions: List<String>, val 
 
 @Serializable
 data class ParcelEvent(val at: String, val text: String)
-
 /**
  * Board "Parcel": one delivery's stage ([status], one of [STAGES]) with its latest steps, newest first.
  * [source] says where it was found ("문자에서 송장 찾음").
