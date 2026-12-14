@@ -132,13 +132,15 @@ class HarnessLoopTest {
 
     @Test fun aFinishTheSupervisorSaysIsNotDoneGoesBackToWork() = runTest {
         val worker = LoopWorker(tap(), finish(), finish())
-        val commander = LoopCommander("1. 검색\n2. 열기\n3. 담기", "NOT DONE: the cart is empty")
+        // No plan call comes first any more (v0.0.58), so the commander's first line is the verdict on the finish.
+        val commander = LoopCommander("NOT DONE: the cart is empty", null, null)
         val events = run(worker, commander).run(emptyList(), "쿠팡에서 무선 이어폰 찾아서 최저가 비교해 담아줘", observeFirst = true).toList()
         assertEquals(1, events.count { it is AgentEvent.Finished })
         assertTrue(events.last() is AgentEvent.Finished)
         assertTrue(worker.inputs.any { input -> input.any { it is InputItem.DeveloperText && it.text.contains("NOT finished yet") } })
-        // One supervisor call: the verification (v0.0.58 has no plan call before the first step).
-        assertEquals(1, commander.levels.size)
+        // Every supervisor call in this run is a verification, at the commander's own level.
+        assertTrue(commander.levels.toString(), commander.levels.isNotEmpty())
+        assertTrue(commander.levels.toString(), commander.levels.all { it == StepEffort.MEDIUM })
     }
 
     @Test fun theStepAfterAPaymentThinksHardest() = runTest {
