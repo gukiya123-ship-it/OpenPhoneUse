@@ -8,12 +8,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The 30-app registry: coverage without duplicates, guides the store can keep, the names a request uses, and the
+ * The 32-app registry: coverage without duplicates, guides the store can keep, the names a request uses, and the
  * deep links only where the app publishes one.
  */
 class KoreaAppsTest {
-    @Test fun thirtyAppsOnePackageEach() {
-        assertEquals(30, KoreaApps.apps.size)
+    @Test fun everyAppOnePackage() {
+        assertEquals(32, KoreaApps.apps.size)
         assertEquals(KoreaApps.COUNT, KoreaApps.apps.size)
         assertEquals(KoreaApps.apps.size, KoreaApps.apps.map { it.packageName }.toSet().size)
     }
@@ -35,12 +35,12 @@ class KoreaAppsTest {
             "com.sampleapp", "com.coupang.mobile.eats", "com.fineapp.yogiyo", "com.starbucks.co",
             "co.kr.catchtable.android.catchtable_app",
             "com.coupang.mobile", "com.nhn.android.search", "com.nhn.android.shopping", "com.musinsa.store",
-            "com.oliveyoung", "com.ebay.kr.gmarket",
+            "com.oliveyoung", "com.ebay.kr.gmarket", "com.croquis.zigzag", "com.dbs.kurly.m2",
             "com.nhn.android.nmap", "net.daum.android.map", "com.kakao.taxi", "com.skt.tmap.ku",
             "com.korail.talk", "kr.co.srail.app", "com.cultsstory.yanolja.nativeapp",
             "viva.republica.toss", "com.kakaopay.app",
         )
-        assertEquals(30, expected.size)
+        assertEquals(32, expected.size)
         for (pkg in expected) assertNotNull(pkg, KoreaApps.byPackage(pkg))
     }
 

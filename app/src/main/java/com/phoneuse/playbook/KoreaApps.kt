@@ -257,6 +257,22 @@ object KoreaApps {
             search = "https://www.oliveyoung.co.kr/store/search/getSearchMain.do?query=<words>",
         ),
         KoreaApp(
+            "com.croquis.zigzag", "지그재그", "Zigzag", KoreaAppGroup.SHOPPING,
+            listOf(
+                "검색은 위쪽 검색창 → 상품명/브랜드. 결과에서 필터(가격·브랜드·혜택)로 좁힌다.",
+                "상세에서 옵션·배송비를 확인하고 장바구니 → 결제.",
+            ),
+            search = "https://zigzag.kr/search?keyword=<words>",
+        ),
+        KoreaApp(
+            "com.dbs.kurly.m2", "컬리", "Kurly", KoreaAppGroup.SHOPPING,
+            listOf(
+                "검색은 위쪽 검색창 → 상품명. 새벽배송 마감 시간과 배송 지역을 상품 상세에서 확인한다.",
+                "장바구니 → 결제. 금액·쿠폰은 결제 화면에서 한 번 더 확인.",
+            ),
+            search = "https://www.kurly.com/search?sword=<words>",
+        ),
+        KoreaApp(
             "com.ebay.kr.gmarket", "G마켓", "Gmarket", KoreaAppGroup.SHOPPING,
             listOf(
                 "검색은 위쪽 검색창. 결과에서 정렬(낮은 가격·판매량)과 필터로 좁힌다.",
@@ -356,7 +372,7 @@ object KoreaApps {
     }
 
     /** How many apps the registry covers. */
-    const val COUNT = 30
+    const val COUNT = 32
 
     /** The app with [packageName], or null when it is not one of the registry's. */
     fun byPackage(packageName: String?): KoreaApp? =

@@ -88,10 +88,10 @@ val LightPu = PuColors(
     lineSoft = Color(0xFFF1F3F6),
     inputBorder = Color(0xFFE3E6EC),
     text = Color(0xFF181A1F),
-    textSub = Color(0xFF6B7280),
+    textSub = Color(0xFF5E6673),
     text2 = Color(0xFF3A3F47),
     // The user's own message: the pastel aqua tint, deep ink on top.
-    bubble = Color(0xFFDDF4F2),
+    bubble = Color(0xFFE3F5F2),
     // The call-to-action ink: a deep charcoal pill, the one dark accent of the light screen.
     primary = Color(0xFF181A1F),
     onPrimary = Color(0xFFFFFFFF),

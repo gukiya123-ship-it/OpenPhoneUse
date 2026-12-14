@@ -46,13 +46,13 @@ object DaisyBrand {
     fun name(): String = tr("Daisy", "데이지")
 
     /** One line under the name: what this flower is for. */
-    fun tagline(): String = tr("A friend who does the phone's errands", "폰에서 일을 대신 해 주는 친구")
+    fun tagline(): String = tr("The quiet friend in your phone who keeps your day in order", "당신의 하루를 조용히 챙기는 폰 속 친구")
 
     /** The greeting on the home screen. */
-    fun greeting(): String = tr("Hi, I'm Daisy", "안녕하세요, 데이지예요")
+    fun greeting(): String = tr("Hello, I'm Daisy", "오늘도 곁에 있을게요, 데이지예요")
 
     /** The line under the greeting. */
-    fun homeLine(): String = tr("Tell me what to handle — I'll do it on the phone", "무엇을 챙길지 말해 주세요. 폰에서 제가 할게요")
+    fun homeLine(): String = tr("Just say it — finding, booking and tidying are mine to do on the phone", "말씀만 해 주세요. 찾고, 예약하고, 정리하는 건 제가 폰에서 할게요")
 
     fun drawerTitle(): String = name()
 
@@ -61,7 +61,7 @@ object DaisyBrand {
     /** The third tab: ready-made things to have Daisy do, each one a tap from running. */
     fun exploreTitle(): String = tr("Explore", "둘러보기")
 
-    fun exploreSubtitle(): String = tr("One tap and Daisy does it", "한 번 누르면 데이지가 해 줘요")
+    fun exploreSubtitle(): String = tr("One tap: Daisy handles it and shows you the result", "누르면 알아서, 끝나면 결과만 보여드려요")
 
     fun mineTitle(): String = tr("Me", "마이")
 }

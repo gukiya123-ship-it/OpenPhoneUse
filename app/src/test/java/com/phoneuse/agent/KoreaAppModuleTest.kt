@@ -23,10 +23,10 @@ class KoreaAppModuleTest {
     @Test fun theListIsOneLinePerApp() {
         val out = run().output
         val lines = out.lines().filter { line -> Regex("^[A-Za-z][A-Za-z0-9_.]* \\| ").containsMatchIn(line) }
-        assertEquals(30, lines.size)
+        assertEquals(32, lines.size)
         assertTrue(lines.any { it.startsWith("com.kakao.talk | 카카오톡 | 메신저·소통") })
         assertTrue(lines.any { it.startsWith("com.coupang.mobile | 쿠팡 | 쇼핑·커머스") })
-        assertTrue(out.contains("30개"))
+        assertTrue(out.contains("32개"))
     }
 
     @Test fun oneAppComesBackWithItsGuide() {
@@ -44,7 +44,7 @@ class KoreaAppModuleTest {
         assertTrue(run("name" to "토스").output.contains("viva.republica.toss"))
         assertTrue(run("name" to "카톡").output.contains("com.kakao.talk"))
         // A name that is no app falls through to the list, which says what is covered.
-        assertTrue(run("name" to "없는앱").output.contains("30개"))
+        assertTrue(run("name" to "없는앱").output.contains("32개"))
     }
 
     @Test fun anAppOutsideTheRegistryIsSaidSo() {

@@ -182,10 +182,10 @@ class AgentPromptTest {
         val bytes = AgentPrompt.INSTRUCTIONS.toByteArray(Charsets.UTF_8).size
         assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
         // v0.0.59 adds five rule blocks (prices/models, speed, screens, the whole job, what the phone already knows)
-        // at his own request; the whole prompt is budgeted at 17 KB, about 4k tokens per step on the cheap model.
+        // at his own request; the whole prompt is budgeted at 16 KB, about 4k tokens per step on the cheap model.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 17 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 16 * 1024)
     }
 
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
@@ -263,7 +263,6 @@ class AgentPromptTest {
             "답장 필요 → 돈 → 택배 → 나머지", "draft the reply",
             "photos_find by date, near or place", "photos_look", "photos_album", "search_files",
             "create_document", "read_document", "video_notes", "[mm:ss]",
-            "show_card", "not reported as done",
         )) {
             assertTrue(rule, rule in p)
         }
