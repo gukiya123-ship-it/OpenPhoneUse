@@ -396,12 +396,14 @@ class AgentLoopTest {
         }
     }
 
-    @Test fun aTimeoutAfterOutputIsRetriedThreeTimes() = runTest {
-        // v0.0.55: a stream that broke after it had already sent text is retried three times (was once): the same
-        // request from the same input, with the text shown reset before each retry.
+    @Test fun aTimeoutAfterOutputIsResentOnce() = runTest {
+        // v0.0.56: a stream that broke after it had already sent text is re-sent ONCE, at once (v0.0.55 had three
+        // retries with 1 s, 2 s and 4 s of backoff and three whole prompt re-uploads — every step of a run on a server
+        // that kept dropping answers crawled). The same request goes from the same input, with the text shown reset
+        // before the retry, and a server that keeps dropping is answered by the failsafe lane instead of waiting here.
         val model = FakeModelClient(List(4) { ModelException(null, "Network error: timeout", afterOutput = true) })
         val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
-        assertEquals(4, model.calls)
+        assertEquals(2, model.calls)
         assertTrue(events.last() is AgentEvent.Failed)
         val before = FakeModelClient(List(2) { ModelException(null, "Network error: timeout") } + listOf(finish()))
         rig(before).loop.run(emptyList(), "t", observeFirst = true).toList()
