@@ -238,6 +238,14 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
             // The dock stops at the system bars: the home, back and recents buttons (and the gesture bar) stay the
             // user's, and the keyboard can take the bottom of the screen without the dock sliding under it.
             fitInsetsTypes = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            // v0.0.56: clear of the bar from the first frame, before any measurement. The dock is placed at the bottom
+            // edge, so until it is laid out and measured it could sit over the home/back buttons even though
+            // [fitDockAboveNavBar] lifts it later; starting one bar-height up means the navigation buttons are never
+            // covered, on every device, from the moment the dock appears (the owner: "항상 홈·뒤로가기 버튼을 누를 수 있게").
+            y = runCatching {
+                wm.currentWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+            }.getOrDefault(0)
             title = "PhoneUse dock"
         }
         val draft = PanelDraft(conversationId)

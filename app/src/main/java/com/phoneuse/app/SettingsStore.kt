@@ -114,9 +114,13 @@ class SettingsStore internal constructor(
         prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
     }
 
+    /**
+     * The key is cleaned when it is read as well as when it is saved (v0.0.56): a value stored before keys were
+     * cleaned, or by an older build, must not reach a header with its line break (see [KeyText]).
+     */
     val apiKey: Flow<String> = store.data
         .onStart { migratePlaintextApiKey() }
-        .map { prefs -> openStored(prefs, KEY_API) ?: "" }
+        .map { prefs -> KeyText.key(openStored(prefs, KEY_API)) }
 
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data
@@ -203,7 +207,8 @@ class SettingsStore internal constructor(
     /** The API key of [mode] (Claude, Grok, Gemini or OpenAI); empty when none is saved. */
     fun providerKey(mode: AuthMode): Flow<String> {
         val name = ModelProviders.secretName(mode) ?: return flowOf("")
-        return if (name == KEY_API) apiKey else store.data.map { prefs -> openStored(prefs, name) ?: "" }
+        if (name == KEY_API) return apiKey
+        return store.data.map { prefs -> KeyText.key(openStored(prefs, name)) }
     }
 
     /**
@@ -254,13 +259,17 @@ class SettingsStore internal constructor(
     val jevAssist: Flow<Boolean> = store.data.map { it[JEV_ASSIST] ?: false }
 
     /** The TypeSafe AI API key (Settings › Jev 보조 판단); empty when none is saved. */
-    val typesafeApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_TYPESAFE) ?: "" }
+    val typesafeApiKey: Flow<String> = store.data.map { prefs -> KeyText.key(openStored(prefs, KEY_TYPESAFE)) }
 
     /**
      * Settings › 화면과 음성 › Gemini Live API 키: the user's own Google AI Studio key. With it a call runs over the
      * Live API (a WebSocket, the model's own voice, a half-second turn); empty, the call keeps the app's own voice.
      */
-    val liveApiKey: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_LIVE) ?: "" }
+    val liveApiKey: Flow<String> = store.data.map { prefs ->
+        // Cleaned per key and kept one per line (v0.0.56): a stored list from an older build cannot carry a line
+        // break into a request, and a field with one key reads back exactly as it was typed.
+        com.phoneuse.voice.LiveKeys.parse(openStored(prefs, KEY_LIVE) ?: "").joinToString("\n")
+    }
 
     /** The Live keys as a list: one key, or several for rotation (see [com.phoneuse.voice.LiveKeys]). */
     val liveKeys: Flow<List<String>> = store.data.map { prefs ->
@@ -474,7 +483,7 @@ class SettingsStore internal constructor(
     val pcRemoteUrl: Flow<String> = store.data.map { prefs -> prefs[PC_REMOTE_URL]?.trim().orEmpty() }
 
     /** Settings "PC 원격제어": the agent's Bearer token, sealed like the other secrets; empty = its built-in default. */
-    val pcRemoteToken: Flow<String> = store.data.map { prefs -> openStored(prefs, KEY_PC_REMOTE_TOKEN).orEmpty() }
+    val pcRemoteToken: Flow<String> = store.data.map { prefs -> KeyText.key(openStored(prefs, KEY_PC_REMOTE_TOKEN)) }
 
     /**
      * Settings "PC 원격제어": read the PC's address from the ntfy topic, also when the tunnel moves. Off until the

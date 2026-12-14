@@ -141,7 +141,12 @@ object ModelProviders {
      * The key a keyless-model search runs on: the Gemini live key this build already holds. A blank key sends nothing
      * to Google and leaves the keyless route (DuckDuckGo) as the only one.
      */
-    fun searchKey(liveGeminiKey: String): String = liveGeminiKey.trim()
+    /**
+     * The key a keyless-model search runs on: the first of the Gemini live keys this build already holds, cleaned (a
+     * field of several keys for rotation must not be sent whole — see [KeyText]). A blank key sends nothing to Google
+     * and leaves the keyless route (DuckDuckGo) as the only one.
+     */
+    fun searchKey(liveGeminiKey: String): String = KeyText.first(liveGeminiKey)
 
     fun chosenModel(prefs: Preferences, mode: AuthMode): String =
         prefs[modelPref(mode)]?.takeIf { it.isNotBlank() } ?: defaultModel(prefs, mode)

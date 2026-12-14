@@ -119,7 +119,7 @@ class McpClient(
         reset()
         try {
             val builder = Request.Builder().url(url).delete().header("Mcp-Session-Id", session).header("MCP-Protocol-Version", PROTOCOL_VERSION)
-            token()?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
+            com.phoneuse.app.KeyText.header(token())?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
             listHttp.callCancellable(builder.build()) { _, _ -> }
         } catch (e: CancellationException) {
             throw e
@@ -184,7 +184,7 @@ class McpClient(
                 .header("Accept", "application/json, text/event-stream")
             sessionHeader?.let { builder.header("Mcp-Session-Id", it) }
             if (method != "initialize") builder.header("MCP-Protocol-Version", PROTOCOL_VERSION)
-            token()?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
+            com.phoneuse.app.KeyText.header(token())?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
             builder.build()
         } catch (e: IllegalArgumentException) {
             // A malformed address or a header value OkHttp refuses; its message could quote the value, so it is not kept.

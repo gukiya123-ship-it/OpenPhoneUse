@@ -359,7 +359,7 @@ class PlanAuth(
         var tokens = store.load() ?: throw ModelException(401, unauthorizedMessage)
         if (!tokens.canUsePlan) throw ModelException(403, NOT_ENABLED, retryable = false)
         if (tokens.expiresAt - now() <= REFRESH_MARGIN_S) tokens = refreshed(tokens.accessToken, force = false)
-        return mapOf("Authorization" to "Bearer ${tokens.accessToken}")
+        return mapOf("Authorization" to "Bearer " + com.phoneuse.app.KeyText.key(tokens.accessToken))
     }
 
     override suspend fun onUnauthorized(): Boolean = retryAfter(store.load()?.accessToken ?: return false)
@@ -546,7 +546,8 @@ object PlanModels {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun list(http: OkHttpClient, accessToken: String, baseUrl: String = PlanConfig.BASE_URL): List<String> = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(baseUrl + "models").header("Authorization", "Bearer $accessToken").build()
+        val request = Request.Builder().url(baseUrl + "models")
+            .header("Authorization", "Bearer " + com.phoneuse.app.KeyText.key(accessToken)).build()
         http.newCall(request).execute().use { r ->
             if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
             parse(r.body?.string().orEmpty())

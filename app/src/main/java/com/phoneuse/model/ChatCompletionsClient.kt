@@ -38,10 +38,17 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class ChatCompletionsClient(
     private val endpoint: Endpoint,
-    private val apiKey: String,
+    apiKey: String,
     private val options: ModelOptions,
     private val http: OkHttpClient,
 ) : ModelClient {
+
+    /**
+     * The key has no line break or space by the time it is a header (v0.0.56, see [com.phoneuse.app.KeyText]): a value
+     * pasted with a trailing newline used to reach the server as `Bearer <key>\n` and be refused with `Unexpected char
+     * 0x0a ... in Authorization value`, which read as a broken app rather than a copy.
+     */
+    private val apiKey: String = com.phoneuse.app.KeyText.key(apiKey)
 
     /** [baseUrl] ends with a slash; `chat/completions` and `models` are relative to it. */
     data class Endpoint(val baseUrl: String, val unauthorizedMessage: String)
@@ -378,7 +385,8 @@ class ChatCompletionsClient(
         private val noStreamOptions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** The ids a [Endpoint] lists at `GET models`, "models/" prefix removed. Blocking. */
-        fun listModels(endpoint: Endpoint, apiKey: String, http: OkHttpClient): List<String> {
+        fun listModels(endpoint: Endpoint, rawKey: String, http: OkHttpClient): List<String> {
+            val apiKey = com.phoneuse.app.KeyText.key(rawKey)
             val request = Request.Builder()
                 .url(endpoint.baseUrl + "models")
                 .apply { if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey") }

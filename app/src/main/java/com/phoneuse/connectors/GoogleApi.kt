@@ -141,7 +141,7 @@ class GoogleApi(
     private suspend fun execute(builder: Request.Builder, maxBytes: Long = MAX_BODY_BYTES, prefixOnly: Boolean = false): String {
         val bearer = token()
         val request = try {
-            builder.header("Authorization", "Bearer $bearer").build()
+            builder.header("Authorization", "Bearer ${com.phoneuse.app.KeyText.key(bearer)}").build()
         } catch (e: IllegalArgumentException) {
             throw GoogleApiException(tr("The Google credentials are invalid", "Google 인증 값이 올바르지 않아요"))
         }

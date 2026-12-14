@@ -25,7 +25,7 @@ class PolishClient(
         return withContext(Dispatchers.IO) {
             val request = Request.Builder()
                 .url(VoicePolish.url(config.baseUrl))
-                .header("Authorization", "Bearer ${config.key}")
+                .header("Authorization", "Bearer ${com.phoneuse.app.KeyText.key(config.key)}")
                 .post(VoicePolish.requestBody(config, text).toRequestBody(JSON))
                 .build()
             val call = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()

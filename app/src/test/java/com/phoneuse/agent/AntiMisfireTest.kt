@@ -74,6 +74,8 @@ class AntiMisfireTest {
         assertTrue(AntiMisfire.unchangedWarning().contains("C-number"))
         assertTrue(AntiMisfire.deadRefusal("저장", 10, 20).contains("(10, 20)"))
         assertTrue(AntiMisfire.deadRefusal(null, 10, 20).contains("STOPPED"))
-        assertTrue(AntiMisfire.blindTapRefusal().contains("OCR"))
+        assertTrue(AntiMisfire.blindTapNote().contains("OCR"))
+        // v0.0.56: a tree-blind screen is tapped and told how to aim, never refused (v0.0.55 refused the tap).
+        assertFalse(AntiMisfire.blindTapNote().startsWith("STOPPED"))
     }
 }

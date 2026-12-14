@@ -102,6 +102,17 @@ class CandidateBoxesTest {
         assertFalse(CandidateBoxes.dominant(rich))
     }
 
+    @Test fun anOrdinaryScreenWithOneBigContainerAsksForNothingExtra() {
+        // v0.0.56: nearly every screen has one element covering most of it (a list, a scaffold, a scroll view). In
+        // v0.0.55 that alone counted as "dominant", so every step carried a gridded screenshot and a box list —
+        // slower steps, bigger prompts, nothing gained. The boxes are for a tree that cannot be aimed at.
+        val nodes = listOf(node(null, 0, clickable = true, height = 2400)) +
+            (1..6).map { node("버튼 $it", 100 + it * 200, clickable = true, height = 120) }
+        val s = screen(nodes)
+        assertFalse(CandidateBoxes.dominant(s))
+        assertFalse(CandidateBoxes.needed(s, unchangedStreak = 0))
+    }
+
     @Test fun aBoxKnowsWhetherATapLandsOnIt() {
         val s = screen(listOf(node(null, 300, clickable = true, height = 80)))
         val box = CandidateBoxes.of(s).first()

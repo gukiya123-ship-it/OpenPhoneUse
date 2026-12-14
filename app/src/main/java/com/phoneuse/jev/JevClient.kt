@@ -101,7 +101,7 @@ class JevClient(
         }
         val request = Request.Builder()
             .url(baseUrl.trimEnd('/') + protocol.path)
-            .header("Authorization", "Bearer $apiKey")
+            .header("Authorization", "Bearer ${com.phoneuse.app.KeyText.key(apiKey)}")
             .header("Content-Type", "application/json")
             .apply { if (withImage) header(IMAGES_HEADER, "true") }
             .post(body.toString().toRequestBody(JSON_MEDIA))

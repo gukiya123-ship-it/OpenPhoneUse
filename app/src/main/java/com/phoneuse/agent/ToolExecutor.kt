@@ -573,6 +573,8 @@ class ToolExecutor(
     ): String? {
         actedOn = null
         tapTarget = null
+        // Said after the step went through, never instead of it (v0.0.56, see [AntiMisfire.blindTapNote]).
+        var note: String? = null
         when (tool) {
             "tap", "long_press" -> {
                 val seen = need(screenOrNull)
@@ -592,13 +594,13 @@ class ToolExecutor(
                 val judgeAround = args.int("index") == null || t.index?.let { now.fullLabels[it] }.isNullOrBlank()
                 val gated = allowed(tool, t.index, now, args, if (judgeAround) t.x to t.y else null)
                 if (gated == Gate.DENIED) return null
-                // A screen the tree cannot name is not tapped by a guessed point (v0.0.55): a risky tap the user was
-                // asked about still goes through, but a plain guess is answered with the numbered boxes instead.
+                // A screen the tree cannot name (v0.0.55, softened in v0.0.56): the tap goes through — a web view, an
+                // input and a small button are still things the model must be able to press — and the answer adds a
+                // line naming the surer way to aim. v0.0.55 refused the tap outright here, which left Daisy unable to
+                // press anything on such a screen and cost a whole model turn per attempt.
                 if (t.index == null && gated == Gate.PASSED && CandidateBoxes.labelled(now) <= CandidateBoxes.POOR_LABELS) {
                     val boxes = CandidateBoxes.of(now)
-                    if (boxes.isNotEmpty() && boxes.none { it.contains(t.x, t.y) }) {
-                        return AntiMisfire.blindTapRefusal()
-                    }
+                    if (boxes.isNotEmpty() && boxes.none { it.contains(t.x, t.y) }) note = AntiMisfire.blindTapNote()
                 }
                 // An element is clicked as itself first (works under the touch blocker); a point, or an element
                 // that cannot be clicked that way, gets a real touch.
@@ -705,7 +707,7 @@ class ToolExecutor(
             "wait" -> delay(args.requireInt("ms").coerceIn(0, MAX_WAIT_MS).toLong())
             else -> throw StepFail("unknown tool $tool")
         }
-        return "OK"
+        return if (note == null) "OK" else "OK\n\n$note"
     }
 
     private fun checkGestureTarget(args: JsonObject?) {

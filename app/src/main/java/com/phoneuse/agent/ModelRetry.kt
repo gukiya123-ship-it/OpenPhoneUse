@@ -9,10 +9,12 @@ import kotlin.random.Random
 /**
  * When and how long to retry a failed model call; shared by the main loop and the delegate helper.
  *
- * - A network error (no status) is retried [NETWORK_RETRIES] times; a stream that had already sent output keeps
- *   trying too ([STREAM_RETRIES]), because a dropped connection on this model server was cutting long answers short
- *   and the user had to ask again. The turn is re-sent from the same input, and the text already shown is reset before
- *   the retry ([AgentEvent.TextReset]), so no word is said twice.
+ * - A network error (no status) is retried [NETWORK_RETRIES] times.
+ * - A stream that had already sent text gets ONE re-send ([STREAM_RETRIES]), at once ([STREAM_RETRY_MS]): v0.0.55
+ *   raised this to three with the full exponential backoff, so a server that drops long answers made every step wait
+ *   1 s, 2 s and 4 s and re-upload its whole prompt three times — the runs crawled ("속도도 개구려지고", v0.0.56).
+ *   One quick re-send keeps a lost word from ending the turn, and a server that keeps dropping is answered by the
+ *   failsafe lane ([GeminiFailsafeClient]) rather than by waiting here.
  * - A 429 or 5xx is retried [RATE_RETRIES] times with exponential backoff and jitter, waiting at least what the server
  *   asked for (Retry-After or a rate-limit reset header), never more than [MAX_WAIT_MS] at a time.
  * - A usage cap (the subscription is exhausted for hours), any other 4xx, a context overflow and a response the
@@ -20,8 +22,10 @@ import kotlin.random.Random
  */
 internal object ModelRetry {
     const val NETWORK_RETRIES = 2
-    /** Retries for a connection that broke after the stream had already sent text (was one; the owner's demand). */
-    const val STREAM_RETRIES = 3
+    /** Re-sends for a connection that broke after the stream had already sent text: one, without a real wait. */
+    const val STREAM_RETRIES = 1
+    /** The wait before that one re-send: a fresh socket, not a backoff. */
+    const val STREAM_RETRY_MS = 150L
     const val RATE_RETRIES = 4
     const val BASE_MS = 1000L
     const val MAX_WAIT_MS = 30_000L
@@ -50,6 +54,12 @@ internal object ModelRetry {
 
     /** The wait before retry [attempt]: 1 s, 2 s, 4 s, ... plus up to 50% jitter, at least Retry-After, capped. */
     fun delayMs(e: ModelException, attempt: Int, random: Random = Random.Default): Long {
+        // A stream that broke mid-answer is re-sent straight away (v0.0.56): the connection was fine a moment ago, and
+        // the seconds a backoff would spend are exactly what made the run feel slow. A server that asked for a wait
+        // still gets it.
+        if (e.afterOutput) {
+            return maxOf(STREAM_RETRY_MS, e.retryAfterMs ?: 0L).coerceAtMost(MAX_WAIT_MS)
+        }
         val backoff = BASE_MS shl attempt.coerceAtMost(5)
         val jittered = backoff + (backoff * 0.5 * random.nextDouble()).toLong()
         return maxOf(jittered, e.retryAfterMs ?: 0L).coerceAtMost(MAX_WAIT_MS)

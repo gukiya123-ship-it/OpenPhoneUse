@@ -76,7 +76,7 @@ class CheaperSttClient(
                 .build()
             val request = Request.Builder()
                 .url(SttRequest.url(config.baseUrl))
-                .header("Authorization", "Bearer ${config.key}")
+                .header("Authorization", "Bearer ${com.phoneuse.app.KeyText.key(config.key)}")
                 .post(body)
                 .build()
             val call = http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()

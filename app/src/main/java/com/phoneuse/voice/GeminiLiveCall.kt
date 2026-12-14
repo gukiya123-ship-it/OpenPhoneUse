@@ -100,7 +100,8 @@ class GeminiLiveCall(
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
     fun start() {
         val request = Request.Builder()
-            .url("$ENDPOINT?key=$apiKey")
+            // A key copied with a line break would make an invalid URL (v0.0.56, see com.phoneuse.app.KeyText).
+            .url("$ENDPOINT?key=" + com.phoneuse.app.KeyText.key(apiKey))
             .build()
         socket = AppGraph.http.newBuilder()
             .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)

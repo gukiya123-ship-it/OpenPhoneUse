@@ -69,4 +69,22 @@ class RunGuardsTest {
         assertFalse(ModelRetry.shouldRetry(refused, 0))
         assertEquals(2, ModelRetry.NETWORK_RESUMES)
     }
+
+    @Test fun aStreamThatBrokeIsResentOnceAndWithoutABackoff() {
+        // v0.0.55 made this three retries with 1 s, 2 s, 4 s of backoff and three whole prompt re-uploads: a server
+        // that kept dropping long answers made every step crawl ("속도도 개구려지고", v0.0.56).
+        val broke = ModelException(null, "stream ended early", afterOutput = true, failure = ModelFailure.STREAM_ENDED)
+        assertEquals(1, ModelRetry.STREAM_RETRIES)
+        assertTrue("the one re-send is allowed", ModelRetry.shouldRetry(broke, 0))
+        assertFalse("and only that one", ModelRetry.shouldRetry(broke, 1))
+        assertTrue("no backoff: ${ModelRetry.delayMs(broke, 0)}", ModelRetry.delayMs(broke, 0) <= ModelRetry.STREAM_RETRY_MS)
+        // A server that asked for a wait still gets it.
+        val asked = ModelException(null, "slow down", retryAfterMs = 3_000, afterOutput = true)
+        assertEquals(3_000L, ModelRetry.delayMs(asked, 0))
+        // A first-attempt connection error keeps its ordinary retries and backoff.
+        val never = ModelException(null, "connect", failure = ModelFailure.NETWORK)
+        assertTrue(ModelRetry.shouldRetry(never, ModelRetry.NETWORK_RETRIES - 1))
+        assertFalse(ModelRetry.shouldRetry(never, ModelRetry.NETWORK_RETRIES))
+        assertTrue(ModelRetry.delayMs(never, 0) >= ModelRetry.BASE_MS)
+    }
 }

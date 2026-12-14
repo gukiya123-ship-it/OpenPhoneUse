@@ -67,13 +67,22 @@ object CandidateBoxes {
         return dominant(screen)
     }
 
-    /** Whether one element covers most of the screen, which is what a tree-blind page looks like. */
+    /**
+     * Whether one element covers most of the screen, which is what a tree-blind page looks like: a web view or a
+     * canvas that exposes the whole page as one clickable node.
+     *
+     * v0.0.56: only on a tree that cannot be aimed at. In v0.0.55 any screen with one large container counted as this
+     * — and nearly every screen has one (a list, a scaffold, a scroll view) — so every step of every run carried an
+     * extra gridded screenshot and a candidate-box list: slower steps, bigger prompts, and nothing gained where the
+     * tree already names the controls.
+     */
     fun dominant(screen: CompressedScreen): Boolean {
+        if (labelled(screen) > POOR_LABELS) return false
         val area = screen.displayWidth.toLong() * screen.displayHeight.toLong()
         if (area <= 0) return false
         return screen.elements.values.any { n ->
             val b = n.bounds
-            (b.right - b.left).toLong() * (b.bottom - b.top).toLong() >= area * DOMINANT_SHARE
+            n.isActionable && (b.right - b.left).toLong() * (b.bottom - b.top).toLong() >= area * DOMINANT_SHARE
         }
     }
 

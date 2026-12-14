@@ -12,9 +12,9 @@ import com.phoneuse.i18n.tr
  * 2. The same place on the same screen that changed nothing twice is *dead* for the rest of that screen: the next tap
  *    on it is refused before anything is touched, with the ways out named (scroll, back, deep link, the numbered
  *    boxes, OCR points). A screen that moves on clears the list.
- * 3. A screen whose accessibility tree names almost nothing (a web view, a canvas, a game) may not be tapped by a
- *    guessed coordinate: the tap has to land on one of the numbered candidate boxes or the point read off the screen,
- *    which is what [CandidateBoxes] and the OCR pass put in front of the model.
+ * 3. A screen whose accessibility tree names almost nothing (a web view, a canvas, a game) gets a note with the tap
+ *    that names the numbered candidate boxes and the OCR points as the surer way to aim ([AntiMisfire.blindTapNote]).
+ *    It notes, it does not refuse: a tap that may miss is worth more than a run that cannot press anything (v0.0.56).
  *
  * The bookkeeping holds no Android types, so the rules are checked on the JVM (`AntiMisfireTest`).
  */
@@ -108,14 +108,18 @@ object AntiMisfire {
         )
     }
 
-    /** Rule 3: a guessed coordinate on a screen the tree cannot name; the boxes and OCR lines are how to aim. */
-    fun blindTapRefusal(): String = tr(
-        "STOPPED: this screen's accessibility tree has almost no text, so a guessed coordinate was not tapped (that " +
-            "is how a run ends up pressing the wrong thing). Nothing was done. Aim with one of the numbered candidate " +
-            "boxes below, with a point from the [OCR] lines, or with a grid cell — all of them are in this answer.",
-        "STOPPED: 이 화면은 접근성 트리에 글자가 거의 없어서, 찍은 좌표로는 누르지 않았어요(그렇게 엉뚱한 걸 누르게 " +
-            "돼요). 아무것도 하지 않았어요. 아래 번호 박스(C-number)나 [OCR] 줄에 적힌 좌표, 또는 격자 칸을 골라 " +
-            "정확히 누르세요. 전부 이 답에 있어요.",
+    /**
+     * Rule 3, as a note on a tap that did happen (v0.0.56): a screen whose tree names almost nothing is tapped, and
+     * the answer says how to aim more surely next time. v0.0.55 answered this with a refusal instead, and on a web
+     * view, an input and a small button Daisy could then press nothing at all — each attempt cost a model turn and the
+     * run looked lost, which is worse than a tap that may miss.
+     */
+    fun blindTapNote(): String = tr(
+        "(NOTE: this screen's accessibility tree names almost nothing, so this tap was a guessed point and may have " +
+            "landed on the wrong thing. Check the screen below: if it did not move, aim with one of the numbered " +
+            "candidate boxes (C-number) or a point from the [OCR] lines instead of guessing again.)",
+        "(참고: 이 화면은 접근성 트리에 글자가 거의 없어서 찍은 좌표로 눌렀고, 엉뚱한 곳에 닿았을 수 있어요. 아래 화면을 " +
+            "확인하세요: 안 바뀌었으면 다시 찍지 말고 번호 박스(C-number)나 [OCR] 줄에 적힌 좌표로 누르세요.)",
     )
 
     /** Said once with the OCR lines so the model knows where the words came from. */

@@ -150,7 +150,7 @@ interface PcRemote {
                 connection = (URL(url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 6_000
                     readTimeout = timeoutMs
-                    if (token != null) setRequestProperty("Authorization", "Bearer $token")
+                    if (token != null) setRequestProperty("Authorization", "Bearer " + com.phoneuse.app.KeyText.key(token))
                     if (body != null) {
                         requestMethod = "POST"
                         doOutput = true

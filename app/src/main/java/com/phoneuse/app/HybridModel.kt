@@ -50,31 +50,40 @@ object HybridModel {
             val provider = chosen.client(options, http)
             // The failsafe (v0.0.55): the chosen server answers first, and two failures in a row in this run move it
             // onto the Gemini key without a wait. The same key the direct lane would use; never in front of the step.
-            if (failsafeKey.isNotBlank() && chosen.mode != AuthMode.GEMINI) {
+            //
+            // v0.0.56: it wraps the chosen lane and nothing else. In v0.0.55 this branch returned here, so every step
+            // whose run had a Gemini key and a CheaperInference base URL left before the fast lane below and even a
+            // simple click waited on the chosen server ("속도도 개구려지고"). The simple step still goes to
+            // gemini-3.5-flash-lite first, and only what it cannot answer reaches this failsafe-wrapped lane.
+            val slow: ModelClient = if (failsafeKey.isNotBlank() && chosen.mode != AuthMode.GEMINI) {
                 val gemini = ModelProviders.endpoint(AuthMode.GEMINI)?.let { endpoint ->
                     ModelBackend.Chat(AuthMode.GEMINI, endpoint, failsafeKey)
                 }
                 if (gemini != null) {
                     val spare = gemini.client(options.copy(webSearch = false), http)
-                    return GeminiFailsafeClient(
+                    GeminiFailsafeClient(
                         primary = provider,
                         fallback = spare,
                         failures = failsafeFailures,
                         state = failsafeOn,
                     )
+                } else {
+                    provider
                 }
+            } else {
+                provider
             }
             // Nothing to add: no key, the chosen provider is Gemini itself, or this lane already moved over.
-            if (geminiKey.isBlank() || switched.get() || chosen.mode == AuthMode.GEMINI) return provider
+            if (geminiKey.isBlank() || switched.get() || chosen.mode == AuthMode.GEMINI) return slow
             // v0.0.54: the free fast model takes only the steps with nothing to decide (see [StepEffort]: a mechanical
             // step that came back OK on a short screen). Plans, recovery, choices between candidates, risky checks and
             // ordinary judgement stay with the model the user chose.
-            if (!simpleStep(options.effort)) return provider
-            val endpoint = ModelProviders.endpoint(AuthMode.GEMINI) ?: return provider
+            if (!simpleStep(options.effort)) return slow
+            val endpoint = ModelProviders.endpoint(AuthMode.GEMINI) ?: return slow
             val direct = ModelBackend.Chat(AuthMode.GEMINI, endpoint, geminiKey)
             val first = direct.client(options.copy(model = DIRECT_MODEL), http)
             // One step's turn-over, not the run's: a refusal here must not take the lane away from every later step.
-            return FallbackModelClient(first, provider, AtomicBoolean(false))
+            return FallbackModelClient(first, slow, AtomicBoolean(false))
         }
     }
 
@@ -89,12 +98,16 @@ object HybridModel {
      * [intercept] key — the free fast model for the obvious ones. No key: the chosen model alone.
      */
     fun lane(chosen: ModelBackend, http: OkHttpClient, intercept: String? = null, failsafe: String? = null): Lane =
-        Lane(intercept?.trim().orEmpty(), chosen, http, failsafe?.trim().orEmpty())
+        Lane(KeyText.first(intercept), chosen, http, KeyText.first(failsafe))
 
     /**
      * The key an opt-in direct lane may use: the call feature's Gemini key, else the Gemini provider key, else none.
      * Both are Google AI Studio keys and reach the same API. Unused by the default lane.
+     *
+     * One key only (v0.0.56): the Live field may hold several keys, one per line, for rotation, and handing that whole
+     * field to one `Authorization: Bearer` header put a line break in it — the server answered `Unexpected char 0x0a at
+     * 60 in Authorization value` and every step of the run failed.
      */
     fun key(live: String?, provider: String?): String =
-        live?.trim().orEmpty().ifEmpty { provider?.trim().orEmpty() }
+        KeyText.first(live).ifEmpty { KeyText.first(provider) }
 }
