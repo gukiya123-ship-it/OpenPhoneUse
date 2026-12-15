@@ -27,6 +27,8 @@ import com.phoneuse.memory.PostRunReflector
 import com.phoneuse.agent.RoutineAccess
 import com.phoneuse.routine.RoutineRun
 import com.phoneuse.routine.RoutineSystem
+import com.phoneuse.security.ScreenGate
+import com.phoneuse.security.ScreenUnlock
 import com.phoneuse.chat.ConversationSearch
 import com.phoneuse.connectors.Connectors
 import com.phoneuse.chat.ForgottenMemory
@@ -1217,12 +1219,17 @@ class AgentRunner(
                         // Settings › 잠금 자동 해제 (v0.0.55): a locked phone is woken and its PIN typed before the first
                         // step touches anything. Off, without a saved PIN, or on a keypad Android will not let this
                         // service press, the run goes on and the user is told once.
-                        if (runCatching { settings.autoUnlock.first() }.getOrDefault(false) &&
-                            com.phoneuse.security.ScreenUnlock.locked(context)
+                        // v0.0.62: only this — a step that operates another app — ever asks. The chat and the call are
+                        // drawn over the lock screen and go on without an unlock (ScreenGate).
+                        if (ScreenGate.needsUnlock(
+                                ScreenGate.Step.DEVICE,
+                                autoUnlock = runCatching { settings.autoUnlock.first() }.getOrDefault(false),
+                                locked = ScreenUnlock.locked(context),
+                            )
                         ) {
                             val pin = runCatching { settings.devicePin.first() }.getOrDefault("")
                             val unlock = if (pin.isBlank()) null else {
-                                runCatching { com.phoneuse.security.ScreenUnlock.ensure(context, pin) }.getOrNull()
+                                runCatching { ScreenUnlock.ensure(context, pin) }.getOrNull()
                             }
                             if (unlock?.unlocked != true) {
                                 publishStep(

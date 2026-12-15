@@ -186,6 +186,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // v0.0.62 (the owner's request): a conversation carries on over the lock screen. The window is allowed above the
+        // keyguard, so the chat, the words being typed, the cards and the call screen are all there before the phone is
+        // unlocked, and a phone that locks in the middle of a conversation comes straight back to it instead of the lock
+        // screen. Only this app's own screen is shown: a step that operates another app still asks for the unlock
+        // (AgentRunner · ScreenGate), and nothing here reads or types the lock PIN.
+        setShowWhenLocked(true)
         turnScreenOnForWakeWord()
         if (savedInstanceState == null) openRequest = conversationOf(intent)
         if (savedInstanceState == null) nudgeRequest = nudgeOf(intent)
@@ -346,8 +352,8 @@ class MainActivity : ComponentActivity() {
 
     // MainActivity is exported (the launcher); extras count only with our own signature (LaunchToken).
     /**
-     * The wake word can be heard with the screen off: that launch lights the screen up. It does not go over the
-     * lock screen — the chat stays behind the keyguard, so nothing private is readable until the phone is unlocked.
+     * The wake word can be heard with the screen off: that launch lights the screen up. It goes over the lock screen
+     * too ([setShowWhenLocked] in onCreate), so the phrase works on a phone in a pocket without an unlock first.
      */
     private fun turnScreenOnForWakeWord() {
         if (AppGraph.takeHotwordWake()) setTurnScreenOn(true)

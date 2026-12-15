@@ -214,6 +214,10 @@ opens a place (`Taps` in `notify/NotifyRoutes`), through a signed intent (`Launc
   - saves to calendars and albums go through card buttons;
   - new memories are stored only as guesses.
 - **Secrets.** `security/SecretBox` encrypts tokens with an Android Keystore key.
+- **Lock screen.** `security/ScreenGate` says what may ask for an unlock: only a step that operates another app,
+  and only with 설정 › 잠금 자동 해제 on and a saved PIN (`security/ScreenUnlock` types it). A chat or voice turn never
+  asks — since v0.0.62 `MainActivity` and `BubbleAskActivity` are drawn over the keyguard (`setShowWhenLocked`), so the
+  conversation goes on while the phone is locked and a phone that locks mid-conversation comes back to it.
 
 ## Home-screen widgets
 

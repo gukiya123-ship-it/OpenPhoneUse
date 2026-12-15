@@ -547,31 +547,6 @@ private fun ActionChip(label: String, onClick: () -> Unit) {
     }
 }
 
-/**
- * The × at the end of the input: clears the whole order (typed and spoken at once) and keeps the field and the
- * keyboard where they are. Faint and inert while there is nothing to clear, so the row stays calm and the button is
- * still in the same place every time.
- */
-@Composable
-private fun ClearInputButton(enabled: Boolean, onClick: () -> Unit) {
-    val c = pu
-    Box(
-        Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = tr("Clear input", "입력한 내용 지우기") },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            PuIcons.Close,
-            contentDescription = null,
-            tint = c.textSub.copy(alpha = if (enabled) 0.9f else 0.25f),
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
 /** A small pill button of the sheet (Pause / Resume / Stop). */
 @Composable
 private fun BubbleChip(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {

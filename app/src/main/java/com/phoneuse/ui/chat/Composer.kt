@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.ui.theme.IconBtn
@@ -56,7 +58,9 @@ import com.phoneuse.ui.voice.rememberDraftVoiceInput
 /**
  * The pill-shaped input from the boards: the + attach button (× while the attach sheet is open), multi-line
  * text, 🎤, and a 44dp round send button that becomes ■ stop while the agent runs. Typing while it runs steers
- * it (the small arrow sends the text). [hasAttachments] lets a message without text be sent.
+ * it: the words can join the task (추가) or go in front of it (우선) from a line above the field, so the field keeps
+ * its whole width while a task runs and the text wraps downward instead of being squeezed (v0.0.62). [hasAttachments]
+ * lets a message without text be sent.
  * 🎤 listens in place until it is tapped again. The pill turns into [VoiceBar] (waveform, live words, ×,
  * 지우기 and ■) and returns the recognised text to the editable draft. With text in the field, a × beside the
  * mic wipes it all in one tap.
@@ -133,70 +137,92 @@ fun Composer(
                     onClear = voice::clear,
                 )
             } else {
-                Row(
+                Column(
                     Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(ComposerMetrics.Gap),
+                    verticalArrangement = Arrangement.spacedBy(ComposerMetrics.SteeringGap),
                 ) {
-                    if (onAttach != null) AttachButton(attachOpen, onAttach)
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .padding(
-                                start = if (onAttach != null) ComposerMetrics.FieldStart else ComposerMetrics.FieldStartAlone,
-                                end = ComposerMetrics.FieldEnd,
-                                top = 11.dp,
-                                bottom = 11.dp,
-                            ),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (value.text.isEmpty()) {
-                            Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
-                        }
-                        BasicTextField(
-                            value = value,
-                            onValueChange = onValueChange,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .semantics { contentDescription = placeholder },
-                            textStyle = TextStyle(fontFamily = PlexSans, fontSize = 16.sp, lineHeight = 22.sp, color = c.text),
-                            cursorBrush = SolidColor(c.accent),
-                            maxLines = 6,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        )
-                    }
-                    // One tap wipes the whole draft, typed or recognized, without closing the keyboard.
-                    if (value.text.isNotEmpty()) {
-                        IconBtn(
-                            PuIcons.Close,
-                            tr("Clear input", "입력한 내용 지우기"),
-                            onClick = { onValueChange(TextFieldValue("")) },
-                            tint = c.textSub,
-                            iconSize = 16.dp,
-                            size = ComposerMetrics.IconButton,
-                        )
-                    }
-                    if (showMic) {
-                        IconBtn(
-                            PuIcons.Mic,
-                            tr("Voice input", "음성 입력"),
-                            onClick = voice::toggle,
-                            tint = c.textSub,
-                            iconSize = 20.dp,
-                            size = ComposerMetrics.IconButton,
-                        )
-                    }
-                    // While a task runs the words can join it (추가) or go in front of it (우선): the two sit side by
-                    // side, so an urgent task is one tap away and never a Stop first.
+                    // While a task runs the words can join it (추가) or go in front of it (우선). Since v0.0.62 the two
+                    // have a line of their own above the field: in the same row they took the field's width away, so a
+                    // sentence typed during a run was squeezed into a sliver and never read as one line of thought.
                     if (running && hasText) {
-                        RunChoice(tr("Add", "추가"), tr("Add to the task in progress", "진행 중인 작업에 추가"), primary = false, onClick = onSend)
-                        if (onPriority != null) {
-                            RunChoice(tr("Priority", "우선"), tr("Do this first; the task in progress is held and comes back after it", "이 일을 먼저 해요. 하던 작업은 잠시 멈췄다가 이어서 해요"), primary = true, onClick = onPriority)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(ComposerMetrics.Gap),
+                        ) {
+                            Text(
+                                tr("Send to the task in progress", "진행 중인 작업에 보내기"),
+                                Modifier.weight(1f),
+                                fontSize = 11.5.sp,
+                                color = c.textSub,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            RunChoice(tr("Add", "추가"), tr("Add to the task in progress", "진행 중인 작업에 추가"), primary = false, onClick = onSend)
+                            if (onPriority != null) {
+                                RunChoice(tr("Priority", "우선"), tr("Do this first; the task in progress is held and comes back after it", "이 일을 먼저 해요. 하던 작업은 잠시 멈췄다가 이어서 해요"), primary = true, onClick = onPriority)
+                            }
                         }
                     }
-                    if (running) StopCircle(onStop) else SendCircle(onSend, enabled = hasText || hasAttachments)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(ComposerMetrics.Gap),
+                    ) {
+                        if (onAttach != null) AttachButton(attachOpen, onAttach)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .padding(
+                                    start = if (onAttach != null) ComposerMetrics.FieldStart else ComposerMetrics.FieldStartAlone,
+                                    end = ComposerMetrics.FieldEnd,
+                                    top = 11.dp,
+                                    bottom = 11.dp,
+                                ),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (value.text.isEmpty()) {
+                                Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
+                            }
+                            BasicTextField(
+                                value = value,
+                                onValueChange = onValueChange,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .semantics { contentDescription = placeholder },
+                                textStyle = TextStyle(fontFamily = PlexSans, fontSize = 16.sp, lineHeight = 22.sp, color = c.text),
+                                cursorBrush = SolidColor(c.accent),
+                                // Wraps downward, never sideways: six lines, then the field scrolls up with the cursor.
+                                singleLine = false,
+                                maxLines = 6,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            )
+                        }
+                        // One tap wipes the whole draft, typed or recognized, without closing the keyboard.
+                        if (value.text.isNotEmpty()) {
+                            IconBtn(
+                                PuIcons.Close,
+                                tr("Clear input", "입력한 내용 지우기"),
+                                onClick = { onValueChange(TextFieldValue("")) },
+                                tint = c.textSub,
+                                iconSize = 16.dp,
+                                size = ComposerMetrics.IconButton,
+                            )
+                        }
+                        if (showMic) {
+                            IconBtn(
+                                PuIcons.Mic,
+                                tr("Voice input", "음성 입력"),
+                                onClick = voice::toggle,
+                                tint = c.textSub,
+                                iconSize = 20.dp,
+                                size = ComposerMetrics.IconButton,
+                            )
+                        }
+                        if (running) StopCircle(onStop) else SendCircle(onSend, enabled = hasText || hasAttachments)
+                    }
                 }
             }
         }

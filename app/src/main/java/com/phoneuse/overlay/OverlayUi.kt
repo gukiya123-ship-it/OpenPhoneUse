@@ -808,8 +808,11 @@ private fun InstructChip(onClick: () -> Unit) {
 /**
  * The dock while the run holds for the user: the state, Resume, Stop, and an instruction field under them. Text
  * typed here is sent to the running task and resumes it from the screen in front of the user, so correcting the
- * agent no longer means a Stop and a new message in the chat. The bar stays two lines tall, and only the field
- * takes window focus (and the keyboard) while it is typed in, so the app behind keeps the rest of the screen.
+ * agent no longer means a Stop and a new message in the chat. Only the field takes window focus (and the keyboard)
+ * while it is typed in, so the app behind keeps the rest of the screen.
+ *
+ * v0.0.62: the field wraps downward and has the same × as the working card's field, so an instruction typed here
+ * reads as it is written instead of scrolling sideways, and can be wiped in one tap.
  */
 @Composable
 private fun PausedBar(
@@ -867,11 +870,16 @@ private fun PausedBar(
                     .clip(RoundedCornerShape(20.dp))
                     .background(c.sunken)
                     .dockTyping(fieldFocus) { onFocus(true) }
-                    .padding(start = 14.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(start = DockInputMetrics.TextStart, end = DockInputMetrics.PillFrame),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(DockInputMetrics.Gap),
             ) {
-                Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(end = DockInputMetrics.TextEnd, top = 8.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
                     if (draft.text.isEmpty()) {
                         Text(
                             tr("Type an instruction and I'll carry on", "지시를 입력하면 이어서 할게요"),
@@ -890,15 +898,25 @@ private fun PausedBar(
                             .dockTyping(fieldFocus) { onFocus(true) }
                             .onFocusChanged { onFocus(it.isFocused) }
                             .semantics { contentDescription = tr("Instruction to the agent", "에이전트에게 보낼 지시") },
-                        singleLine = true,
-                        textStyle = TextStyle(fontFamily = PlexSans, fontSize = 13.5.sp, color = c.text),
+                        // Wraps downward (v0.0.62): a sentence is read as it is typed, never scrolled sideways.
+                        singleLine = false,
+                        maxLines = 5,
+                        textStyle = TextStyle(fontFamily = PlexSans, fontSize = 13.5.sp, lineHeight = 19.sp, color = c.text),
                         cursorBrush = SolidColor(c.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSend() }),
                     )
                 }
-                IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, modifier = Modifier.size(36.dp))
-                SendCircle(onSend, enabled = draft.text.isNotBlank(), size = 36.dp)
+                ClearInputButton(
+                    enabled = draft.text.isNotEmpty(),
+                    onClick = {
+                        onDraftChange(TextFieldValue(""))
+                        runCatching { fieldFocus.requestFocus() }
+                        onFocus(true)
+                    },
+                )
+                IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, modifier = Modifier.size(DockInputMetrics.BarMic))
+                SendCircle(onSend, enabled = draft.text.isNotBlank(), size = DockInputMetrics.BarCommit)
             }
             if (refused) {
                 Text(
@@ -990,68 +1008,112 @@ private fun InputPill(
     // The field's own requester when the card is not the one that opens focused; the touch down below always uses it.
     val ownFocus = remember { FocusRequester() }
     val fieldFocus = focusRequester ?: ownFocus
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(c.sunken)
-            .dockTyping(fieldFocus) { onFocus(true) }
-            .padding(2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.weight(1f).padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 9.dp)) {
-            if (text.isEmpty()) Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1)
-            BasicTextField(
-                value = draft,
-                onValueChange = onText,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(fieldFocus)
-                    .dockTyping(fieldFocus) { onFocus(true) }
-                    .onFocusChanged { onFocus(it.isFocused) }
-                    .semantics { contentDescription = placeholder },
-                singleLine = true,
-                textStyle = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, color = c.text),
-                cursorBrush = SolidColor(c.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
-            )
-        }
-        IconBtn(PuIcons.Mic, tr("Voice input", "음성 입력"), onClick = onVoice, tint = c.textSub, iconSize = 20.dp, size = 40.dp)
-        // 우선: the same words, but in front of the work in progress (the run is held and comes back after it).
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DockInputMetrics.Gap)) {
+        // v0.0.62: 우선 has its own line above the pill. In the row it took the field's width away, so a sentence typed
+        // while the task ran was squeezed into a sliver (and the × had no room at its side).
         if (!stopInPill && text.isNotBlank() && onPriority != null) {
-            Text(
-                tr("Priority", "우선"),
-                Modifier
-                    .heightIn(min = 30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(c.accentSoft)
-                    .clickable(role = Role.Button, onClickLabel = tr("Send as a priority task", "우선 작업으로 보내기"), onClick = onPriority)
-                    .semantics { contentDescription = tr("Send as a priority task", "우선 작업으로 보내기") }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = c.accentText,
-                maxLines = 1,
-            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                PriorityChip(onClick = onPriority)
+            }
         }
-        if (stopInPill && text.isBlank()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(c.sunken)
+                .dockTyping(fieldFocus) { onFocus(true) }
+                .padding(DockInputMetrics.PillFrame),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(DockInputMetrics.Gap),
+        ) {
             Box(
                 Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(c.dangerSoft)
-                    .clickable(role = Role.Button, onClick = onStop)
-                    .semantics { contentDescription = tr("Stop", "중단") },
-                contentAlignment = Alignment.Center,
+                    .weight(1f)
+                    .padding(
+                        start = DockInputMetrics.TextStart,
+                        end = DockInputMetrics.TextEnd,
+                        top = 9.dp,
+                        bottom = 9.dp,
+                    ),
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Box(Modifier.size(11.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
+                if (text.isEmpty()) {
+                    Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = onText,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(fieldFocus)
+                        .dockTyping(fieldFocus) { onFocus(true) }
+                        .onFocusChanged { onFocus(it.isFocused) }
+                        .semantics { contentDescription = placeholder },
+                    // Wraps downward like the chat's field: a long instruction is read as it is typed, never scrolled
+                    // sideways out of sight (v0.0.62).
+                    singleLine = false,
+                    maxLines = 6,
+                    textStyle = TextStyle(fontFamily = PlexSans, fontSize = 15.sp, lineHeight = 21.sp, color = c.text),
+                    cursorBrush = SolidColor(c.accent),
+                    // Enter still sends (the field wraps by itself), so a written instruction is one key away.
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { onSend() }),
+                )
             }
-        } else {
-            SendCircle(onSend, enabled = text.isNotBlank(), size = 40.dp)
+            // The × clears the whole draft — typed or dictated — and keeps the field and the keyboard where they are.
+            ClearInputButton(
+                enabled = text.isNotEmpty(),
+                onClick = {
+                    onText(TextFieldValue(""))
+                    runCatching { fieldFocus.requestFocus() }
+                    onFocus(true)
+                },
+            )
+            IconBtn(
+                PuIcons.Mic,
+                tr("Voice input", "음성 입력"),
+                onClick = onVoice,
+                tint = c.textSub,
+                iconSize = 20.dp,
+                size = DockInputMetrics.PillMic,
+            )
+            if (stopInPill && text.isBlank()) {
+                Box(
+                    Modifier
+                        .size(DockInputMetrics.PillCommit)
+                        .clip(CircleShape)
+                        .background(c.dangerSoft)
+                        .clickable(role = Role.Button, onClick = onStop)
+                        .semantics { contentDescription = tr("Stop", "중단") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(11.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
+                }
+            } else {
+                SendCircle(onSend, enabled = text.isNotBlank(), size = DockInputMetrics.PillCommit)
+            }
         }
     }
+}
+
+/** 우선: the same words, but in front of the work in progress (the run is held and comes back after it). */
+@Composable
+private fun PriorityChip(onClick: () -> Unit) {
+    val c = pu
+    Text(
+        tr("Priority", "우선"),
+        Modifier
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(c.accentSoft)
+            .clickable(role = Role.Button, onClickLabel = tr("Send as a priority task", "우선 작업으로 보내기"), onClick = onClick)
+            .semantics { contentDescription = tr("Send as a priority task", "우선 작업으로 보내기") }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = c.accentText,
+        maxLines = 1,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
