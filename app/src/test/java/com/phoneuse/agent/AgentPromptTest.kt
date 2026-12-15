@@ -124,6 +124,30 @@ class AgentPromptTest {
         }
     }
 
+    @Test fun moneyAndMessagesAreCheckedAndNeverRetriedBlind() {
+        // v0.0.64: the traps of real money, messages, bookings and deletions, the ways out of a stuck screen, the
+        // walls that are handed back to the user, and the receipt a "done" has to name.
+        val p = AgentPrompt.SAFETY_RULES
+        for (rule in listOf(
+            "Money, messages, bookings, deletions:",
+            "Match his words before the last tap", "예금주·계좌", "방 제목+인원수", "1:1 vs 단톡",
+            "수량/인원", "총액", "배송비·수수료·세금", "23:59·00:00", "default 오늘", "하루 종일",
+            "is never a retry", "주문내역·예약내역·보낸편지함", "the second tap is the double charge",
+            "위약금·수수료·소멸 포인트", "즉시 종료 vs 다음 결제일 해지", "유지하시겠습니까", "해지 완료",
+            "전체메뉴 ≡", "더보기/▾", "filters reset", "3–5초", "캐시 삭제", "never 데이터 삭제 or reinstall",
+            "FLAG_SECURE", "PASS/OTP", ".apk", "after @", "강제 업데이트", "hand_to_user",
+            "장바구니 vs 예약 대기 vs 결제 완료", "제출됨·출석·체결내역·보낸편지함", "unseen is unseen",
+            "goes over whole", "reviews 최신순", "an AD badge is not a result",
+            "eClass", "과제 제출", "출결현황", "토스증권", "지정가·호가", "체결/미체결", "KRW vs USD 예수금",
+        )) {
+            assertTrue(rule, rule in p)
+        }
+        // It rides in every run, and the text is fixed so the prompt cache keeps hitting.
+        val one = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
+        assertTrue(p in one)
+        assertEquals(one, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true))
+    }
+
     @Test fun answerLengthMapsToVerbosityAndPromptLine() {
         assertEquals("low", AnswerLength.SHORT.verbosity)
         assertEquals("medium", AnswerLength.NORMAL.verbosity)
@@ -182,10 +206,12 @@ class AgentPromptTest {
         val bytes = AgentPrompt.INSTRUCTIONS.toByteArray(Charsets.UTF_8).size
         assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
         // v0.0.59 adds five rule blocks (prices/models, speed, screens, the whole job, what the phone already knows)
-        // at his own request; the whole prompt is budgeted at 16 KB, about 4k tokens per step on the cheap model.
+        // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts) at his own request. The prompt is
+        // budgeted at 18 KB, about 4.5k tokens per step on the cheap model: the duplicated prose of the loop, the
+        // chit-chat line and the stuck line was cut with it (16.4 KB → 17.4 KB, not the 1.4 KB the block alone costs).
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 16 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 18 * 1024)
     }
 
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
@@ -193,7 +219,7 @@ class AgentPromptTest {
         val prompt = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         for (block in listOf(
             AgentPrompt.PRICE_RULES, AgentPrompt.SPEED_RULES, AgentPrompt.SCREEN_RULES,
-            AgentPrompt.WHOLE_JOB_RULES, AgentPrompt.LEVERAGE_RULES,
+            AgentPrompt.SAFETY_RULES, AgentPrompt.WHOLE_JOB_RULES, AgentPrompt.LEVERAGE_RULES,
         )) {
             assertTrue(block.lines().first(), block in prompt)
         }

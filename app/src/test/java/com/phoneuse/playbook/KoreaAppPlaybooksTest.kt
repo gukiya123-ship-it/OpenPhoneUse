@@ -75,6 +75,23 @@ class KoreaAppPlaybooksTest {
         assertTrue(listed.none { it.packageName.isEmpty() })
     }
 
+    @Test fun anOlderBuiltinGuideIsRefreshedButARecordedOneIsKept() {
+        // v0.0.64: the guides changed, so an install that carries the older seed gets the new text — while a guide
+        // the user recorded (or the model wrote) is still theirs.
+        val dir = root()
+        assertTrue(PlaybookStore.of(dir).save(Playbook("카카오톡", "com.kakao.talk", KoreaApp.BUILTIN_VERSION, "1. 예전 안내")).isSuccess)
+        assertTrue(PlaybookStore.of(dir).save(Playbook("쿠팡", "com.coupang.mobile", "26.1.0", "1. 내가 녹화한 주문")).isSuccess)
+        // The marker of the older seed: this is an upgrade, not a first launch.
+        File(File(dir, "playbooks"), KoreaAppPlaybooks.MARKER).writeText("1")
+
+        assertTrue(KoreaAppPlaybooks.seed(PlaybookStore.of(dir), dir) >= 1)
+
+        val talk = PlaybookStore.of(dir).forPackage("com.kakao.talk")!!
+        assertNotEquals("1. 예전 안내", talk.body)
+        assertTrue(talk.body.contains(KoreaApps.byPackage("com.kakao.talk")!!.flows.first().take(10)))
+        assertEquals("1. 내가 녹화한 주문", PlaybookStore.of(dir).forPackage("com.coupang.mobile")!!.body)
+    }
+
     @Test fun theRegistryNoteNeedsNoStore() {
         val note = KoreaAppPlaybooks.note("com.towneers.www")!!
         assertTrue(note.startsWith("[한국 앱 · com.towneers.www]"))

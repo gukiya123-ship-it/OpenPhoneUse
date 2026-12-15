@@ -7,8 +7,9 @@ import java.io.File
  * in 카카오톡, 쿠팡 or 네이버 지도 starts from a guide instead of from exploring the app.
  *
  * What it never does:
- * - it never replaces a guide that is already there. A guide the user recorded themselves (a demonstrated routine)
- *   or the model wrote with save_playbook is theirs, and a built-in guide must not overwrite it;
+ * - it never replaces a guide the user owns. A guide they recorded themselves (a demonstrated routine) or the model
+ *   wrote with save_playbook is theirs, and a built-in guide must not overwrite it. A guide that came with an older seed
+ *   (tested_version "builtin") is refreshed, because a new build carries newer text for it;
  * - it never runs twice for the same seed version: a marker file next to the guides keeps the first-launch cost to
  *   one small write of [KoreaApps.COUNT] files per install;
  * - a guide that does not pass the store's own checks ([PlaybookStore.parse]) is skipped, not forced in.
@@ -17,7 +18,7 @@ import java.io.File
  */
 object KoreaAppPlaybooks {
     /** Bumped when a built-in guide changes in a way worth re-seeding for existing installs. */
-    const val SEED_VERSION = 1
+    const val SEED_VERSION = 2
 
     /** The marker file's name, under `playbooks/`. */
     const val MARKER = ".korea-apps-seed"
@@ -34,9 +35,14 @@ object KoreaAppPlaybooks {
         if (!dir.isDirectory && !dir.mkdirs()) return 0
         var written = 0
         for (app in KoreaApps.apps) {
-            // The file that is already there is the user's own guide, or an earlier seed of it: never replaced. The
-            // file is checked rather than the store's cache, so a guide removed from disk is put back.
-            if (File(dir, "${app.packageName}.md").isFile) continue
+            val file = File(dir, "${app.packageName}.md")
+            // A guide on disk is either the user's own (a recording or one the model wrote) and is left alone, or a
+            // seed of an older build, which this build's text replaces (v0.0.64: the same file, newer steps). The file
+            // is read rather than the store's cache, so a guide removed from disk is put back.
+            if (file.isFile) {
+                val existing = PlaybookStore.parse(file.name, file.readText()).getOrNull()
+                if (existing == null || existing.testedVersion != KoreaApp.BUILTIN_VERSION) continue
+            }
             val guide = app.playbook()
             val text = PlaybookStore.render(guide)
             if (PlaybookStore.parse("${app.packageName}.md", text).isFailure) continue

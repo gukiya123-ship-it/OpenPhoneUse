@@ -111,6 +111,41 @@ class KoreaAppsTest {
         }
     }
 
+    @Test fun theTrapsOfTheRealAppsAreInTheirGuides() {
+        // v0.0.64: the pitfalls that cost money, a wrong send or a wrong train, in the guide of the app they belong to.
+        fun guide(pkg: String) = KoreaApps.byPackage(pkg)!!.body()
+        for ((pkg, line) in listOf(
+            // 카카오톡: the room, the file send, the five-minute window.
+            "com.kakao.talk" to "방 제목과 인원수",
+            "com.kakao.talk" to "'파일'",
+            "com.kakao.talk" to "모두에게서 삭제",
+            // 쿠팡·배민: reorder first, one-time vs subscription, paid options ticked by default, the parcel photo.
+            "com.coupang.mobile" to "재주문",
+            "com.coupang.mobile" to "정기배송",
+            "com.coupang.mobile" to "기본으로 체크된 유료 옵션",
+            "com.coupang.mobile" to "배송(보관) 사진",
+            "com.sampleapp" to "재주문",
+            "com.sampleapp" to "기본으로 체크된 유료 옵션",
+            "com.musinsa.store" to "사진 1장 이상",
+            // 지도·택시·기차: a future time, the exit and the stop, the roadside pin, the direction and its timer.
+            "com.nhn.android.nmap" to "출발·도착 시각",
+            "com.nhn.android.nmap" to "5자리 정류장 번호",
+            "net.daum.android.map" to "출발 시각",
+            "com.kakao.taxi" to "도로변 정문",
+            "com.korail.talk" to "순방향",
+            "com.korail.talk" to "결제 제한 시간",
+            "kr.co.srail.app" to "순방향",
+            // 에브리타임: which board, and whether it is anonymous.
+            "com.everytime.v2" to "익명",
+        )) {
+            assertTrue("$pkg: $line", line in guide(pkg))
+        }
+        // The guide still fits the store's file limit with room for the notes the app adds.
+        for (app in KoreaApps.apps) {
+            assertTrue(app.packageName, app.playbook().body.toByteArray().size < 2048)
+        }
+    }
+
     @Test fun theGroupWireNamesRoundTrip() {
         for (group in KoreaAppGroup.entries) {
             assertEquals(group, KoreaAppGroup.fromWire(group.wire))
