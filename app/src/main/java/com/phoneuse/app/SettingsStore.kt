@@ -829,9 +829,11 @@ class SettingsStore internal constructor(
         store.edit { prefs ->
             val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
             val picked = prefs[ModelProviders.modelPref(AuthMode.GEMINI)]?.takeIf { it.isNotBlank() }
-            // A newer model the provider's own list selected for him (ModelUpgrade) is a pick of his too.
+            // A newer model the provider's own list selected for him (ModelUpgrade) is a pick of his too — unless it
+            // is that same preview, which leaves him on the quota the backup needs.
             val upgraded = prefs[ModelProviders.autoPref(AuthMode.GEMINI)]?.takeIf { it.isNotBlank() }
-            if (mode == AuthMode.GEMINI && upgraded == null && (picked == null || picked == PREVIOUS_GEMINI_DEFAULT)) {
+            val hisChoice = upgraded != null && upgraded != PREVIOUS_GEMINI_DEFAULT
+            if (mode == AuthMode.GEMINI && !hisChoice && (picked == null || picked == PREVIOUS_GEMINI_DEFAULT)) {
                 prefs[AUTH_MODE] = AuthMode.COMPATIBLE.name
                 prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.DEFAULT_MODEL
             }

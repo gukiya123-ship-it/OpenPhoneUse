@@ -3,6 +3,7 @@ package com.phoneuse.app
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.toMutablePreferences
 import com.phoneuse.memory.MemoryRanker
 import com.phoneuse.memory.MemorySecrets
 import com.phoneuse.security.SecretBox
@@ -83,6 +84,19 @@ class JevSettingsTest {
         val kept = SettingsStore(picked, PlainBox())
         assertEquals(AuthMode.GEMINI, kept.authMode.first())
         assertEquals("gemini-3.1-pro", kept.model.first())
+        // An automatic pick that is that same preview model is no pick of his either: it comes back too.
+        val auto = MemoryPrefs()
+        val autoPhone = SettingsStore(auto, PlainBox())
+        autoPhone.setAuthMode(AuthMode.GEMINI)
+        autoPhone.setModel(SettingsStore.PREVIOUS_GEMINI_DEFAULT)
+        auto.updateData { prefs ->
+            prefs.toMutablePreferences().apply {
+                this[ModelProviders.autoPref(AuthMode.GEMINI)] = SettingsStore.PREVIOUS_GEMINI_DEFAULT
+            }
+        }
+        val back = SettingsStore(auto, PlainBox())
+        assertEquals(AuthMode.COMPATIBLE, back.authMode.first())
+        assertEquals("muse-ember-1.1", back.model.first())
     }
 
     @Test fun aPaidCompatibleModelIsNotMovedOffTheServer() = runBlocking {
