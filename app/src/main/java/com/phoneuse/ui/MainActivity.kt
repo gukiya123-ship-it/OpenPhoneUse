@@ -4,8 +4,11 @@ import com.phoneuse.understand.UnderstandScheduler
 import com.phoneuse.understand.UnderstandText
 import com.phoneuse.i18n.tr
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.graphics.Color as AndroidColor
 import android.os.Build
@@ -21,6 +24,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -168,6 +172,36 @@ class MainActivity : ComponentActivity() {
     /** Bumped on every resume so screens re-read state changed in system settings. */
     private var resumeTick by mutableIntStateOf(0)
 
+    /** elapsedRealtime of the last onPause: a display going off pauses this screen a moment before the lock. */
+    private var pausedAt = 0L
+
+    /** The user went somewhere else themselves (Home, the recents, another app): that is not the display going off. */
+    private var leftByUser = false
+
+    /** This screen was the one up when the display last went off: the display comes back to it (v0.0.63). */
+    private var frontAtScreenOff = false
+
+    /**
+     * v0.0.63 (the owner: "패치했는데도 왜 잠금화면 걸려? 화면 껐다 켜면 그렇게 걸려"): the display going off stops this
+     * activity and the keyguard comes up first when the display does, so the window asks for itself again at that
+     * moment — and, when this screen was the one up (or a call is going), this screen is the one that comes back,
+     * drawn over the keyguard, instead of leaving the lock screen there. Who it was is decided by [LockScreenFront],
+     * which needs no phone to read.
+     */
+    private val displayScreens = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> frontAtScreenOff = LockScreenFront.wasUpWhenDisplayWentOff(
+                    hadFocus = hasWindowFocus(),
+                    leftByUser = leftByUser,
+                    finishing = isFinishing,
+                    sincePauseMs = SystemClock.elapsedRealtime() - pausedAt,
+                )
+                Intent.ACTION_SCREEN_ON -> onDisplayComesBack()
+            }
+        }
+    }
+
     /** A conversation to show, from [open]'s intent; cleared once the chat has switched to it. */
     private var openRequest by mutableStateOf<OpenRequest?>(null)
 
@@ -191,7 +225,18 @@ class MainActivity : ComponentActivity() {
         // unlocked, and a phone that locks in the middle of a conversation comes straight back to it instead of the lock
         // screen. Only this app's own screen is shown: a step that operates another app still asks for the unlock
         // (AgentRunner · ScreenGate), and nothing here reads or types the lock PIN.
-        setShowWhenLocked(true)
+        // v0.0.63: asked again by [keepOverKeyguard] in the manifest too, on every resume, and every time the display
+        // comes back (see [displayScreens]) — one request in onCreate did not survive the screen going off.
+        keepOverKeyguard()
+        ContextCompat.registerReceiver(
+            this,
+            displayScreens,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         turnScreenOnForWakeWord()
         if (savedInstanceState == null) openRequest = conversationOf(intent)
         if (savedInstanceState == null) nudgeRequest = nudgeOf(intent)
@@ -315,6 +360,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        keepOverKeyguard()
         turnScreenOnForWakeWord()
         conversationOf(intent)?.let { openRequest = it }
         nudgeOf(intent)?.let { nudgeRequest = it }
@@ -336,6 +382,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         lastResumedAt = SystemClock.elapsedRealtime()
         resumeTick++
+        // A fresh screen: the next pause is the only thing that says who left it.
+        leftByUser = false
+        // Back over the lock screen too (v0.0.63): a resume after the display came back is exactly when the keyguard
+        // is in front of this window.
+        keepOverKeyguard()
         // Back from the system's "install unknown apps" screen: the downloaded update goes on by itself.
         AutoUpdater.onResume(this)
         // Settings "자동 업데이트": ask GitHub on every return to the front as well as at launch, so an update
@@ -344,11 +395,64 @@ class MainActivity : ComponentActivity() {
         AutoUpdater.start(this, AppGraph.http)
     }
 
+    override fun onPause() {
+        pausedAt = SystemClock.elapsedRealtime()
+        super.onPause()
+    }
+
+    /** The user left this screen themselves; a display going off is not that, and comes with no such hint. */
+    override fun onUserLeaveHint() {
+        leftByUser = true
+        super.onUserLeaveHint()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(displayScreens) }
+        super.onDestroy()
+    }
+
     override fun onStop() {
         AppGraph.uiVisible.value = false
         AppGraph.screenStopped()
         super.onStop()
     }
+
+    /**
+     * The display came back. When this screen was the one up (or a call is going) and the keyguard is in front of it,
+     * the window takes the flag again and — if the system did not already bring this screen back — the screen asks for
+     * itself, so the user sees Daisy rather than the lock screen. An unlocked phone, or one where another app was in
+     * front (the agent operating something, the user in another app), is never pulled forward.
+     */
+    private fun onDisplayComesBack() {
+        val comesBack = LockScreenFront.comesBackToDaisy(frontAtScreenOff, CallSession.state.value.active)
+        if (!LockScreenFront.reclaimsScreen(comesBack, keyguardLocked())) return
+        keepOverKeyguard()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        // A background start Android refuses is harmless here: the flag above already keeps this screen visible if the
+        // system brings it back by itself.
+        runCatching { startActivity(bringForwardIntent()) }
+    }
+
+    /** This screen again, in front, on the conversation (or the call) it was showing. */
+    private fun bringForwardIntent(): Intent =
+        Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
+
+    /**
+     * The window is allowed above the lock screen (v0.0.62) — asked again here (v0.0.63), through the activity's own
+     * call and the raw window flag: the platform reads the flag off the window, and on a Galaxy the request made once
+     * when the screen was created is not kept across the display going off.
+     */
+    @Suppress("DEPRECATION") // FLAG_SHOW_WHEN_LOCKED is what setShowWhenLocked sets; set directly for Samsung One UI.
+    private fun keepOverKeyguard() {
+        setShowWhenLocked(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+    }
+
+    /** Whether the phone is on its lock screen right now. */
+    private fun keyguardLocked(): Boolean =
+        getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
     // MainActivity is exported (the launcher); extras count only with our own signature (LaunchToken).
     /**

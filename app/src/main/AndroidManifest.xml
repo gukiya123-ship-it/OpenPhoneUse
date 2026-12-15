@@ -122,12 +122,17 @@
         android:allowBackup="false"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- v0.0.63 (the owner: "화면 껐다 켜면 그렇게 걸려"): the conversation is over the lock screen from the window's
+             first frame, not only from the request onCreate makes, so a display that goes off and comes back shows this
+             screen instead of the keyguard. Only this app's own screen: a step that operates another app still asks for
+             the unlock (AgentRunner, ScreenGate), and no lock PIN is ever read or typed. -->
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale"
             android:exported="true"
             android:theme="@style/Theme.PhoneUse"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustResize"
+            android:showWhenLocked="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -221,13 +226,15 @@
 
         <!-- The floating button's order sheet: a dimmed screen of the app's own over the app in front, with the
              keyboard up. Its own window, because typing in an overlay window does not behave like typing in an app. -->
+        <!-- The floating button's order sheet is the same conversation, so it is over the lock screen the same way. -->
         <activity
             android:name=".overlay.BubbleAskActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+            android:showWhenLocked="true" />
 
         <service
             android:name=".assist.StubRecognitionService"
@@ -246,12 +253,14 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The assistant's own sheet is a conversation too (v0.0.63: over the lock screen like the chat). -->
         <activity
             android:name=".assist.AssistVoiceActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:showWhenLocked="true" />
 
         <!-- Quick Settings: the voice tile and the latest-code tile (usually added from the panel's edit list). -->
         <service
@@ -418,14 +427,16 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_memory_info" />
         </receiver>
-        <!-- The widgets' compact ask / follow-up / remember sheet, over the home screen with the keyboard up. -->
+        <!-- The widgets' compact ask / follow-up / remember sheet, over the home screen with the keyboard up. A question
+             typed there is the same conversation, so v0.0.63 keeps it over the lock screen like the chat it becomes. -->
         <activity
             android:name=".widget.QuickAskActivity"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+            android:showWhenLocked="true" />
         <!-- The quick-actions tile editor; the launcher starts it when a grid is placed or reconfigured. It only
              edits the tiles' text. -->
         <activity

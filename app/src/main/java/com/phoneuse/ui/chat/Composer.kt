@@ -69,6 +69,11 @@ import com.phoneuse.ui.voice.rememberDraftVoiceInput
 fun Composer(
     conversationId: Long?,
     value: TextFieldValue,
+    /**
+     * Bumped when a send emptied the field (FieldSend): the text field is rebuilt as a fresh one, so a keyboard still
+     * holding half a syllable cannot put the sent words back (v0.0.63).
+     */
+    fieldEpoch: Int = 0,
     onValueChange: (TextFieldValue) -> Unit,
     onAppendSpeech: (String) -> Unit,
     placeholder: String,
@@ -185,6 +190,7 @@ fun Composer(
                             if (value.text.isEmpty()) {
                                 Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
                             }
+                            key(fieldEpoch) {
                             BasicTextField(
                                 value = value,
                                 onValueChange = onValueChange,
@@ -199,6 +205,7 @@ fun Composer(
                                 maxLines = 6,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             )
+                            }
                         }
                         // One tap wipes the whole draft, typed or recognized, without closing the keyboard.
                         if (value.text.isNotEmpty()) {

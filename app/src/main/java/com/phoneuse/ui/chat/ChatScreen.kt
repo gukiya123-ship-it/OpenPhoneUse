@@ -153,6 +153,10 @@ fun ChatScreen(
     var attachOpen by paneState::attachOpen
     val focus = remember { FocusRequester() }
     var focusRequest by remember { mutableStateOf(0) }
+    // v0.0.63: bumped every time a send emptied the field, so the text field itself is new. The keyboard can still
+    // hold half a Korean syllable when 보내기/추가/우선 is pressed; a rebuilt field has nothing to put the sent words
+    // back into (the owner: "작업 중 입력창 보내기 눌러도 글씨가 안 사라진다").
+    var fieldEpoch by remember { mutableStateOf(0) }
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) runCatching { focus.requestFocus() }
     }
@@ -186,21 +190,39 @@ fun ChatScreen(
         }
     }
 
+    /** The words left the field: it is emptied, rebuilt, and keeps the caret (and the keyboard) where they were. */
+    fun clearSent() {
+        onInput(FieldSend.CLEARED_FIELD)
+        fieldEpoch++
+        attachOpen = false
+        focusRequest++
+    }
+
     fun submit() {
         val t = input.text
         if (t.isBlank() && pending.isEmpty()) return
-        when {
-            vm.send(t) -> {
-                onInput(TextFieldValue(""))
-                attachOpen = false
-            }
-            pending.isNotEmpty() && (running || card != null) ->
+        // 사진·파일만 보내는 경우: 빈 글은 보낼 것이 없을 수도 있으니 러너의 답을 그대로 따른다.
+        if (t.isBlank()) {
+            if (vm.send("")) {
+                clearSent()
+            } else {
                 Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
-            // Text is only kept here when the run just ended, or when another chat's question is waiting to be answered.
-            anyCard != null && card == null ->
-                Toast.makeText(context, tr("A question is waiting in another chat — answer it there", "다른 대화에서 답을 기다리고 있어요. 그 대화에서 답해 주세요"), Toast.LENGTH_SHORT).show()
-            else ->
-                Toast.makeText(context, tr("Your instruction is still here. Try Send again.", "지시가 입력창에 남아 있어요. 다시 한 번 보내 주세요."), Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        // One rule for every commit button (FieldSend): the words are taken (the field empties now) or they stay.
+        when (FieldSend.commit(t) { vm.send(it) }) {
+            FieldSend.Outcome.CLEARED -> clearSent()
+            FieldSend.Outcome.EMPTY -> Unit
+            FieldSend.Outcome.KEPT -> when {
+                pending.isNotEmpty() && (running || card != null) ->
+                    Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
+                // Text is only kept here when the run just ended, or when another chat's question is waiting to be answered.
+                anyCard != null && card == null ->
+                    Toast.makeText(context, tr("A question is waiting in another chat — answer it there", "다른 대화에서 답을 기다리고 있어요. 그 대화에서 답해 주세요"), Toast.LENGTH_SHORT).show()
+                else ->
+                    Toast.makeText(context, tr("Your instruction is still here. Try Send again.", "지시가 입력창에 남아 있어요. 다시 한 번 보내 주세요."), Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -209,7 +231,12 @@ fun ChatScreen(
     fun priority() {
         val t = input.text
         if (t.isBlank()) return
-        if (vm.prioritize(t)) onInput(TextFieldValue("")) else submit()
+        when (FieldSend.commit(t) { vm.prioritize(it) }) {
+            FieldSend.Outcome.CLEARED -> clearSent()
+            FieldSend.Outcome.EMPTY -> Unit
+            // Nothing held it as an urgent task: it goes as an ordinary send (and empties there if it is taken).
+            FieldSend.Outcome.KEPT -> submit()
+        }
     }
 
     val progress = layout == ChatPaneLayout.PROGRESS
@@ -332,6 +359,7 @@ fun ChatScreen(
             Composer(
                 conversationId = current,
                 value = input,
+                fieldEpoch = fieldEpoch,
                 onValueChange = onInput,
                 onAppendSpeech = onAppendSpeech,
                 placeholder = when {

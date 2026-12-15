@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -216,6 +217,10 @@ fun DockContent(
 
     var wantKeyboard by remember { mutableStateOf(false) }
     var sendRefused by remember(draft.text) { mutableStateOf(false) }
+    // v0.0.63: bumped whenever a send emptied the field, so the text field is a fresh node. The keyboard can still
+    // hold half a Korean syllable when 보내기 is pressed; a rebuilt field has nothing to put the sent words back into
+    // (the owner: "작업 중 입력창 보내기 눌러도 글씨가 안 사라진다").
+    var fieldEpoch by remember { mutableStateOf(0) }
     // While the agent operates the phone the dock is a one-line bar; a tap opens the full panel.
     var opened by rememberSaveable { mutableStateOf(false) }
     // Opened from the bar's 지시 button: the field takes the keyboard at once, so an instruction needs no extra tap.
@@ -254,26 +259,35 @@ fun DockContent(
     }
 
     // Text typed while a question card is open answers that card (with its id); otherwise it steers.
+    // The field is emptied here, by the dock itself, the moment the words are taken: the run may be folding the dock
+    // away, the draft may have moved to a conversation the panel only joined, and neither may leave the words behind.
     fun send() {
         if (draft.text.isBlank()) return
-        if (!onSubmit(state.card)) {
-            sendRefused = true
+        val outcome = com.phoneuse.ui.chat.FieldSend.commit(draft.text) { onSubmit(state.card) }
+        if (!com.phoneuse.ui.chat.FieldSend.empties(outcome)) {
+            sendRefused = outcome == com.phoneuse.ui.chat.FieldSend.Outcome.KEPT
             return
         }
         sendRefused = false
+        onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
+        fieldEpoch++
         focusManager.clearFocus()
         // A paused run goes on with it: the dock folds back to its one line over the app's screen.
         if (state.paused) opened = false
     }
 
     // 우선: the words go in front of the run instead of into it; the run is held where it stands and comes back.
+    // The same emptying as 보내기 (v0.0.63: this path used to leave the words in the field).
     fun priority() {
         if (state.card != null || draft.text.isBlank()) return
-        if (!onPriority(draft.text)) {
-            sendRefused = true
+        val outcome = com.phoneuse.ui.chat.FieldSend.commit(draft.text) { onPriority(it) }
+        if (!com.phoneuse.ui.chat.FieldSend.empties(outcome)) {
+            sendRefused = outcome == com.phoneuse.ui.chat.FieldSend.Outcome.KEPT
             return
         }
         sendRefused = false
+        onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
+        fieldEpoch++
         focusManager.clearFocus()
     }
 
@@ -339,6 +353,7 @@ fun DockContent(
             )
             pausedBar -> PausedBar(
                 draft = draft,
+                fieldEpoch = fieldEpoch,
                 onDraftChange = onDraftChange,
                 onSend = { send() },
                 onFocus = { focused ->
@@ -365,6 +380,7 @@ fun DockContent(
                 state = state,
                 card = card,
                 draft = draft,
+                fieldEpoch = fieldEpoch,
                 onDraftChange = onDraftChange,
                 onStop = onStop,
                 onCardResult = onCardResult,
@@ -457,6 +473,8 @@ private fun WorkCard(
     state: AgentUiState,
     card: DockCard?,
     draft: TextFieldValue,
+    /** Bumped when a send emptied the field: the field is rebuilt, so no pending syllable comes back (v0.0.63). */
+    fieldEpoch: Int,
     onDraftChange: (TextFieldValue) -> Unit,
     onStop: () -> Unit,
     onCardResult: (id: Long, result: String) -> Unit,
@@ -495,6 +513,7 @@ private fun WorkCard(
         val input: @Composable (String, Boolean) -> Unit = { placeholder, stopInPill ->
             InputPill(
                 draft = draft,
+                fieldEpoch = fieldEpoch,
                 onText = onDraftChange,
                 placeholder = placeholder,
                 stopInPill = stopInPill,
@@ -817,6 +836,8 @@ private fun InstructChip(onClick: () -> Unit) {
 @Composable
 private fun PausedBar(
     draft: TextFieldValue,
+    /** Bumped when a send emptied the field: the field is rebuilt, so no pending syllable comes back (v0.0.63). */
+    fieldEpoch: Int,
     onDraftChange: (TextFieldValue) -> Unit,
     onSend: () -> Unit,
     onFocus: (Boolean) -> Unit,
@@ -889,6 +910,7 @@ private fun PausedBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    key(fieldEpoch) {
                     BasicTextField(
                         value = draft,
                         onValueChange = onDraftChange,
@@ -906,6 +928,7 @@ private fun PausedBar(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSend() }),
                     )
+                    }
                 }
                 ClearInputButton(
                     enabled = draft.text.isNotEmpty(),
@@ -992,6 +1015,8 @@ private fun LogLines(state: AgentUiState) {
 @Composable
 private fun InputPill(
     draft: TextFieldValue,
+    /** Bumped when a send emptied the field: the field is rebuilt, so no pending syllable comes back (v0.0.63). */
+    fieldEpoch: Int,
     onText: (TextFieldValue) -> Unit,
     placeholder: String,
     stopInPill: Boolean,
@@ -1040,6 +1065,7 @@ private fun InputPill(
                 if (text.isEmpty()) {
                     Text(placeholder, fontSize = 15.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                key(fieldEpoch) {
                 BasicTextField(
                     value = draft,
                     onValueChange = onText,
@@ -1059,6 +1085,7 @@ private fun InputPill(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { onSend() }),
                 )
+                }
             }
             // The × clears the whole draft — typed or dictated — and keeps the field and the keyboard where they are.
             ClearInputButton(
