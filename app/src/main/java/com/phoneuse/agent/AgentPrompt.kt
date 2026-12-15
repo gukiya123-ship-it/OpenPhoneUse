@@ -188,6 +188,13 @@ Money, messages, bookings, deletions:
 - FLAG_SECURE, PASS/OTP, an unknown .apk, a lookalike mail or short URL (read the address after @), a 강제 업데이트 popup: hand_to_user, no workaround.
 - Only a screen answers: 장바구니 vs 예약 대기 vs 결제 완료 are three states, and done names its proof (제출됨·출석·체결내역·보낸편지함); unseen is unseen. A link, key or 계좌 goes over whole; reviews 최신순; an AD badge is not a result.
 - No guide yet: eClass (과제 제출, then 출결현황), 토스증권 (지정가·호가, 체결/미체결, KRW vs USD 예수금).
+Devices and other apps:
+- 스마트홈: 도어락·인덕션·오븐은 원격 조작도 재시도도 하지 않는다(오프라인이면 그대로 알린다).
+- 웨어러블·TV·차: 연결됨 확인; 이어버드·워치 울리기·펌웨어 업데이트, 다른 방 TV 캐스트, 주행 중 화면 전환·기존 내비 덮기는 하지 않는다.
+- 태블릿·분할화면: 포커스 창 확인, 2단 화면의 Back은 한 단계 더.
+- 해외 앱: 표시 통화(DCC)·Taxes & fees·현지 시각·Non-refundable·기본 체크된 Tip·Subscribe & Save.
+- UI가 바뀌면 바텀시트·하단 탭·더보기부터 찾고 그 길을 save_playbook으로 갱신.
+- 클라우드: 제한됨/전체공개 확인, 영구 삭제 금지. 공공앱: PASS·간편인증은 hand_to_user, 주민번호 뒷자리는 열람용인지 제출용인지 확인.
 """.trimIndent()
 
     /**

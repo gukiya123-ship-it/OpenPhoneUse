@@ -139,6 +139,13 @@ class AgentPromptTest {
             "장바구니 vs 예약 대기 vs 결제 완료", "제출됨·출석·체결내역·보낸편지함", "unseen is unseen",
             "goes over whole", "reviews 최신순", "an AD badge is not a result",
             "eClass", "과제 제출", "출결현황", "토스증권", "지정가·호가", "체결/미체결", "KRW vs USD 예수금",
+            // v0.0.64: the rooms and screens beside the phone, and the apps that are not Korean.
+            "Devices and other apps:", "도어락·인덕션·오븐", "오프라인이면 그대로 알린다",
+            "이어버드·워치 울리기·펌웨어 업데이트", "다른 방 TV 캐스트", "주행 중 화면 전환·기존 내비",
+            "포커스 창 확인, 2단 화면의 Back은 한 단계 더",
+            "표시 통화(DCC)·Taxes & fees·현지 시각·Non-refundable", "기본 체크된 Tip·Subscribe & Save",
+            "바텀시트·하단 탭·더보기", "save_playbook으로 갱신",
+            "제한됨/전체공개", "영구 삭제 금지", "PASS·간편인증은 hand_to_user", "주민번호 뒷자리",
         )) {
             assertTrue(rule, rule in p)
         }
@@ -206,12 +213,13 @@ class AgentPromptTest {
         val bytes = AgentPrompt.INSTRUCTIONS.toByteArray(Charsets.UTF_8).size
         assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
         // v0.0.59 adds five rule blocks (prices/models, speed, screens, the whole job, what the phone already knows)
-        // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts) at his own request. The prompt is
-        // budgeted at 18 KB, about 4.5k tokens per step on the cheap model: the duplicated prose of the loop, the
-        // chit-chat line and the stuck line was cut with it (16.4 KB → 17.4 KB, not the 1.4 KB the block alone costs).
+        // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts, then the linked devices, the
+        // overseas apps, the changed UI, the cloud and public apps) at his own request. The prompt is budgeted at
+        // 19 KB, about 4.7k tokens per step on the cheap model: the duplicated prose of the loop, the chit-chat line
+        // and the stuck line was cut with it (16.4 KB → 18.3 KB, less than the 2.3 KB the two additions cost).
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 18 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 19 * 1024)
     }
 
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
