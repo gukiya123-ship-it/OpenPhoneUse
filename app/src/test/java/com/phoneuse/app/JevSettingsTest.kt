@@ -3,7 +3,6 @@ package com.phoneuse.app
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.toMutablePreferences
 import com.phoneuse.memory.MemoryRanker
 import com.phoneuse.memory.MemorySecrets
 import com.phoneuse.security.SecretBox
