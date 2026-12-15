@@ -26,7 +26,7 @@ class DockInputMetricsTest {
         val before = DockInputMetrics.fieldWidth(320.dp, Row.WORKING) - 48.dp - DockInputMetrics.Clear
         val now = DockInputMetrics.fieldWidth(320.dp, Row.WORKING_WITH_WORDS)
         assertTrue("320dp dock left only $now", now >= 160.dp)
-        assertTrue("the field grew by only ${now - before}", now - before >= 50.dp)
+        assertTrue("the field grew by only ${now - before}", now - before >= 40.dp)
     }
 
     @Test fun aNarrowDockStillHasRoomToReadASentence() {

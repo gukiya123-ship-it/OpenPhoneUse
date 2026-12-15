@@ -60,10 +60,15 @@ class ComposerMetricsTest {
     @Test fun theClearButtonIsOnTheRowWheneverThereAreWords() {
         listOf(State.TYPING, State.RUNNING_WITH_WORDS).forEach { state ->
             val buttons = ComposerMetrics.buttons(state)
+            // + · × · 🎤 · send: four items, and the × is one of the two icon-sized ones.
             assertEquals("$state draws ${buttons.size} buttons", 4, buttons.size)
-            assertTrue("$state has no room for the ×", buttons.count { it == ComposerMetrics.IconButton } == 2)
+            assertEquals(
+                ComposerMetrics.AttachButton + ComposerMetrics.IconButton * 2 + ComposerMetrics.CommitButton,
+                buttons.fold(0.dp) { sum, b -> sum + b },
+            )
         }
         // Nothing typed: the × is not drawn, and the field has that width back.
+        assertEquals(3, ComposerMetrics.buttons(State.IDLE).size)
         assertTrue(
             ComposerMetrics.fieldWidth(360.dp, State.IDLE) > ComposerMetrics.fieldWidth(360.dp, State.TYPING),
         )
