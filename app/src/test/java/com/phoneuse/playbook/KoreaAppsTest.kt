@@ -61,6 +61,32 @@ class KoreaAppsTest {
         }
     }
 
+    @Test fun theFieldDetailOfEachAppReachedItsGuide() {
+        // v0.0.66: the app-side half of the same lesson — the half second before the tap, and the hand-off out of the
+        // app — rides in that app's guide, which is sent only while the app is on screen, not in every step's prompt.
+        val expected = mapOf(
+            "com.kakao.talk" to listOf("상단 제목과 인원수가 뜬 뒤", "제한된 액세스", "말풍선이 뜬 것까지"),
+            "com.coupang.mobile" to listOf("와우 가입하고 할인 구매", "시트 안쪽을 밀어야", "2~5영업일", "주문내역`을 `↻"),
+            "com.sampleapp" to listOf("스켈레톤이 2초", "필수 옵션이 비면", "050 안심번호", "라이더 칸"),
+            "com.starbucks.co" to listOf("현위치 거리 정렬이 1~2초", "대기 ○잔", "`준비 중`으로 넘어가면"),
+            "co.kr.catchtable.android.catchtable_app" to listOf("준비 중`으로 보일 수 있으니", "취소 및 환불 규정", "바꿀 시간대가 비었는지"),
+            "com.musinsa.store" to listOf("실측표·후기가 1~2초", "왕복 택배비"),
+            "com.towneers.www" to listOf("거래 가능만 보기", "외부 URL·카톡 이동 유도"),
+            "com.nhn.android.nmap" to listOf("라스트오더·브레이크타임", "AD`가 0.5초"),
+            "com.kakao.taxi" to listOf("번호판 4자리", "취소 완료`를 본 뒤"),
+            "com.korail.talk" to listOf("서대전", "승차권 확인", "캘린더의 출발 알림"),
+            "com.oliveyoung" to listOf("오늘드림", "준비 완료` 알림 뒤"),
+            "viva.republica.toss" to listOf("추천 은행 칩", "작은 회색 줄", "연타하지 않는다"),
+            "com.google.android.youtube" to listOf("2연속", "정기결제"),
+            "com.everytime.v2" to listOf("익명"),
+            "com.croquis.zigzag" to listOf("0.5초 늦게"),
+        )
+        for ((pkg, phrases) in expected) {
+            val note = KoreaApps.note(pkg)!!
+            for (phrase in phrases) assertTrue("$pkg: $phrase", phrase in note)
+        }
+    }
+
     @Test fun aRequestFindsItsAppByName() {
         assertEquals("com.kakao.talk", KoreaApps.byName("카카오톡에서 엄마한테 보내줘")?.packageName)
         assertEquals("com.coupang.mobile", KoreaApps.byName("쿠팡에서 무선 이어폰 최저가")?.packageName)

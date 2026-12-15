@@ -18,7 +18,7 @@ import java.io.File
  */
 object KoreaAppPlaybooks {
     /** Bumped when a built-in guide changes in a way worth re-seeding for existing installs. */
-    const val SEED_VERSION = 2
+    const val SEED_VERSION = 3
 
     /** The marker file's name, under `playbooks/`. */
     const val MARKER = ".korea-apps-seed"

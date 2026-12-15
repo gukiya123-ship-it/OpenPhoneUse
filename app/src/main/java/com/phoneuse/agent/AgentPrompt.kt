@@ -210,6 +210,44 @@ Devices and other apps:
 """.trimIndent()
 
     /**
+     * The hand-off between apps (v0.0.66): a task that spans two apps breaks where one ends and the other begins — a
+     * number that arrives late, a state that is not what its label says, a receipt left in the wrong app. One line per
+     * flow, fixed text so the prompt cache still hits.
+     */
+    val FLOW_RULES: String = """
+Flows that cross apps (the hand-off breaks, not the screen):
+- eClass: 최종본은 `Download`의 수정 시각·용량으로(구버전·`(1)` 혼입); `파일명·용량·×` 뒤 제출; 마감 직전엔 미리 내고 새로고침해 `제출됨+파일명`, 그 뒤 캘린더·재제출 코멘트.
+- 병원→실비: 지도 도착을 예약 15분 전으로; 약국 `약제비 계산서`까지 사진, OCR이 읽은 금액을 영수증과 대조; `접수`는 `지급 완료`가 아니다.
+- 은행: 예금주가 한 글자라도 다르면 멈춘다; 한도 초과는 재시도 대신 분산; OTP로 딴 앱 갔다 오면 복귀 뒤 `거래내역`부터(이중송금 금지); 완료 화면 저장·회신.
+- 정부24: PDF를 원하면 수령 방식을 `PDF 저장`으로(지갑 기본값은 첨부 불가); `선택발급`을 펼쳐 뒷자리·주소; `인증 완료` 클릭, `처리중`은 5초 뒤 새로고침; 암호 PDF 확인.
+- 구독: 즉시 해지해도 기간을 쓰는지 보고 아니면 1~2일 전 알림; 가입한 계정·결제경로로 해지; 큰 `유지`를 지나 `해지 계속`·사유; `○일 만료·다음 결제 없음`·확인 메일.
+- 해외 예약: 결제 직전 `Total`(세금·리조트피); 여권 스펠링·만료 6개월; DCC는 현지 통화(원화는 거절); 취소 마감은 KST로 캘린더에.
+- 택배: `송장 등록`과 `집화`는 다르고 앱 `배송완료`와 기숙사 택배함 문자는 따로; 반품은 사유별 차감·회수지(309관)·방문 회수 vs 편의점(`예약`≠`접수`).
+- 스터디룸: 동반자 학번은 `추가`까지 눌러야 신청 버튼이 열린다; 시작 15분 내 입실 인증; 옮길 땐 빈 시간 선확인→새 예약→기존 취소; 네이버 캘린더에 색·4~5글자.
+- 스캔→제출: 어두운 바닥·반사·손가락을 피해 찍고 모서리 보정; 제출처 용량(10~20MB)·형식(PDF/JPG) 보고 압축; 뷰어로 회전·선명도; `제출됨·접수번호`까지.
+- 메일: 첨부는 `(1)`·수정 시각으로 최신본; 저장 스피너가 끝난 뒤 첨부; `답장` vs `전체 답장`(CC); 보낸편지함에서 첨부 확인.
+- 토스증권: 환전 뒤 `주문 가능 달러`로 수량; 세션 전환에 미체결 만료; 얇은 호가는 지정가; `주문 접수`와 `체결`은 다르다.
+- 카톡 선물·유심: `물품교환권`은 차액 미환불, 만료 전 연장·만료 후 90% 환불; 번호이동 뒤 PASS 재등록, 해외 eSIM은 데이터만 끄고 회선은 켜 둔다(OTP).
+""".trimIndent()
+
+    /**
+     * The half second before the tap (v0.0.66): numbers that recalculate, lists that fill, a keyboard that covers the
+     * button, and the apps that have no guide of their own. Fixed text, so the prompt cache still hits.
+     */
+    val FIELD_RULES: String = """
+The half second before the tap (숫자·목록·키보드는 늦게 온다):
+- 바뀌는 숫자는 바뀐 걸 보고 누른다: 장바구니 총액 0.5~1초, 쿠폰·적립금 뒤 결제액, 반품 사유 뒤 차감액, 계좌 뒤 추천 은행 칩.
+- 목록·시트는 스켈레톤이 사라진 뒤: 가게 메뉴 2초, `AD`·광고 줄이 끼어들며 줄이 밀리고, 옵션 바텀시트는 시트 안쪽을 민다.
+- 키보드가 하단 버튼을 덮으면 `Back` 한 번으로 접고 총액을 본다; 시계 휠은 12를 넘기면 오전·오후가 뒤집히고, 캘린더 `01:59`는 종료 날짜를 본다.
+- OTP·문자는 3~10초 늦고 스팸함으로; 지문·PASS 시트는 0.5~1초 늦게 올라오니 기다렸다 hand_to_user; `FLAG_SECURE`가 검게 바뀌면 터치 0회.
+- 잠금 해제·화면 켜짐 뒤 1.5초는 누르지 않는다; 화면이 꺼지면 금융·예매 앱이 리셋되니 복귀 뒤 `내역`부터.
+- 사진·파일: `제한된 액세스`면 `모두 허용`; 방금 받은 파일은 `최근` 인덱싱이 늦으니 `Download` 폴더로; `0B`·`.crdownload`·`(1)`은 시각·용량으로.
+- 순번·대기: 병원 `조기 마감` 1초, `내 앞 ○명` 2~3초, 캐치테이블 `내 앞 ○팀`은 새로고침, `준비 중`이면 재진입, 환불 규정 `▾`, 변경은 빈 슬롯 선확인.
+- 통신사·건강보험: 데이터는 `↻` 뒤 기준 시각까지, 부가서비스 `0원`은 상세의 유료 전환일, 서류 썸네일 스피너 뒤 `다음`, 상세 상단 `보완 요청` 배너.
+- 유튜브 `건너뛰기` 뒤 2연속 광고(그 자리 `사이트 방문` 금지), 프리미엄 해지는 Play `정기결제`; 에타 댓글 `익명`; 인스타·스레드는 로딩 뒤 버튼이 밀린다.
+""".trimIndent()
+
+    /**
      * The whole request, once (v0.0.59): a message can hold several jobs, and none of them is left for later. The tools
      * he already has are combined without asking, and the report is the numbers.
      */
@@ -274,6 +312,9 @@ What this phone already knows (use it, don't ask):
         append("\n\n").append(SPEED_RULES)
         append("\n\n").append(SCREEN_RULES)
         append("\n\n").append(SAFETY_RULES)
+        // v0.0.66: the hand-off between apps, then the half second before the tap. Both are fixed text.
+        append("\n\n").append(FLOW_RULES)
+        append("\n\n").append(FIELD_RULES)
         append("\n\n").append(WHOLE_JOB_RULES)
         append("\n\n").append(LEVERAGE_RULES)
         // His own rules come last and win where they differ: he wrote them about himself, for this phone.

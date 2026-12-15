@@ -216,11 +216,14 @@ class AgentPromptTest {
         // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts, then the linked devices, the
         // overseas apps, the changed UI, the cloud and public apps) at his own request. v0.0.65 adds the second round
         // of edge cases (the accidental-consent block and the screens that fight back: infinite scroll, wheel pickers,
-        // in-app WebViews, toasts, autocomplete). The prompt is budgeted at 20 KB, about 5k tokens per step on the
-        // cheap model, and the blocks are fixed text so the prompt cache still hits.
+        // in-app WebViews, toasts, autocomplete). v0.0.66 adds the hand-off between apps (23 flows) and the half
+        // second before the tap (numbers that recalculate, keyboards, OTP, the apps with no guide of their own). The
+        // prompt is budgeted at 24 KB, about 6k tokens per step on the cheap model, and every block is fixed text so
+        // the prompt cache still hits. The per-app detail of the same lesson rides in the app guides instead, which
+        // are sent only while that app is on screen.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 20 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 24 * 1024)
     }
 
     @Test
@@ -255,7 +258,57 @@ class AgentPromptTest {
         assertEquals(1, whole.split("Before the tap, and what it must not buy:").size - 1)
         assertEquals(1, whole.split("Screens that fight back").size - 1)
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 20 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 24 * 1024)
+    }
+
+    @Test
+    fun theCrossAppFlowsAndTheHalfSecondAreBuiltIn() {
+        // v0.0.66: the flows that span two apps (eClass, 실비, 은행, 정부24, 구독, 해외, 택배, 스터디룸, 스캔, 메일,
+        // 토스증권, 선물·유심) and the field detail of the tap that lands half a second early. Each is one line of the
+        // fixed prompt, so the cache still hits and the 24 KB budget holds.
+        val p = AgentPrompt.FLOW_RULES
+        for (rule in listOf(
+            "Flows that cross apps (the hand-off breaks, not the screen):",
+            "eClass", "수정 시각·용량", "`제출됨+파일명`",
+            "병원→실비", "예약 15분 전", "`약제비 계산서`", "OCR", "`지급 완료`",
+            "은행", "예금주가 한 글자라도 다르면 멈춘다", "이중송금 금지", "`거래내역`부터",
+            "정부24", "`PDF 저장`", "`선택발급`", "`처리중`은 5초 뒤 새로고침",
+            "구독", "`해지 계속`", "`○일 만료·다음 결제 없음`",
+            "해외 예약", "`Total`", "여권 스펠링·만료 6개월", "DCC는 현지 통화", "KST",
+            "택배", "`송장 등록`과 `집화`", "기숙사 택배함", "회수지(309관)", "`예약`≠`접수`",
+            "스터디룸", "`추가`까지 눌러야", "시작 15분 내 입실 인증", "빈 시간 선확인",
+            "스캔→제출", "제출처 용량(10~20MB)", "`제출됨·접수번호`",
+            "메일", "`(1)`·수정 시각", "`답장` vs `전체 답장`", "보낸편지함",
+            "토스증권", "`주문 가능 달러`", "`주문 접수`와 `체결`은 다르다",
+            "카톡 선물·유심", "`물품교환권`은 차액 미환불", "PASS 재등록",
+        )) {
+            assertTrue(rule, rule in p)
+        }
+        val f = AgentPrompt.FIELD_RULES
+        for (rule in listOf(
+            "The half second before the tap (숫자·목록·키보드는 늦게 온다):",
+            "장바구니 총액 0.5~1초", "추천 은행 칩",
+            "스켈레톤이 사라진 뒤", "시트 안쪽을 민다",
+            "키보드가 하단 버튼을 덮으면", "시계 휠은 12를 넘기면 오전·오후가 뒤집히고",
+            "OTP·문자는 3~10초", "스팸함", "`FLAG_SECURE`가 검게 바뀌면 터치 0회",
+            "잠금 해제·화면 켜짐 뒤 1.5초", "금융·예매 앱이 리셋",
+            "`제한된 액세스`", "`0B`·`.crdownload`·`(1)`",
+            "`내 앞 ○팀`", "`보완 요청` 배너",
+            "`건너뛰기` 뒤 2연속 광고", "Play `정기결제`", "에타 댓글 `익명`",
+        )) {
+            assertTrue(rule, rule in f)
+        }
+        // Both ride in every run once, and the budget still holds with a memory block on top.
+        val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
+        assertTrue(p in whole)
+        assertTrue(f in whole)
+        assertEquals(1, whole.split("Flows that cross apps").size - 1)
+        assertEquals(1, whole.split("The half second before the tap").size - 1)
+        // The flow block comes before the field block, so the reading order is: what to spend, what to keep, then
+        // the timing.
+        assertTrue(whole.indexOf(p) < whole.indexOf(f))
+        val bytes = whole.toByteArray(Charsets.UTF_8).size
+        assertTrue("prompt is $bytes bytes", bytes <= 24 * 1024)
     }
 
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
@@ -263,7 +316,8 @@ class AgentPromptTest {
         val prompt = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         for (block in listOf(
             AgentPrompt.PRICE_RULES, AgentPrompt.SPEED_RULES, AgentPrompt.SCREEN_RULES,
-            AgentPrompt.SAFETY_RULES, AgentPrompt.WHOLE_JOB_RULES, AgentPrompt.LEVERAGE_RULES,
+            AgentPrompt.SAFETY_RULES, AgentPrompt.FLOW_RULES, AgentPrompt.FIELD_RULES,
+            AgentPrompt.WHOLE_JOB_RULES, AgentPrompt.LEVERAGE_RULES,
         )) {
             assertTrue(block.lines().first(), block in prompt)
         }

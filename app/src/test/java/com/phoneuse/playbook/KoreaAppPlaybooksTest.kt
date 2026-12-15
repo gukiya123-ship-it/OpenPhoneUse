@@ -92,6 +92,24 @@ class KoreaAppPlaybooksTest {
         assertEquals("1. 내가 녹화한 주문", PlaybookStore.of(dir).forPackage("com.coupang.mobile")!!.body)
     }
 
+    @Test fun theOlderSeedIsRefreshedToTheFieldDetail() {
+        // v0.0.66 raises the seed to 3, so a phone that already carries the v0.0.65 seed (2) gets the new guide text
+        // on the next launch — while a recorded routine and a guide the model wrote stay as they are.
+        assertEquals(3, KoreaAppPlaybooks.SEED_VERSION)
+        val dir = root()
+        assertTrue(PlaybookStore.of(dir).save(Playbook("쿠팡", "com.coupang.mobile", KoreaApp.BUILTIN_VERSION, "1. v0.0.65 안내")).isSuccess)
+        assertTrue(PlaybookStore.of(dir).save(Playbook("당근", "com.towneers.www", "26.1.0", "1. 내가 녹화한 거래")).isSuccess)
+        File(File(dir, "playbooks"), KoreaAppPlaybooks.MARKER).writeText("2")
+
+        assertTrue(KoreaAppPlaybooks.seed(PlaybookStore.of(dir), dir) >= 1)
+
+        assertEquals("3", File(File(dir, "playbooks"), KoreaAppPlaybooks.MARKER).readText().trim())
+        val coupang = PlaybookStore.of(dir).forPackage("com.coupang.mobile")!!
+        assertNotEquals("1. v0.0.65 안내", coupang.body)
+        assertTrue(coupang.body.contains("와우 가입하고 할인 구매"))
+        assertEquals("1. 내가 녹화한 거래", PlaybookStore.of(dir).forPackage("com.towneers.www")!!.body)
+    }
+
     @Test fun theRegistryNoteNeedsNoStore() {
         val note = KoreaAppPlaybooks.note("com.towneers.www")!!
         assertTrue(note.startsWith("[한국 앱 · com.towneers.www]"))
