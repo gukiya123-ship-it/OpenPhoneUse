@@ -37,20 +37,17 @@ object DockInputMetrics {
 
     /** Which row an input is drawing; it decides what sits beside the field. */
     enum class Row {
-        /** Working, nothing typed: 🎤 and send. */
+        /** The working card's pill: ×, 🎤 and send — the same whether or not words are typed, so the field's width
+         * never jumps when the first letter goes in. */
         WORKING,
 
-        /** Working with words typed: the × joins them, and 우선 has moved to its own line. */
-        WORKING_WITH_WORDS,
-
-        /** The paused bar: ×, 🎤 and send. */
+        /** The paused bar: ×, 🎤 and send, one size down. */
         PAUSED,
     }
 
     /** The buttons beside the field, in the order they are drawn. [Clear] is always among them. */
     fun buttons(row: Row): List<Dp> = when (row) {
-        Row.WORKING -> listOf(PillMic, PillCommit)
-        Row.WORKING_WITH_WORDS -> listOf(Clear, PillMic, PillCommit)
+        Row.WORKING -> listOf(Clear, PillMic, PillCommit)
         Row.PAUSED -> listOf(Clear, BarMic, BarCommit)
     }
 
