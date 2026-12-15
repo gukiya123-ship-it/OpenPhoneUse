@@ -2,6 +2,13 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.61] - 2026-12-15
+
+- **다시 엠버로 돌아왔어요.** v0.0.60에서 `muse-ember-1.1`이 서버에서 사라진 줄 알고 Gemini로 옮겼는데, CheaperInference의 **`muse-ember-1.1`이 다시 살아났어요**(1.2~2.3초, 비전까지 그대로, 무료). 반대로 Gemini 무료 키는 할당량이 차서 `HTTP 429`가 나요. 그래서 기본을 **CheaperInference · `muse-ember-1.1`**로 되돌렸어요.
+- **업데이트하면 알아서 돌아와요.** v0.0.60이 Gemini · `gemini-3-flash-preview`로 옮겨 놓은 폰은 이번 업데이트에서 한 번만 원래대로 돌아와요. Gemini에서 **직접 고른 모델**(다른 모델 id나 목록에서 자동으로 잡힌 최신 모델)은 건드리지 않아요.
+- **비상 백업도 다시 숨 쉬어요.** CheaperInference가 두 번 연속 실패할 때 쓰는 Gemini 백업 모델을 `gemini-3.5-flash-lite`로 바꿨어요. v0.0.60의 `gemini-3-flash-preview`는 할당량 초과(`HTTP 429`)로 백업까지 같이 막혔는데, 이 모델은 같은 키로 **0.53초**에 답해요.
+- 단위 테스트: 새로 깔면 CheaperInference · `muse-ember-1.1`인지, v0.0.60이 옮긴 폰이 한 번만 돌아오는지(직접 고른 Gemini 모델은 그대로인지), 비상 백업이 `gemini-3.5-flash-lite`를 묻는지 고정했어요.
+
 ## [0.0.60] - 2026-12-15
 
 - **비상 백업이 다시 살아났어요.** CheaperInference가 두 번 연속 실패하면 Gemini 키로 그 스텝을 마저 끝내는 비상 백업이, v0.0.59에서는 **고른 모델 이름을 그대로 Google에 보내서** 같이 죽었어요 — `모델 호출 실패: models/muse-ember-1.1 is not found for API version v1main, or is not supported for generateContent`. 이제 백업은 **Gemini 자기 모델**을 물어봐요. `muse-ember-1.1`을 고른 실행이 끊겨도 백업이 대신 끝내요.

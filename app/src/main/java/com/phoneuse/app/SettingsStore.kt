@@ -807,30 +807,35 @@ class SettingsStore internal constructor(
 
     /**
      * The moves an update makes to a model a phone already saved, in the one order that is safe: the 0.0.51 revert
-     * first, so a phone that never chose its starting model is on `muse-ember-1.1` when the v0.0.60 move looks at it.
-     * Both the provider and the model are read through this, whichever the app reads first.
+     * first, so a phone that never chose its starting model is on `muse-ember-1.1` when the v0.0.61 return looks at
+     * it. Both the provider and the model are read through this, whichever the app reads first.
      */
     private suspend fun migrateSavedModel() {
         migrateStartingModel()
         migrateBackToStartingModel()
-        migrateOffTheRetiredMuse()
+        migrateBackToTheFreeModel()
     }
 
     /**
-     * v0.0.60: CheaperInference's free starting model `muse-ember-1.1` was retired, so a phone still pointing at it
-     * moves to the Gemini lane once — the key this build is seeded with, and the model it starts on. A phone whose
-     * compatible server holds a model of the owner's own (a paid pick) stays where it is, and the move is made only
-     * once: a later return to CheaperInference with a model he picked is never touched.
+     * v0.0.61 undoes v0.0.60's move off CheaperInference's free `muse-ember-1.1`: the server answers it again in
+     * about two seconds, while the Gemini free quota that replaced it ran out ([ModelProviders.GEMINI_DEFAULT] is
+     * the id that still answers). So a phone v0.0.60 put on Gemini's `gemini-3-flash-preview` — a model nobody chose:
+     * either the move wrote it or the phone never picked one — goes back to the default server and the free model
+     * once. A model the owner picked on Gemini himself is left where he put it, and the move is made only once, so a
+     * later return to Gemini with a model of his own is never touched.
      */
-    private suspend fun migrateOffTheRetiredMuse() {
-        if (store.data.first()[MIGRATED_OFF_MUSE] == true) return
+    private suspend fun migrateBackToTheFreeModel() {
+        if (store.data.first()[MOVED_BACK_TO_MUSE] == true) return
         store.edit { prefs ->
             val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
-            if (mode == AuthMode.COMPATIBLE && ModelProviders.chosenModel(prefs, AuthMode.COMPATIBLE) == RETIRED_MUSE) {
-                prefs[AUTH_MODE] = AuthMode.GEMINI.name
-                prefs[ModelProviders.modelPref(AuthMode.GEMINI)] = ModelProviders.GEMINI_DEFAULT
+            val picked = prefs[ModelProviders.modelPref(AuthMode.GEMINI)]?.takeIf { it.isNotBlank() }
+            // A newer model the provider's own list selected for him (ModelUpgrade) is a pick of his too.
+            val upgraded = prefs[ModelProviders.autoPref(AuthMode.GEMINI)]?.takeIf { it.isNotBlank() }
+            if (mode == AuthMode.GEMINI && upgraded == null && (picked == null || picked == PREVIOUS_GEMINI_DEFAULT)) {
+                prefs[AUTH_MODE] = AuthMode.COMPATIBLE.name
+                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.DEFAULT_MODEL
             }
-            prefs[MIGRATED_OFF_MUSE] = true
+            prefs[MOVED_BACK_TO_MUSE] = true
         }
     }
 
@@ -881,14 +886,14 @@ class SettingsStore internal constructor(
         const val DEFAULT_MODEL = "gpt-6.1-terra"
 
         /**
-         * A new install talks to Gemini (v0.0.60): `gemini-3-flash-preview` answers a step in about a second on the key
-         * this build is seeded with, where CheaperInference's free `muse-ember-1.1` was retired. A saved choice always
-         * wins over this.
+         * A new install talks to CheaperInference again (v0.0.61): its free `muse-ember-1.1` answers a step from about
+         * two seconds, where the Gemini lane v0.0.60 moved to ran into its free quota (`HTTP 429`). A saved choice
+         * always wins over this.
          */
-        val DEFAULT_AUTH_MODE: AuthMode = AuthMode.GEMINI
+        val DEFAULT_AUTH_MODE: AuthMode = AuthMode.COMPATIBLE
 
-        /** The free CheaperInference model every build before 0.0.60 started on; retired at the server (v0.0.60). */
-        const val RETIRED_MUSE = "muse-ember-1.1"
+        /** The Gemini model v0.0.60 moved every phone onto; v0.0.61 puts such a phone back (see migrateBackToTheFreeModel). */
+        const val PREVIOUS_GEMINI_DEFAULT = "gemini-3-flash-preview"
         const val DEFAULT_FAST_MODE = true
         /** Dictation follows the device language until the user picks one. */
         val DEFAULT_VOICE_LANGUAGE: VoiceLanguage = VoiceLanguage.SYSTEM
@@ -934,8 +939,8 @@ class SettingsStore internal constructor(
         /** Set once a saved gemini-3-flash has been put back to this build's starting model (0.0.51). */
         private val MODEL_REVERTED = booleanPreferencesKey("model_reverted_to_muse")
 
-        /** Set once a phone on the retired `muse-ember-1.1` has been moved to Gemini (v0.0.60). */
-        private val MIGRATED_OFF_MUSE = booleanPreferencesKey("moved_off_muse_to_gemini")
+        /** Set once v0.0.60's move to Gemini has been undone (v0.0.61; see migrateBackToTheFreeModel). */
+        private val MOVED_BACK_TO_MUSE = booleanPreferencesKey("moved_back_to_muse_v61")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

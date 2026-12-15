@@ -40,31 +40,49 @@ class JevSettingsTest {
         override fun open(sealed: String): String? = sealed.removePrefix("sealed:").takeIf { sealed.startsWith("sealed:") }
     }
 
-    @Test fun aNewInstallStartsOnGeminiWithItsFastPreview() = runBlocking {
-        // v0.0.60: CheaperInference's free `muse-ember-1.1` was retired, so a fresh install talks to Gemini — the model
-        // the owner's key answered in about a second (`gemini-3-flash-preview`).
-        assertEquals(AuthMode.GEMINI, settings.authMode.first())
+    @Test fun aNewInstallStartsOnTheFreeModelOfTheDefaultServer() = runBlocking {
+        // v0.0.61: CheaperInference's free `muse-ember-1.1` answers again (about two seconds), so a fresh install is
+        // back on it; the Gemini lane v0.0.60 started on ran into its free quota.
+        assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
-        assertEquals("gemini-3-flash-preview", settings.model.first())
+        assertEquals("muse-ember-1.1", settings.model.first())
         // v0.0.52: a fresh install thinks at MAX.
         assertEquals(ReasoningEffort.MAX, settings.reasoningEffort.first())
-        assertEquals(AuthMode.GEMINI, SettingsStore.DEFAULT_AUTH_MODE)
-        assertEquals(ModelProviders.GEMINI_DEFAULT, settings.model.first())
+        assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, settings.model.first())
     }
 
-    @Test fun aPhoneOnTheRetiredFreeModelMovesToGeminiOnce() = runBlocking {
-        // v0.0.60: a phone still pointing at `muse-ember-1.1` (its key also served the Jev assistant) would fail every
-        // step, so it is moved to Gemini on the build's own model, once.
+    @Test fun aPhoneOnTheFreeModelStaysOnIt() = runBlocking {
+        // The v0.0.60 move off `muse-ember-1.1` is gone: a phone on it keeps it (v0.0.61).
         val phone = SettingsStore(prefs, PlainBox())
         phone.setAuthMode(AuthMode.COMPATIBLE)
-        phone.setModel(SettingsStore.RETIRED_MUSE)
-        assertEquals(AuthMode.GEMINI, phone.authMode.first())
-        assertEquals(ModelProviders.GEMINI_DEFAULT, phone.model.first())
-        // A model of his own picked afterwards is left alone: the move is made only once.
-        phone.setAuthMode(AuthMode.COMPATIBLE)
+        phone.setModel(CompatibleEndpoints.DEFAULT_MODEL)
+        assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
+        assertEquals("muse-ember-1.1", phone.model.first())
+        // A model of his own picked afterwards is left alone too.
         phone.setModel("minimax-m4")
         assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
         assertEquals("minimax-m4", phone.model.first())
+    }
+
+    @Test fun aPhoneTheLastBuildMovedToGeminiComesBackToTheFreeModel() = runBlocking {
+        // A phone v0.0.60 moved to Gemini holds `gemini-3-flash-preview`, a model nobody chose (the build wrote it).
+        val moved = MemoryPrefs()
+        val last = SettingsStore(moved, PlainBox())
+        last.setAuthMode(AuthMode.GEMINI)
+        last.setModel(SettingsStore.PREVIOUS_GEMINI_DEFAULT)
+        // v0.0.61 puts it back on the default server's free model, once.
+        val phone = SettingsStore(moved, PlainBox())
+        assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
+        assertEquals("muse-ember-1.1", phone.model.first())
+        // A model the owner picked himself in Gemini is not touched.
+        val picked = MemoryPrefs()
+        val his = SettingsStore(picked, PlainBox())
+        his.setAuthMode(AuthMode.GEMINI)
+        his.setModel("gemini-3.1-pro")
+        val kept = SettingsStore(picked, PlainBox())
+        assertEquals(AuthMode.GEMINI, kept.authMode.first())
+        assertEquals("gemini-3.1-pro", kept.model.first())
     }
 
     @Test fun aPaidCompatibleModelIsNotMovedOffTheServer() = runBlocking {
@@ -79,11 +97,11 @@ class JevSettingsTest {
         val phone = SettingsStore(MemoryPrefs(), PlainBox())
         phone.setAuthMode(AuthMode.COMPATIBLE)
         // A phone holding gemini-3-flash, which 0.0.49 and 0.0.50 moved the starting model to (nobody chose it), is
-        // put back to this build's starting model first and then (v0.0.60) moved off the retired `muse-ember-1.1`.
+        // put back to this build's starting model.
         phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)
         assertEquals("gemini-3-flash", CompatibleEndpoints.OLD_DEFAULT_MODEL)
-        assertEquals(AuthMode.GEMINI, phone.authMode.first())
-        assertEquals(ModelProviders.GEMINI_DEFAULT, phone.model.first())
+        assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, phone.model.first())
         // A deliberate pick afterwards stays where it was put, because each move is made only once.
         phone.setAuthMode(AuthMode.COMPATIBLE)
         phone.setModel(CompatibleEndpoints.OLD_DEFAULT_MODEL)

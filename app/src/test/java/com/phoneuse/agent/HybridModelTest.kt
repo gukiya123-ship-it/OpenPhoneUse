@@ -53,7 +53,7 @@ class HybridModelTest {
         ) as GeminiFailsafeClient
         val backup = client.fallback as ChatCompletionsClient
         assertEquals(ModelProviders.GEMINI_DEFAULT, backup.model)
-        assertEquals("gemini-3-flash-preview", backup.model)
+        assertEquals("gemini-3.5-flash-lite", backup.model)
     }
 
     @Test fun aRunWithoutAFailsafeKeyUsesTheChosenServerAlone() {

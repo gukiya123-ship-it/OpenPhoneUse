@@ -107,7 +107,7 @@ attempt. `screenshot` remains a tool for a fresh look.
 | ChatGPT plan | `auth/PlanAuth`: OpenAI's "Sign in with ChatGPT" plan usage on `api.openai.com`. | `OpenAiResponsesClient` | `gpt-6.1-terra`, fast mode on | `gpt-6-luna` |
 | OpenAI API key | `auth/ApiKeyAuth` | `OpenAiResponsesClient` | same | same |
 | Claude | API key | `model/ClaudeClient`, on Anthropic's Java SDK | `claude-opus-5-5` | `claude-haiku-5-5` |
-| Grok, Gemini | API key | `model/ChatCompletionsClient` (their Chat Completions endpoints) | `grok-4`, `gemini-3-flash-preview` until you pick one (a new install starts on Gemini) | none |
+| Grok, Gemini | API key | `model/ChatCompletionsClient` (their Chat Completions endpoints) | `grok-4`, `gemini-3.5-flash-lite` until you pick one (a new install starts on CheaperInference's free `muse-ember-1.1`) | none |
 
 - Fast mode is OpenAI's priority tier (`service_tier`), so only the two OpenAI modes use it. The plan route can refuse it (`subscription_sharing_unsupported_capability` naming the field); the client then retries without it and does not send it to that model again this session.
 - Hosted web search is offered for OpenAI and Claude, not for Grok or Gemini.
