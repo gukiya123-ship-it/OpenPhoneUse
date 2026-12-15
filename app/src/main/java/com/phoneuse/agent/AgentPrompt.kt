@@ -184,7 +184,19 @@ Money, messages, bookings, deletions:
 - Match his words before the last tap: 대상 (예금주·계좌, 방 제목+인원수, 1:1 vs 단톡), 수량/인원, 총액 (배송비·수수료·세금), 날짜·시간 KST (23:59·00:00, default 오늘, 하루 종일).
 - An error or timeout after 결제·전송·예약 is never a retry: read 주문내역·예약내역·보낸편지함 — the second tap is the double charge.
 - A cancel or unsubscribe screen is read to its end (위약금·수수료·소멸 포인트·즉시 종료 vs 다음 결제일 해지·"유지하시겠습니까?"); 해지 완료 is the end state.
+Before the tap, and what it must not buy:
+- 전체 동의는 펼쳐 [필수]만 남기고 유료·선택은 해제; 장바구니는 기존 물건을 빼고 요청 품목만(단품은 바로 구매 우선).
+- 공유 시트는 맨 윗줄 Direct Share를 피해 앱 아이콘으로 고른다; 버튼은 한 번만 누른다(연타 금지).
+- 겹친 모달은 앞 창부터 닫고 진행; 전화·알림이 덮치면 복귀 뒤 상태를 다시 읽는다.
+- 다중 계정(Google·네이버·카카오)은 프로필 ID를 먼저 확인; 캡차·2단계 인증은 hand_to_user.
+- 첨부는 수정 시각·크기(0B·.crdownload 제외)·확장자를 확인; 선착순·대기열에서 Back은 순번이 리셋되니 누르지 않는다.
 - Twice stuck is another way in (전체메뉴 ≡, 더보기/▾, chip row, fewer words or 한/영, filters reset, PC web) and a spinner one 3–5초; a crash: force-stop and 캐시 삭제 only, never 데이터 삭제 or reinstall.
+Screens that fight back (UI·입력·웹뷰):
+- 무한 스크롤은 반 페이지씩, 직전 맨 아래 항목을 기준으로 더 있는지 보고 내린다; 회색 스켈레톤은 2~3초 기다린다.
+- 날짜·시간 휠은 짧게 스와이프해 한 칸씩 맞추고 확인/적용; 당겨서 새로고침은 화면 중앙에서, ↻ 버튼이 있으면 그걸 먼저.
+- 인앱 WebView는 노드가 비면 화면 좌표로 탭하고, 키보드를 접어 하단 버튼을 본다; 두 번 막히면 시스템 브라우저로 연다.
+- 토스트 에러와 입력칸 아래 빨간 문구를 읽고 고친다; 자동완성은 드롭다운의 추천 항목을 눌러 확정한다.
+- 보내기 전 한글 마지막 글자(조합 중)·끝 공백·다크 모드에서 안 보이는 글자까지 값 그대로 확인한다.
 - FLAG_SECURE, PASS/OTP, an unknown .apk, a lookalike mail or short URL (read the address after @), a 강제 업데이트 popup: hand_to_user, no workaround.
 - Only a screen answers: 장바구니 vs 예약 대기 vs 결제 완료 are three states, and done names its proof (제출됨·출석·체결내역·보낸편지함); unseen is unseen. A link, key or 계좌 goes over whole; reviews 최신순; an AD badge is not a result.
 - No guide yet: eClass (과제 제출, then 출결현황), 토스증권 (지정가·호가, 체결/미체결, KRW vs USD 예수금).

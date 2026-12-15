@@ -214,12 +214,48 @@ class AgentPromptTest {
         assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
         // v0.0.59 adds five rule blocks (prices/models, speed, screens, the whole job, what the phone already knows)
         // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts, then the linked devices, the
-        // overseas apps, the changed UI, the cloud and public apps) at his own request. The prompt is budgeted at
-        // 19 KB, about 4.7k tokens per step on the cheap model: the duplicated prose of the loop, the chit-chat line
-        // and the stuck line was cut with it (16.4 KB → 18.3 KB, less than the 2.3 KB the two additions cost).
+        // overseas apps, the changed UI, the cloud and public apps) at his own request. v0.0.65 adds the second round
+        // of edge cases (the accidental-consent block and the screens that fight back: infinite scroll, wheel pickers,
+        // in-app WebViews, toasts, autocomplete). The prompt is budgeted at 20 KB, about 5k tokens per step on the
+        // cheap model, and the blocks are fixed text so the prompt cache still hits.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 19 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 20 * 1024)
+    }
+
+    @Test
+    fun theSecondRoundEdgeCasesAreBuiltIn() {
+        // v0.0.65: round two (131~160) — the taps that spend something nobody asked for, and the screens that hide
+        // their controls. Each line is one trap with the way out, fixed text inside SAFETY_RULES.
+        val p = AgentPrompt.SAFETY_RULES
+        for (rule in listOf(
+            // Before the tap: only the required consents, only the asked-for items, one press.
+            "Before the tap, and what it must not buy:",
+            "전체 동의는 펼쳐 [필수]만 남기고 유료·선택은 해제",
+            "장바구니는 기존 물건을 빼고 요청 품목만", "단품은 바로 구매 우선",
+            "맨 윗줄 Direct Share를 피해 앱 아이콘으로", "연타 금지",
+            "겹친 모달은 앞 창부터 닫고 진행", "복귀 뒤 상태를 다시 읽는다",
+            "프로필 ID를 먼저 확인", "Google·네이버·카카오", "캡차·2단계 인증은 hand_to_user",
+            "수정 시각·크기(0B·.crdownload 제외)·확장자",
+            "선착순·대기열에서 Back은 순번이 리셋되니 누르지 않는다",
+            // The screens that fight back: paging, wheel pickers, WebViews, toasts, autocomplete, the last letter.
+            "Screens that fight back (UI·입력·웹뷰):",
+            "무한 스크롤은 반 페이지씩", "직전 맨 아래 항목을 기준으로", "스켈레톤은 2~3초",
+            "날짜·시간 휠은 짧게 스와이프", "확인/적용",
+            "당겨서 새로고침은 화면 중앙에서", "↻ 버튼",
+            "인앱 WebView는 노드가 비면 화면 좌표로 탭", "키보드를 접어 하단 버튼", "시스템 브라우저로 연다",
+            "토스트 에러와 입력칸 아래 빨간 문구", "자동완성은 드롭다운의 추천 항목을 눌러 확정",
+            "한글 마지막 글자(조합 중)·끝 공백·다크 모드에서 안 보이는 글자",
+        )) {
+            assertTrue(rule, rule in p)
+        }
+        // It rides in every run, once, and the bytes stay inside the 20 KB budget the brief set.
+        val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
+        assertTrue(p in whole)
+        assertEquals(1, whole.split("Before the tap, and what it must not buy:").size - 1)
+        assertEquals(1, whole.split("Screens that fight back").size - 1)
+        val bytes = whole.toByteArray(Charsets.UTF_8).size
+        assertTrue("prompt is $bytes bytes", bytes <= 20 * 1024)
     }
 
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
