@@ -963,11 +963,19 @@ class AgentRunner(
             val screenshotMode = settings.screenshotMode.first()
             val supervisorModelSetting = settings.supervisorModel.first()
             val commanderLevel = settings.supervisorEffort.first().wire
+            // Settings "PC 원격제어": read before the prompt, so the PC guidance and the PC tools it describes arrive in
+            // the same run. Null (and nothing said about a PC) when the phone has neither an address nor the lookup.
+            val pcConfig = com.phoneuse.pc.PcRemoteConfig(
+                url = settings.pcRemoteUrl.first(),
+                token = settings.pcRemoteToken.first(),
+                autoDiscover = settings.pcAutoDiscover.first(),
+            )
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
                 harness = harnessOn,
                 screenshots = screenshotMode,
                 customRules = settings.customRules.first(),
+                pc = pcConfig.usable,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             val combinedNote = memoryNote
@@ -1068,13 +1076,7 @@ class AgentRunner(
                 },
             )
             val gate = PauseGate().also { st.pauseGate = it }
-            // Settings "PC 원격제어": the PC agent for the pc_aside tools. Offered only when an address is typed or
-            // the ntfy lookup is on, so a user without a PC never sees the tools.
-            val pcConfig = com.phoneuse.pc.PcRemoteConfig(
-                url = settings.pcRemoteUrl.first(),
-                token = settings.pcRemoteToken.first(),
-                autoDiscover = settings.pcAutoDiscover.first(),
-            )
+            // The PC agent for the pc_aside and the direct pc_* tools, from the config read above.
             val pcRemote = if (pcConfig.usable) com.phoneuse.pc.HttpPcRemote(pcConfig) else null
             val loop = AgentLoop(
                 model,

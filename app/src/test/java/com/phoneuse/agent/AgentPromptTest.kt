@@ -311,6 +311,34 @@ class AgentPromptTest {
         assertTrue("prompt is $bytes bytes", bytes <= 24 * 1024)
     }
 
+    @Test
+    fun thePcRulesRideOnlyWhileAPcIsSetUp() {
+        // v0.0.67: the PC tools are a different machine's mouse and screen, so the model is told how to use them once
+        // (the picture first, then the one click that moves the job on, and pc_aside only for a long job). A phone
+        // with no PC carries none of these bytes.
+        val withPc = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true, pc = true)
+        val without = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
+        assertTrue(AgentPrompt.PC_RULES in withPc)
+        assertFalse("The user's PC (direct control):" in without)
+        assertEquals(1, withPc.split("The user's PC (direct control):").size - 1)
+        for (rule in listOf(
+            "pc_screen shows its screen (the picture is the PC, not this phone)",
+            "pc_click, pc_type, pc_hotkey, pc_scroll, pc_drag, pc_windows, pc_window_action, pc_open_url, pc_shell",
+            "None of them touches this phone's screen",
+            "answers with the PC's new screen",
+            "fractions of that picture (0..1, centre 0.5, 0.5)",
+            "pc_aside (the PC's own desktop AI)",
+        )) {
+            assertTrue(rule, rule in withPc)
+        }
+        // It is fixed text for that configuration, so the prompt cache still hits, and the budget holds with it.
+        assertEquals(withPc, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true, pc = true))
+        val bytes = withPc.toByteArray(Charsets.UTF_8).size
+        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
+        // The second screen's line comes before it, and it comes before the memory rules.
+        assertTrue(withPc.indexOf(AgentPrompt.BACKGROUND_HINT) < withPc.indexOf(AgentPrompt.PC_RULES))
+    }
+
     @Test fun theSevenRequestedRuleBlocksAreAllPresent() {
         // v0.0.59: the owner asked for these rules by name; none of them may disappear in a later edit.
         val prompt = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)

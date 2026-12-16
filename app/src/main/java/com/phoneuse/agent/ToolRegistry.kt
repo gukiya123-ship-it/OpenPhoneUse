@@ -78,6 +78,9 @@ internal object ToolRegistry {
             d.jev?.let { JevModule(it, d.device) },
             // The user's PC, when Settings › PC 원격제어 is set up: a task run there through Aside.
             d.pc?.let { PcAsideModule(it) },
+            // The same PC driven directly (v0.0.67): its screen as a picture, then the click, key, window, file or
+            // command that moves the job on, one action and one picture per call.
+            d.pc?.let { PcControlModule(it) },
             // Settings › 금고: sign-ins and cards listed by metadata only, filled inside the phone.
             if (d.vault != null && d.context != null) {
                 val store = d.vault

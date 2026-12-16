@@ -510,10 +510,12 @@ class SettingsStore internal constructor(
     val pcRemoteToken: Flow<String> = store.data.map { prefs -> KeyText.key(openStored(prefs, KEY_PC_REMOTE_TOKEN)) }
 
     /**
-     * Settings "PC 원격제어": read the PC's address from the ntfy topic, also when the tunnel moves. Off until the
-     * user sets the PC up: the tools it adds change every message's tool list, and a phone without a PC gains nothing.
+     * Settings "PC 원격제어": read the PC's address from the ntfy topic, also when the tunnel moves. On from a fresh
+     * install (v0.0.67): the owner's only phone is this one and his PC runs the agent, so Daisy can drive the PC the
+     * moment the app is installed instead of after a setting he has to find. Choosing "type the address" in the
+     * dialog writes false, and that choice stays.
      */
-    val pcAutoDiscover: Flow<Boolean> = store.data.map { it[PC_AUTO_DISCOVER] ?: false }
+    val pcAutoDiscover: Flow<Boolean> = store.data.map { it[PC_AUTO_DISCOVER] ?: true }
 
     suspend fun setPcRemoteUrl(v: String) {
         val url = v.trim().take(300)

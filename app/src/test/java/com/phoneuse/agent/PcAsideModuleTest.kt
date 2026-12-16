@@ -1,10 +1,16 @@
 package com.phoneuse.agent
 
+import com.phoneuse.pc.PcAction
+import com.phoneuse.pc.PcClipboard
+import com.phoneuse.pc.PcFiles
 import com.phoneuse.pc.PcHealth
 import com.phoneuse.pc.PcJob
 import com.phoneuse.pc.PcJobState
 import com.phoneuse.pc.PcRemote
 import com.phoneuse.pc.PcRemoteException
+import com.phoneuse.pc.PcScreen
+import com.phoneuse.pc.PcShell
+import com.phoneuse.pc.PcWindows
 import com.phoneuse.screen.CompressedScreen
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -50,6 +56,23 @@ class PcAsideModuleTest {
         var lastStopId = ""
 
         override suspend fun health(): Result<PcHealth> = Result.success(PcHealth("PC", "3.4.4", true, "aside.exe"))
+
+        // The direct control tools are not what this file tests (see PcControlModuleTest); reaching one here is a bug.
+        private fun unused() = Result.failure<PcAction>(PcRemoteException("direct control is not part of pc_aside"))
+        override suspend fun screenshot(mode: String, since: String): Result<PcScreen> = Result.failure(PcRemoteException("unused"))
+        override suspend fun click(x: Double, y: Double, button: String, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun scroll(dy: Int, x: Double?, y: Double?, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun drag(fromX: Double, fromY: Double, toX: Double, toY: Double, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun typeText(text: String, enter: Boolean, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun hotkey(keys: List<String>, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun windows(limit: Int): Result<PcWindows> = Result.failure(PcRemoteException("unused"))
+        override suspend fun windowAction(id: Long, action: String, shot: Boolean): Result<PcAction> = unused()
+        override suspend fun openUrl(url: String, engine: String): Result<PcAction> = unused()
+        override suspend fun shell(cmd: String, shell: String, timeout: Int): Result<PcShell> = Result.failure(PcRemoteException("unused"))
+        override suspend fun clipboardGet(): Result<PcClipboard> = Result.failure(PcRemoteException("unused"))
+        override suspend fun clipboardSet(text: String, paste: Boolean): Result<PcAction> = unused()
+        override suspend fun searchFiles(root: String, query: String, max: Int, depth: Int): Result<PcFiles> = Result.failure(PcRemoteException("unused"))
+        override suspend fun openFile(root: String, path: String): Result<PcAction> = unused()
 
         override suspend fun runAside(prompt: String, model: String, permission: String, resumeId: String, effort: String): Result<PcJob> {
             runCalls += listOf(prompt, model, permission, resumeId, effort)

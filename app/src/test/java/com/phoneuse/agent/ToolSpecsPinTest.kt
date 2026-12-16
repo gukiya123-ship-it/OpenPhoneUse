@@ -120,12 +120,16 @@ class ToolSpecsPinTest {
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "korea_apps", "system_shortcut",
             "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop",
+            "pc_screen", "pc_click", "pc_scroll", "pc_drag", "pc_type", "pc_hotkey", "pc_windows",
+            "pc_window_action", "pc_open_url", "pc_shell", "pc_clipboard", "pc_files_search", "pc_files_open",
             "mcp__notion__search",
         )
+        // v0.0.67: the direct PC tools (pc_screen … pc_files_open) join the PC ones when a PC is set up, so the full
+        // list and its hash moved on purpose; a phone with no PC keeps the bare list, byte for byte.
         // v0.0.59: korea_apps names 32 apps now (지그재그·컬리 added), so the two hashes moved on purpose.
         // v0.0.53: pc_open_link (the phone's link opened on the PC) joins the PC tools, and show_card gains the
         // receipt kind (title, app, lines, total, rerun), so both lists moved on purpose.
         const val BARE_HASH = "99233bc24325612017d40019d532e75746641606633e1f855b2e5c18b4e92d94"
-        const val FULL_HASH = "3c0e1ef5202e51aa698f962baa4f4e453ef0a7828996cf88057cf383c4c24a1b"
+        const val FULL_HASH = "689ba5892e81ffe9d7e3bf8e174638752f72c5e031ed89865a17a4637b8ceafb"
     }
 }

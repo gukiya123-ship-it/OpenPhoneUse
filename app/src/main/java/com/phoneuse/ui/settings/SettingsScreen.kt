@@ -235,7 +235,8 @@ fun SettingsScreen(
     // Settings "PC 원격제어 (Aside)": the PC agent's address, token and lookup, and the dialog that edits them.
     val pcUrl by settings.pcRemoteUrl.collectAsState("")
     val pcToken by settings.pcRemoteToken.collectAsState("")
-    val pcAuto by settings.pcAutoDiscover.collectAsState(false)
+    // On from a fresh install (v0.0.67): the PC tools work before the user finds this screen; off only if he chooses it.
+    val pcAuto by settings.pcAutoDiscover.collectAsState(true)
     var pcDialog by remember { mutableStateOf(false) }
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
@@ -518,11 +519,11 @@ fun SettingsScreen(
                 }
             }
 
-            Section(tr("PC remote (Aside)", "PC 원격제어 (어사이드)"))
+            Section(tr("PC remote", "PC 원격제어"))
             Group {
                 // The PC's address is printed whole, so a moved tunnel is visible here before a task fails.
                 SubRow(
-                    tr("PC Aside", "PC 어사이드"),
+                    tr("PC control", "PC 조작"),
                     when {
                         pcUrl.isNotBlank() -> pcUrl
                         pcAuto -> tr("Finds the PC address by itself (ntfy) · tap to test", "PC 주소를 ntfy에서 자동으로 찾아요 · 눌러서 연결 확인")
@@ -1320,13 +1321,13 @@ private fun PcRemoteDialog(
         onDismissRequest = onDismiss,
         containerColor = c.surface,
         shape = RoundedCornerShape(22.dp),
-        title = { Text(tr("PC remote (Aside)", "PC 원격제어 (어사이드)"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+        title = { Text(tr("PC remote", "PC 원격제어"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     tr(
-                        "The PC remote app's agent (pc-agent.py) runs Aside on the PC. Daisy can then send PC work — open a file, sort a folder, use a program — while you keep using the phone.",
-                        "PC 원격제어 앱의 에이전트(pc-agent.py)가 PC에서 어사이드를 실행해요. 그러면 데이지가 파일 열기, 폴더 정리, 프로그램 조작 같은 PC 일을 맡아 하는 동안 폰은 그대로 쓸 수 있어요.",
+                        "The agent (pc-agent.py) on the PC lets Daisy see that PC's screen and drive it herself — click, type, keys, windows, files, the browser, one command — while you keep using the phone. Longer jobs can also go to the PC's own Aside.",
+                        "PC에서 도는 에이전트(pc-agent.py)가 있으면 데이지가 그 PC 화면을 직접 보고 클릭·입력·단축키·창·파일·브라우저·명령까지 바로 다뤄요. 폰은 그대로 쓸 수 있고, 긴 작업은 PC의 어사이드에 맡길 수도 있어요.",
                     ),
                     fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
                 )

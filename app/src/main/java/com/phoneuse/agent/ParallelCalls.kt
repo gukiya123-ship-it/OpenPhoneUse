@@ -16,6 +16,10 @@ object ParallelCalls {
     val EXACT: Set<String> = setOf(
         "web_search", "web_read",
         "pc_aside", "pc_aside_status",
+        // Reads of the PC (v0.0.67): the same machine's screen, its windows and its file names. Every write to the PC
+        // (pc_click, pc_type, a clipboard write) is deliberately left out: it is an action, and it keeps its place
+        // after the screen it chose on.
+        "pc_screen", "pc_windows", "pc_files_search",
         "recall", "search_conversations",
         "calendar_list", "find_contact", "get_location", "geocode",
         "notifications_recent", "recent_calls", "sms_search", "device_status", "photos_find",

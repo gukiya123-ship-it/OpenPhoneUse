@@ -248,6 +248,22 @@ The half second before the tap (숫자·목록·키보드는 늦게 온다):
 """.trimIndent()
 
     /**
+     * The user's own PC, when Settings › PC 원격제어 is set up (v0.0.67): the direct tools act on that machine while the
+     * phone is left alone, so a PC request is a picture and a click rather than a phone screen. Sent only when the PC
+     * is reachable from this phone, so a run without one carries no extra bytes.
+     */
+    const val PC_RULES =
+        "- The user's PC is a machine of its own: pc_screen shows its screen (the picture is the PC, not this phone), " +
+            "and pc_click, pc_type, pc_hotkey, pc_scroll, pc_drag, pc_windows, pc_window_action, pc_open_url, pc_shell, " +
+            "pc_clipboard, pc_files_search and pc_files_open act on it. None of them touches this phone's screen.\n" +
+            "- Work on the PC directly: pc_screen, then the one click, key or command that moves it on. Every action " +
+            "answers with the PC's new screen, so read that instead of asking for another one. A click's x and y are " +
+            "fractions of that picture (0..1, centre 0.5, 0.5), not this phone's pixels.\n" +
+            "- A long job, or one that spans several programs on the PC, goes to pc_aside (the PC's own desktop AI) and " +
+            "is read on with pc_aside_status; a single known click or file should not wait on it.\n" +
+            "- Report what happened on the PC with its own words: the window, the file, the number the command printed."
+
+    /**
      * The whole request, once (v0.0.59): a message can hold several jobs, and none of them is left for later. The tools
      * he already has are combined without asking, and the report is the numbers.
      */
@@ -304,6 +320,8 @@ What this phone already knows (use it, don't ask):
         screenshots: ScreenshotMode = ScreenshotMode.ALWAYS,
         /** Settings "데이지에게 할 말": the owner's own standing rules, in his words; blank = none. */
         customRules: String = "",
+        /** Settings › PC 원격제어 is set up: the PC tools are in this run's list (see [PC_RULES]). */
+        pc: Boolean = false,
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
@@ -325,6 +343,8 @@ What this phone already knows (use it, don't ask):
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
         // The second screen: a fixed line, so the prompt cache keeps hitting.
         append("\n\nBackground display:\n").append(BACKGROUND_HINT)
+        // The user's PC, only while its agent is set up on this phone.
+        if (pc) append("\n\nThe user's PC (direct control):\n").append(PC_RULES)
         // AUTO sends the picture with every screen read since v0.0.58; OFF needs the opposite. ALWAYS is what the
         // fixed "every screen comes twice" line already describes.
         when (screenshots) {
