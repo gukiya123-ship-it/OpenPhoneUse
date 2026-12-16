@@ -329,6 +329,9 @@ What this phone already knows (use it, don't ask):
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
+        // v0.0.71: who the owner is, how they write, their life rules, study/career and field know-how. Fixed text,
+        // so the prompt cache still hits, and no secret (passwords, cards, API keys) is ever part of it.
+        append("\n\n").append(OwnerProfile.PROMPT)
         // Fixed for every run, so the prompt cache still hits: v0.0.59's prices, speed, screens and whole-job rules.
         append("\n\n").append(PRICE_RULES)
         append("\n\n").append(SPEED_RULES)

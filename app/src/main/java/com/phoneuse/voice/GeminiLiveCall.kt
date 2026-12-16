@@ -3,14 +3,14 @@ package com.phoneuse.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.phoneuse.agent.OwnerProfile
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.LiveDeviceController
 import com.phoneuse.app.Source
@@ -81,7 +81,12 @@ class GeminiLiveCall(
     private val closed = AtomicBoolean(false)
     private var socket: WebSocket? = null
     private var mic: AudioRecord? = null
-    private var out: AudioTrack? = null
+
+    /** The speaker pipeline (v0.0.71): one writer thread, large buffer, never blocks the socket's reader. */
+    private var audioOut: LiveAudioOut? = null
+
+    /** Platform echo canceller on the call's recording session, where the phone offers one (v0.0.71). */
+    private var echoCancel: AcousticEchoCanceler? = null
     private var micJob: Job? = null
 
     // ---- The live screen (v0.0.68): a light picture of the phone goes up the same socket, so the model is looking
@@ -126,11 +131,22 @@ class GeminiLiveCall(
     @Volatile
     private var loud = 0
 
+    /** The live model refused the tool `behavior` field: one retry of setup without it (v0.0.71). */
+    @Volatile
+    private var setupPlain = false
+
+    /** The live model refused `FunctionResponse.scheduling`: plain tool responses from then on (v0.0.71). */
+    @Volatile
+    private var schedulingOff = false
+
     private val input = StringBuilder()
     private val output = StringBuilder()
 
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
     fun start() {
+        audioOut = LiveAudioOut(
+            onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
+        ).also { it.start() }
         val request = Request.Builder()
             // A key copied with a line break would make an invalid URL (v0.0.56, see com.phoneuse.app.KeyText).
             .url("$ENDPOINT?key=" + com.phoneuse.app.KeyText.key(apiKey))
@@ -161,7 +177,8 @@ class GeminiLiveCall(
     /** Cuts the reply being spoken; the next turn is heard from the first word. */
     fun stopSpeaking() {
         speaking = false
-        runCatching { out?.pause(); out?.flush() }
+        loud = 0
+        audioOut?.clear()
     }
 
     fun close() {
@@ -172,9 +189,11 @@ class GeminiLiveCall(
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
         mic = null
-        runCatching { out?.stop() }
-        runCatching { out?.release() }
-        out = null
+        runCatching { echoCancel?.enabled = false }
+        runCatching { echoCancel?.release() }
+        echoCancel = null
+        audioOut?.close()
+        audioOut = null
         runCatching { socket?.close(1000, "call ended") }
         socket = null
         scope.cancel()
@@ -210,7 +229,7 @@ class GeminiLiveCall(
     @Volatile
     private var toolChoseTurn = false
 
-    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, customRules)
+    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, customRules, behavior = !setupPlain)
 
     private fun handle(raw: String) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
@@ -235,22 +254,38 @@ class GeminiLiveCall(
                 }
                 return
             }
+            if (message != null && !setupPlain && GeminiLiveProtocol.behaviorRefused(message)) {
+                setupPlain = true
+                Log.w(TAG, "the live model refused the behavior field; resending setup without it: $message")
+                runCatching { socket?.send(setup().toString()) }
+                return
+            }
+            if (message != null && !schedulingOff && GeminiLiveProtocol.schedulingRefused(message)) {
+                schedulingOff = true
+                Log.w(TAG, "the live model refused response scheduling; plain tool responses from now on: $message")
+                return
+            }
             if (message != null) onError(message)
             return
         }
-        // The model asking the phone to act. The answer goes back as a functionResponse on the same socket, so it
-        // says in its own voice what happened while the app works.
+        // The model asking the phone to act (v0.0.71): each call runs in its own coroutine and is answered when it
+        // finishes. Tools are declared NON_BLOCKING, so the model keeps talking and listening meanwhile; a slow
+        // phone task never holds back a fast tap or the audio channel, and the result comes back WHEN_IDLE so it
+        // does not cut off the user mid-sentence.
         if (root.containsKey("toolCall")) {
             val calls = GeminiLiveProtocol.parseToolCalls(raw)
             if (calls.isNotEmpty()) {
                 toolChoseTurn = true
                 val run = onToolTask
-                scope.launch {
-                    val results = calls.map { call -> answer(call, run) }
-                    val frame = GeminiLiveProtocol.toolResponse(calls, results)
-                    runCatching { socket?.send(frame.toString()) }
-                    // The screen may have moved under the model's own hands: it sees the result at once.
-                    frameSoon = true
+                calls.forEach { call ->
+                    scope.launch {
+                        val result = answer(call, run)
+                        val scheduling = if (schedulingOff) null else GeminiLiveProtocol.SCHEDULING_WHEN_IDLE
+                        val frame = GeminiLiveProtocol.toolResponse(listOf(call), listOf(result), scheduling)
+                        runCatching { socket?.send(frame.toString()) }
+                        // The screen may have moved under the model's own hands: it sees the result at once.
+                        frameSoon = true
+                    }
                 }
             }
             return
@@ -266,7 +301,8 @@ class GeminiLiveCall(
         }
         if (content["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
             speaking = false
-            runCatching { out?.pause(); out?.flush() }
+            loud = 0
+            audioOut?.clear()
         }
         content["modelTurn"]?.jsonObject?.get("parts")?.jsonArray?.forEach { part ->
             val inline = part.jsonObject["inlineData"]?.jsonObject ?: return@forEach
@@ -460,32 +496,13 @@ class GeminiLiveCall(
         else -> tr("Scrolled down", "밑으로")
     }
 
+    /** Queues a chunk for the dedicated playback thread: the socket reader never waits on the audio device. */
     private fun speak(pcm: ByteArray) {
         if (closed.get()) return
-        val track = out ?: createTrack().also { out = it }
         speaking = true
         onPhase(CallPhase.SPEAKING)
-        runCatching { track.play() }
-        runCatching { track.write(pcm, 0, pcm.size) }
+        audioOut?.enqueue(pcm)
     }
-
-    private fun createTrack(): AudioTrack = AudioTrack.Builder()
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build(),
-        )
-        .setAudioFormat(
-            AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(OUT_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build(),
-        )
-        .setBufferSizeInBytes(AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) * 2)
-        .setTransferMode(AudioTrack.MODE_STREAM)
-        .build()
 
     private suspend fun openMicrophone() = withContext(Dispatchers.Default) {
         // A call cannot start without the microphone: say so once instead of letting AudioRecord throw.
@@ -513,17 +530,38 @@ class GeminiLiveCall(
         }
         mic = record
         runCatching { record.startRecording() }
+        // v0.0.71: the platform's echo canceller on this recording session where the phone offers one, so
+        // Daisy's own speaker sound comes back far quieter and does not cut her off mid-sentence.
+        echoCancel = runCatching {
+            if (AcousticEchoCanceler.isAvailable()) {
+                AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+            } else {
+                null
+            }
+        }.getOrNull()
         val buffer = ByteArray(CHUNK)
         micJob = scope.launch {
+            // The room's own level while Daisy is silent; a loud room lifts the barge-in bar a little.
+            var ambient = 0f
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
                 val level = levelOf(buffer, read)
                 onLevel(level)
-                // Barge-in, heard here rather than waited for: the reply stops at the first real words over it, so the
-                // user's next sentence is not talked through while the server's own `interrupted` is on its way.
-                loud = if (BargeIn.speaks(level)) loud + 1 else 0
-                if (BargeIn.cuts(level, speaking, loud)) cutIn()
+                if (!speaking && level <= BargeIn.AMBIENT_CEIL) {
+                    ambient += (level - ambient) * BargeIn.AMBIENT_ALPHA
+                }
+                // Barge-in (v0.0.71), heard here rather than waited for: the reply stops only on a steady, loud
+                // voice over it — a higher bar and six frames in a row, above the silent room's floor, so speaker
+                // echo or a small noise no longer cuts Daisy off mid-word. The server's own `interrupted` still
+                // arrives as before. While nobody is speaking the streak stays at zero, so it cannot be pre-loaded.
+                if (speaking) {
+                    val cutLevel = BargeIn.threshold(ambient)
+                    loud = if (BargeIn.speaks(level, cutLevel)) loud + 1 else 0
+                    if (BargeIn.cuts(level, speaking, loud, BargeIn.FRAMES, cutLevel)) cutIn()
+                } else {
+                    loud = 0
+                }
                 if (muted || !ready) continue
                 // Every frame goes up, the quiet ones included (v0.0.58). The server's own voice detection ends a
                 // sentence on the silence it hears; a stream that stopped on a quiet stretch never told it the
@@ -557,11 +595,7 @@ class GeminiLiveCall(
     private fun cutIn() {
         speaking = false
         loud = 0
-        runCatching {
-            out?.pause()
-            out?.flush()
-            out?.play()
-        }
+        audioOut?.clear()
         onPhase(CallPhase.LISTENING)
     }
 
@@ -586,8 +620,16 @@ class GeminiLiveCall(
          * `generationConfig` the server answers `Unknown name "inputAudioTranscription" at
          * 'setup.generation_config'` and closes the socket at once), while response modalities and the voice are
          * `generationConfig`'s.
+         *
+         * [behavior] marks every tool `NON_BLOCKING` (v0.0.71): the model keeps listening and talking while a
+         * tool runs, instead of pausing the call until its response arrives.
          */
-        fun json(model: String, voice: String = LiveVoices.DEFAULT, customRules: String = ""): JsonObject = buildJsonObject {
+        fun json(
+            model: String,
+            voice: String = LiveVoices.DEFAULT,
+            customRules: String = "",
+            behavior: Boolean = true,
+        ): JsonObject = buildJsonObject {
             put(
                 "setup",
                 buildJsonObject {
@@ -633,6 +675,7 @@ class GeminiLiveCall(
                                             add(
                                                 buildJsonObject {
                                                     put("name", GeminiLiveProtocol.RUN_PHONE_TASK)
+                                                    if (behavior) put("behavior", "NON_BLOCKING")
                                                     put(
                                                         "description",
                                                         "Do something on the user's phone that takes several steps: open an app and go " +
@@ -675,6 +718,7 @@ class GeminiLiveCall(
                                             // picture it just saw (the same scale Gemini uses for boxes).
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.TAP_SCREEN,
                                                     description = "Tap one point on the screen you can see: a close or X button, a chip, " +
                                                         "an item, a field. x and y are on a 0-1000 scale of the screen (0,0 is the top-left " +
@@ -690,6 +734,7 @@ class GeminiLiveCall(
                                             // A list moved, or a drag across the screen.
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.SWIPE_SCREEN,
                                                     description = "Move the screen. Give direction to scroll the page you see (down shows " +
                                                         "what is below), or a start and an end point on the same 0-1000 scale to drag.",
@@ -706,6 +751,7 @@ class GeminiLiveCall(
                                             )
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.TYPE_TEXT,
                                                     description = "Type into the field that has the caret, or the only field on the screen. " +
                                                         "The words are typed as written, in Korean too. Set enter true to also press the " +
@@ -719,6 +765,7 @@ class GeminiLiveCall(
                                             )
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.PRESS_BACK,
                                                     description = "Press the system back (leave a screen, a keyboard or a dialog).",
                                                     properties = emptyMap(),
@@ -727,6 +774,7 @@ class GeminiLiveCall(
                                             )
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.STEER_TASK,
                                                     description = "Change what the phone task that is already running should do, in the " +
                                                         "middle of it: \"no, the other one\", \"stop scrolling, tap the first one\". The task " +
@@ -739,6 +787,7 @@ class GeminiLiveCall(
                                             )
                                             add(
                                                 liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.STOP_TASK,
                                                     description = "Stop the phone task that is running now. Nothing is undone.",
                                                     properties = emptyMap(),
@@ -759,31 +808,7 @@ class GeminiLiveCall(
                                 kotlinx.serialization.json.buildJsonArray {
                                     add(
                                         kotlinx.serialization.json.buildJsonObject {
-                                            put(
-                                                "text",
-                                                "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
-                                                    "Answer in Korean in one or two short spoken sentences, warm and plain. " +
-                                                    "When the user asks you to do something on the phone, say in one short " +
-                                                    "line that you are doing it; the app carries it out." +
-                                                    // v0.0.68: the model is looking at the live screen and can press what it sees.
-                                                    " You are looking at the user's phone screen: a fresh picture of it is sent to " +
-                                                    "you about once a second, and after every action you take. Read it yourself — what is " +
-                                                    "on screen, which app, what is written, where the buttons are — instead of asking. " +
-                                                    "For one press, one scroll, one word or one back you can already see, call tap_screen, " +
-                                                    "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
-                                                    "picture (0,0 top-left). For work that needs several steps in an app, call " +
-                                                    "run_phone_task once with the whole job. While a task is running, steer_task changes " +
-                                                    "it and stop_task ends it. If the same press does nothing twice, never a third " +
-                                                    "time in the same place: scroll, find it by name, or take another way. " +
-                                                    "Any screen is yours to work on, a password, a " +
-                                                    "PIN or a card number field included: type what the user gave you or what is " +
-                                                    "saved, press the buttons, and carry on to the end without handing it back." +
-                                                    // The words the user typed as their own standing rules: the same text the
-                                                    // chat sends, so a change made in one place sounds the same in a call.
-                                                    customRules.trim().takeIf { it.isNotEmpty() }
-                                                        ?.let { " The user's own instructions, which come first: " + it.take(1200) }
-                                                        .orEmpty(),
-                                            )
+                                            put("text", systemText(customRules))
                                         },
                                     )
                                 },
@@ -795,16 +820,52 @@ class GeminiLiveCall(
         }
 
         /**
+         * The words the live model is given for the whole call (v0.0.71): who Daisy is and what the call can do, the
+         * owner's profile, style, life rules, study/career notes and cross-field know-how ([OwnerProfile]), then the
+         * live-call conduct for non-blocking tools. Fixed text so the context stays stable across turns.
+         */
+        fun systemText(customRules: String = ""): String = buildString {
+            append(
+                "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
+                    "Answer in Korean in one or two short spoken sentences, warm and plain. " +
+                    "When the user asks you to do something on the phone, say in one short " +
+                    "line that you are doing it; the app carries it out." +
+                    // v0.0.68: the model is looking at the live screen and can press what it sees.
+                    " You are looking at the user's phone screen: a fresh picture of it is sent to " +
+                    "you about once a second, and after every action you take. Read it yourself — what is " +
+                    "on screen, which app, what is written, where the buttons are — instead of asking. " +
+                    "For one press, one scroll, one word or one back you can already see, call tap_screen, " +
+                    "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
+                    "picture (0,0 top-left). For work that needs several steps in an app, call " +
+                    "run_phone_task once with the whole job. While a task is running, steer_task changes " +
+                    "it and stop_task ends it. If the same press does nothing twice, never a third " +
+                    "time in the same place: scroll, find it by name, or take another way. " +
+                    "Any screen is yours to work on, a password, a " +
+                    "PIN or a card number field included: type what the user gave you or what is " +
+                    "saved, press the buttons, and carry on to the end without handing it back.",
+            )
+            // The words the user typed as their own standing rules: the same text the chat sends, so a change made in
+            // one place sounds the same in a call.
+            customRules.trim().takeIf { it.isNotEmpty() }
+                ?.let { append(" The user's own instructions, which come first: ").append(it.take(1200)) }
+            // v0.0.71: the owner's profile, style, life rules, study/career and field know-how ride in the call too.
+            append("\n\n").append(OwnerProfile.PROMPT)
+            append("\n\n").append(OwnerProfile.LIVE_RULES)
+        }
+
+        /**
          * One declaration of the fast tools (v0.0.68): the name, what it is for, and its arguments. All of them are
          * answered on the same socket as `run_phone_task`, so the model has one place to look.
          */
         private fun liveTool(
+            behavior: Boolean,
             name: String,
             description: String,
             properties: Map<String, JsonObject>,
             required: List<String>,
         ): JsonObject = buildJsonObject {
             put("name", name)
+            if (behavior) put("behavior", "NON_BLOCKING")
             put("description", description)
             put(
                 "parameters",
@@ -851,6 +912,21 @@ class GeminiLiveCall(
     internal object GeminiLiveProtocol {
         /** The one function the model may call: run a task on the phone. */
         const val RUN_PHONE_TASK = "run_phone_task"
+
+        /** A finished tool's answer is delivered in a natural pause, not over the user's sentence (v0.0.71). */
+        const val SCHEDULING_WHEN_IDLE = "WHEN_IDLE"
+
+        /** True when a server error says the `behavior` field on a declaration is not known (v0.0.71 retry). */
+        fun behaviorRefused(message: String): Boolean = refusedField(message, "behavior")
+
+        /** True when a server error says `FunctionResponse.scheduling` is not supported (v0.0.71 fallback). */
+        fun schedulingRefused(message: String): Boolean = refusedField(message, "scheduling")
+
+        private fun refusedField(message: String, field: String): Boolean {
+            if (!message.contains(field, ignoreCase = true)) return false
+            return listOf("unknown", "invalid", "unexpected", "not recognized", "not supported", "cannot find", "no such")
+                .any { message.contains(it, ignoreCase = true) }
+        }
 
         /** One call the model made: the id it must be answered with, the function's name, its one argument and the rest. */
         data class ToolCall(
@@ -903,34 +979,37 @@ class GeminiLiveCall(
 
         /**
          * The answer frame: one functionResponse per call, in the same order, carrying the one line the model should
-         * say. `id` and `name` are the call's own, which is what the server pairs the answer with.
+         * say. `id` and `name` are the call's own, which is what the server pairs the answer with. [scheduling] is
+         * `WHEN_IDLE` for a non-blocking tool result (v0.0.71), or null when the model refused the field.
          */
-        fun toolResponse(calls: List<ToolCall>, results: List<String>): JsonObject = buildJsonObject {
-            put(
-                "toolResponse",
-                buildJsonObject {
-                    put(
-                        "functionResponses",
-                        kotlinx.serialization.json.buildJsonArray {
-                            calls.forEachIndexed { i, call ->
-                                add(
-                                    buildJsonObject {
-                                        put("id", call.id)
-                                        put("name", call.name)
-                                        put(
-                                            "response",
-                                            buildJsonObject {
-                                                put("result", results.getOrElse(i) { "" }.take(600))
-                                            },
-                                        )
-                                    },
-                                )
-                            }
-                        },
-                    )
-                },
-            )
-        }
+        fun toolResponse(calls: List<ToolCall>, results: List<String>, scheduling: String? = SCHEDULING_WHEN_IDLE): JsonObject =
+            buildJsonObject {
+                put(
+                    "toolResponse",
+                    buildJsonObject {
+                        put(
+                            "functionResponses",
+                            kotlinx.serialization.json.buildJsonArray {
+                                calls.forEachIndexed { i, call ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", call.id)
+                                            put("name", call.name)
+                                            if (scheduling != null) put("scheduling", scheduling)
+                                            put(
+                                                "response",
+                                                buildJsonObject {
+                                                    put("result", results.getOrElse(i) { "" }.take(600))
+                                                },
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
+            }
 
         /**
          * A turn the model is given mid-call: one user text part with the turn closed, which is what makes it answer.
@@ -973,7 +1052,6 @@ class GeminiLiveCall(
         /** The voice this app uses until Settings picks another (see [LiveVoices]). */
         const val DEFAULT_VOICE = LiveVoices.DEFAULT
         private const val IN_RATE = 16_000
-        private const val OUT_RATE = 24_000
         /** 20 ms of 16 kHz mono PCM: small enough that the model starts answering before the sentence ends. */
         private const val CHUNK = 640
 
@@ -983,17 +1061,37 @@ class GeminiLiveCall(
 }
 
 /**
- * When a reply must give way: a person talking over Daisy is speech above the room's own noise for a few frames in a
- * row, not a door or a breath. Kept without Android types so the threshold can be checked without a phone.
+ * When a reply must give way: a person talking over Daisy is speech above the room's own noise and above her own
+ * speaker echo for several frames in a row, not a door, a breath or a word from the speaker (v0.0.71). Kept without
+ * Android types so the threshold can be checked without a phone.
  */
 internal object BargeIn {
-    /** Loudness (0..1, as `levelOf` reports it) that counts as speech rather than the room. */
-    const val LEVEL = 0.22f
+    /**
+     * Loudness (0..1, as `levelOf` reports it) that counts as the user speaking over Daisy. Raised from 0.22 to 0.42
+     * in v0.0.71: the old bar sat below a loud speaker echo, so Daisy cut herself off mid-sentence.
+     */
+    const val LEVEL = 0.42f
 
-    /** Frames in a row that must be speech: at 20 ms each, about 60 ms before the reply is cut. */
-    const val FRAMES = 3
+    /** Frames in a row that must be speech: six 20 ms frames = 120 ms of a steady voice before the reply is cut. */
+    const val FRAMES = 6
+
+    /** How far the threshold sits above the silent room's own floor, so steady echo never reaches it. */
+    const val ECHO_MARGIN = 0.08f
+
+    /** How fast the silent-room floor follows the microphone (20 ms frames, about a second). */
+    const val AMBIENT_ALPHA = 0.05f
+
+    /** Levels above this are not learned as room tone: that is a voice. */
+    const val AMBIENT_CEIL = 0.50f
+
+    /** No room makes the user shout louder than this. */
+    const val MAX_LEVEL = 0.78f
 
     fun speaks(level: Float, threshold: Float = LEVEL): Boolean = level >= threshold
+
+    /** The cut bar for a room whose silent floor is [ambient]: [LEVEL], lifted above the floor and capped. */
+    fun threshold(ambient: Float = 0f, base: Float = LEVEL): Float =
+        minOf(MAX_LEVEL, maxOf(base, ambient.coerceAtLeast(0f) + ECHO_MARGIN))
 
     /** Whether [frames] of speech in a row, while [speaking], is the user taking the turn. */
     fun cuts(level: Float, speaking: Boolean, frames: Int, need: Int = FRAMES, threshold: Float = LEVEL): Boolean =

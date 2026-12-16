@@ -225,7 +225,7 @@ class AgentPromptTest {
         // are sent only while that app is on screen.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 26 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 34 * 1024)
     }
 
     @Test
@@ -260,7 +260,7 @@ class AgentPromptTest {
         assertEquals(1, whole.split("Before the tap, and what it must not buy:").size - 1)
         assertEquals(1, whole.split("Screens that fight back").size - 1)
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 34 * 1024)
     }
 
     @Test
@@ -310,7 +310,7 @@ class AgentPromptTest {
         // the timing.
         assertTrue(whole.indexOf(p) < whole.indexOf(f))
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 34 * 1024)
     }
 
     @Test
@@ -336,7 +336,7 @@ class AgentPromptTest {
         // It is fixed text for that configuration, so the prompt cache still hits, and the budget holds with it.
         assertEquals(withPc, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true, pc = true))
         val bytes = withPc.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 28 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 36 * 1024)
         // The second screen's line comes before it, and it comes before the memory rules.
         assertTrue(withPc.indexOf(AgentPrompt.BACKGROUND_HINT) < withPc.indexOf(AgentPrompt.PC_RULES))
     }
@@ -438,5 +438,47 @@ class AgentPromptTest {
         assertEquals(Personalization.ABOUT_MAX, "가".repeat(900).take(Personalization.ABOUT_MAX).length)
         assertFalse("가".repeat(501) in prompt)
         assertTrue("가".repeat(500) in prompt)
+    }
+
+    @Test
+    fun theOwnersProfileLifeRulesAndFieldKnowHowRideInEveryPrompt() {
+        // v0.0.71: the owner asked for Daisy to know everything — profile, how they write, life rules, study/career
+        // and cross-field field know-how — in the agent prompt as well as the live call prompt.
+        val p = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
+        assertTrue(OwnerProfile.PROMPT in p)
+        for (block in listOf(OwnerProfile.PROFILE, OwnerProfile.STYLE, OwnerProfile.LIFE_RULES, OwnerProfile.STUDY_AND_CAREER, OwnerProfile.PRACTICAL_RULES)) {
+            assertTrue(block.lines().first(), block in p)
+        }
+        for (piece in listOf(
+            // profile and study
+            "김민국", "20196466", "중앙대학교 서울캠퍼스", "경영학부", "4th-year", "블루미르홀 309관 1112호", "대전",
+            "CPA 2차", "OPIc IH", "재무빅데이터분석사(FDA) 2급",
+            // style and documents
+            "Conclusion first", "casual Korean", "undergraduate Korean", "stock AI transitions", "PDF/docx",
+            "required fields are filled",
+            // calendar, maps, calls, life
+            "네이버 캘린더", "short 4-5 character title", "네이버 지도", "KakaoMap", "last train",
+            "매장에서 먹고 갈 건데, 도착하면 바로 먹을 수 있게 준비해 주세요", "저나트륨", "녹내장", "40-50%",
+            "치폴레옹", "양셰프", "항보",
+            // study and career explanation order, resume
+            "the answer first", "calculation or logical basis", "check the owner's own solution",
+            "actions and numbers", "삼일회계법인", "PwC",
+            // practical know-how
+            "Research and fact-check", "actual site or app screen", "remaining seats", "opening hours",
+            "timeout about 10 seconds", "망취소", "coupons, points, shipping fees", "report the difference",
+            "임시저장", "접수번호·완료", "Two failures at the same place", "overseas payments", "DCC",
+            "Refunds and disputes", "screenshots of the evidence", "본인인증", "refresh the original window",
+            "final submit button", "Multiple schedules and mail",
+            // health and security
+            "nutrition label", "unknown-source links", "verification code", "backup",
+        )) {
+            assertTrue("missing in agent prompt: $piece", piece in p)
+        }
+        // No Pickle-internal rules, no prompt text, no raw secrets.
+        assertTrue(!p.contains("Pickle") && !p.contains("SOUL.md"))
+        assertFalse("OPENLUX_KEY" in p)
+        assertFalse("personal.properties" in p)
+        // Still fixed text for the prompt cache.
+        assertEquals(p, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true))
     }
 }

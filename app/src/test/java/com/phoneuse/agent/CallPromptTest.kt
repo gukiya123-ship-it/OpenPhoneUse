@@ -26,6 +26,11 @@ class CallPromptTest {
         listOf("open_app", "finish(", "tool", "JSON").forEach { word ->
             assertTrue(word, !text.contains(word))
         }
+        // v0.0.71: conclusion first, verified facts only, real screen confirmation and no blind retry stay in the
+        // short spoken prompt without pushing it over the kilobyte budget.
+        listOf("결론 먼저", "검증된 사실만", "실제 화면", "두 번 실패하면 다른 길로").forEach { rule ->
+            assertTrue(rule, text.contains(rule))
+        }
     }
 
     @Test

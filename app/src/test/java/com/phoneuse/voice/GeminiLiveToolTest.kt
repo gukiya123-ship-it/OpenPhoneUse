@@ -29,6 +29,10 @@ class GeminiLiveToolTest {
             listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "steer_task", "stop_task"),
             declarations.map { it.jsonObject["name"]!!.jsonPrimitive.content },
         )
+        // v0.0.71: every tool runs NON_BLOCKING, so the call keeps listening and talking while a task works.
+        declarations.forEach { d ->
+            assertEquals("NON_BLOCKING", d.jsonObject["behavior"]!!.jsonPrimitive.content)
+        }
         val declaration = declarations[0].jsonObject
         assertEquals("run_phone_task", declaration["name"]!!.jsonPrimitive.content)
         val parameters = declaration["parameters"]!!.jsonObject
@@ -44,8 +48,24 @@ class GeminiLiveToolTest {
         // And the model is told it is looking at the screen and can press what it sees.
         assertTrue(system.contains("looking at the user's phone screen"))
         assertTrue(system.contains("0-1000"))
-        // ...but never on a password, a PIN or a card number.
+        // ...and any screen, a password, PIN or card field included, is theirs to finish.
         assertTrue(system.contains("password"))
+        // v0.0.71: the owner's profile, life rules, study/career and cross-field know-how ride in the call too.
+        for (piece in listOf(
+            "김민국", "20196466", "중앙대학교", "블루미르홀 309관 1112호", "대전", "CPA 2차", "OPIc IH", "재무빅데이터분석사(FDA) 2급",
+            "Conclusion first", "담백한", "네이버 캘린더", "4-5 character", "네이버 지도", "KakaoMap",
+            "매장에서 먹고 갈 건데, 도착하면 바로 먹을 수 있게 준비해 주세요", "저나트륨", "녹내장", "치폴레옹",
+            "40-50%", "검색 스니펫", "망취소", "임시저장", "본인인증", "환불", "증빙", "막차", "정답", "행동·수치", "사본",
+            "Tools run in the background", "steer_task",
+        )) {
+            assertTrue("missing in live system: $piece", system.contains(piece))
+        }
+        // Never any Pickle-internal rules or raw secrets.
+        assertTrue(!system.contains("Pickle") && !system.contains("SOUL.md"))
+        // The behavior field can be left out for a model that refuses it (v0.0.71 retry path).
+        val plain = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", "", behavior = false)
+        val plainDecl = plain["setup"]!!.jsonObject["tools"]!!.jsonArray[0].jsonObject["functionDeclarations"]!!.jsonArray[0].jsonObject
+        assertTrue(!plainDecl.containsKey("behavior"))
         // Transcriptions stay at the top of setup (the v0.0.52 fix).
         assertTrue(frame.containsKey("inputAudioTranscription"))
         assertTrue(frame.containsKey("outputAudioTranscription"))
@@ -136,6 +156,56 @@ class GeminiLiveToolTest {
         // A missing result is an empty line, never a crash mid-call.
         val short = GeminiLiveCall.GeminiLiveProtocol.toolResponse(calls.take(1), emptyList())
         assertEquals("", short["toolResponse"]!!.jsonObject["functionResponses"]!!.jsonArray[0].jsonObject["response"]!!.jsonObject["result"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun aFinishedToolResultIsScheduledWhenIdleAndCanBeSentPlain() {
+        // v0.0.71: a non-blocking tool result is delivered WHEN_IDLE so it does not cut off the user mid-sentence.
+        val call = GeminiLiveCall.GeminiLiveProtocol.ToolCall("fc-9", "run_phone_task", "택배 조회")
+        val frame = GeminiLiveCall.GeminiLiveProtocol.toolResponse(listOf(call), listOf("택배가 오늘 도착해요"))
+        val response = frame["toolResponse"]!!.jsonObject["functionResponses"]!!.jsonArray[0].jsonObject
+        assertEquals("WHEN_IDLE", response["scheduling"]!!.jsonPrimitive.content)
+        assertEquals("fc-9", response["id"]!!.jsonPrimitive.content)
+        // A model that refuses the scheduling field gets the same answer without it.
+        val plain = GeminiLiveCall.GeminiLiveProtocol.toolResponse(listOf(call), listOf("했어요"), scheduling = null)
+        val plainResponse = plain["toolResponse"]!!.jsonObject["functionResponses"]!!.jsonArray[0].jsonObject
+        assertTrue(!plainResponse.containsKey("scheduling"))
+        assertEquals("했어요", plainResponse["response"]!!.jsonObject["result"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun aRefusedBehaviorOrSchedulingFieldIsRecognisedFromTheServerMessage() {
+        // Only the server's own "unknown/invalid field" wording triggers the fallback; other errors stay errors.
+        assertTrue(GeminiLiveCall.GeminiLiveProtocol.behaviorRefused("Unknown name \"behavior\" at 'setup.tools[0]'"))
+        assertTrue(GeminiLiveCall.GeminiLiveProtocol.behaviorRefused("Invalid JSON payload received. Unknown name behavior"))
+        assertTrue(GeminiLiveCall.GeminiLiveProtocol.schedulingRefused("Invalid value at 'tool_response.function_responses[0].scheduling'"))
+        org.junit.Assert.assertFalse(GeminiLiveCall.GeminiLiveProtocol.behaviorRefused("API key not valid"))
+        org.junit.Assert.assertFalse(GeminiLiveCall.GeminiLiveProtocol.schedulingRefused("quota exceeded"))
+    }
+
+    @Test fun theLiveSystemTextCarriesTheOwnersWholeProfileAndFieldKnowHow() {
+        // v0.0.71: the call prompt is the same single source the agent uses ([com.phoneuse.agent.OwnerProfile]).
+        val text = GeminiLiveCall.GeminiLiveSetup.systemText("항상 반말로 짧게")
+        val owner = com.phoneuse.agent.OwnerProfile.PROMPT
+        assertTrue(text.contains(owner))
+        assertTrue(text.contains(com.phoneuse.agent.OwnerProfile.LIVE_RULES))
+        // Every field the owner stressed is there: research, documents, booking/payment/refund, admin, life/health,
+        // study/career, security — and no secret or Pickle-internal rule.
+        for (piece in listOf(
+            "Research and fact-check", "actual site or app screen",
+            "stock", "remaining seats", "opening hours",
+            "stock AI transitions", "undergraduate Korean", "PDF/docx",
+            "timeout about 10 seconds", "망취소", "coupons, points, shipping fees", "임시저장",
+            "Two failures at the same place", "overseas payments", "DCC", "Refunds and disputes", "screenshots of the evidence",
+            "본인인증", "refresh the original window", "final submit button",
+            "네이버 지도", "KakaoMap", "last train", "transfer", "매장에서 먹고 갈 건데",
+            "the answer first", "calculation or logical basis", "CPA", "OPIc IH", "삼일회계법인", "actions and numbers",
+            "네이버 캘린더", "short 4-5 character title",
+            "low-sodium", "nutrition label", "40-50%", "unknown-source links", "verification code", "backup",
+            "Multiple schedules and mail",
+        )) {
+            assertTrue("missing: $piece", text.contains(piece))
+        }
+        assertTrue(!text.contains("Pickle") && !text.contains("SOUL"))
+        assertTrue(!text.contains("OPENLUX_KEY") && !text.contains("apiKey"))
     }
 
     @Test fun theVoiceListIsTheApisOwnNames() {
