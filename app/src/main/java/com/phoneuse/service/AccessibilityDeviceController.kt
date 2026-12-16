@@ -18,6 +18,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.accessibility.AccessibilityWindowInfo
 import com.phoneuse.agent.QuickSettle
 import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.DeviceController
@@ -670,11 +671,21 @@ class AccessibilityDeviceController(
 
     /**
      * The screen-at-a-time scroll, through the accessibility action when the view offers it: the named element's
-     * closest scrollable ancestor, else the window's own scrollable view. False when nothing took it.
+     * closest scrollable ancestor, else (v0.0.70) the largest visible scrollable view in the active window's tree.
+     * False when nothing took it.
+     *
+     * The tree search replaces the old `rootInActiveWindow` hand-off: with no node the root was passed to
+     * [closestScrollable], which only climbs to parents, so on a FrameLayout root it always came back null and every
+     * unnamed scroll fell through to the slow finger swipe.
      */
     private fun scrollByAction(node: UiNode?, direction: String, s: PhoneUseAccessibilityService): Boolean {
-        val live = node?.let { AccessibilityTreeReader(s).resolve(it) } ?: s.rootInActiveWindow ?: return false
-        val scrollable = closestScrollable(live) ?: return false
+        val live = node?.let { AccessibilityTreeReader(s).resolve(it) }
+        val scrollable = live?.let { closestScrollable(it) } ?: largestScrollable(s, direction) ?: return false
+        return performScrollAction(scrollable, direction)
+    }
+
+    /** One accessibility scroll step: its own directional action when offered, else the generic forward/backward. */
+    private fun performScrollAction(scrollable: AccessibilityNodeInfo, direction: String): Boolean {
         val directional = when (direction) {
             "up" -> AccessibilityAction.ACTION_SCROLL_UP
             "down" -> AccessibilityAction.ACTION_SCROLL_DOWN
@@ -702,9 +713,63 @@ class AccessibilityDeviceController(
     }
 
     /**
-     * A long list searched on the phone (see [ScrollUntil]): one scan-sized smooth swipe (50%-60% of the screen,
-     * 220-280 ms), a short wait for the list to stop gliding, then a local tree read — no model call in between. The
-     * moment the item is on screen the swipes stop and its element is returned, so the next step is a plain tap.
+     * The largest visible scrollable node in the active window's tree (v0.0.70): a depth-first walk capped at
+     * [MAX_SCROLL_NODES] nodes and [MAX_SCROLL_DEPTH] levels, with the choice left to [ScrollPick]. When there is no
+     * active root, every app window's root is walked instead (the keyboard and our overlay are skipped).
+     */
+    private fun largestScrollable(s: PhoneUseAccessibilityService, direction: String): AccessibilityNodeInfo? {
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        s.rootInActiveWindow?.let { roots += it }
+        if (roots.isEmpty()) {
+            try {
+                for (w in s.windows) {
+                    if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+                        w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY
+                    ) continue
+                    w.root?.let { roots += it }
+                }
+            } catch (_: Exception) {
+                // The window list can go stale between calls; treat it as no window to scroll.
+            }
+        }
+        if (roots.isEmpty()) return null
+        val candidates = ArrayList<ScrollPick.Candidate>()
+        val nodes = ArrayList<AccessibilityNodeInfo>()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (visited >= MAX_SCROLL_NODES || depth > MAX_SCROLL_DEPTH) return
+            visited++
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            nodes += node
+            candidates += ScrollPick.Candidate(
+                bounds = Bounds(r.left, r.top, r.right, r.bottom),
+                depth = depth,
+                order = nodes.size - 1,
+                scrollable = node.isScrollable,
+                visible = node.isVisibleToUser,
+            )
+            val count = node.childCount
+            for (i in 0 until count) {
+                if (visited >= MAX_SCROLL_NODES) return
+                val child = try {
+                    node.getChild(i)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                walk(child, depth + 1)
+            }
+        }
+        for (root in roots) walk(root, 0)
+        val best = ScrollPick.choose(candidates, direction) ?: return null
+        return nodes[best]
+    }
+
+    /**
+     * A long list searched on the phone (see [ScrollUntil]): with 빠른 스크롤 on, one accessibility-action screen per
+     * step, a 70 ms pause and a local tree read — no finger, no fling and no model call in between. When the screen
+     * refuses the action (or the setting is off) it falls back to a 110-150 ms scan swipe. The moment the item is on
+     * screen the steps stop and its element is returned, so the next step is a plain tap.
      */
     override suspend fun scrollUntil(
         query: ScrollUntil.Query,
@@ -717,6 +782,7 @@ class AccessibilityDeviceController(
         if (direction !in DIRECTIONS) {
             return ScrollUntil.Result(ScrollUntil.End.CannotScroll, 0, emptyList(), TreeCompressor.compress(snapshot()))
         }
+        val fast = com.phoneuse.app.FastScroll.on
         return ScrollUntil.run(
             query = query,
             direction = direction,
@@ -728,6 +794,14 @@ class AccessibilityDeviceController(
                 if (went) chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
                 went
             },
+            action = if (fast) {
+                {
+                    overlay?.markAgentAction()
+                    val ok = scrollByAction(null, direction, s)
+                    if (ok) chain.scroll(SmoothScroll.Move(direction, 1f, 0L))
+                    ok
+                }
+            } else null,
         )
     }
 
@@ -865,7 +939,7 @@ class AccessibilityDeviceController(
 
     // App and link launches can show a quiet splash screen before the real controls appear.
     private fun settleScale(kind: SettleKind): Double = when (kind) {
-        SettleKind.ACTION -> SettleSpeed.scale
+        SettleKind.ACTION, SettleKind.SCROLL -> SettleSpeed.scale
         SettleKind.APP, SettleKind.LINK -> maxOf(SettleSpeed.scale, ControlSpeed.FAST.waitScale)
     }
 
@@ -875,12 +949,14 @@ class AccessibilityDeviceController(
             SettleKind.ACTION -> SETTLE
             SettleKind.APP -> APP_SETTLE
             SettleKind.LINK -> LINK_SETTLE
+            SettleKind.SCROLL -> SCROLL_SETTLE
         }
         if (!quick) return full to full
         return when (kind) {
             SettleKind.ACTION -> QUICK_SETTLE
             SettleKind.APP -> QUICK_APP_SETTLE
             SettleKind.LINK -> QUICK_LINK_SETTLE
+            SettleKind.SCROLL -> QUICK_SCROLL_SETTLE
         } to full
     }
 
@@ -988,6 +1064,14 @@ class AccessibilityDeviceController(
         val QUICK_SETTLE = SettlePolicy(firstEventMs = 220, quietMs = 150, capMs = 500, animatedCapMs = 350)
         val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 500, quietMs = 300, capMs = 1000, animatedCapMs = 800, sampleFromMs = 500)
         val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 350, quietMs = 300, capMs = 1000, animatedCapMs = 700, sampleFromMs = 350)
+
+        /** After a scroll (v0.0.70): the action moved a whole screen at once, so only its own shorter wait applies. */
+        val SCROLL_SETTLE = ScrollSettle.FULL
+        val QUICK_SCROLL_SETTLE = ScrollSettle.QUICK
+
+        /** Nodes and levels one tree walk for the largest scrollable looks at (a screen has a few hundred at most). */
+        const val MAX_SCROLL_NODES = 600
+        const val MAX_SCROLL_DEPTH = 40
 
         /** How old a settle sample may be and still stand in for the read after the settle. */
         const val SAMPLE_REUSE_MS = 400L

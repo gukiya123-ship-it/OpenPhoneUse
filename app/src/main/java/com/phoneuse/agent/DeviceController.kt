@@ -10,9 +10,10 @@ enum class GlobalAction { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS }
 /**
  * What the action before a settle was: [ACTION] a touch, key or text (short settle); [APP] an app was opened
  * (a cold start can sit on a quiet splash screen, so it waits longer); [LINK] a link or intent was opened (waits
- * like [APP], but gives up sooner when nothing happens).
+ * like [APP], but gives up sooner when nothing happens); [SCROLL] a scroll (v0.0.70: the action moved a screen at
+ * once, so its own shorter wait — see `ScrollSettle`).
  */
-enum class SettleKind { ACTION, APP, LINK }
+enum class SettleKind { ACTION, APP, LINK, SCROLL }
 
 /** Element [index] of the screen list, drawn at [bounds] (display pixels) on a marked screenshot. */
 data class ScreenMark(val index: Int, val bounds: Bounds)
@@ -100,7 +101,7 @@ interface DeviceController {
     )
 
     /**
-     * How the last smooth scroll moved: the share of the viewport (22%-45%) and the duration (300-600 ms) it used,
+     * How the last smooth scroll moved: the share of the viewport (58%-68%) and the duration (110-150 ms) it used,
      * so a recorded route repeats it instead of guessing. Null when no smooth scroll ran.
      */
     fun lastScroll(): SmoothScroll.Move? = null

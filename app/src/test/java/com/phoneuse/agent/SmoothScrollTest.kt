@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The numbers behind a scroll: half a screen per flick, a fifth of a second of ease-out, and no jump. */
+/** The numbers behind a scroll: over half a screen per flick, 110-150 ms of ease-out, and no jump. */
 class SmoothScrollTest {
     private val viewport = Bounds(0, 0, 1080, 2400)
 
@@ -21,13 +21,13 @@ class SmoothScrollTest {
     }
 
     @Test
-    fun aFlickLastsBetween240And320Ms() {
-        assertEquals(240L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(280L, SmoothScroll.durationFor(0.63f))
-        assertEquals(320L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+    fun aFlickLastsBetween110And150Ms() {
+        assertEquals(110L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
+        assertEquals(130L, SmoothScroll.durationFor(0.63f))
+        assertEquals(150L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         // Outside the range it is clamped, so no caller can ask for a crawl or for an instant jump.
-        assertEquals(240L, SmoothScroll.durationFor(0.1f))
-        assertEquals(320L, SmoothScroll.durationFor(5f))
+        assertEquals(110L, SmoothScroll.durationFor(0.1f))
+        assertEquals(150L, SmoothScroll.durationFor(5f))
     }
 
     @Test
@@ -42,11 +42,12 @@ class SmoothScrollTest {
     }
 
     @Test
-    fun aScanFlickMovesTheSameHalfScreenInTheSameFifthOfASecond() {
+    fun aScanFlickMovesTheSameHalfScreenInAboutATenthOfASecond() {
         val s = SmoothScroll.scanStroke(viewport, "down")
         assertTrue("${s.fraction}", s.fraction in SmoothScroll.SCAN_STEP_MIN..SmoothScroll.SCAN_STEP_MAX)
-        assertTrue("${s.ms}", s.ms in 240L..320L)
+        assertTrue("${s.ms}", s.ms in 110L..150L)
         assertEquals(0.63f, s.fraction, 0.001f)
+        assertEquals(130L, s.ms)
         // "left" reveals content to the left: the finger travels right, as with one scroll.
         val left = SmoothScroll.scanStroke(viewport, "left")
         assertTrue("${left.x1} -> ${left.x2}", left.x2 > left.x1)

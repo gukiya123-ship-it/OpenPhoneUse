@@ -1353,10 +1353,12 @@ class ToolExecutor(
     private fun sinceMs(startNs: Long) = (System.nanoTime() - startNs) / 1_000_000
 
     /** Opening the app that is already in front changes little, so it settles like a tap. */
-    private fun settleKind(tool: String, baseline: CompressedScreen?): SettleKind = when (tool) {
+    internal fun settleKind(tool: String, baseline: CompressedScreen?): SettleKind = when (tool) {
         "open_app", "open_route" ->
             if (launchedPackage != null && launchedPackage == baseline?.packageName) SettleKind.ACTION else SettleKind.APP
         "open_uri" -> SettleKind.LINK
+        // v0.0.70: a scroll moved the list itself (one screen per action), so it gets its own shorter settle wait.
+        "scroll", "scroll_until" -> SettleKind.SCROLL
         else -> SettleKind.ACTION
     }
 

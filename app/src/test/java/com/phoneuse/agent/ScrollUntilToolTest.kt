@@ -41,6 +41,14 @@ class ScrollUntilToolTest {
         assertEquals(2, r.screen!!.elements.size)
     }
 
+    @Test fun aScrollSettlesWithTheShorterScrollWait() {
+        // v0.0.70: scroll and scroll_until move the list themselves, so their settle uses SettleKind.SCROLL.
+        val ex = ToolExecutor(FakeDeviceController(listOf(snap("갤럭시 S26"))), FakeUserGate())
+        assertEquals(SettleKind.SCROLL, ex.settleKind("scroll", null))
+        assertEquals(SettleKind.SCROLL, ex.settleKind("scroll_until", null))
+        assertEquals(SettleKind.ACTION, ex.settleKind("tap", null))
+    }
+
     @Test fun reportsWhatItPassedWhenTheListEnds() = runTest {
         val same = snap("갤럭시 S26", "픽셀 11")
         val device = FakeDeviceController(listOf(same, same, same))

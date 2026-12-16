@@ -155,4 +155,77 @@ class ScrollUntilTest {
         val seen = ScrollUntil.scan(s, q("아이폰 15"))
         assertEquals(listOf("갤럭시 S26", "픽셀 11"), seen)
     }
+
+    @Test fun theFastActionCrossesScreensWithoutFingerSwipes() = runTest {
+        val screens = listOf(
+            screen(node("갤럭시 S26", 300)),
+            screen(node("픽셀 11", 300)),
+            screen(node("아이폰 15 프로", 900)),
+        )
+        var i = 0
+        var actions = 0
+        var swipes = 0
+        var slow = 0
+        var fast = 0
+        val r = ScrollUntil.run(
+            q("아이폰 15"), "down", 12,
+            read = { screens[i++] },
+            swipe = { swipes++; true },
+            pause = { slow++ },
+            action = { actions++; true },
+            fastPause = { fast++ },
+        )
+        assertEquals(2, r.swipes)
+        assertEquals("아이폰 15 프로", r.found?.label)
+        assertEquals(2, actions)
+        assertEquals(0, swipes)
+        assertEquals(0, slow)
+        assertEquals(2, fast)
+    }
+
+    @Test fun aRefusedActionFallsBackToTheSwipeForTheRestOfTheSearch() = runTest {
+        val screens = listOf(
+            screen(node("갤럭시 S26", 300)),
+            screen(node("픽셀 11", 300)),
+            screen(node("아이폰 15 프로", 900)),
+        )
+        var i = 0
+        var actions = 0
+        var swipes = 0
+        var slow = 0
+        var fast = 0
+        val r = ScrollUntil.run(
+            q("아이폰 15"), "down", 12,
+            read = { screens[i++] },
+            swipe = { swipes++; true },
+            pause = { slow++ },
+            action = { actions++; false },
+            fastPause = { fast++ },
+        )
+        assertEquals(2, r.swipes)
+        assertEquals("아이폰 15 프로", r.found?.label)
+        // The action is tried once; after its refusal the finger swipe carries every remaining step.
+        assertEquals(1, actions)
+        assertEquals(2, swipes)
+        assertEquals(2, slow)
+        assertEquals(0, fast)
+    }
+
+    @Test fun theActionPathStopsAtTheEndOfTheList() = runTest {
+        val same = screen(node("갤럭시 S26", 300))
+        var actions = 0
+        val r = ScrollUntil.run(
+            q("아이폰"), "down", 20,
+            read = { same }, swipe = { true }, pause = {},
+            action = { actions++; true }, fastPause = {},
+        )
+        assertEquals(ScrollUntil.STALL_LIMIT, actions)
+        assertEquals(ScrollUntil.End.ListEnd, r.end)
+    }
+
+    @Test fun theFastPauseIsMuchShorterThanTheSwipePause() {
+        assertEquals(70L, ScrollUntil.FAST_SETTLE_MS)
+        assertEquals(80L, ScrollUntil.SETTLE_MS)
+        assertTrue(ScrollUntil.FAST_SETTLE_MS < ScrollUntil.SETTLE_MS)
+    }
 }

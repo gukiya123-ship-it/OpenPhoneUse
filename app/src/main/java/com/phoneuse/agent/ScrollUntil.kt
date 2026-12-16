@@ -8,9 +8,10 @@ import kotlinx.coroutines.delay
  * Scrolling a long list until the wanted item shows up, the way a person flicks through a marketplace feed.
  *
  * The model pays 2-4 seconds for every scroll it sends: one round trip per step. An item ten screens down then
- * costs half a minute and shows a stuttering list. Here the phone does the flicking itself at a steady rhythm of
- * about 0.8-1 second an item: a quick smooth swipe, a short wait for the list to finish gliding, then a local read of
- * the element tree that is matched against the words asked for. The moment the item is there the scrolling stops and its element is returned, so
+ * costs half a minute and shows a stuttering list. Here the phone does the flicking itself: one screen at a time
+ * with the accessibility action when 빠른 스크롤 is on (v0.0.70 — no finger, no fling, just a short pause and a local
+ * read), or a quick 110-150 ms smooth swipe when it is off or the screen refuses the action. The element tree is
+ * matched against the words asked for. The moment the item is there the scrolling stops and its element is returned, so
  * the model's next call can tap it. Reaching a screen that does not move (two reads in a row) means the list has
  * ended, and the items passed are reported so the model can choose from them or change the query.
  *
@@ -19,12 +20,17 @@ import kotlinx.coroutines.delay
  */
 object ScrollUntil {
     /**
-     * How long the list gets to finish gliding after one swipe before it is read again. The swipe itself is over in
-     * 220-280 ms, so this is the pause after it, not a wait for it: a list that is still gliding when it is read is
-     * read again a moment later anyway, and 200 ms keeps a search of ten screens a full second and a half shorter than
-     * the 350 ms it waited before.
+     * How long the list gets to finish gliding after one finger swipe before it is read again. The swipe itself is
+     * over in 110-150 ms (v0.0.70), so this is the pause after it, not a wait for it; a list that is still gliding
+     * when it is read is read again a moment later anyway. Cut from 200 ms to 80 ms with the faster flick.
      */
-    const val SETTLE_MS = 200L
+    const val SETTLE_MS = 80L
+
+    /**
+     * The pause after one accessibility-action step (v0.0.70): the view moves itself one screen at once, so only a
+     * moment is given for the new rows to be laid out before the tree is read. No finger, no fling to wait out.
+     */
+    const val FAST_SETTLE_MS = 70L
 
     /** Swipes a search may take before it gives the screen back. */
     const val DEFAULT_MAX_SWIPES = 40
@@ -169,6 +175,11 @@ object ScrollUntil {
      * [read] returns the compressed live screen, [swipe] performs one smooth swipe and reports whether it went,
      * and [pause] is the short wait for the list to settle (tests pass one that does nothing). The first screen is
      * read before any swipe: an item already on screen costs no swipe at all.
+     *
+     * [action] (v0.0.70) is the accessibility-action step used instead of the finger when 빠른 스크롤 is on: one
+     * screen at once, then [fastPause]. It is tried first; if the screen refuses it (false) the finger swipe takes
+     * over from that step on, so a view that only listens to touches still scrolls. A null [action] is the old
+     * swipe-only search.
      */
     suspend fun run(
         query: Query,
@@ -177,6 +188,8 @@ object ScrollUntil {
         read: suspend () -> CompressedScreen,
         swipe: suspend () -> Boolean,
         pause: suspend () -> Unit = { delay(SETTLE_MS) },
+        action: (suspend () -> Boolean)? = null,
+        fastPause: suspend () -> Unit = { delay(FAST_SETTLE_MS) },
     ): Result {
         val limit = maxSwipes.coerceIn(1, MAX_SWIPES)
         val seen = LinkedHashSet<String>()
@@ -186,10 +199,21 @@ object ScrollUntil {
         var previous = screen.text
         var stalled = 0
         var swipes = 0
+        var useAction = action != null
         while (swipes < limit) {
-            if (!swipe()) return Result(End.CannotScroll, swipes, seen.toList(), screen)
+            if (useAction) {
+                if (action!!.invoke()) {
+                    fastPause()
+                } else {
+                    useAction = false
+                    if (!swipe()) return Result(End.CannotScroll, swipes, seen.toList(), screen)
+                    pause()
+                }
+            } else {
+                if (!swipe()) return Result(End.CannotScroll, swipes, seen.toList(), screen)
+                pause()
+            }
             swipes++
-            pause()
             screen = read()
             match(screen, query)?.let { return Result(End.Found(it), swipes, seen.toList(), screen) }
             if (screen.text == previous) stalled++ else stalled = 0

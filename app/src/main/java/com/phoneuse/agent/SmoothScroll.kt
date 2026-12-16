@@ -7,19 +7,19 @@ import kotlin.math.abs
 /**
  * How the agent scrolls: like a finger, never like a jump.
  *
- * A list that is moved with a real swipe of 50%-60% of its height, over 220-280 ms with an ease-out and a short
- * settle at the end (the controller draws it with three stroke segments, see `line()`), keeps the screen readable
- * while it moves and keeps a form's earlier choice where it was. The curve is deliberately quick — a longer reach in
- * the same breath, so a long list crosses the screen in a couple of flicks instead of crawling — while the ease-out
- * still reads as one smooth glide rather than a jump. Nothing here touches Android: the arithmetic is
- * shared by the controller (which draws the strokes), the reveal-before-tap step (which brings an element that is
- * off-screen into the safe middle first) and the run's report (which says when a screen moved far more than asked).
+ * A list that is moved with a real swipe of 50%-60% of its height, over 110-150 ms with an ease-out and a short
+ * settle at the end (the controller draws it with three stroke segments, or one quick stroke under 180 ms, see
+ * `line()`), keeps the screen readable while it moves and keeps a form's earlier choice where it was. v0.0.70 cut the
+ * flick from 220-280 ms to 110-150 ms: the same reach in half the time, so a list feels as fast as a direct screen
+ * scroll. Nothing here touches Android: the arithmetic is shared by the controller (which draws the strokes), the
+ * reveal-before-tap step (which brings an element that is off-screen into the safe middle first) and the run's
+ * report (which says when a screen moved far more than asked).
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 270L
-    const val SWIPE_MS_MIN = 240L
-    const val SWIPE_MS_MAX = 320L
+    const val SWIPE_MS = 130L
+    const val SWIPE_MS_MIN = 110L
+    const val SWIPE_MS_MAX = 150L
 
     /**
      * Share of the scrollable box one swipe moves: a little over half the screen, so a long list crosses in one or
@@ -46,14 +46,14 @@ object SmoothScroll {
 
     /**
      * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): the same reach as a single scroll (50%-60% of the
-     * viewport) over 220-280 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
+     * viewport) over 110-150 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
      * screen still overlaps between two reads, so an item that was visible is never carried past unseen.
      */
     const val SCAN_STEP_MIN = 0.58f
     const val SCAN_STEP_MAX = 0.68f
     const val SCAN_STEP = 0.63f
-    const val SCAN_MS_MIN = 240L
-    const val SCAN_MS_MAX = 320L
+    const val SCAN_MS_MIN = 110L
+    const val SCAN_MS_MAX = 150L
 
     /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
     const val LANE_MIN = 0.30f
@@ -90,7 +90,7 @@ object SmoothScroll {
         return (remainingPx.toFloat() / viewportPx).coerceIn(STEP_MIN, STEP_MAX)
     }
 
-    /** How long that move takes: 220 ms for the shortest step, 280 ms for the longest. */
+    /** How long that move takes: 110 ms for the shortest step, 150 ms for the longest. */
     fun durationFor(fraction: Float): Long {
         val share = ((fraction - STEP_MIN) / (STEP_MAX - STEP_MIN)).coerceIn(0f, 1f)
         return (SWIPE_MS_MIN + share * (SWIPE_MS_MAX - SWIPE_MS_MIN)).toLong()
@@ -105,7 +105,7 @@ object SmoothScroll {
         return strokeAt(box, direction, f, durationFor(f))
     }
 
-    /** One swipe of a scan: 50%-60% of [box] over 220-280 ms, for scrolling on between local reads. */
+    /** One swipe of a scan: 50%-60% of [box] over 110-150 ms, for scrolling on between local reads. */
     fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
         val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
         val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
