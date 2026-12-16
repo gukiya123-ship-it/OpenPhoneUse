@@ -95,28 +95,22 @@ class ScreenCaptureReuseTest {
         }
     }
 
-    @Test fun aLabelFirstShownDuringTheFinalCaptureRetryKeepsTheTimeoutAndDoesNotTap() = runTest {
+    @Test fun aTimeoutOnAScreenThatCannotBePhotographedSaysSoAndDoesNotTap() = runTest {
         val home = screen("Home").copy(packageName = "com.example.home")
         val device = FakeDeviceController(listOf(home, screen("Loading")))
         val executor = ToolExecutor(device, FakeUserGate())
         val seen = executor.observe().screen
         device.calls.clear()
         device.screenshotResult = null
-        // The final observation retries in the newly opened app. The button appears during that retry.
-        device.snapshotHook = { frame ->
-            if ("screenshot()" in device.calls) {
-                device.screenshotResult = byteArrayOf(1)
-                screen("Continue")
-            } else frame
-        }
 
         val result = executor.execute(tapWhenReady, seen)
-        assertTrue(result.output, result.output.startsWith("1. tap: STOPPED: timed out waiting for \"Continue\""))
-        assertEquals("Continue", result.screen?.labels?.get(1))
-        assertEquals(listOf("screenshot()", "screenshot()"), device.capturesAndActions())
+        // v0.0.69: no capture retry — the label was never found, the answer says why, and nothing is tapped.
+        assertTrue(result.output, result.output.startsWith("1. tap: STOPPED: the screen blocks capture"))
+        assertEquals("Loading", result.screen?.labels?.get(1))
+        assertTrue(device.calls.none { it.startsWith("tap(") })
     }
 
-    @Test fun aFailedCaptureAtTimeoutWithholdsTheLabelDiagnosisAndKeepsCompletedSteps() = runTest {
+    @Test fun aFailedCaptureAtTimeoutStillShowsTheScreenAndKeepsCompletedSteps() = runTest {
         val batch = InputItem.FunctionCall("c1", "batch", """{"actions":[
             {"tool":"wait","args":{"ms":0}},
             {"tool":"tap","args":{"target":"Continue"}}
@@ -130,17 +124,17 @@ class ScreenCaptureReuseTest {
 
             val result = executor.execute(batch, seen)
             assertTrue(result.output, result.output.startsWith("1. wait: OK"))
-            assertTrue(result.output, result.output.contains("get_screen"))
-            assertFalse(result.output, result.output.contains("timed out waiting for"))
-            assertFalse(result.output, result.output.contains("Continue"))
-            assertFalse(result.output, result.output.contains("Loading"))
+            // v0.0.69: the tree is the screen, so the model sees what is there and is told the picture is missing.
+            assertTrue(result.output, result.output.contains("could not be confirmed"))
+            assertFalse(result.output, result.output.contains("Button \"Continue\""))
+            assertTrue(result.output, result.output.contains("Loading"))
             assertTrue(requireNotNull(result.screen).captureBlocked)
             assertNull(result.screenshot)
             assertEquals(listOf("screenshot()"), device.capturesAndActions())
         }
     }
 
-    @Test fun aLabelFoundBeforeACaptureRetryIsLocatedAgainOnTheVerifiedScreen() = runTest {
+    @Test fun aLabelFoundOnAScreenWhoseCaptureFailsIsTappedThere() = runTest {
         val home = screen("Home").copy(packageName = "com.example.home")
         val firstMatch = screen("Continue")
         val moved = screen("Back", "Continue")
@@ -153,7 +147,8 @@ class ScreenCaptureReuseTest {
         val seen = executor.observe().screen
         val result = executor.execute(tapWhenReady, seen)
         assertTrue(result.output, result.output.startsWith("1. tap: OK"))
-        assertEquals(listOf("tap(60,220)"), device.calls.filter { it.startsWith("tap(") })
+        // No retry withholds the label any more (v0.0.69): it is tapped where it was found, picture or not.
+        assertEquals(listOf("tap(60,120)"), device.calls.filter { it.startsWith("tap(") })
     }
 
     @Test fun voiceDuringALabelWaitCancelsThePendingTap() = runTest {

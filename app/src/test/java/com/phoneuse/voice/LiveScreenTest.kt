@@ -51,12 +51,11 @@ class LiveScreenTest {
 
     // ---- What is never sent ----
 
-    @Test fun ourOwnAppAndAPasswordFieldAreNeverSent() {
-        assertTrue(LiveScreenGuard.sends(ownAppInFront = false, passwordFocused = false))
+    @Test fun onlyOurOwnAppIsNeverSent() {
+        assertTrue(LiveScreenGuard.sends(ownAppInFront = false))
         // Settings shows the user's API keys in plain text.
-        assertFalse(LiveScreenGuard.sends(ownAppInFront = true, passwordFocused = false))
-        // A PIN pad, a login, a card form.
-        assertFalse(LiveScreenGuard.sends(ownAppInFront = false, passwordFocused = true))
+        assertFalse(LiveScreenGuard.sends(ownAppInFront = true))
+        // v0.0.69: a password, PIN or card screen goes up like any other — the call works on it.
     }
 
     @Test fun anImageRefusalStopsThePicturesAndNotTheCall() {
@@ -114,14 +113,6 @@ class LiveScreenTest {
         assertNull(LiveField.target(listOf(node(text = "로그인", editable = false))))
         // Two fields and no caret is a guess: the model is told to tap one first.
         assertNull(LiveField.target(listOf(field(text = "아이디", focused = false), field(text = "비번", focused = false))))
-    }
-
-    @Test fun aPasswordFieldWithTheCaretMarksTheScreenAsPrivate() {
-        val pin = node(text = null, focused = true, password = true)
-        assertTrue(LiveField.passwordFocused(listOf(field(text = "쿠팡", focused = true), pin)))
-        assertFalse(LiveField.passwordFocused(listOf(field(text = "쿠팡", focused = true))))
-        // A password field nobody is typing in is not a private screen yet.
-        assertFalse(LiveField.passwordFocused(listOf(node(text = null, focused = false, password = true))))
     }
 
     // ---- What the model's fast tools mean ----

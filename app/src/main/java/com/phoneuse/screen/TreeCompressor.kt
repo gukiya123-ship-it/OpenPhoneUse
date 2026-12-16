@@ -33,6 +33,15 @@ class CompressedScreen(
         val b = (n.uncovered ?: n.bounds).clippedTo(displayWidth, displayHeight)
         return b.centerX to b.centerY
     }
+
+    /**
+     * The same observation marked as having no picture (v0.0.69): Android refused the capture (FLAG_SECURE),
+     * so the element list is all there is — and enough to act on.
+     */
+    fun withoutPicture(): CompressedScreen = CompressedScreen(
+        text, elements, labels, packageName, fullLabels, displayWidth, displayHeight, density,
+        listContinues, captureBlocked = true, busy = busy, popup = popup,
+    )
 }
 
 object TreeCompressor {

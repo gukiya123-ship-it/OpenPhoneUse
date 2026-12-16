@@ -64,17 +64,19 @@ object LoginWall {
         "# Sign-in screen (${label(kind)}): a step, not a wall. Fill it and carry on with the task: vault_list then " +
             "vault_fill for a saved sign-in, the password, PIN or code the user gave you in the chat, or the saved " +
             "account chip / Samsung Pass / autofill / the app's own sign-in button on this screen. Pick the account " +
-            "the user named (or the only one) and type into the fields like any other field. Only a fingerprint, " +
-            "face unlock, Samsung Pass confirmation or CAPTCHA is the user's own half-second: call hand_to_user with " +
-            "one short line there, then go on from the screen they leave. Never end the task at this screen without " +
-            "finish."
+            "the user named (or the only one) and type into the fields like any other field. A fingerprint, face " +
+            "unlock, Samsung Pass confirmation or CAPTCHA: look for 다른 방법 · 비밀번호 사용 · 취소 · 문자로 받기 on " +
+            "that sheet and finish the step with the password instead; only a sheet that offers nothing else is the " +
+            "user's own half-second, and then hand_to_user with one short line and go on from the screen they leave. " +
+            "Never end the task at this screen without finish."
 
     /** What the model is told when it is still on the same wall two steps later: change the approach. */
     fun stuckNote(kind: Kind): String =
         "# Still on the same sign-in screen (${label(kind)}) and nothing changed. Do not tap the same controls again. " +
             "Tap the account or password field itself and type (the value the user gave, or vault_fill), or use the " +
-            "saved account chip / Samsung Pass / autofill route you have not tried yet; only a fingerprint or face " +
-            "prompt goes to hand_to_user with one short line. Never end the task here without finish."
+            "saved account chip / Samsung Pass / autofill route you have not tried yet; a fingerprint or face prompt " +
+            "first gets 다른 방법 · 비밀번호 사용, and hand_to_user only with one short line when it has none. Never " +
+            "end the task here without finish."
 
     /** The line the user sees while the run works: what it is and what the run will do about it. */
     fun line(kind: Kind): String = when (kind) {
@@ -91,8 +93,8 @@ object LoginWall {
             "구글 로그인 화면이에요 · 저장된 계정으로 먼저 시도할게요",
         )
         Kind.BIOMETRIC -> tr(
-            "Fingerprint / Samsung Pass check · may need you",
-            "지문·삼성 패스 확인이에요 · 직접 하셔야 할 수 있어요",
+            "Fingerprint / Samsung Pass check · looking for the password way in",
+            "지문·삼성 패스 확인이에요 · 비밀번호 방법을 먼저 찾아볼게요",
         )
     }
 

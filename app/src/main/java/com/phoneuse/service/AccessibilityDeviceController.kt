@@ -624,7 +624,9 @@ class AccessibilityDeviceController(
         delay(120)
         val focused = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val ownWindow = focused.packageName?.toString() == AccessibilityTreeReader.OWN_PACKAGE
-        if (focused.isPassword || !focused.isEditable || ownWindow) return false
+        // v0.0.69: a password, PIN or card field takes a typed value like any other field (see ToolExecutor's
+        // type_text); only our own window and a field that takes no text are refused.
+        if (!focused.isEditable || ownWindow) return false
         // Only the field that was tapped: a missed tap leaves focus where it was, and that field's text must not
         // be replaced.
         val fr = Rect()
@@ -951,7 +953,7 @@ class AccessibilityDeviceController(
         const val TAP_MS = 50L
         const val APP_WINDOW_WAIT_MS = 2000L
         /** Polled often: this wait runs only while no app window is up, and it comes before every read. */
-        const val APP_WINDOW_POLL_MS = 50L
+        const val APP_WINDOW_POLL_MS = 35L
 
         /** How long a window with nothing in it is waited for (a page not laid out yet). */
         const val BLANK_WAIT_MS = 1000L

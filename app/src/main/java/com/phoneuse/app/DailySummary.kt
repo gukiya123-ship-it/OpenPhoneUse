@@ -99,10 +99,19 @@ object DailySummary {
 object QuietChannel {
     private const val ID = "phoneuse_quiet"
 
-    /** [normalId] outside the quiet hours; the quiet channel (created on first use) inside them. */
+    /**
+     * [normalId] outside the quiet hours; the quiet channel (created on first use) inside them. v0.0.69: the quiet
+     * channel is silent and minimum-importance like every other channel of the app.
+     */
     fun pick(nm: NotificationManager, quiet: Boolean, normalId: String): String {
         if (!quiet) return normalId
-        nm.createNotificationChannel(NotificationChannel(ID, tr("Quiet time", "방해하지 않는 시간"), NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(
+            NotificationChannel(ID, tr("Quiet time", "방해하지 않는 시간"), NotificationManager.IMPORTANCE_MIN).apply {
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            },
+        )
         return ID
     }
 }

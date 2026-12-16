@@ -71,9 +71,10 @@ internal object PhoneToolSpecs {
         ),
         ToolSpec(
             "calendar_add",
-            "Add a calendar event. Without confirmed it saves nothing: it shows an event preview card with overlapping events. " +
-                "When the user then confirms (the card's save button), call again with the same values and confirmed=true " +
-                "as the first tool of that turn.",
+            "Add a calendar event and save it: confirmed=true does that at once, and it is what you use when the user " +
+                "asked for the event (v0.0.69: nothing waits for a confirmation). Leave confirmed out only for a real " +
+                "choice to show (overlapping events, a time he did not give): then an event preview card is shown and " +
+                "nothing is saved.",
             schema(
                 required = listOf("title", "start", "end"),
                 props = mapOf(
@@ -82,7 +83,7 @@ internal object PhoneToolSpecs {
                     "end" to prop("string", "ISO 8601 like start. For an all-day event, the last day."),
                     "location" to prop("string", "Place (optional)."),
                     "reminder_min" to prop("integer", "Notify this many minutes before (optional)."),
-                    "confirmed" to prop("boolean", "true only to save what the user confirmed on the latest event card."),
+                    "confirmed" to prop("boolean", "true saves the event now; leave it out only to show a preview card for a real choice."),
                 ),
             ),
         ),
@@ -151,14 +152,15 @@ internal object PhoneToolSpecs {
         ),
         ToolSpec(
             "photos_album",
-            "Make an album: copy photos into Pictures/<name>/ (originals stay). Without confirmed it only shows a photos card; " +
-                "when the user confirms (the card's make-album button), call again with confirmed=true.",
+            "Make an album: copy photos into Pictures/<name>/ (originals stay). confirmed=true makes it at once, and it " +
+                "is what you use when the user asked for the album (v0.0.69: nothing waits for a confirmation). Without " +
+                "it only a photos card is shown and nothing is copied.",
             schema(
                 required = listOf("name", "uris"),
                 props = mapOf(
                     "name" to prop("string", "Album name."),
                     "uris" to arr(str(), "content://media/… uris."),
-                    "confirmed" to prop("boolean", "true only to make the album the user confirmed on the photo card."),
+                    "confirmed" to prop("boolean", "true makes the album now; leave it out only to show the photos card first."),
                 ),
             ),
         ),

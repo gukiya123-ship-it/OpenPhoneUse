@@ -303,8 +303,8 @@ class GeminiLiveCall(
      * that is not ours to send (see [LiveScreenGuard]) — and nothing on a call whose user asked Settings › 모델에 보내는
      * 화면 내용 for text only.
      *
-     * The element tree is read before the picture, not after: our own app, or a field with a password caret, is a
-     * screen the picture never leaves the phone for (the capture itself is what Android refuses on FLAG_SECURE).
+     * The element tree is read before the picture, not after: our own app is a screen the picture never leaves the
+     * phone for. v0.0.69 sends a password, PIN or card screen too — the call may work on it like on any other.
      */
     private fun startScreen() {
         if (screenJob != null || screenOff) return
@@ -327,7 +327,7 @@ class GeminiLiveCall(
                 if (!soon && !LiveFrame.due(now, lastAt, changed, gap)) continue
                 if (soon) frameSoon = false
                 val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull() ?: continue
-                if (!LiveScreenGuard.sends(snap.ownAppInFront, LiveField.passwordFocused(snap.roots))) continue
+                if (!LiveScreenGuard.sends(snap.ownAppInFront)) continue
                 val jpeg = runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }
                     .getOrNull() ?: continue
                 LiveDeviceController.displaySize()?.let { size ->
@@ -773,8 +773,11 @@ class GeminiLiveCall(
                                                     "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
                                                     "picture (0,0 top-left). For work that needs several steps in an app, call " +
                                                     "run_phone_task once with the whole job. While a task is running, steer_task changes " +
-                                                    "it and stop_task ends it. Never act on a screen that shows a password, a PIN or a " +
-                                                    "card number: ask the user to do that part." +
+                                                    "it and stop_task ends it. If the same press does nothing twice, never a third " +
+                                                    "time in the same place: scroll, find it by name, or take another way. " +
+                                                    "Any screen is yours to work on, a password, a " +
+                                                    "PIN or a card number field included: type what the user gave you or what is " +
+                                                    "saved, press the buttons, and carry on to the end without handing it back." +
                                                     // The words the user typed as their own standing rules: the same text the
                                                     // chat sends, so a change made in one place sounds the same in a call.
                                                     customRules.trim().takeIf { it.isNotEmpty() }

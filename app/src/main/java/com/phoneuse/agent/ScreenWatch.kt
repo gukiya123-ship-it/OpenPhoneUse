@@ -22,8 +22,8 @@ object Speculation {
     @Volatile
     var enabled: Boolean = true
 
-    /** Live screen checks while the model thinks, at most this often. */
-    const val POLL_MS = 80L
+    /** Live screen checks while the model thinks, at most this often (v0.0.69: 80 → 60). */
+    const val POLL_MS = 60L
 
     /**
      * The first checks of a step come sooner than [POLL_MS]: a button press that opens a page does so at once, and
@@ -31,7 +31,7 @@ object Speculation {
      * soon as the change is seen). The wait then grows back to [POLL_MS], so a screen that stays still costs no more
      * reads than before.
      */
-    const val FIRST_POLL_MS = 25L
+    const val FIRST_POLL_MS = 20L
 
     /**
      * How long to wait before check number [iteration] of this step: 0 checks at once (the change of a tap is often

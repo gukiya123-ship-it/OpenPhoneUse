@@ -135,7 +135,7 @@ class AgentPromptTest {
             "is never a retry", "주문내역·예약내역·보낸편지함", "the second tap is the double charge",
             "위약금·수수료·소멸 포인트", "즉시 종료 vs 다음 결제일 해지", "유지하시겠습니까", "해지 완료",
             "전체메뉴 ≡", "더보기/▾", "filters reset", "3–5초", "캐시 삭제", "never 데이터 삭제 or reinstall",
-            "FLAG_SECURE", "PASS/OTP", ".apk", "after @", "강제 업데이트", "hand_to_user",
+            "FLAG_SECURE", "PASS·OTP·캡차", "다른 방법", ".apk", "after @", "강제 업데이트", "hand_to_user",
             "장바구니 vs 예약 대기 vs 결제 완료", "제출됨·출석·체결내역·보낸편지함", "unseen is unseen",
             "goes over whole", "reviews 최신순", "an AD badge is not a result",
             "eClass", "과제 제출", "출결현황", "토스증권", "지정가·호가", "체결/미체결", "KRW vs USD 예수금",
@@ -145,7 +145,7 @@ class AgentPromptTest {
             "포커스 창 확인, 2단 화면의 Back은 한 단계 더",
             "표시 통화(DCC)·Taxes & fees·현지 시각·Non-refundable", "기본 체크된 Tip·Subscribe & Save",
             "바텀시트·하단 탭·더보기", "save_playbook으로 갱신",
-            "제한됨/전체공개", "영구 삭제 금지", "PASS·간편인증은 hand_to_user", "주민번호 뒷자리",
+            "제한됨/전체공개", "영구 삭제 금지", "PASS·간편인증은 `다른 방법`", "주민번호 뒷자리",
         )) {
             assertTrue(rule, rule in p)
         }
@@ -209,9 +209,11 @@ class AgentPromptTest {
     }
 
     @Test fun thePromptStaysWithinItsByteBudget() {
-        // The instructions themselves stay at or under 10 KB (the fixed part every step carries).
+        // The instructions themselves stay at or under 11 KB (the fixed part every step carries). v0.0.69 adds the
+        // four live-exception rules the owner asked for (two misses end the spot, an ambiguous answer is checked in
+        // the history before a second press, a draft is not a submission, the amount is read after it settles).
         val bytes = AgentPrompt.INSTRUCTIONS.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 10 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 11 * 1024)
         // v0.0.59 adds five rule blocks (prices/models, speed, screens, the whole job, what the phone already knows)
         // and v0.0.64 the safety block (money, sends, bookings, recovery, receipts, then the linked devices, the
         // overseas apps, the changed UI, the cloud and public apps) at his own request. v0.0.65 adds the second round
@@ -223,7 +225,7 @@ class AgentPromptTest {
         // are sent only while that app is on screen.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 24 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 26 * 1024)
     }
 
     @Test
@@ -238,7 +240,7 @@ class AgentPromptTest {
             "장바구니는 기존 물건을 빼고 요청 품목만", "단품은 바로 구매 우선",
             "맨 윗줄 Direct Share를 피해 앱 아이콘으로", "연타 금지",
             "겹친 모달은 앞 창부터 닫고 진행", "복귀 뒤 상태를 다시 읽는다",
-            "프로필 ID를 먼저 확인", "Google·네이버·카카오", "캡차·2단계 인증은 hand_to_user",
+            "프로필 ID를 먼저 확인", "Google·네이버·카카오", "캡차·2단계 인증은 `다른 방법`",
             "수정 시각·크기(0B·.crdownload 제외)·확장자",
             "선착순·대기열에서 Back은 순번이 리셋되니 누르지 않는다",
             // The screens that fight back: paging, wheel pickers, WebViews, toasts, autocomplete, the last letter.
@@ -258,7 +260,7 @@ class AgentPromptTest {
         assertEquals(1, whole.split("Before the tap, and what it must not buy:").size - 1)
         assertEquals(1, whole.split("Screens that fight back").size - 1)
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 24 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
     }
 
     @Test
@@ -290,7 +292,7 @@ class AgentPromptTest {
             "장바구니 총액 0.5~1초", "추천 은행 칩",
             "스켈레톤이 사라진 뒤", "시트 안쪽을 민다",
             "키보드가 하단 버튼을 덮으면", "시계 휠은 12를 넘기면 오전·오후가 뒤집히고",
-            "OTP·문자는 3~10초", "스팸함", "`FLAG_SECURE`가 검게 바뀌면 터치 0회",
+            "OTP·문자는 3~10초", "스팸함", "`FLAG_SECURE`(은행·카드·결제 화면)는 사진만 없을 뿐",
             "잠금 해제·화면 켜짐 뒤 1.5초", "금융·예매 앱이 리셋",
             "`제한된 액세스`", "`0B`·`.crdownload`·`(1)`",
             "`내 앞 ○팀`", "`보완 요청` 배너",
@@ -308,7 +310,7 @@ class AgentPromptTest {
         // the timing.
         assertTrue(whole.indexOf(p) < whole.indexOf(f))
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 24 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
     }
 
     @Test
@@ -334,7 +336,7 @@ class AgentPromptTest {
         // It is fixed text for that configuration, so the prompt cache still hits, and the budget holds with it.
         assertEquals(withPc, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true, pc = true))
         val bytes = withPc.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 26 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 28 * 1024)
         // The second screen's line comes before it, and it comes before the memory rules.
         assertTrue(withPc.indexOf(AgentPrompt.BACKGROUND_HINT) < withPc.indexOf(AgentPrompt.PC_RULES))
     }

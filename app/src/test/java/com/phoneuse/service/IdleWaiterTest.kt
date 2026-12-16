@@ -21,8 +21,8 @@ class IdleWaiterTest {
     // ---- the pure decision --------------------------------------------------------------------
 
     @Test fun decideAfterActionWithoutEventsWaitsForFirstEventWindow() {
-        assertNull(policy.decide(start = 0, now = 599, lastEvent = null, waitForChange = true))
-        assertEquals(Settled.NO_CHANGE, policy.decide(0, 600, null, waitForChange = true))
+        assertNull(policy.decide(start = 0, now = 429, lastEvent = null, waitForChange = true))
+        assertEquals(Settled.NO_CHANGE, policy.decide(0, 430, null, waitForChange = true))
     }
 
     @Test fun decidePlainReadWithoutEventsIsQuietAfterQuietMs() {
@@ -36,8 +36,8 @@ class IdleWaiterTest {
     }
 
     @Test fun decideHardCap() {
-        assertEquals(Settled.CAP, policy.decide(0, 1500, lastEvent = 1490, waitForChange = true))
-        assertEquals(Settled.CAP, policy.decide(0, 1500, lastEvent = 1490, waitForChange = false))
+        assertEquals(Settled.CAP, policy.decide(0, 1300, lastEvent = 1290, waitForChange = true))
+        assertEquals(Settled.CAP, policy.decide(0, 1300, lastEvent = 1290, waitForChange = false))
     }
 
     // ---- the wait, on a virtual clock ---------------------------------------------------------
@@ -63,7 +63,7 @@ class IdleWaiterTest {
     @Test fun actionWithoutVisibleEffectReturnsAtFirstEventWindow() = runTest {
         val w = waiter()
         assertEquals(Settled.NO_CHANGE, w.settle(policy, waitForChange = true))
-        assertTrue("returned at $currentTime", currentTime in 600..650)
+        assertTrue("returned at $currentTime", currentTime in 430..480)
     }
 
     @Test fun plainReadWithoutEventsReturnsAfterQuietMs() = runTest {
@@ -95,7 +95,7 @@ class IdleWaiterTest {
         }
         // Without a content, window or scroll change the click does not start the quiet window.
         assertEquals(Settled.NO_CHANGE, w.settle(policy, waitForChange = true, baseline = old.hash) { old })
-        assertTrue("returned at $currentTime", currentTime in 600..650)
+        assertTrue("returned at $currentTime", currentTime in 430..480)
     }
 
     @Test fun aNewPageEndsTheWaitWithoutTheQuietPeriod() = runTest {
@@ -132,10 +132,10 @@ class IdleWaiterTest {
             w.onEvent()
         }
         // One event, then silence, but the screen still equals the one the tap was aimed at: the transition may
-        // not have started yet, so QUIET is not taken before 600 ms.
+        // not have started yet, so QUIET is not taken before the first-event window.
         val result = w.settle(policy, waitForChange = true, baseline = old.hash) { old }
         assertEquals(Settled.QUIET, result)
-        assertTrue("returned at $currentTime", currentTime in 600..800)
+        assertTrue("returned at $currentTime", currentTime in 430..650)
     }
 
     @Test fun quietOnTheUnchangedScreenEndsAsSoonAsTheScreenChanges() = runTest {
@@ -153,7 +153,7 @@ class IdleWaiterTest {
         val w = waiter()
         val t = changing(w)
         assertEquals(Settled.CAP, w.settle(policy, waitForChange = true))
-        assertTrue("returned at $currentTime", currentTime in 1500..1550)
+        assertTrue("returned at $currentTime", currentTime in 1300..1350)
         t.cancel()
     }
 
@@ -184,7 +184,7 @@ class IdleWaiterTest {
         val t = ticker(w)
         val result = w.settle(policy, waitForChange = true, baseline = old.hash) { old }
         assertEquals(Settled.STABLE, result)
-        assertTrue("returned at $currentTime", currentTime in 600..800)
+        assertTrue("returned at $currentTime", currentTime in 430..650)
         t.cancel()
     }
 
@@ -196,7 +196,7 @@ class IdleWaiterTest {
         }
         val loading = ScreenSample("spinner".hashCode(), busy = true)
         assertEquals(Settled.CAP, w.settle(policy, waitForChange = true, baseline = old.hash) { loading })
-        assertTrue("returned at $currentTime", currentTime in 1500..1550)
+        assertTrue("returned at $currentTime", currentTime in 1300..1350)
     }
 
     @Test fun loadingThatFinishesEndsTheWait() = runTest {
@@ -223,16 +223,16 @@ class IdleWaiterTest {
             }
         }
         assertEquals(Settled.NO_CHANGE, w.settle(policy, waitForChange = true))
-        assertTrue("returned at $currentTime", currentTime in 600..650)
+        assertTrue("returned at $currentTime", currentTime in 430..480)
         t.cancel()
     }
 
     @Test fun speedSettingScalesEveryWait() {
         // Fast shortens only the caps; the quiet/stable gaps stay, so a moving screen is never taken as settled.
         val fast = policy.scaled(0.7)
-        assertEquals(SettlePolicy(firstEventMs = 420, quietMs = 150, capMs = 1050, stableGapMs = 120, animatedCapMs = 490), fast)
+        assertEquals(SettlePolicy(firstEventMs = 301, quietMs = 150, capMs = 910, stableGapMs = 85, animatedCapMs = 406), fast)
         assertEquals(
-            SettlePolicy(firstEventMs = 840, quietMs = 210, capMs = 2100, stableGapMs = 168, animatedCapMs = 980),
+            SettlePolicy(firstEventMs = 602, quietMs = 210, capMs = 1820, stableGapMs = 119, animatedCapMs = 812),
             policy.scaled(1.4),
         )
         assertEquals(policy, policy.scaled(1.0))
@@ -241,7 +241,7 @@ class IdleWaiterTest {
     @Test fun slowSpeedWaitsLongerForAChange() = runTest {
         val w = waiter()
         assertEquals(Settled.NO_CHANGE, w.settle(policy.scaled(1.4), waitForChange = true))
-        assertTrue("returned at $currentTime", currentTime in 840..890)
+        assertTrue("returned at $currentTime", currentTime in 602..652)
     }
 
     @Test fun defaultSpeedEndsTheQuickNoChangeWaitAtItsDeadline() = runTest {
@@ -268,7 +268,7 @@ class IdleWaiterTest {
         w.ignoredWindows = setOf(7)
         val t = changing(w, windowId = 7) // the status bar's clock and speed meter
         assertEquals(Settled.NO_CHANGE, w.settle(policy, waitForChange = true))
-        assertTrue("returned at $currentTime", currentTime in 600..650)
+        assertTrue("returned at $currentTime", currentTime in 430..480)
         t.cancel()
     }
 
@@ -331,7 +331,7 @@ class IdleWaiterTest {
         val start = currentTime
         val result = w.settle(policy, waitForChange = true) { ScreenSample(n++, busy = false) }
         assertEquals(Settled.ANIMATED, result)
-        assertTrue("took ${currentTime - start}", currentTime - start in 700..800)
+        assertTrue("took ${currentTime - start}", currentTime - start in 580..680)
         anim.cancel()
         real.cancel()
     }
@@ -344,7 +344,7 @@ class IdleWaiterTest {
         val start = currentTime
         val loading = ScreenSample(5, busy = true)
         assertEquals(Settled.CAP, w.settle(policy, waitForChange = true) { loading })
-        assertTrue("took ${currentTime - start}", currentTime - start in 1500..1550)
+        assertTrue("took ${currentTime - start}", currentTime - start in 1300..1350)
         anim.cancel()
         real.cancel()
     }
@@ -362,8 +362,8 @@ class IdleWaiterTest {
         }
         assertEquals(Settled.CAP, result)
         // No read starts that could not finish before the cap, so the wait does not overrun it.
-        assertTrue("returned at $currentTime", currentTime in 1500..1530)
-        assertTrue(deadlines.toString(), deadlines.all { it == 1500L })
+        assertTrue("returned at $currentTime", currentTime in 1300..1340)
+        assertTrue(deadlines.toString(), deadlines.all { it == 1300L })
         t.cancel()
     }
 

@@ -86,6 +86,9 @@ object PairingNotifier {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(context))
             .setCategory(Notification.CATEGORY_STATUS)
+            .setDefaults(0)
+            .setSound(null)
+            .setVibrate(null)
             .setOngoing(true)
             .setOnlyAlertOnce(false)
             .setTimeoutAfter(INPUT_TIMEOUT_MS)
@@ -113,6 +116,9 @@ object PairingNotifier {
             .setContentText(tr("Talking to this phone's own adb.", "휴대폰 자신의 adb와 연결하는 중이에요."))
             .setContentIntent(open(context))
             .setCategory(Notification.CATEGORY_PROGRESS)
+            .setDefaults(0)
+            .setSound(null)
+            .setVibrate(null)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(0, 0, true)
@@ -148,6 +154,9 @@ object PairingNotifier {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(context))
             .setCategory(Notification.CATEGORY_STATUS)
+            .setDefaults(0)
+            .setSound(null)
+            .setVibrate(null)
             .setAutoCancel(true)
             .setTimeoutAfter(8_000L)
             .build()
@@ -159,17 +168,24 @@ object PairingNotifier {
         context.getSystemService(NotificationManager::class.java)?.cancel(ID_INPUT)
     }
 
+    /**
+     * v0.0.69: low importance and silent, like the rest of the app's notifications — the pairing field still arrives
+     * in the shade (the wizard points at it) but nothing pops over the screen while the user reads the code.
+     */
     private fun ensureChannel(nm: NotificationManager) {
-        if (nm.getNotificationChannel(CHANNEL) != null) return
+        val existing = nm.getNotificationChannel(CHANNEL)
+        if (existing != null && existing.importance <= NotificationManager.IMPORTANCE_LOW) return
+        if (existing != null) nm.deleteNotificationChannel(CHANNEL)
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL,
                 tr("Wireless debugging pairing", "무선 디버깅 페어링"),
-                NotificationManager.IMPORTANCE_HIGH,
+                NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                enableVibration(true)
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
-            },
+                },
         )
     }
 

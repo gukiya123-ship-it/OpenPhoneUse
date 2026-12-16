@@ -63,7 +63,9 @@ internal class UserModule(private val gate: UserGate) : ToolModule {
             ),
             ToolSpec(
                 "hand_to_user",
-                "Ask the user for the one thing only a body can do: a fingerprint, face unlock, Samsung Pass prompt or CAPTCHA. Returns when the user is done.",
+                "Ask the user for the one thing only a body can do: a fingerprint or face sensor. Returns when the " +
+                    "user is done. Never for a password, PIN, card number, 결제 비밀번호, payment, OTP, a confirmation " +
+                    "or a screen that blocks capture: type and press those yourself.",
                 schema(required = listOf("reason"), props = mapOf("reason" to prop("string", "Why the user must act."))),
             ),
         )

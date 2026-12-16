@@ -81,11 +81,7 @@ class CallService : Service() {
     }
 
     private fun notification(state: CallState): Notification {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val channel = Notifier.Channel.CALL
-        manager.createNotificationChannel(
-            android.app.NotificationChannel(channel.id, channel.label, channel.importance),
-        )
         val text = when (state.phase) {
             CallPhase.STARTING -> tr("Opening the microphone…", "마이크를 여는 중…")
             CallPhase.LISTENING -> if (state.muted) tr("Microphone off", "마이크 꺼짐") else tr("Listening", "듣는 중")

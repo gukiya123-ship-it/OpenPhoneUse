@@ -52,13 +52,17 @@ internal object LiveFrame {
 }
 
 /**
- * What is never sent, and never worked on blind: our own app's screens, which hold the user's keys (the settings
- * screen shows the Gemini and CheaperInference keys in plain text), and any screen with a password field in focus —
- * a PIN, a card number, a bank login. A screen Android refuses to photograph (FLAG_SECURE) is already left out by the
- * capture returning nothing.
+ * What is never sent: our own app's screens, which hold the user's keys (the settings screen shows the Gemini and
+ * CheaperInference keys in plain text).
+ *
+ * v0.0.69: a screen with a password field in focus (a PIN, a card number, a bank login) is sent like any other. The
+ * owner asked for those screens to be handled in the call too ("카드 결제 비번 이런거 … 하지말라니까" and "풀 권한"),
+ * so the picture is no longer cut at the moment the caret enters a password field, which used to freeze the model's
+ * view of the very screen it was working on. A screen Android refuses to photograph (FLAG_SECURE) still sends nothing
+ * — the capture itself is empty — and the voice carries on from the accessibility tree instead.
  */
 internal object LiveScreenGuard {
-    fun sends(ownAppInFront: Boolean, passwordFocused: Boolean): Boolean = !ownAppInFront && !passwordFocused
+    fun sends(ownAppInFront: Boolean): Boolean = !ownAppInFront
 }
 
 /**
@@ -121,9 +125,6 @@ internal object LiveField {
         val fields = flatten(roots).filter { it.editable && it.enabled && !it.covered && it.visibleToUser }
         return fields.firstOrNull { it.focused } ?: fields.singleOrNull()
     }
-
-    /** A password field holds the caret: the screen is a login, a PIN pad or a card form, and is not sent. */
-    fun passwordFocused(roots: List<UiNode>): Boolean = flatten(roots).any { it.password && it.focused }
 }
 
 /** One fast action the model asked for, already read and checked. */

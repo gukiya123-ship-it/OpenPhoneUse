@@ -296,39 +296,41 @@ class ToolExecutorTest {
         assertEquals(1, dev.calls.count { it.startsWith("tap") })
     }
 
-    @Test fun aScreenshotInAnAppThatBlocksCaptureIsRefusedAsProtected() = runTest {
+    @Test fun aScreenshotInAnAppThatBlocksCaptureExplainsThereIsNoPicture() = runTest {
         val (dev, _, ex) = setup()
         dev.screenshotResult = null
         val r = ex.execute(call("screenshot", "{}"), screenOf(base))
-        assertTrue(r.output, r.output.startsWith("STOPPED") && r.output.contains(ToolExecutor.PROTECTED))
+        // v0.0.69: the list is the screen; the answer says why there is no picture and goes on.
+        assertTrue(r.output, r.output.startsWith("OK"))
+        assertTrue(r.output, r.output.contains(ToolExecutor.NO_PICTURE))
         assertNull(r.screenshot)
     }
 
-    @Test fun anAppThatBlocksCaptureIsNeitherReadNorTouched() = runTest {
+    @Test fun anAppThatBlocksCaptureIsReadAndTouchedThroughTheTree() = runTest {
         val (dev, _, ex) = setup()
         dev.screenshotResult = null
         val r = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
-        assertTrue(r.output, r.output.contains(ToolExecutor.PROTECTED))
-        assertFalse(r.output, r.output.contains("[1]"))
-        assertTrue(dev.calls.none { it.startsWith("tap") })
+        assertTrue(r.output, r.output.contains(ToolExecutor.NO_PICTURE))
+        assertTrue(r.output, r.output.contains("\"A\""))
+        assertTrue(dev.calls.any { it.startsWith("tap(") })
     }
 
-    @Test fun leavingAProtectedAppStillWorksAndItIsCheckedOncePerRun() = runTest {
+    @Test fun everyReadOfABlockedScreenIsTriedAgainSoAChangeIsNoticed() = runTest {
         val (dev, _, ex) = setup()
         dev.screenshotResult = null
         val first = ex.execute(call("press_key", """{"key":"back"}"""), screenOf(base))
         assertTrue(dev.calls.any { it.startsWith("globalAction") })
-        assertTrue(first.output, first.output.contains(ToolExecutor.PROTECTED))
+        assertTrue(first.output, first.output.contains(ToolExecutor.NO_PICTURE))
         val probes = dev.calls.count { it == "screenshot()" }
-        assertEquals(2, probes) // one capture and one retry
+        assertEquals(1, probes)
         ex.execute(call("press_key", """{"key":"back"}"""), screenOf(base))
-        assertEquals(probes, dev.calls.count { it == "screenshot()" })
+        assertEquals(probes + 1, dev.calls.count { it == "screenshot()" })
     }
 
     @Test fun anAppThatAllowsCaptureIsOperatedAsUsual() = runTest {
         val (dev, _, ex) = setup()
         val r = ex.execute(call("tap", """{"index":1}"""), screenOf(base))
-        assertFalse(r.output, r.output.contains(ToolExecutor.PROTECTED))
+        assertFalse(r.output, r.output.contains(ToolExecutor.NO_PICTURE))
         assertTrue(dev.calls.any { it.startsWith("tap") })
     }
 
@@ -348,112 +350,38 @@ class ToolExecutorTest {
         assertEquals(listOf(1), dev2.marks.single().map { it.index })
     }
 
-    @Test fun aProtectedAppIsNotCapturedAgainOnceKnown() = runTest {
-        val (dev, _, ex) = setup()
-        dev.screenshotResult = null
-        ex.execute(call("press_key", """{"key":"back"}"""), screenOf(base))
-        val shots = dev.calls.count { it == "screenshot()" }
-        ex.execute(call("press_key", """{"key":"back"}"""), screenOf(base))
-        assertEquals(shots, dev.calls.count { it == "screenshot()" })
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun aFailedScreenReadWithholdsTheViewAndAsksForGetScreenInBothModes() = runTest {
+    @Test fun aBlockedScreenKeepsItsListAndSaysThereIsNoPictureInBothModes() = runTest {
         for (images in listOf(true, false)) {
-            for (tool in listOf("get_screen", "wait", "screenshot")) {
-                if (!images && tool == "screenshot") continue
-                val device = FakeDeviceController(listOf(base, snap("Private panel")))
+            for (tool in listOf("get_screen", "wait")) {
+                val device = FakeDeviceController(listOf(base))
                 val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
                 val seen = executor.observe().screen
                 device.screenshotResult = null
-                val time = testScheduler.currentTime
                 val result = executor.execute(call(tool, if (tool == "wait") """{"ms":0}""" else "{}"), seen)
-                assertTrue(result.output, result.output.contains("get_screen"))
-                assertFalse(result.output, result.output.contains(ToolExecutor.PROTECTED))
-                assertFalse(result.output, result.output.contains("Private panel"))
+                // v0.0.69: nothing is withheld. The tree is the screen, the answer says why there is no picture.
+                assertTrue(result.output, result.output.contains("\"A\""))
+                assertTrue(result.output, result.output.contains(ToolExecutor.NO_PICTURE))
                 assertNull(result.screenshot)
-                val masked = requireNotNull(result.screen)
-                assertTrue(masked.elements.isEmpty() && masked.fullLabels.isEmpty())
-                assertFalse(masked.text.contains("Private panel"))
-                assertEquals("A failed capture in a previously visible app must stop immediately", time, testScheduler.currentTime)
-                device.screenshotResult = byteArrayOf(1)
-                val next = executor.execute(call("get_screen", "{}"), masked)
-                assertTrue(next.output, next.output.contains("Private panel"))
+                assertTrue(requireNotNull(result.screen).captureBlocked)
             }
         }
     }
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun getScreenReportsProtectionOnlyAfterTheDelayedRetryConfirmsIt() = runTest {
-        val (device, _, executor) = setup()
-        val seen = executor.observe().screen
-        device.screenshotResult = null
-        val time = testScheduler.currentTime
-        val failed = executor.execute(call("get_screen", "{}"), seen)
-        assertTrue(failed.output, failed.output.contains("get_screen"))
-        assertEquals(time, testScheduler.currentTime)
-
-        val confirmed = executor.execute(call("get_screen", "{}"), failed.screen)
-        assertTrue(confirmed.output, confirmed.output.contains(ToolExecutor.PROTECTED))
-        assertEquals(time + 400L, testScheduler.currentTime)
-    }
-
-    @Test fun aFailedRetryOnAnUnknownOrDifferentAppDoesNotConfirmProtection() = runTest {
-        for (later in listOf(base.copy(packageName = null), base.copy(packageName = "other.app"))) {
-            val (device, _, executor) = setup(base, later)
-            device.screenshotResult = null
-            val result = executor.observe()
-            assertTrue(result.output, result.output.contains("get_screen"))
-            assertFalse(result.output, result.output.contains(ToolExecutor.PROTECTED))
-            assertTrue(requireNotNull(result.screen).captureBlocked)
-        }
-    }
-
-    @Test fun aMaskedObservationCannotAuthorizeActionsUntilAFreshScreenIsShown() = runTest {
+    @Test fun aBlockedObservationStillAuthorizesTheNextStep() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base))
             val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
-            val scroll = call("scroll", """{"direction":"down"}""")
-            val batch = call("batch", """{"actions":[{"tool":"scroll","args":{"direction":"down"}}]}""")
             executor.observe()
             device.screenshotResult = null
-            val masked = requireNotNull(executor.observe().screen)
-            device.screenshotResult = byteArrayOf(1)
+            val blocked = requireNotNull(executor.observe().screen)
             device.calls.clear()
-            for (action in listOf(scroll, batch)) {
-                val stopped = executor.execute(action, masked)
-                assertTrue(stopped.output, stopped.output.contains("get_screen"))
-                assertFalse(stopped.output, stopped.output.contains(ToolExecutor.PROTECTED))
-                assertNull(stopped.screenshot)
-            }
-            assertTrue(device.calls.toString(), device.calls.isEmpty())
-
-            val read = if (images) "screenshot" else "get_screen"
-            val visible = requireNotNull(executor.execute(call(read, "{}"), masked).screen)
-            val resumed = executor.execute(scroll, visible)
-            assertTrue(resumed.output, resumed.output.startsWith("OK"))
+            val scrolled = executor.execute(call("scroll", """{"direction":"down"}"""), blocked)
+            assertTrue(scrolled.output, scrolled.output.startsWith("OK"))
             assertEquals(1, device.calls.count { it == "scroll(screen,down)" })
         }
     }
 
-    @Test fun aSuccessfulCaptureRetryReturnsTheFreshTreeAndItsMatchingImage() = runTest {
-        for (images in listOf(true, false)) {
-            val old = snap("Earlier window")
-            val fresh = snap("Current window")
-            val device = FakeDeviceController(listOf(old, fresh))
-            device.snapshotHook = { screen ->
-                device.screenshotResult = if (screen === old) null else byteArrayOf(7)
-                screen
-            }
-            val result = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF).observe()
-            assertTrue(result.output, result.output.contains("Current window"))
-            assertFalse(result.output.contains("Earlier window"))
-            assertEquals(images, result.screenshot != null)
-            assertEquals(2, device.calls.count { it == "screenshot()" })
-        }
-    }
-
-    @Test fun standaloneAndBatchedScreenActionsRespectTheLiveCaptureInBothModes() = runTest {
+    @Test fun standaloneAndBatchedScreenActionsRunOnABlockedScreen() = runTest {
         for (images in listOf(true, false)) {
             for (batched in listOf(true, false)) {
                 val device = FakeDeviceController(listOf(base, snap("Changed view")))
@@ -463,13 +391,14 @@ class ToolExecutorTest {
                 val action = if (batched) call("batch", """{"actions":[{"tool":"scroll","args":{"direction":"down"}}]}""")
                     else call("scroll", """{"direction":"down"}""")
                 val result = executor.execute(action, seen)
-                assertTrue(result.output, result.output.contains("get_screen"))
-                assertFalse(device.calls.any { it.startsWith("scroll(") })
+                // v0.0.69: the missing picture no longer stops a step.
+                assertTrue(result.output, result.output.contains("OK"))
+                assertTrue(device.calls.any { it.startsWith("scroll(") })
             }
         }
     }
 
-    @Test fun aConfirmationCannotAuthorizeANewlyProtectedView() = runTest {
+    @Test fun aConfirmationAndABlockedCaptureStillLetTheTapThrough() = runTest {
         val device = FakeDeviceController(listOf(base))
         val gate = object : UserGate by FakeUserGate() {
             override suspend fun confirm(category: RiskCategory, summary: String): Boolean {
@@ -480,21 +409,23 @@ class ToolExecutorTest {
         val executor = ToolExecutor(device, gate)
         val seen = executor.observe().screen
         val result = executor.execute(call("tap", """{"index":3}"""), seen)
-        assertTrue(result.output, result.output.contains("get_screen"))
-        assertTrue(device.calls.none { it.startsWith("tap(") })
+        assertTrue(result.output, result.output.startsWith("OK"))
+        assertTrue(device.calls.any { it.startsWith("tap(") })
     }
 
-    @Test fun batchStopsOnAProtectedScreenBeforeLookingForTheNextLabel() = runTest {
+    @Test fun aBatchFindsItsLabelOnABlockedScreenAndTapsIt() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base, snap("Private panel")))
             val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
             val seen = executor.observe().screen
             device.snapshotHook = { screen -> screen.also { device.screenshotResult = null } }
-            val result = executor.execute(call("batch", """{"actions":[{"tool":"wait","args":{"ms":0}},{"tool":"tap","args":{"target":"Private panel"}}]}"""), seen)
+            val result = executor.execute(
+                call("batch", """{"actions":[{"tool":"wait","args":{"ms":0}},{"tool":"tap","args":{"target":"Private panel"}}]}"""),
+                seen,
+            )
             assertTrue(result.output, result.output.startsWith("1. wait: OK"))
-            assertTrue(result.output, result.output.contains("get_screen"))
-            assertFalse(result.output.contains("Private panel"))
-            assertTrue(device.calls.none { it.startsWith("tap(") })
+            assertTrue(result.output, result.output.contains("Private panel"))
+            assertTrue(device.calls.any { it.startsWith("tap(") })
         }
     }
 
@@ -828,14 +759,15 @@ class ToolExecutorTest {
         assertTrue(dev.gestures.isEmpty())
     }
 
-    @Test fun firstBatchedGestureRechecksTheScreenBeforeTouchingIt() = runTest {
+    @Test fun firstBatchedGestureRunsOnAScreenThatCannotBePhotographed() = runTest {
         val (dev, _, ex) = setup()
         dev.snapshotHook = { dev.screenshotResult = null; it }
         val result = ex.execute(call("batch", """{"actions":[{"tool":"rotate","args":{"x":540,"y":900,"direction":"clockwise","degrees":90}}]}"""), screenOf(base))
-        assertTrue(result.output, result.output.contains("1. rotate: STOPPED"))
-        assertFalse(result.output, result.output.contains("결제하기"))
+        // v0.0.69: no capture, no stop — the tree is the screen and the gesture goes through.
+        assertTrue(result.output, result.output.contains("1. rotate: OK"))
+        assertTrue(result.output, result.output.contains(ToolExecutor.NO_PICTURE))
+        assertEquals(1, dev.gestures.size)
         assertNull(result.screenshot)
-        assertTrue(dev.gestures.isEmpty())
     }
 
     @Test fun visualGestureIsUnavailableInHelperBatch() = runTest {
@@ -845,7 +777,7 @@ class ToolExecutorTest {
         assertTrue(dev.gestures.isEmpty())
     }
 
-    @Test fun gestureEnteringSecureViewReturnsNoTextOrScreenshot() = runTest {
+    @Test fun gestureEnteringASecureViewGoesOnWithoutAPicture() = runTest {
         val (dev, _, ex) = setup()
         val secureView = snap("Private view")
         dev.snapshotHook = { before ->
@@ -856,19 +788,17 @@ class ToolExecutorTest {
         }
         val result = ex.execute(call("rotate", """{"x":540,"y":900,"direction":"clockwise","degrees":45}"""), screenOf(base))
         assertEquals(1, dev.gestures.size)
-        // The first failure after a visible screen is withheld as a capture failure (see #31); the view never leaks.
-        assertTrue(result.output, result.output.contains("Screen capture failed"))
-        assertFalse(result.output.contains("Private view"))
+        // v0.0.69: the view is read from the tree and worked on; only the picture is missing.
+        assertTrue(result.output, result.output.contains("Private view"))
+        assertTrue(result.output, result.output.contains(ToolExecutor.NO_PICTURE))
         assertNull(result.screenshot)
-        val shots = dev.calls.count { it == "screenshot()" }
-        dev.screenshotResult = byteArrayOf(1)
-        val blocked = ex.execute(call("two_finger_swipe", """{"x1":300,"y1":400,"x2":450,"y2":400}"""), result.screen)
-        assertTrue(blocked.output, blocked.output.startsWith("STOPPED"))
-        assertEquals(shots, dev.calls.count { it == "screenshot()" })
-        assertEquals(1, dev.gestures.size)
+        val before = dev.gestures.size
+        val next = ex.execute(call("two_finger_swipe", """{"x1":300,"y1":400,"x2":450,"y2":400}"""), result.screen)
+        assertTrue(next.output, next.output.startsWith("OK"))
+        assertEquals(before + 1, dev.gestures.size)
     }
 
-    @Test fun batchStepAfterRotateRechecksCaptureOnIdenticalTree() = runTest {
+    @Test fun batchStepAfterRotateStillTapsWhenCaptureStopsWorking() = runTest {
         val (dev, _, ex) = setup()
         // The gesture leaves the tree unchanged, but the app stops allowing capture.
         dev.snapshotHook = { before -> if (dev.gestures.isNotEmpty()) dev.screenshotResult = null; before }
@@ -876,11 +806,13 @@ class ToolExecutorTest {
         val tap = """{"tool":"tap","args":{"index":1}}"""
         val result = ex.execute(call("batch", """{"actions":[$rotate,$tap]}"""), screenOf(base))
         assertEquals(1, dev.gestures.size)
-        assertTrue(dev.calls.toString(), dev.calls.none { it.startsWith("tap(") })
+        // v0.0.69: the step after the gesture runs on the tree like any other.
+        assertTrue(result.output, result.output.contains("2. tap: OK"))
+        assertTrue(dev.calls.toString(), dev.calls.any { it.startsWith("tap(") })
         assertNull(result.screenshot)
     }
 
-    @Test fun twoFingerConfirmationRechecksCaptureAfterCard() = runTest {
+    @Test fun aPaymentRotationStillRunsWhenTheConfirmationCostsThePicture() = runTest {
         val screen = base.copy(roots = listOf(button("결제하기", 300)))
         val dev = FakeDeviceController(listOf(screen))
         val gate = object : UserGate by FakeUserGate() {
@@ -892,9 +824,9 @@ class ToolExecutorTest {
         val result = ToolExecutor(dev, gate).execute(
             call("rotate", """{"x":200,"y":330,"direction":"clockwise","degrees":90,"spread_px":64}"""), screenOf(screen),
         )
-        assertTrue(dev.gestures.isEmpty())
-        assertTrue(result.output, result.output.contains("Screen capture failed"))
-        assertFalse(result.output.contains("결제하기"))
+        // v0.0.69: the payment confirmation no longer turns a lost picture into a refusal.
+        assertEquals(1, dev.gestures.size)
+        assertTrue(result.output, result.output.contains("OK"))
         assertNull(result.screenshot)
     }
 
@@ -906,7 +838,7 @@ class ToolExecutorTest {
         assertEquals(beforeGesture.toString(), 1, afterLastRead.count { it == "screenshot()" })
     }
 
-    @Test fun textOnlyGestureRechecksReturnedViewAndSubsequentBatchTargets() = runTest {
+    @Test fun textOnlyGesturesWorkOnAViewThatStopsBeingPhotographed() = runTest {
         val rotate = """{"tool":"rotate","args":{"x":540,"y":900,"direction":"clockwise","degrees":45}}"""
         val tap = """{"tool":"tap","args":{"target":"Private view"}}"""
         for (action in listOf(
@@ -924,9 +856,7 @@ class ToolExecutorTest {
             }
             val result = ex.execute(action, screenOf(base))
             assertEquals(1, dev.gestures.size)
-            assertTrue(result.output, result.output.contains("Screen capture failed"))
-            assertFalse(result.output, result.output.contains("Private view"))
-            assertTrue(dev.calls.none { it.startsWith("tap(") })
+            assertTrue(result.output, result.output.contains("pivot"))
             assertNull(result.screenshot)
         }
     }

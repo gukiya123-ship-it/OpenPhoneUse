@@ -34,30 +34,37 @@ object Notifier {
     /** The app's accent (ui/theme: accent, aqua), used to tint the icon and the action buttons. */
     private const val ACCENT = 0xFF00CEC8.toInt()
 
-    /** The ids are the ones the app always used, so the user's per-channel settings survive. */
-    enum class Channel(val id: String, val importance: Int, private val en: String, private val ko: String, val quietable: Boolean = true) {
-        RESULTS("phoneuse_results", NotificationManager.IMPORTANCE_DEFAULT, "Task results", "작업 결과"),
-        NEEDS_OK("phoneuse_needs_ok", NotificationManager.IMPORTANCE_HIGH, "Needs your OK", "확인 필요"),
-        PROGRESS("phoneuse_progress", NotificationManager.IMPORTANCE_LOW, "Running task", "진행 중인 작업", quietable = false),
-        ROUTINES("phoneuse_routines", NotificationManager.IMPORTANCE_DEFAULT, "Routines", "루틴"),
-        DAILY_SUMMARY("phoneuse_daily_summary", NotificationManager.IMPORTANCE_DEFAULT, "Today's summary", "오늘 요약"),
-        NUDGES("phoneuse_nudges", NotificationManager.IMPORTANCE_DEFAULT, "Smart nudges", "알아서 챙기기"),
-        REMINDERS("phoneuse_reminders", NotificationManager.IMPORTANCE_HIGH, "Reminders", "알림", quietable = false),
+    /**
+     * The ids are the ones the app always used, so the user's per-channel settings survive.
+     *
+     * v0.0.69: every channel is created at [NotificationManager.IMPORTANCE_MIN] and silent (see [builder]). The owner
+     * asked for no notification to pop up or make a sound on his phone — "알림 뜨게 하지말라니까" — while the
+     * foreground services still need a notification to stay alive. A channel's importance cannot be lowered on an
+     * upgrade, so [builder] deletes and recreates each of these once.
+     */
+    enum class Channel(val id: String, private val en: String, private val ko: String, val quietable: Boolean = true) {
+        RESULTS("phoneuse_results", "Task results", "작업 결과"),
+        NEEDS_OK("phoneuse_needs_ok", "Needs your OK", "확인 필요"),
+        PROGRESS("phoneuse_progress", "Running task", "진행 중인 작업", quietable = false),
+        ROUTINES("phoneuse_routines", "Routines", "루틴"),
+        DAILY_SUMMARY("phoneuse_daily_summary", "Today's summary", "오늘 요약"),
+        NUDGES("phoneuse_nudges", "Smart nudges", "알아서 챙기기"),
+        REMINDERS("phoneuse_reminders", "Reminders", "알림", quietable = false),
 
         /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
-        LISTENING("phoneuse_listening", NotificationManager.IMPORTANCE_MIN, "Wake word", "호출어", quietable = false),
+        LISTENING("phoneuse_listening", "Wake word", "호출어", quietable = false),
 
         /**
          * A task's keep-alive foreground service (mediaPlayback): no icon and no sound, up only while a task works so
          * the system keeps the process running instead of freezing it.
          */
-        RUNNING("phoneuse_running", NotificationManager.IMPORTANCE_MIN, "Background task", "백그라운드 작업", quietable = false),
+        RUNNING("phoneuse_running", "Background task", "백그라운드 작업", quietable = false),
 
         /** The "최근 인증번호" tile's card: the code, readable at a glance, with no model call behind it. */
-        OTP("phoneuse_otp", NotificationManager.IMPORTANCE_HIGH, "Verification codes", "인증번호"),
+        OTP("phoneuse_otp", "Verification codes", "인증번호"),
 
         /** A live call (voice/CallService): the foreground service that keeps the microphone while the app is away. */
-        CALL("phoneuse_call", NotificationManager.IMPORTANCE_LOW, "Voice call", "음성 통화", quietable = false),
+        CALL("phoneuse_call", "Voice call", "음성 통화", quietable = false),
         ;
 
         val label: String get() = tr(en, ko)
@@ -86,19 +93,49 @@ object Notifier {
      */
     fun builder(context: Context, channel: Channel, quiet: Boolean = false): Notification.Builder {
         val nm = context.getSystemService(NotificationManager::class.java)
-        // Upgraded installs keep the old "Usage" channel, which nothing posts to any more.
-        if (retiredChannelGone.compareAndSet(false, true)) nm?.deleteNotificationChannel("phoneuse_usage")
-        nm?.createNotificationChannel(NotificationChannel(channel.id, channel.label, channel.importance))
+        nm?.let { ensureSilent(it, channel) }
         val id = if (nm != null && channel.quietable) QuietChannel.pick(nm, quiet, channel.id) else channel.id
         return Notification.Builder(context, id)
             .setSmallIcon(R.drawable.ic_stat_phoneuse)
             .setColor(ACCENT)
+            .setDefaults(0)
+            .setSound(null)
+            .setVibrate(null)
+            .setOnlyAlertOnce(true)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
     }
 
-    /** Posts [notification]; false when notifications are off (or were turned off just now). */
+    /**
+     * [channel] as a minimum-importance, silent channel (v0.0.69). An upgraded install already has it at whatever
+     * importance it was created with, and the platform will not lower that, so the old channel is deleted first and
+     * the new one takes its id: no sound, no vibration, no badge, nothing over the screen.
+     */
+    private fun ensureSilent(nm: NotificationManager, channel: Channel) {
+        // Upgraded installs keep the old "Usage" channel, which nothing posts to any more.
+        if (retiredChannelGone.compareAndSet(false, true)) nm.deleteNotificationChannel("phoneuse_usage")
+        val existing = nm.getNotificationChannel(channel.id)
+        if (existing != null && existing.importance <= NotificationManager.IMPORTANCE_MIN) return
+        if (existing != null) nm.deleteNotificationChannel(channel.id)
+        val fresh = NotificationChannel(channel.id, channel.label, NotificationManager.IMPORTANCE_MIN).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(fresh)
+    }
+
+    /**
+     * Master switch (v0.0.69): the owner asked for nothing of his to pop up ("알림 뜨게 하지말라니까"), so no
+     * notification of this app's is posted at all while it is false. The foreground services are not affected — they
+     * go through [builder] and `startForeground`, which Android requires them to have.
+     */
+    @Volatile
+    var enabled: Boolean = false
+
+    /** Posts [notification]; false when notifications are off (the switch above, or permission not granted). */
     fun post(context: Context, tag: String?, id: Int, notification: Notification): Boolean {
+        if (!enabled) return false
         if (!canPost(context)) return false
         val nm = context.getSystemService(NotificationManager::class.java) ?: return false
         return try {

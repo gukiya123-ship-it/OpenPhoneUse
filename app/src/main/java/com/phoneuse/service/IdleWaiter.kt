@@ -20,13 +20,18 @@ enum class Settled { NO_CHANGE, QUIET, STABLE, ANIMATED, CAP, PAGE }
  * - [capMs] passed.
  * [sampleFromMs]: samples start only this long into the wait (opening an app: a splash screen holds still too,
  * so it must not count as stable early).
+ *
+ * v0.0.69 tightened every default: the owner asked for Daisy to feel as quick as his other assistant apps ("속도 더
+ * 빠르고"), and a step ends as soon as the screen is provably the new one — two identical samples 85 ms apart, or 150 ms
+ * of silence after the last UI event — instead of waiting out the old 600 ms for an event that never comes. The gaps that decide "the
+ * screen has settled" stay positive confirmations (two equal samples, silence), never a fixed sleep.
  */
 data class SettlePolicy(
-    val firstEventMs: Long = 600,
+    val firstEventMs: Long = 430,
     val quietMs: Long = 150,
-    val capMs: Long = 1500,
-    val stableGapMs: Long = 120,
-    val animatedCapMs: Long = 700,
+    val capMs: Long = 1300,
+    val stableGapMs: Long = 85,
+    val animatedCapMs: Long = 580,
     val sampleFromMs: Long = 0,
 ) {
     /**

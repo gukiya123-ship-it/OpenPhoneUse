@@ -56,7 +56,6 @@ private class StepFail(message: String) : Exception(message)
 
 /** The element the model chose is no longer on the live screen [fresh]; nothing was done. */
 private class StaleTarget(val fresh: CompressedScreen) : Exception("screen changed")
-private class WithheldScreen(val screen: CompressedScreen) : Exception("screen capture failed")
 
 /**
  * [trustUserAuthorized] false (a run started from a card button, whose text the user did not write) makes
@@ -280,9 +279,6 @@ class ToolExecutor(
     /** Set by a quick settle (see [Speculation]); the loop takes it after each step. */
     private var watch: ScreenWatch? = null
 
-    /** Apps checked this run (see [checkedScreen]): true for a confirmed block, false for a previous success. */
-    private val protectedApps = HashMap<String, Boolean>()
-
     private class ScreenRead(val tree: ScreenSnapshot, val session: Int?) {
         val screen = TreeCompressor.compress(tree)
         var captureSucceeded = false
@@ -429,20 +425,12 @@ class ToolExecutor(
                 return screenResult("STOPPED: $UNSEEN Nothing was done.", refresh())
             }
             val screen = current ?: if (call.name in SCREEN_TOOLS) refresh() else null
-            // An app that hides its screen from capture is never operated (see PROTECTED); leaving it is still allowed.
-            if (screen != null && call.name in SCREEN_TOOLS &&
-                (screen.captureBlocked || protectedApps[screen.packageName] == true)
-            ) {
-                throw WithheldScreen(screen)
-            }
             if (screen != null && call.name in REPEAT_WATCHED) {
                 repeatNote(call.name, call.argumentsJson, screen)?.let { return screenResult(it, screen) }
             }
             dispatch(call, args, screen)
         } catch (e: ScreenInterruptedException) {
             interrupted()
-        } catch (e: WithheldScreen) {
-            withheldResult("STOPPED: nothing was done.\n\n# Screen\n", e.screen)
         } catch (e: StaleTarget) {
             screenResult("STOPPED: $STALE Nothing was done.", e.fresh)
         } catch (e: ServiceUnavailableException) {
@@ -816,15 +804,7 @@ class ToolExecutor(
         screen.elements.values.mapNotNull { n -> n.text?.takeIf { n.editable && it.isNotBlank() && it != n.hint } }.singleOrNull()
 
     /**
-     * A field named as a password or PIN (hint, description or view id) that is not flagged as one: a web view, a
-     * "show password" toggle or a custom PIN pad. Only the user types into it.
-     */
-    private fun isPasswordField(node: UiNode): Boolean {
-        val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return PASSWORD_FIELD.containsMatchIn(hay)
-    }
-
-    /** Whether [args] of screen tool [name] point at an element number or a screen position. */
+     * Whether [args] of screen tool [name] point at an element number or a screen position. */
     private fun namesSpot(name: String, args: JsonObject): Boolean = when (name) {
         in COORDINATE_GESTURES -> true
         "batch" -> (args["actions"] as? JsonArray).orEmpty().any { a ->
@@ -845,15 +825,6 @@ class ToolExecutor(
     private fun need(screen: CompressedScreen?): CompressedScreen = screen ?: throw StepFail("no screen")
 
     private enum class Gate { DENIED, PASSED, CONFIRMED_SEND, CONFIRMED_OTHER }
-
-    /**
-     * A card number, CVC or resident registration number field: only the user types these. Judged by what
-     * names the field (hint, description, view id), never by what is typed in it (a draft may mention "카드번호").
-     */
-    private fun isSensitiveField(node: UiNode): Boolean {
-        val hay = listOfNotNull(node.hint, node.contentDescription, node.viewId).joinToString(" ").lowercase()
-        return SENSITIVE_FIELD.containsMatchIn(hay)
-    }
 
     private fun isSearchField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.contentDescription, node.hint, node.viewId, node.className)
@@ -1144,7 +1115,7 @@ class ToolExecutor(
                     working = seen
                     if (found == null) {
                         val result = screenResult("", seen)
-                        val reason = if (result.screen?.captureBlocked == true) "screen capture failed"
+                        val reason = if (result.screen?.captureBlocked == true) "the screen blocks capture, so \"$target\" could not be confirmed on it"
                             else "timed out waiting for \"$target\""
                         lines += "$n. $tool: STOPPED: $reason"
                         return result.copy(output = lines.joinToString("\n") + "\n\n" + result.output)
@@ -1185,9 +1156,6 @@ class ToolExecutor(
             } catch (e: ScreenInterruptedException) {
                 lines += "$n. $tool: STOPPED: $INTERRUPTED"
                 break
-            } catch (e: WithheldScreen) {
-                lines += "$n. $tool: STOPPED: nothing was done."
-                return withheldResult(lines.joinToString("\n") + "\n\n# Screen\n", e.screen)
             } catch (e: StaleTarget) {
                 lines += "$n. $tool: STOPPED: $STALE"
                 finalScreen = e.fresh
@@ -1260,6 +1228,8 @@ class ToolExecutor(
     private suspend fun screenshotTool(grid: Boolean = false): ToolResult {
         if (!screenshotMode.sendsScreenshots) return error("screenshots are off in settings (text only); use get_screen")
         val (screen, shot) = checkedScreen(readNow(), if (grid) Capture.GRID else Capture.PLAIN)
+        // A picture was asked for and Android refused it: the list is what there is (v0.0.69, see [NO_PICTURE]).
+        if (shot == null) return ToolResult("OK\n\n# Screen\n${screen.text}\n\n$NO_PICTURE", screen, null, null)
         val note = if (grid) "\n\n" + GridLines.note(screen.displayWidth, screen.displayHeight) else ""
         return ToolResult("OK\n\n# Screen\n${screen.text}$note", screen, shot, null)
     }
@@ -1451,29 +1421,27 @@ class ToolExecutor(
         // The boxes go before the tree, so the tree stays the last thing in the item (older screens are then cut to
         // their digest as usual, and the boxes of an old screen go with it, see AgentLoop.elideScreen).
         val boxHead = CandidateBoxes.note(screen, boxes, withGrid = shot)?.let { it + "\n\n" }.orEmpty()
-        return try {
-            val (visible, image) = checkedScreen(
-                screen,
-                when {
-                    !shot -> Capture.PROBE
-                    // The pixel grid is the picture of a screen whose list cannot place a tap; the boxes ride along.
-                    grid || boxes.isNotEmpty() -> Capture.GRID
-                    else -> Capture.MARKED
-                },
-            )
-            val shortened = if (grid) null else ScreenDiff.shorten(previous?.text, visible.text)
-            val body = shortened ?: visible.text
-            val diffNote = if (shortened == null) "" else "\n\n" + ScreenDiff.NOTE
-            val gridNote = if (shot && (grid || boxes.isNotEmpty())) {
-                "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight)
-            } else {
-                ""
-            }
-            val prefix = if (head.isEmpty()) boxHead + treePrefix else "$head\n\n" + boxHead + "# Screen\n"
-            ToolResult(prefix + body + diffNote + gridNote + tail, visible, image, null)
-        } catch (e: WithheldScreen) {
-            withheldResult(treePrefix, e.screen)
+        val (visible, image) = checkedScreen(
+            screen,
+            when {
+                !shot -> Capture.PROBE
+                // The pixel grid is the picture of a screen whose list cannot place a tap; the boxes ride along.
+                grid || boxes.isNotEmpty() -> Capture.GRID
+                else -> Capture.MARKED
+            },
+        )
+        val shortened = if (grid) null else ScreenDiff.shorten(previous?.text, visible.text)
+        val body = shortened ?: visible.text
+        val diffNote = if (shortened == null) "" else "\n\n" + ScreenDiff.NOTE
+        val gridNote = if (shot && image != null && (grid || boxes.isNotEmpty())) {
+            "\n\n" + GridLines.note(visible.displayWidth, visible.displayHeight)
+        } else {
+            ""
         }
+        // A screen Android will not photograph is still read (v0.0.69): the list stands alone instead of a picture.
+        val noPicture = if (visible.captureBlocked) "\n\n" + NO_PICTURE else ""
+        val prefix = if (head.isEmpty()) boxHead + treePrefix else "$head\n\n" + boxHead + "# Screen\n"
+        return ToolResult(prefix + body + noPicture + diffNote + gridNote + tail, visible, image, null)
     }
 
     /**
@@ -1495,37 +1463,36 @@ class ToolExecutor(
 
     private enum class Capture { PROBE, MARKED, PLAIN, GRID }
 
-    /** A past success cannot authorize a new view in the same app. Each published image doubles as its check. */
+    /**
+     * One screen read's picture: the marked screenshot that goes with the element list (vision first).
+     *
+     * A screen Android refuses to photograph (FLAG_SECURE — banking, card, payment and password screens) is not a
+     * wall (v0.0.69: the owner asked for those screens to be handled too). It comes back marked
+     * [CompressedScreen.captureBlocked] with no picture, and the element list is what the run acts on: the
+     * accessibility tree is still readable there, so a field is typed into and a button is pressed by index or by
+     * point exactly as on any other screen.
+     */
     private suspend fun checkedScreen(
-        screen: CompressedScreen, capture: Capture, retryFor: String? = null,
+        screen: CompressedScreen, capture: Capture,
     ): Pair<CompressedScreen, ByteArray?> {
-        val pkg = screen.packageName
         val read = lastRead
         read?.captureSucceeded = false
-        if (protectedApps[pkg] == true) throw WithheldScreen(screen)
+        if (capture == Capture.PROBE) {
+            val visible = device.canCaptureScreen()
+            if (visible && read?.screen === screen) read.captureSucceeded = true
+            return if (visible) screen to null else screen.withoutPicture() to null
+        }
         val image = when (capture) {
-            Capture.PROBE -> null
             Capture.MARKED -> markedScreenshot(screen)
             Capture.PLAIN -> device.screenshot()
             Capture.GRID -> device.griddedScreenshot()
+            Capture.PROBE -> null
         }
-        val visible = if (capture == Capture.PROBE) device.canCaptureScreen() else image != null
-        if (visible) {
-            if (pkg != null) protectedApps[pkg] = false
+        if (image != null) {
             if (read?.screen === screen) read.captureSucceeded = true
             return screen to image
         }
-        if (pkg == null) throw WithheldScreen(screen)
-        val previouslyVisible = protectedApps.remove(pkg) == false
-        if (retryFor != null) {
-            if (pkg == retryFor) protectedApps[pkg] = true
-            throw WithheldScreen(screen)
-        }
-        // Stop on the first failure in a previously visible app. A fresh read can recover or confirm the block.
-        if (previouslyVisible) throw WithheldScreen(screen)
-        delay(PROTECTED_RETRY_MS)
-        // Do not pair a successful retry with labels from a window whose capture failed.
-        return checkedScreen(readNow(), capture, retryFor = pkg)
+        return screen.withoutPicture() to null
     }
 
     private suspend fun requireVisible(screen: CompressedScreen, freshCapture: Boolean = false): CompressedScreen {
@@ -1536,20 +1503,9 @@ class ToolExecutor(
         val (visible, _) = checkedScreen(screen, Capture.PROBE)
         if (session != device.interruptions()) throw ScreenInterruptedException()
         if (visible.packageName != screen.packageName) throw StaleTarget(visible)
-        return visible
-    }
-
-    /** Journals and later tool calls get the same redacted screen and recovery instructions as the model. */
-    private fun withheldResult(prefix: String, screen: CompressedScreen): ToolResult {
-        watch = null
-        lastRead = null
-        val notice = if (protectedApps[screen.packageName] == true) PROTECTED else CAPTURE_FAILED
-        val text = "app: ${screen.packageName}\n$notice"
-        val masked = CompressedScreen(
-            text, emptyMap(), emptyMap(), screen.packageName, emptyMap(),
-            screen.displayWidth, screen.displayHeight, screen.density, captureBlocked = true,
-        )
-        return ToolResult(prefix + text, masked, null, null)
+        // A screen that can be read but not photographed is still this screen (v0.0.69): the same object goes back, so
+        // a caller that compares it (a two-finger gesture's own check) is not fooled by the marked copy.
+        return if (visible.captureBlocked) screen else visible
     }
 
     private fun error(reason: String) = ToolResult("ERROR: $reason", null, null, null)
@@ -1619,22 +1575,17 @@ class ToolExecutor(
         /** The least time between two such steps, so a screen read wrongly is not clicked over and over. */
         private const val LOCAL_STEP_COOLDOWN_MS = 15_000L
 
-        private const val PROTECTED_RETRY_MS = 400L
-        private const val CAPTURE_FAILED = "Screen capture failed. Call get_screen to check again before acting."
-
-        /** In place of the screen of an app that blocks screen capture. */
-        const val PROTECTED =
-            "PROTECTED APP: this app blocks screen capture (as banking, ticketing and payment apps do), so it is " +
-                "not operated: its screen is not read and taps, typing and scrolling in it are refused. Do not try " +
-                "other ways in. Finish now: tell the user this app protects its screen, so they need to do this " +
-                "part in the app themselves, and give them whatever else they asked for that you could do."
+        /**
+         * Said instead of a picture on a screen Android will not let us photograph (v0.0.69): the list below is
+         * read from the accessibility tree, and the run acts on it like on any other screen.
+         */
+        const val NO_PICTURE =
+            "NO PICTURE: this app blocks screen capture (as banking, card, payment and password screens do), so " +
+                "the screen above is read from the accessibility tree instead. It is an ordinary screen to you: act on " +
+                "its numbered elements or points, type into its fields and press its buttons like any other."
         private const val SEND_PREVIEW_CHARS = 60
         private const val CONTEXT_PREVIEW_CHARS = 80
         private const val LABEL_PREVIEW_CHARS = 120
-        /** A field named as a password or PIN; "암호화폐" (crypto) is not one. */
-        private val PASSWORD_FIELD = Regex(
-            """비밀\s*번호|암호(?!화)|패스워드|(?<![a-z])(password|passcode|passwd|pwd|pin)(?![a-z])""",
-        )
         private val SPOT_KEYS = listOf("index", "x", "y", "x1", "y1")
         private const val UNSEEN = "you have not seen the screen yet, so element numbers and positions are guesses; choose on the screen below."
 
@@ -1717,9 +1668,6 @@ class ToolExecutor(
         )
         private val BULK_WORDS_EN = Regex("""(?<![a-z])(?:all|every|everything|each)(?![a-z])""")
 
-        private val SENSITIVE_FIELD = Regex(
-            """카드\s*번호|주민\s*(등록)?\s*번호|보안\s*코드|외국인\s*등록\s*번호|(?<![a-z])(cvc|cvv|card[\s_-]*(number|no)|security[\s_-]*code|ssn)(?![a-z])""",
-        )
         private val SEARCH_MARKERS = listOf("검색", "찾기", "search", "query", "url_bar", "location_bar", "omnibox")
         private const val MAX_WAIT_MS = 5000
         private const val DEFAULT_SWIPE_MS = 300
