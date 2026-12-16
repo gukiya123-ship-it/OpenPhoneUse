@@ -95,15 +95,35 @@ class GeminiFailsafeClient(
         client.next(instructions, input, tools, onTextDelta)
     }
 
-    /** A failure the other lane can plausibly answer better: a connection that never answered, a 5xx, a 429. */
+    /**
+     * A failure the other lane can plausibly answer better: a connection that never answered, a 5xx, a 429 — and an
+     * account with no balance left, which no retry on that server can pay for (v0.0.68: OpenLux answers
+     * `403 user quota is not enough / local:insufficient_quota`, and without this the run would fail every step with
+     * "check the API key").
+     */
     private fun counts(e: Throwable): Boolean {
         val m = e as? ModelException ?: return false
-        if (ModelRetry.usageLimit(m) || ModelRetry.contextOverflow(m)) return false
+        if (ModelRetry.contextOverflow(m)) return false
+        // An account with nothing left to spend is an outage of that server, whichever word it uses for it.
+        if (emptyBalance(m)) return true
+        // A plan's usage cap is not: the same account would refuse the fallback's request too if it were the same.
+        if (ModelRetry.usageLimit(m)) return false
         return m.status == null || m.status == 429 || m.status >= 500
+    }
+
+    /** A 400/402/403 that says the account has nothing left to spend: a quota, a balance, a credit. */
+    private fun emptyBalance(m: ModelException): Boolean {
+        val status = m.status
+        if (status != 400 && status != 402 && status != 403) return false
+        val said = (m.code.orEmpty() + " " + m.message.orEmpty()).lowercase()
+        return BALANCE_WORDS.any { said.contains(it) }
     }
 
     companion object {
         /** Failures in a row before the run moves over. One failure is an accident; two is the server. */
         const val DEFAULT_THRESHOLD = 2
+
+        /** What an empty account's refusal says, from whichever server sends it. */
+        private val BALANCE_WORDS = listOf("insufficient_quota", "quota is not enough", "insufficient balance", "no credit", "balance is not enough")
     }
 }
