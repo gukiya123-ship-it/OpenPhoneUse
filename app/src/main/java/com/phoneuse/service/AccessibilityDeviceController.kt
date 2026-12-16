@@ -220,6 +220,32 @@ class AccessibilityDeviceController(
 
     override suspend fun screenshot(): ByteArray? = markedScreenshot(emptyList())
 
+    /**
+     * A live call's frame (v0.0.68): the same capture as a screenshot, scaled to [maxWidth] and compressed at
+     * [quality] — light enough to go up the call's socket once a second. The overlay is hidden for it exactly as it
+     * is for a step's picture, so the dock never appears inside what the model is looking at.
+     */
+    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? {
+        val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
+        val width = maxWidth.coerceIn(160, 1080)
+        val scaled = if (bitmap.width > width) {
+            val f = width.toFloat() / bitmap.width
+            Bitmap.createScaledBitmap(bitmap, width, (bitmap.height * f).toInt().coerceAtLeast(1), true)
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 90), out)
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+
+    override fun displaySize(): Pair<Int, Int>? = runCatching {
+        val r = displayBounds(service())
+        r.width() to r.height()
+    }.getOrNull()
+
     override suspend fun griddedScreenshot(): ByteArray? = shot(grid = true)
 
     override suspend fun canCaptureScreen(): Boolean = capture(copyPixels = false) == ShotResult.Allowed

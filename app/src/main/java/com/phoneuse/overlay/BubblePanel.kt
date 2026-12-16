@@ -161,6 +161,17 @@ internal fun BubbleSheet(
     // The modes are one row of their own: a mode is a chain of steps run in one task, not a question about the screen.
     val modes = remember { OneTapChips.modes() }
 
+    /**
+     * The run took the words (v0.0.68): the field empties and the sheet puts itself away, with the keyboard. Sending
+     * while a task was already running used to leave the sheet, the typed words and the keyboard on top of the app.
+     */
+    fun went() {
+        draft = TextFieldValue("")
+        focusManager.clearFocus()
+        keyboard?.hide()
+        onClose()
+    }
+
     /** Listens with the app's own voice sheet and puts what it heard into the field. */
     fun startVoice() {
         if (voiceRequest != null) return
@@ -181,6 +192,8 @@ internal fun BubbleSheet(
                     if (refused || words == null) {
                         runCatching { focus.requestFocus() }
                         keyboard?.show()
+                    } else {
+                        went()
                     }
                 }
             }
@@ -224,7 +237,9 @@ internal fun BubbleSheet(
     fun send() {
         if (text.isBlank()) return
         refused = !onSend(text)
+        if (!refused) went()
     }
+
 
     val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     Box(
@@ -350,7 +365,7 @@ internal fun BubbleSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (chip in chips) {
-                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt) })
+                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt); if (!refused) went() })
                     }
                 }
             }
@@ -361,7 +376,7 @@ internal fun BubbleSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     for (chip in modes) {
-                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt) })
+                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt); if (!refused) went() })
                     }
                 }
             }

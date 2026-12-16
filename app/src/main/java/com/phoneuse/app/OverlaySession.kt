@@ -217,6 +217,8 @@ internal object LiveDeviceController : DeviceController {
     override fun interruptions(): Int = VoiceBridge.sessions
     override suspend fun snapshot(): ScreenSnapshot = ready().snapshot()
     override suspend fun screenshot(): ByteArray? = ready().screenshot()
+    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? = ready().liveFrame(maxWidth, quality)
+    override fun displaySize(): Pair<Int, Int>? = PhoneUseAccessibilityService.instance?.controller?.displaySize()
     override suspend fun canCaptureScreen(): Boolean = ready().canCaptureScreen()
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? = ready().markedScreenshot(marks)
     override suspend fun griddedScreenshot(): ByteArray? = ready().griddedScreenshot()

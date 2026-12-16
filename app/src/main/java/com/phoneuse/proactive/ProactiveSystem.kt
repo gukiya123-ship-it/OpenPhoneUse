@@ -87,8 +87,21 @@ class ProactiveSystem private constructor(private val app: Context) {
     private fun start() {
         scope.launch(Dispatchers.IO) {
             log.load()
+            // v0.0.68: nothing is switched on, so nothing is left running — the check alarm is cancelled and any nudge
+            // still on screen goes with it. An app that keeps waking every 15 minutes for nudges nobody asked for is
+            // the "알람 계속 뜨게 하는거" the owner wanted gone.
+            if (prefs.settings.value.enabled.isEmpty()) {
+                quietDown()
+                return@launch
+            }
             check(full = true)
         }
+    }
+
+    /** No nudge is on: cancel the periodic check and take away the notifications it may have left. */
+    private fun quietDown() {
+        alarms.setProactive(null)
+        log.all().forEach { cancel(it.nudge.id) }
     }
 
     /** A notification or text arrived: look again once the listener has stored it (one check per burst). */
@@ -154,16 +167,24 @@ class ProactiveSystem private constructor(private val app: Context) {
             Log.e(TAG, "check failed", e)
         } finally {
             val nowMs = System.currentTimeMillis()
-            // A failed check keeps the last known exact due time (a leave alarm) instead of the inexact poll.
-            val done = next
-            val n = if (done != null) {
-                lastNext = done
+            if (prefs.settings.value.enabled.isEmpty()) {
+                // Nothing is switched on: no next check is worth an alarm. This used to set one anyway, so the phone
+                // kept waking every 15 minutes for nudges that were all off (v0.0.68).
+                lastNext = null
                 failedChecks = 0
-                done
+                alarms.setProactive(null)
             } else {
-                ProactiveEngine.fallbackCheck(lastNext, nowMs, failedChecks).also { failedChecks++ }
+                // A failed check keeps the last known exact due time (a leave alarm) instead of the inexact poll.
+                val done = next
+                val n = if (done != null) {
+                    lastNext = done
+                    failedChecks = 0
+                    done
+                } else {
+                    ProactiveEngine.fallbackCheck(lastNext, nowMs, failedChecks).also { failedChecks++ }
+                }
+                alarms.setProactive(Instant.ofEpochMilli(maxOf(n.at, nowMs + MIN_GAP_MS)), n.exact)
             }
-            alarms.setProactive(Instant.ofEpochMilli(maxOf(n.at, nowMs + MIN_GAP_MS)), n.exact)
         }
     }
 

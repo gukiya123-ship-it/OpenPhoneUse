@@ -272,8 +272,11 @@ fun DockContent(
         onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
         fieldEpoch++
         focusManager.clearFocus()
-        // A paused run goes on with it: the dock folds back to its one line over the app's screen.
-        if (state.paused) opened = false
+        keyboard?.hide()
+        // v0.0.68: the words went to the run, so the panel folds back to its bar — also while a task is running, which
+        // used to leave the opened field and the keyboard sitting over the app after 보내기 ("작업 중 입력창 보내고
+        // 안사라져"). A paused run is the same: the dock goes back to its one line over the app's screen.
+        opened = false
     }
 
     // 우선: the words go in front of the run instead of into it; the run is held where it stands and comes back.
@@ -289,6 +292,9 @@ fun DockContent(
         onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
         fieldEpoch++
         focusManager.clearFocus()
+        keyboard?.hide()
+        // The same fold as 보내기: the panel goes back to the working bar once its words are in.
+        opened = false
     }
 
     // A paused run gets its own bar: the state, Resume, Stop, and an instruction field that resumes with it.

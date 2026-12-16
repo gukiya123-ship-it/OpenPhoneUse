@@ -662,6 +662,17 @@ class SettingsStore internal constructor(
         store.edit { it[FAST_MODE] = v }
     }
 
+    /**
+     * Whether this build has already put the app on OpenLux once (v0.0.68). A personal build ships with the owner's
+     * OpenLux key, so the first start on that build sets the server, the model and the reasoning step itself; after
+     * that the flag is set and a choice the user makes (another server, another model) is never overridden again.
+     */
+    val openluxSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[OPENLUX_SEEDED] == true }
+
+    suspend fun markOpenLuxSeeded() {
+        store.edit { it[OPENLUX_SEEDED] = true }
+    }
+
     suspend fun setReasoningEffort(v: ReasoningEffort) {
         store.edit { it[REASONING] = v.name }
     }
@@ -945,6 +956,9 @@ class SettingsStore internal constructor(
 
         /** Set once v0.0.60's move to Gemini has been undone (v0.0.61; see migrateBackToTheFreeModel). */
         private val MOVED_BACK_TO_MUSE = booleanPreferencesKey("moved_back_to_muse_v61")
+
+        /** Set once this build has moved the app to OpenLux (v0.0.68). After that the user's own choice stands. */
+        private val OPENLUX_SEEDED = booleanPreferencesKey("openlux_seeded_v68")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")
@@ -973,8 +987,12 @@ class SettingsStore internal constructor(
 
         /** "대화 기록 보관" choices in days; 0 = forever. */
         val RETENTION_OPTIONS = listOf(30, 90, 365, 0)
-        // 20:00, an hour before the DELIVERY nudge's 21:00 spending total, so the two never arrive together.
-        const val DEFAULT_SUMMARY_MINUTE = 20 * 60
+        /**
+         * "오늘 요약 받기": off by default (v0.0.68, `-1`). A fresh install used to post a summary every evening at
+         * 20:00 that nobody asked for; the owner's "알람 계속 뜨게 하는거 없애줘". The settings row still offers the
+         * times, and a picked one is stored and kept.
+         */
+        const val DEFAULT_SUMMARY_MINUTE = -1
         const val DAY_MINUTES = 24 * 60
 
         private val RETENTION = intPreferencesKey("retention_days")

@@ -7,9 +7,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.time.LocalTime
 
 /**
- * The board NudgeSettings' own choices: one switch per [NudgeKind] (all on by default), the briefing time and the
- * daily cap, in their own preferences file. The quiet hours are not here: they are the app-wide
- * SettingsStore.quietHours ("방해하지 않는 시간"), which ProactiveSystem applies.
+ * The board NudgeSettings' own choices: one switch per [NudgeKind] and the briefing time and the daily cap, in their
+ * own preferences file. The quiet hours are not here: they are the app-wide SettingsStore.quietHours ("방해하지 않는
+ * 시간"), which ProactiveSystem applies.
+ *
+ * Off unless the user turned a kind on (v0.0.68). Every kind used to start on, so a fresh install posted nudges, kept a
+ * 15-minute check alarm running and could prompt before the user ever asked for one ("알람 계속 뜨게 하는거 없애줘").
+ * A kind the user switches on is stored as on and stays on.
  */
 class NudgePrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -34,7 +38,7 @@ class NudgePrefs(context: Context) {
     }
 
     private fun read(): NudgeSettings = NudgeSettings(
-        enabled = NudgeKind.entries.filter { prefs.getBoolean(onKey(it), true) }.toSet(),
+        enabled = NudgeKind.entries.filter { prefs.getBoolean(onKey(it), DEFAULT_ON) }.toSet(),
         briefingAt = NudgeTimes.parse(prefs.getString(BRIEFING_AT, null)) ?: NudgeSettings.DEFAULT_BRIEFING,
         maxPerDay = prefs.getInt(MAX_PER_DAY, NudgeSettings.DEFAULT_MAX_PER_DAY),
     )
@@ -44,6 +48,9 @@ class NudgePrefs(context: Context) {
         const val BRIEFING_AT = "briefing_at"
         const val MAX_PER_DAY = "max_per_day"
         const val LOCATION_HINT_SEEN = "location_hint_seen"
+
+        /** What a kind is worth before the user says anything: nothing (v0.0.68). */
+        const val DEFAULT_ON = false
 
         private fun onKey(kind: NudgeKind) = "on_" + kind.name.lowercase()
     }

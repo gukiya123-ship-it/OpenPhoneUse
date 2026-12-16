@@ -1038,9 +1038,13 @@ class AgentRunner(
             }
             // Settings › 치퍼 끊김 failsafe: a run on CheaperInference that fails twice in a row finishes the step on the
             // Gemini key already in the app, at once (see GeminiFailsafeClient).
+            // Settings › 치퍼 끊김 failsafe: a run on CheaperInference — or on OpenLux, the router this build starts on
+            // (v0.0.68) whose account can run dry mid-task — that fails twice in a row finishes the step on the Gemini
+            // key already in the app, at once (see GeminiFailsafeClient).
             val cheaper = try {
+                val base = settings.compatibleBaseUrl.first()
                 backend.mode == AuthMode.COMPATIBLE &&
-                    settings.compatibleBaseUrl.first().contains("cheaperinference", ignoreCase = true)
+                    (base.contains("cheaperinference", ignoreCase = true) || CompatibleEndpoints.isOpenLux(base))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

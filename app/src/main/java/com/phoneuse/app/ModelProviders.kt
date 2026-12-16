@@ -74,6 +74,8 @@ object ModelProviders {
         if (mode == AuthMode.COMPATIBLE) {
             // The default server's own model; another server keeps its list (blank = pick from what it lists).
             val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
+            // OpenLux has its own starting model (v0.0.68): the terra that thinks, sees and calls tools.
+            if (CompatibleEndpoints.isOpenLux(base)) return CompatibleEndpoints.OPENLUX_MODEL
             return if (CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/').lowercase() == base.trimEnd('/')) {
                 CompatibleEndpoints.DEFAULT_MODEL
             } else {

@@ -12,6 +12,7 @@ object CompatibleEndpoints {
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
     val PRESETS = listOf(
+        Preset("OpenLux", "https://api.openlux.ai/v1/"),
         Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
         Preset("OpenRouter", "https://openrouter.ai/api/v1/"),
         Preset("Groq", "https://api.groq.com/openai/v1/"),
@@ -32,7 +33,32 @@ object CompatibleEndpoints {
         "api.cheaperinference.com" to listOf(
             "muse-ember-1.1", "muse-ember", "gemini-3-flash", "gpt-6.1-terra", "gpt-6.1-terra-fast",
         ),
+        // OpenLux's own list (278 ids at v0.0.68) puts its terra and sol families first: tools, vision and thinking,
+        // the three things a run on a phone needs.
+        "api.openlux.ai" to listOf(
+            "gpt-6.1-terra", "gpt-5.6-terra", "gpt-6.1-sol", "gpt-5.4", "gpt-5.4-mini", "glm-5.1", "qwen-flash",
+        ),
     )
+
+    /**
+     * OpenLux (v0.0.68): the lowest-price router this build's owner uses. It speaks the OpenAI shape at `/v1`
+     * (`chat/completions`, `models`, and the Responses API for models that list `openai-response`), so it is the
+     * app's [AuthMode.COMPATIBLE] provider — no new sign-in, only a server and a model.
+     */
+    const val OPENLUX_BASE_URL = "https://api.openlux.ai/v1/"
+
+    /**
+     * The model this build starts on at [OPENLUX_BASE_URL]: tool calling, screen pictures and thinking over
+     * `/v1/chat/completions` (checked against the server's own catalog: `openai`, `openai-response`, 1M context).
+     */
+    const val OPENLUX_MODEL = "gpt-6.1-terra"
+
+    /** The reasoning step a fresh OpenLux install starts at: `high`, which the server takes on every request. */
+    const val OPENLUX_EFFORT = "high"
+
+    /** Whether [baseUrl] is OpenLux's own server. */
+    fun isOpenLux(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(OPENLUX_BASE_URL.trimEnd('/'), ignoreCase = true)
 
     /** The server this build defaults to: CheaperInference, whose free muse-ember-1.1 needs only its own key. */
     const val DEFAULT_BASE_URL = "https://api.cheaperinference.com/v1/"

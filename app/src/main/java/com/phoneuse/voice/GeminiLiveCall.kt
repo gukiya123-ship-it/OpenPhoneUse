@@ -12,6 +12,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.LiveDeviceController
 import com.phoneuse.app.Source
 import com.phoneuse.i18n.tr
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +84,35 @@ class GeminiLiveCall(
     private var out: AudioTrack? = null
     private var micJob: Job? = null
 
+    // ---- The live screen (v0.0.68): a light picture of the phone goes up the same socket, so the model is looking
+    // at what the user is looking at and can press what it sees. ----
+
+    /** The loop that sends those pictures; one per call, started when the socket says setup complete. */
+    private var screenJob: Job? = null
+
+    /** The size of the picture the model is looking at, so a point given in its pixels can be read as one. */
+    @Volatile
+    private var frameWidth: Int? = null
+
+    @Volatile
+    private var frameHeight: Int? = null
+
+    /** The server refused picture frames (a live model that takes voice only): the call goes on with voice alone. */
+    @Volatile
+    private var screenOff = false
+
+    /**
+     * The picture goes as `realtimeInput.video`, the live protocol's current image lane (v0.0.68). A live model that
+     * answers an unknown-field error for it gets `realtimeInput.mediaChunks` instead, the older name for the same
+     * blob, once — and after that the pictures stop rather than the call.
+     */
+    @Volatile
+    private var legacyFrames = false
+
+    /** A gesture just ran: the next picture goes up without waiting out the gap, so the model sees what it did. */
+    @Volatile
+    private var frameSoon = false
+
     @Volatile
     private var ready = false
 
@@ -135,6 +167,7 @@ class GeminiLiveCall(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
+        screenJob?.cancel()
         micJob?.cancel()
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
@@ -184,10 +217,24 @@ class GeminiLiveCall(
         if (root.containsKey("setupComplete")) {
             ready = true
             onPhase(CallPhase.LISTENING)
+            startScreen()
             return
         }
         if (root.containsKey("error")) {
             val message = root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+            // A live model that will not take pictures answers an image frame with an error naming its field or mime
+            // type. The call is worth more than the pictures: the older field is tried once, then they stop
+            // altogether and the voice goes on (v0.0.68).
+            if (message != null && LiveReject.imageRefused(message)) {
+                if (!legacyFrames) {
+                    legacyFrames = true
+                    Log.w(TAG, "the live model refused the video field; trying mediaChunks: $message")
+                } else {
+                    screenOff = true
+                    Log.w(TAG, "the live model refused picture frames: $message")
+                }
+                return
+            }
             if (message != null) onError(message)
             return
         }
@@ -199,16 +246,11 @@ class GeminiLiveCall(
                 toolChoseTurn = true
                 val run = onToolTask
                 scope.launch {
-                    val results = calls.map { call ->
-                        when {
-                            run == null -> tr("The phone cannot take tasks in this call.", "이 통화에서는 폰 작업을 실행할 수 없어요.")
-                            call.instruction.isBlank() -> tr("I did not catch what to do.", "무엇을 할지 못 들었어요.")
-                            else -> runCatching { run(call.instruction) }
-                                .getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
-                        }
-                    }
+                    val results = calls.map { call -> answer(call, run) }
                     val frame = GeminiLiveProtocol.toolResponse(calls, results)
                     runCatching { socket?.send(frame.toString()) }
+                    // The screen may have moved under the model's own hands: it sees the result at once.
+                    frameSoon = true
                 }
             }
             return
@@ -253,6 +295,169 @@ class GeminiLiveCall(
         if (way != CallRoute.Way.AGENT) return
         val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
         runCatching { AppGraph.runner.sendOrSteer(conversation, said, Source.APP) }
+    }
+
+    /**
+     * Sends a light picture of the screen up the call, so the model is looking at the phone while the user talks
+     * (v0.0.68). One frame a second at most, a still screen refreshed every few seconds, nothing at all on a screen
+     * that is not ours to send (see [LiveScreenGuard]) — and nothing on a call whose user asked Settings › 모델에 보내는
+     * 화면 내용 for text only.
+     *
+     * The element tree is read before the picture, not after: our own app, or a field with a password caret, is a
+     * screen the picture never leaves the phone for (the capture itself is what Android refuses on FLAG_SECURE).
+     */
+    private fun startScreen() {
+        if (screenJob != null || screenOff) return
+        screenJob = scope.launch {
+            val sends = runCatching { AppGraph.settings.screenshotMode.first() }.getOrNull()?.sendsScreenshots ?: true
+            if (!sends) return@launch
+            var lastAt = 0L
+            var lastHash: Int? = null
+            while (isActive && !closed.get()) {
+                delay(SCREEN_TICK_MS)
+                if (!ready || screenOff || closed.get()) continue
+                val now = android.os.SystemClock.elapsedRealtime()
+                // The screen's text is the cheap way to know it differs from the one already sent; a picture that
+                // changed without its words (a video, a spinner) still goes on the refresh timer.
+                val hash = runCatching { LiveDeviceController.screenHash() }.getOrNull()
+                val changed = hash != null && hash != lastHash
+                val soon = frameSoon
+                // A running task's dock would blink under a picture every second; the live view slows down for it.
+                val gap = if (AppGraph.runner.running.value) LiveFrame.BUSY_GAP_MS else LiveFrame.MIN_GAP_MS
+                if (!soon && !LiveFrame.due(now, lastAt, changed, gap)) continue
+                if (soon) frameSoon = false
+                val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull() ?: continue
+                if (!LiveScreenGuard.sends(snap.ownAppInFront, LiveField.passwordFocused(snap.roots))) continue
+                val jpeg = runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }
+                    .getOrNull() ?: continue
+                LiveDeviceController.displaySize()?.let { size ->
+                    val w = minOf(size.first, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
+                    frameWidth = w
+                    frameHeight = (size.second.toLong() * w / size.first).toInt().coerceAtLeast(1)
+                }
+                val frame = GeminiLiveProtocol.imageFrame(jpeg, legacy = legacyFrames)
+                runCatching { socket?.send(frame.toString()) }
+                lastAt = now
+                lastHash = hash ?: lastHash
+            }
+        }
+    }
+
+    /** What one function call of the model's turn came to, as the one line it hears back. */
+    private suspend fun answer(call: GeminiLiveProtocol.ToolCall, run: (suspend (String) -> String)?): String =
+        when {
+            call.name == GeminiLiveProtocol.RUN_PHONE_TASK -> when {
+                run == null -> tr("The phone cannot take tasks in this call.", "이 통화에서는 폰 작업을 실행할 수 없어요.")
+                call.instruction.isBlank() -> tr("I did not catch what to do.", "무엇을 할지 못 들었어요.")
+                else -> runCatching { run(call.instruction) }
+                    .getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
+            }
+            call.name in LiveTools.DIRECT -> direct(call)
+            else -> tr("This call cannot do that.", "이 통화에서는 그건 못 해요.")
+        }
+
+    /**
+     * A fast action, done here through the same accessibility engine a step uses: about a second from the model's tool
+     * call to the touch on the screen, with the same pointer drawn on it ([com.phoneuse.overlay.TouchMarks] through the
+     * controller), instead of a whole agent loop being planned around it.
+     */
+    private suspend fun direct(call: GeminiLiveProtocol.ToolCall): String {
+        val command = LiveTools.command(call.name, call.args, frameWidth, frameHeight)
+            ?: return tr(
+                "I did not catch that point or those words. Give a point on the 0-1000 screen scale.",
+                "좌표나 문장을 못 알아들었어요. 0~1000 기준 좌표로 다시 말해 주세요.",
+            )
+        return when (command) {
+            is LiveCommand.Tap -> tapAt(command.x, command.y)
+            is LiveCommand.Swipe -> swipeTo(command)
+            is LiveCommand.Scroll -> if (act { LiveDeviceController.scroll(null, command.direction) }) {
+                tr("Moved ${command.direction}. Done.", "${directionWord(command.direction)} 했어요.")
+            } else {
+                tr("The screen did not move.", "화면이 움직이지 않았어요.")
+            }
+            is LiveCommand.Type -> typeText(command)
+            LiveCommand.Back -> if (act { LiveDeviceController.globalAction(com.phoneuse.agent.GlobalAction.BACK) }) {
+                tr("Went back.", "뒤로 갔어요.")
+            } else {
+                tr("The back press did not go through.", "뒤로 가기가 안 먹었어요.")
+            }
+            is LiveCommand.Steer -> steerTask(command.instruction)
+            LiveCommand.StopTask -> {
+                runCatching { AppGraph.runner.stop() }
+                tr("Stopped the task.", "작업을 멈췄어요.")
+            }
+        }
+    }
+
+    private suspend fun tapAt(x: Int, y: Int): String {
+        val size = LiveDeviceController.displaySize()
+            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
+        val px = LivePoint.px(x, size.first)
+        val py = LivePoint.px(y, size.second)
+        return if (act { LiveDeviceController.tap(px, py) }) {
+            // The pixels are said back so a point read off the picture in the wrong scale is visible in the log.
+            tr("Tapped ($px, $py).", "눌렀어요 (${px}, ${py}).")
+        } else {
+            tr("The tap did not go through.", "누르기가 안 먹었어요.")
+        }
+    }
+
+    private suspend fun swipeTo(command: LiveCommand.Swipe): String {
+        val size = LiveDeviceController.displaySize()
+            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
+        val x1 = LivePoint.px(command.x1, size.first)
+        val y1 = LivePoint.px(command.y1, size.second)
+        val x2 = LivePoint.px(command.x2, size.first)
+        val y2 = LivePoint.px(command.y2, size.second)
+        return if (act { LiveDeviceController.swipe(x1, y1, x2, y2, command.durationMs.toLong()) }) {
+            tr("Swiped ($x1, $y1) to ($x2, $y2).", "밀었어요 ($x1, $y1) → ($x2, $y2).")
+        } else {
+            tr("The swipe did not go through.", "미는 게 안 먹었어요.")
+        }
+    }
+
+    /**
+     * Words into the field with the caret. A screen with no field is said so plainly rather than typed into nothing:
+     * the model taps the field it can see first, then says the words.
+     */
+    private suspend fun typeText(command: LiveCommand.Type): String {
+        val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull()
+            ?: return tr("I cannot read the screen yet.", "아직 화면을 못 읽어요.")
+        val field = LiveField.target(snap.roots)
+            ?: return tr(
+                "There is no field to type into. Tap the field first, then say the words.",
+                "입력칸이 없어요. 먼저 입력칸을 누르고 다시 말해 주세요.",
+            )
+        if (!act { LiveDeviceController.setText(field, command.text) }) {
+            return tr("Typing did not go through.", "입력이 안 됐어요.")
+        }
+        if (command.enter) act { LiveDeviceController.imeEnter(field) }
+        return if (command.enter) tr("Typed it and pressed enter.", "입력하고 엔터 눌렀어요.") else tr("Typed it.", "입력했어요.")
+    }
+
+    /**
+     * A new instruction for the task that is already running; with nothing running it becomes the task itself, so
+     * "아니 그거 말고" mid-call never lands on nothing.
+     */
+    private suspend fun steerTask(instruction: String): String {
+        if (runCatching { AppGraph.runner.steer(instruction) }.getOrDefault(false)) {
+            return tr("Told the running task.", "진행 중인 작업에 새 지시를 넣었어요.")
+        }
+        val started = runCatching { AppGraph.runner.steerOrSend(instruction) }.getOrDefault(false)
+        return if (started) tr("Started that.", "그걸 새로 시작했어요.")
+        else tr("The phone could not take it.", "폰이 지금 그걸 못 받아요.")
+    }
+
+    /** One engine action, its failure a line instead of an exception in the middle of a call. */
+    private suspend fun act(block: suspend () -> Boolean): Boolean =
+        runCatching { block() }.getOrDefault(false)
+
+    /** "down" for the model's line and "밑으로" for the user's. */
+    private fun directionWord(direction: String): String = when (direction) {
+        "up" -> tr("Scrolled up", "위로")
+        "left" -> tr("Scrolled left", "왼쪽으로")
+        "right" -> tr("Scrolled right", "오른쪽으로")
+        else -> tr("Scrolled down", "밑으로")
     }
 
     private fun speak(pcm: ByteArray) {
@@ -415,8 +620,8 @@ class GeminiLiveCall(
                     // Top level, beside model and generationConfig: the words the user said and the words Daisy says.
                     put("inputAudioTranscription", buildJsonObject {})
                     put("outputAudioTranscription", buildJsonObject {})
-                    // The phone as the model's hands: one declaration, so anything that needs the phone becomes a call
-                    // the app runs, and ordinary talk stays talk.
+                    // The phone as the model's hands (v0.0.68): the fast tools it aims itself at what it sees on the
+                    // screen, and one task call for work that takes many steps.
                     put(
                         "tools",
                         kotlinx.serialization.json.buildJsonArray {
@@ -430,9 +635,11 @@ class GeminiLiveCall(
                                                     put("name", GeminiLiveProtocol.RUN_PHONE_TASK)
                                                     put(
                                                         "description",
-                                                        "Do something on the user's phone: open or operate an app, search the web, " +
-                                                            "send or draft a message, set an alarm, change a setting, find a place. " +
-                                                            "Call this instead of saying you cannot; do not call it for plain conversation.",
+                                                        "Do something on the user's phone that takes several steps: open an app and go " +
+                                                            "through it, search the web, send or draft a message, set an alarm, change a " +
+                                                            "setting, find a place, fill a form. Use tap_screen, swipe_screen, type_text " +
+                                                            "and press_back instead for one press or one scroll you can already see. " +
+                                                            "Call a tool instead of saying you cannot; do not call one for plain conversation.",
                                                     )
                                                     put(
                                                         "parameters",
@@ -464,6 +671,80 @@ class GeminiLiveCall(
                                                     )
                                                 },
                                             )
+                                            // A point on the screen the model is looking at, on the 0..1000 scale of the
+                                            // picture it just saw (the same scale Gemini uses for boxes).
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.TAP_SCREEN,
+                                                    description = "Tap one point on the screen you can see: a close or X button, a chip, " +
+                                                        "an item, a field. x and y are on a 0-1000 scale of the screen (0,0 is the top-left " +
+                                                        "corner, 1000,1000 the bottom-right), not pixels of the picture. Use this for a " +
+                                                        "single press the user asked for; it lands in about a second.",
+                                                    properties = mapOf(
+                                                        "x" to integer("Left to right, 0-1000."),
+                                                        "y" to integer("Top to bottom, 0-1000."),
+                                                    ),
+                                                    required = listOf("x", "y"),
+                                                ),
+                                            )
+                                            // A list moved, or a drag across the screen.
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.SWIPE_SCREEN,
+                                                    description = "Move the screen. Give direction to scroll the page you see (down shows " +
+                                                        "what is below), or a start and an end point on the same 0-1000 scale to drag.",
+                                                    properties = mapOf(
+                                                        "direction" to string("up, down, left or right."),
+                                                        "x" to integer("Start, left to right 0-1000."),
+                                                        "y" to integer("Start, top to bottom 0-1000."),
+                                                        "to_x" to integer("End, left to right 0-1000."),
+                                                        "to_y" to integer("End, top to bottom 0-1000."),
+                                                        "duration_ms" to integer("How long the drag takes; about 260 is a natural flick."),
+                                                    ),
+                                                    required = emptyList(),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.TYPE_TEXT,
+                                                    description = "Type into the field that has the caret, or the only field on the screen. " +
+                                                        "The words are typed as written, in Korean too. Set enter true to also press the " +
+                                                        "keyboard's enter (a search box, a message).",
+                                                    properties = mapOf(
+                                                        "text" to string("The exact words to type."),
+                                                        "enter" to bool("Also press enter afterwards."),
+                                                    ),
+                                                    required = listOf("text"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.PRESS_BACK,
+                                                    description = "Press the system back (leave a screen, a keyboard or a dialog).",
+                                                    properties = emptyMap(),
+                                                    required = emptyList(),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.STEER_TASK,
+                                                    description = "Change what the phone task that is already running should do, in the " +
+                                                        "middle of it: \"no, the other one\", \"stop scrolling, tap the first one\". The task " +
+                                                        "keeps going with this instead of starting over.",
+                                                    properties = mapOf(
+                                                        "instruction" to string("The new instruction, one Korean sentence."),
+                                                    ),
+                                                    required = listOf("instruction"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    name = LiveTools.STOP_TASK,
+                                                    description = "Stop the phone task that is running now. Nothing is undone.",
+                                                    properties = emptyMap(),
+                                                    required = emptyList(),
+                                                ),
+                                            )
                                         },
                                     )
                                 },
@@ -484,6 +765,16 @@ class GeminiLiveCall(
                                                     "Answer in Korean in one or two short spoken sentences, warm and plain. " +
                                                     "When the user asks you to do something on the phone, say in one short " +
                                                     "line that you are doing it; the app carries it out." +
+                                                    // v0.0.68: the model is looking at the live screen and can press what it sees.
+                                                    " You are looking at the user's phone screen: a fresh picture of it is sent to " +
+                                                    "you about once a second, and after every action you take. Read it yourself — what is " +
+                                                    "on screen, which app, what is written, where the buttons are — instead of asking. " +
+                                                    "For one press, one scroll, one word or one back you can already see, call tap_screen, " +
+                                                    "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
+                                                    "picture (0,0 top-left). For work that needs several steps in an app, call " +
+                                                    "run_phone_task once with the whole job. While a task is running, steer_task changes " +
+                                                    "it and stop_task ends it. Never act on a screen that shows a password, a PIN or a " +
+                                                    "card number: ask the user to do that part." +
                                                     // The words the user typed as their own standing rules: the same text the
                                                     // chat sends, so a change made in one place sounds the same in a call.
                                                     customRules.trim().takeIf { it.isNotEmpty() }
@@ -499,18 +790,73 @@ class GeminiLiveCall(
                 },
             )
         }
+
+        /**
+         * One declaration of the fast tools (v0.0.68): the name, what it is for, and its arguments. All of them are
+         * answered on the same socket as `run_phone_task`, so the model has one place to look.
+         */
+        private fun liveTool(
+            name: String,
+            description: String,
+            properties: Map<String, JsonObject>,
+            required: List<String>,
+        ): JsonObject = buildJsonObject {
+            put("name", name)
+            put("description", description)
+            put(
+                "parameters",
+                buildJsonObject {
+                    put("type", "OBJECT")
+                    put(
+                        "properties",
+                        buildJsonObject {
+                            properties.forEach { (key, schema) -> put(key, schema) }
+                        },
+                    )
+                    if (required.isNotEmpty()) {
+                        put(
+                            "required",
+                            kotlinx.serialization.json.buildJsonArray {
+                                required.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+
+        private fun integer(description: String): JsonObject = buildJsonObject {
+            put("type", "INTEGER")
+            put("description", description)
+        }
+
+        private fun string(description: String): JsonObject = buildJsonObject {
+            put("type", "STRING")
+            put("description", description)
+        }
+
+        private fun bool(description: String): JsonObject = buildJsonObject {
+            put("type", "BOOLEAN")
+            put("description", description)
+        }
     }
 
     /**
      * The tool-call half of the Live protocol, kept pure so a unit test can read the exact frames: what the model asked
-     * ([parseToolCalls]) and what the app answers ([toolResponse]).
+     * ([parseToolCalls]), the picture that goes up ([imageFrame]) and what the app answers ([toolResponse]).
      */
     internal object GeminiLiveProtocol {
         /** The one function the model may call: run a task on the phone. */
         const val RUN_PHONE_TASK = "run_phone_task"
 
-        /** One call the model made: the id it must be answered with, the function's name and its one argument. */
-        data class ToolCall(val id: String, val name: String, val instruction: String)
+        /** One call the model made: the id it must be answered with, the function's name, its one argument and the rest. */
+        data class ToolCall(
+            val id: String,
+            val name: String,
+            val instruction: String,
+            /** Every argument as the model sent it, for the fast tools that take a point or a direction. */
+            val args: JsonObject = JsonObject(emptyMap()),
+        )
 
         /**
          * Reads a `toolCall` frame. A call without an id gets one made from its position, so the answer still lines up;
@@ -525,9 +871,32 @@ class GeminiLiveCall(
                 val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "call-$index"
                 val args = obj["args"]?.jsonObject
                 val instruction = args?.get("instruction")?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                ToolCall(id, name, instruction)
+                ToolCall(id, name, instruction, args ?: JsonObject(emptyMap()))
             }
         }
+
+        /**
+         * A picture of the screen, up the same socket as the microphone (v0.0.68). `realtimeInput.video` is the live
+         * protocol's image lane (a sampled frame at ~1 fps, mime type `image/jpeg`); [legacy] sends the same blob as
+         * `realtimeInput.mediaChunks`, which older live models took before `video` existed.
+         */
+        fun imageFrame(jpeg: ByteArray, mimeType: String = "image/jpeg", legacy: Boolean = false): JsonObject =
+            buildJsonObject {
+                put(
+                    "realtimeInput",
+                    buildJsonObject {
+                        val blob = buildJsonObject {
+                            put("mimeType", mimeType)
+                            put("data", java.util.Base64.getEncoder().encodeToString(jpeg))
+                        }
+                        if (legacy) {
+                            put("mediaChunks", kotlinx.serialization.json.buildJsonArray { add(blob) })
+                        } else {
+                            put("video", blob)
+                        }
+                    },
+                )
+            }
 
         /**
          * The answer frame: one functionResponse per call, in the same order, carrying the one line the model should
@@ -604,6 +973,9 @@ class GeminiLiveCall(
         private const val OUT_RATE = 24_000
         /** 20 ms of 16 kHz mono PCM: small enough that the model starts answering before the sentence ends. */
         private const val CHUNK = 640
+
+        /** How often the screen loop looks at the phone: fine enough to notice a change, coarse enough to cost nothing. */
+        private const val SCREEN_TICK_MS = 250L
     }
 }
 

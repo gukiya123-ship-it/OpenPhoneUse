@@ -159,7 +159,8 @@ object AppGraph {
         runCatching { PersonalSeed.load(app) }
         // A personal build carries the owner's CheaperInference key as a starting value: it fills the field once, and
         // only when nothing is saved yet, so a key the user later changes is never overwritten. A public build has
-        // none (the field is empty), and the app waits for the user's own key.
+        // none (the field is empty), and the app waits for the user's own key. The OpenLux move below follows it in
+        // the same breath, so the two never race over the field (v0.0.68).
         scope.launch {
             try {
                 val seeded = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
@@ -168,6 +169,20 @@ object AppGraph {
                 if (seeded.isNotBlank() && settings.providerKey(AuthMode.COMPATIBLE).first().isBlank()) {
                     settings.setProviderKey(AuthMode.COMPATIBLE, seeded)
                 }
+                // The owner's OpenLux key (v0.0.68): the build starts on OpenLux's gpt-6.1-terra at `high` effort, with
+                // the key inside the build, once. A server, model or key the user later chooses is never touched
+                // again (see OpenLuxSeed).
+                val openlux = PersonalSeed.get("openlux.apiKey").ifBlank {
+                    com.phoneuse.BuildConfig.OPENLUX_KEY
+                }
+                val plan = OpenLuxSeed.plan(
+                    seeded = settings.openluxSeeded.first(),
+                    baseUrl = settings.compatibleBaseUrl.first(),
+                    storedKey = settings.providerKey(AuthMode.COMPATIBLE).first(),
+                    seededCheaperKey = seeded,
+                    openluxKey = openlux,
+                )
+                if (plan != null) settings.applyOpenLux(plan, openlux)
             } catch (e: Exception) {
                 android.util.Log.w("AppGraph", "seeding the default key failed", e)
             }
@@ -356,12 +371,18 @@ suspend fun AppGraph.voiceLanguageNow(): VoiceLanguage =
  * Settings › AI 음성 인식 as the mic needs it (see [com.phoneuse.voice.VoiceRecognizer]): the toggle, the model and
  * the key of the model server the app already talks to. A blank key means Android's own recognizer runs.
  */
-suspend fun AppGraph.sttConfigNow(): com.phoneuse.voice.SttConfig = com.phoneuse.voice.SttConfig(
-    enabled = settings.sttEnabled.first(),
-    model = com.phoneuse.voice.SttModels.of(settings.sttModel.first()),
-    baseUrl = settings.compatibleBaseUrl.first(),
-    key = settings.providerKey(AuthMode.COMPATIBLE).first(),
-)
+suspend fun AppGraph.sttConfigNow(): com.phoneuse.voice.SttConfig = run {
+    val base = settings.compatibleBaseUrl.first()
+    // A server without a transcription model (OpenLux, v0.0.68) would refuse every take: the phone's own recognizer
+    // answers from the first word instead of after a failed round trip.
+    val transcribes = !CompatibleEndpoints.isOpenLux(base)
+    com.phoneuse.voice.SttConfig(
+        enabled = settings.sttEnabled.first() && transcribes,
+        model = com.phoneuse.voice.SttModels.of(settings.sttModel.first()),
+        baseUrl = base,
+        key = settings.providerKey(AuthMode.COMPATIBLE).first(),
+    )
+}
 
 /**
  * Settings › 음성 후처리 보정 as the mic needs it (see [com.phoneuse.voice.VoicePolish]): the toggle, the model server's

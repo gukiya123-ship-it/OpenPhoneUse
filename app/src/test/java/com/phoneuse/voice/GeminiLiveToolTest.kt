@@ -21,18 +21,31 @@ class GeminiLiveToolTest {
         val speech = frame["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject
         val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
         assertEquals("Kore", voiceConfig["voiceName"]!!.jsonPrimitive.content)
-        // The one function the model may call, with the argument the app runs.
+        // The phone's hands: one task call and six fast ones the model aims at what it sees (v0.0.68).
         val tools = frame["tools"]!!.jsonArray
         val declarations = tools[0].jsonObject["functionDeclarations"]!!.jsonArray
-        assertEquals(1, declarations.size)
+        assertEquals(7, declarations.size)
+        assertEquals(
+            listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "steer_task", "stop_task"),
+            declarations.map { it.jsonObject["name"]!!.jsonPrimitive.content },
+        )
         val declaration = declarations[0].jsonObject
         assertEquals("run_phone_task", declaration["name"]!!.jsonPrimitive.content)
         val parameters = declaration["parameters"]!!.jsonObject
         assertTrue(parameters["properties"]!!.jsonObject.containsKey("instruction"))
         assertEquals("instruction", parameters["required"]!!.jsonArray[0].jsonPrimitive.content)
+        // A point goes as two integers on the screen's own 0-1000 scale.
+        val tap = declarations[1].jsonObject["parameters"]!!.jsonObject
+        assertEquals("INTEGER", tap["properties"]!!.jsonObject["x"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(listOf("x", "y"), tap["required"]!!.jsonArray.map { it.jsonPrimitive.content })
         // The user's standing rules reach the call's system line.
         val system = frame["systemInstruction"]!!.jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
         assertTrue(system.contains("항상 반말로 짧게"))
+        // And the model is told it is looking at the screen and can press what it sees.
+        assertTrue(system.contains("looking at the user's phone screen"))
+        assertTrue(system.contains("0-1000"))
+        // ...but never on a password, a PIN or a card number.
+        assertTrue(system.contains("password"))
         // Transcriptions stay at the top of setup (the v0.0.52 fix).
         assertTrue(frame.containsKey("inputAudioTranscription"))
         assertTrue(frame.containsKey("outputAudioTranscription"))
@@ -84,6 +97,21 @@ class GeminiLiveToolTest {
         // A call the server did not number still gets a stable id, so its answer can be paired.
         assertEquals("call-1", calls[1].id)
         assertEquals("알람 맞춰 줘", calls[1].instruction)
+    }
+
+    @Test fun theFastToolsKeepTheirArgumentsAndTheirResponseIsPairedById() {
+        val raw = """{"toolCall":{"functionCalls":[{"id":"fc-2","name":"tap_screen","args":{"x":870,"y":95}}]}}"""
+        val call = GeminiLiveCall.GeminiLiveProtocol.parseToolCalls(raw).single()
+        assertEquals("tap_screen", call.name)
+        // No instruction: a fast tool carries its point, not a sentence.
+        assertEquals("", call.instruction)
+        assertEquals(LiveCommand.Tap(870, 95), LiveTools.command(call.name, call.args))
+        // Its answer is one line under the same id, as for a task.
+        val answer = GeminiLiveCall.GeminiLiveProtocol.toolResponse(listOf(call), listOf("눌렀어요 (939, 111)."))
+        val response = answer["toolResponse"]!!.jsonObject["functionResponses"]!!.jsonArray[0].jsonObject
+        assertEquals("fc-2", response["id"]!!.jsonPrimitive.content)
+        assertEquals("tap_screen", response["name"]!!.jsonPrimitive.content)
+        assertEquals("눌렀어요 (939, 111).", response["response"]!!.jsonObject["result"]!!.jsonPrimitive.content)
     }
 
     @Test fun somethingThatIsNotAToolCallReadsAsNone() {

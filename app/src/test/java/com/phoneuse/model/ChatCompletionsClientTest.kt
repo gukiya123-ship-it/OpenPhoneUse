@@ -58,6 +58,26 @@ class ChatCompletionsClientTest {
         assertEquals("tap", fn["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
     }
 
+    @Test fun theOpenLuxCallIsAChatCompletionsCallAtHighEffort() = runBlocking {
+        // v0.0.68: the server this build starts on (OpenLux) is reached at `/v1/chat/completions` in the OpenAI shape,
+        // with its own model and the `high` step the build seeds — the very request a run there makes.
+        val openlux = ChatCompletionsClient(
+            endpoint(),
+            "test-key",
+            ModelOptions(com.phoneuse.app.CompatibleEndpoints.OPENLUX_MODEL, fast = false, effort = com.phoneuse.app.CompatibleEndpoints.OPENLUX_EFFORT),
+            http,
+        )
+        server.enqueue(sse("""{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"tap","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"""))
+        val turn = openlux.next("be helpful", listOf(InputItem.UserText("open it")), listOf(tool)) {}
+        val body = bodyOf(server.takeRequest())
+        assertEquals("gpt-6.1-terra", body["model"]!!.jsonPrimitive.content)
+        assertEquals("high", body["reasoning_effort"]!!.jsonPrimitive.content)
+        // Tools go as OpenAI functions, and the model's tool call comes back as the app's own step.
+        assertEquals("function", body["tools"]!!.jsonArray[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("tap", turn.calls.single().name)
+        assertEquals("{}", turn.calls.single().argumentsJson)
+    }
+
     @Test fun streamsTextAndAccumulatesToolCallsByIndexWithUsage() = runBlocking {
         server.enqueue(
             sse(

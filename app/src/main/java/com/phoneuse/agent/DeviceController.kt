@@ -27,6 +27,17 @@ class ScreenInterruptedException : Exception("screen changed during voice input"
 interface DeviceController {
     suspend fun snapshot(): ScreenSnapshot
     suspend fun screenshot(): ByteArray? // JPEG. null on a secure screen
+
+    /**
+     * A live-call frame: the screen as it is right now, at most [maxWidth] pixels wide and JPEG-compressed at
+     * [quality], so one picture is a few tens of KB rather than a megabyte (see [com.phoneuse.voice.LiveFrame]).
+     * null on a screen Android will not let us photograph (FLAG_SECURE), which is also how a withheld screen is
+     * kept out of a call.
+     */
+    suspend fun liveFrame(maxWidth: Int = 540, quality: Int = 55): ByteArray? = screenshot()
+
+    /** The display size in pixels, read without walking the element tree; null when unknown. */
+    fun displaySize(): Pair<Int, Int>? = null
     /** Whether Android permits a capture now. A probe needs no copy of the image. */
     suspend fun canCaptureScreen(): Boolean = screenshot() != null
 

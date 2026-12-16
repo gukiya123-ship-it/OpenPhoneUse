@@ -1,0 +1,218 @@
+package com.phoneuse.voice
+
+import com.phoneuse.agent.bool
+import com.phoneuse.agent.int
+import com.phoneuse.agent.str
+import com.phoneuse.screen.UiNode
+import kotlinx.serialization.json.JsonObject
+
+/**
+ * The live screen half of a call (v0.0.68), kept without Android types so every rule here can be checked on the JVM:
+ * when a frame is due, which screens are never sent, what a normalized point means, and how the model's fast tools
+ * are read.
+ *
+ * The idea is OpenAI's "Skydive" turn: while the call is up the model is looking at the phone, so "오른쪽 위 닫기
+ * 눌러" can be a tap it aims itself rather than a task sentence that waits for the agent to plan it.
+ */
+
+/**
+ * When a fresh picture goes up the call's socket. A screen that keeps changing is re-sent at most once a
+ * [MIN_GAP_MS]; a screen that has not changed is still refreshed every [REFRESH_MS], so the model is never acting on
+ * a picture from a minute ago after the app quietly redrew itself.
+ */
+internal object LiveFrame {
+    /** At most one frame a second: 1 fps is what a person watching over a shoulder needs, and it keeps the socket light. */
+    const val MIN_GAP_MS = 1_000L
+
+    /** A still screen is re-sent this often anyway (a redraw the element tree did not see, a video, a spinner). */
+    const val REFRESH_MS = 4_000L
+
+    /**
+     * While a task is running the dock covers part of the screen, and every picture means hiding it and putting it
+     * back for the capture: at a second apart that is a visible blink. A running task's own steps are the detailed
+     * view anyway, so the live picture slows down until the task is done.
+     */
+    const val BUSY_GAP_MS = 3_000L
+
+    /** The frame's width, and the compression: about 20-40 KB for a phone screen, small enough to upload once a second. */
+    const val MAX_WIDTH = 540
+    const val QUALITY = 55
+
+    /**
+     * Whether a frame is sent now. [lastAt] is when the last one went up (0 for none), [changed] whether the screen
+     * looks different from the one already sent. The first frame always goes; after that the gap decides, and past
+     * [REFRESH_MS] a frame goes even when nothing changed.
+     */
+    fun due(now: Long, lastAt: Long, changed: Boolean, minGap: Long = MIN_GAP_MS): Boolean {
+        if (lastAt <= 0L) return true
+        val gap = now - lastAt
+        if (gap < minGap) return false
+        return changed || gap >= REFRESH_MS
+    }
+}
+
+/**
+ * What is never sent, and never worked on blind: our own app's screens, which hold the user's keys (the settings
+ * screen shows the Gemini and CheaperInference keys in plain text), and any screen with a password field in focus —
+ * a PIN, a card number, a bank login. A screen Android refuses to photograph (FLAG_SECURE) is already left out by the
+ * capture returning nothing.
+ */
+internal object LiveScreenGuard {
+    fun sends(ownAppInFront: Boolean, passwordFocused: Boolean): Boolean = !ownAppInFront && !passwordFocused
+}
+
+/**
+ * A live model that will not take pictures answers an image frame with an error naming what it did not understand.
+ * That is not a broken call: the pictures stop and the voice goes on (v0.0.68). A refused key, a quota and every
+ * other error are the call's own and still reach the bar.
+ */
+internal object LiveReject {
+    private val IMAGE_WORDS = listOf(
+        "mime", "image/", "video", "realtimeinput", "realtime_input", "media_chunk", "mediachunk", "inline_data",
+    )
+
+    fun imageRefused(message: String): Boolean {
+        val text = message.lowercase()
+        return IMAGE_WORDS.any { text.contains(it) }
+    }
+}
+
+/**
+ * The model answers a point as `x`/`y` on a 0..1000 scale of the screen, the convention Gemini uses for boxes. A
+ * model that answers in the pixels of the picture it was just looking at (wider than 1000 on no phone, but 540 by
+ * 1170 here) is read as those pixels and turned into the same scale rather than clamped to the screen's right edge.
+ */
+internal object LivePoint {
+    const val SCALE = 1000
+
+    /** A point the model gave, on the 0..1000 scale. [framePixels] is the width (or height) of the picture it saw. */
+    fun of(value: Int, framePixels: Int?): Int {
+        val scaled = if (value > SCALE && framePixels != null && framePixels > 0) {
+            (value.toLong() * SCALE / framePixels).toInt()
+        } else {
+            value
+        }
+        return scaled.coerceIn(0, SCALE)
+    }
+
+    /** A point on the 0..1000 scale as a screen pixel along [size]. */
+    fun px(normalized: Int, size: Int): Int {
+        if (size <= 0) return 0
+        return ((size - 1).toLong() * normalized.coerceIn(0, SCALE) / SCALE).toInt()
+    }
+}
+
+/** The editable field a spoken "type this" goes into: the one with the caret, else the only field on the screen. */
+internal object LiveField {
+    fun flatten(roots: List<UiNode>): List<UiNode> {
+        val all = ArrayList<UiNode>()
+        fun walk(nodes: List<UiNode>) {
+            for (n in nodes) {
+                all.add(n)
+                walk(n.children)
+            }
+        }
+        walk(roots)
+        return all
+    }
+
+    /** The field with the caret, else the first field the user could type into; null when the screen has none. */
+    fun target(roots: List<UiNode>): UiNode? {
+        val fields = flatten(roots).filter { it.editable && it.enabled && !it.covered && it.visibleToUser }
+        return fields.firstOrNull { it.focused } ?: fields.singleOrNull()
+    }
+
+    /** A password field holds the caret: the screen is a login, a PIN pad or a card form, and is not sent. */
+    fun passwordFocused(roots: List<UiNode>): Boolean = flatten(roots).any { it.password && it.focused }
+}
+
+/** One fast action the model asked for, already read and checked. */
+internal sealed interface LiveCommand {
+    /** A tap at (x, y) on the 0..1000 scale. */
+    data class Tap(val x: Int, val y: Int) : LiveCommand
+
+    /** A swipe from (x1, y1) to (x2, y2) on the same scale. */
+    data class Swipe(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val durationMs: Int) : LiveCommand
+
+    /** A list moved in a direction ("up" | "down" | "left" | "right"), through the engine's own scroll. */
+    data class Scroll(val direction: String) : LiveCommand
+
+    /** Words typed into the field with the caret ([enter] also presses the keyboard's enter). */
+    data class Type(val text: String, val enter: Boolean) : LiveCommand
+
+    /** The system back gesture. */
+    data object Back : LiveCommand
+
+    /** A new instruction for the task that is already running. */
+    data class Steer(val instruction: String) : LiveCommand
+
+    /** Stop the task that is running. */
+    data object StopTask : LiveCommand
+}
+
+/**
+ * Reads one function call of the live protocol into a [LiveCommand]. Pure: the same frame a test hands in is the one
+ * the call executes. A call this build does not know, or one missing what it needs, reads as null and is answered
+ * with a line saying so rather than dropped (the server is waiting for a response to every call).
+ */
+internal object LiveTools {
+    const val TAP_SCREEN = "tap_screen"
+    const val SWIPE_SCREEN = "swipe_screen"
+    const val TYPE_TEXT = "type_text"
+    const val PRESS_BACK = "press_back"
+    const val STEER_TASK = "steer_task"
+    const val STOP_TASK = "stop_task"
+
+    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK)
+
+    /** Swipe lengths, in milliseconds: a flick that still moves a list rather than being read as a tap. */
+    const val DEFAULT_SWIPE_MS = 260
+    const val MAX_TEXT = 2_000
+
+    fun command(name: String, args: JsonObject, frameWidth: Int? = null, frameHeight: Int? = null): LiveCommand? =
+        try {
+            when (name) {
+                TAP_SCREEN -> {
+                    val x = args.int("x")
+                    val y = args.int("y")
+                    if (x == null || y == null) null
+                    else LiveCommand.Tap(
+                        LivePoint.of(x, frameWidth),
+                        LivePoint.of(y, frameHeight),
+                    )
+                }
+                SWIPE_SCREEN -> {
+                    val direction = args.str("direction")?.lowercase()?.takeIf { it in DIRECTIONS }
+                    val x1 = args.int("x")
+                    val y1 = args.int("y")
+                    val x2 = args.int("to_x")
+                    val y2 = args.int("to_y")
+                    when {
+                        direction != null -> LiveCommand.Scroll(direction)
+                        x1 != null && y1 != null && x2 != null && y2 != null -> LiveCommand.Swipe(
+                            LivePoint.of(x1, frameWidth),
+                            LivePoint.of(y1, frameHeight),
+                            LivePoint.of(x2, frameWidth),
+                            LivePoint.of(y2, frameHeight),
+                            (args.int("duration_ms") ?: DEFAULT_SWIPE_MS).coerceIn(80, 2_000),
+                        )
+                        else -> null
+                    }
+                }
+                TYPE_TEXT -> {
+                    val text = args.str("text")?.takeIf { it.isNotEmpty() } ?: return null
+                    LiveCommand.Type(text.take(MAX_TEXT), args.bool("enter") == true)
+                }
+                PRESS_BACK -> LiveCommand.Back
+                STEER_TASK -> args.str("instruction")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.let { LiveCommand.Steer(it) }
+                STOP_TASK -> LiveCommand.StopTask
+                else -> null
+            }
+        } catch (_: IllegalArgumentException) {
+            // An argument of the wrong type (see ToolArgs): answered as a call that could not be read.
+            null
+        }
+
+    private val DIRECTIONS = setOf("up", "down", "left", "right")
+}
