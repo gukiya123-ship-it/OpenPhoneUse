@@ -44,4 +44,5 @@
     <!-- 빠른 설정 타일 (assist/PhoneUseTileService). -->
     <string name="tile_voice_label">데이지 음성</string>
     <string name="tile_otp_label">최근 인증번호</string>
+    <string name="tile_call_label">데이지 통화</string>
 </resources>

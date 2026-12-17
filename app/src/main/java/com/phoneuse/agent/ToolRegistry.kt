@@ -73,6 +73,9 @@ internal object ToolRegistry {
             d.context?.let { BackgroundModule(it) },
             // The 30 Korean apps this phone knows by heart, and the system intents that skip an app's UI altogether.
             KoreaAppModule(),
+            // Pointing at the screen instead of pressing it (v0.0.73): guide marks on the click-through layer, and
+            // the mode that turns every press of the run into one.
+            GuideModule(d.device),
             SystemShortcutModule { spec -> ShortcutLauncher.open(d.context, { uri -> d.device.openUri(uri) }, spec) },
             // The assistant model, when the user configured one: where an element is (jev_locate).
             d.jev?.let { JevModule(it, d.device) },

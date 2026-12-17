@@ -44,4 +44,5 @@
     <!-- Quick Settings tiles (assist/PhoneUseTileService). -->
     <string name="tile_voice_label">Daisy voice</string>
     <string name="tile_otp_label">Latest code</string>
+    <string name="tile_call_label">Call Daisy</string>
 </resources>

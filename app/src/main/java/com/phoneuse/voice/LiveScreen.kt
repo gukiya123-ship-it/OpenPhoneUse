@@ -144,6 +144,9 @@ internal sealed interface LiveCommand {
     /** The system back gesture. */
     data object Back : LiveCommand
 
+    /** An arrow at (x, y) on the 0..1000 scale, with an optional label: pointing, not pressing (v0.0.73). */
+    data class Point(val x: Int, val y: Int, val label: String?) : LiveCommand
+
     /** A new instruction for the task that is already running. */
     data class Steer(val instruction: String) : LiveCommand
 
@@ -164,7 +167,10 @@ internal object LiveTools {
     const val STEER_TASK = "steer_task"
     const val STOP_TASK = "stop_task"
 
-    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK)
+    /** Pointing at the screen instead of pressing it (v0.0.73). */
+    const val POINT_SCREEN = "point_screen"
+
+    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK, POINT_SCREEN)
 
     /** Swipe lengths, in milliseconds: a flick that still moves a list rather than being read as a tap. */
     const val DEFAULT_SWIPE_MS = 260
@@ -208,6 +214,16 @@ internal object LiveTools {
                 STEER_TASK -> args.str("instruction")?.trim()?.takeIf { it.isNotEmpty() }
                     ?.let { LiveCommand.Steer(it) }
                 STOP_TASK -> LiveCommand.StopTask
+                POINT_SCREEN -> {
+                    val x = args.int("x")
+                    val y = args.int("y")
+                    if (x == null || y == null) null
+                    else LiveCommand.Point(
+                        LivePoint.of(x, frameWidth),
+                        LivePoint.of(y, frameHeight),
+                        args.str("label")?.trim()?.takeIf { it.isNotEmpty() }?.take(60),
+                    )
+                }
                 else -> null
             }
         } catch (_: IllegalArgumentException) {

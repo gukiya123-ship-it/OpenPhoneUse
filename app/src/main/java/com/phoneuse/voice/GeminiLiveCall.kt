@@ -422,6 +422,27 @@ class GeminiLiveCall(
                 runCatching { AppGraph.runner.stop() }
                 tr("Stopped the task.", "작업을 멈췄어요.")
             }
+            is LiveCommand.Point -> pointAt(command)
+        }
+    }
+
+    /**
+     * An arrow and a ring at a point of the screen, and nothing pressed (v0.0.73): the click-through guide layer draws
+     * it over whatever app the user is in, so "거기 눌러" becomes "여기" without her finger getting in the way.
+     */
+    private suspend fun pointAt(command: LiveCommand.Point): String {
+        val size = LiveDeviceController.displaySize()
+            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
+        val px = LivePoint.px(command.x, size.first)
+        val py = LivePoint.px(command.y, size.second)
+        val marks = listOf(
+            com.phoneuse.overlay.GuideItem.point(px, py, command.label),
+            com.phoneuse.overlay.GuideItem.ripple(px, py),
+        )
+        return if (act { LiveDeviceController.guide(marks) }) {
+            tr("Pointed at it ($px, $py).", "화면에 짚어 줬어요 ($px, $py).")
+        } else {
+            tr("I could not point at the screen.", "화면에 짚지 못했어요.")
         }
     }
 
@@ -540,6 +561,14 @@ class GeminiLiveCall(
             }
         }.getOrNull()
         val buffer = ByteArray(CHUNK)
+        // v0.0.73: the echo guard. While a reply plays, and for 200 ms after its last frame, the microphone's audio is
+        // not sent at all — silence of the same length goes up instead, so the stream stays continuous (v0.0.58) while
+        // Daisy never hears her own voice through the speaker and cuts her own sentence off. The microphone is still
+        // heard for a real barge-in, and what it held back is sent when the user takes the turn.
+        val echo = EchoGuard()
+        val silence = ByteArray(buffer.size)
+        val held = ArrayDeque<ByteArray>()
+        var lastPlayedAt = 0L
         micJob = scope.launch {
             // The room's own level while Daisy is silent; a loud room lifts the barge-in bar a little.
             var ambient = 0f
@@ -548,44 +577,67 @@ class GeminiLiveCall(
                 if (read <= 0) continue
                 val level = levelOf(buffer, read)
                 onLevel(level)
-                if (!speaking && level <= BargeIn.AMBIENT_CEIL) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val playing = speaking || audioOut?.playing == true
+                if (playing) lastPlayedAt = now
+                if (!playing && level <= BargeIn.AMBIENT_CEIL) {
                     ambient += (level - ambient) * BargeIn.AMBIENT_ALPHA
                 }
                 // Barge-in (v0.0.71), heard here rather than waited for: the reply stops only on a steady, loud
                 // voice over it — a higher bar and six frames in a row, above the silent room's floor, so speaker
                 // echo or a small noise no longer cuts Daisy off mid-word. The server's own `interrupted` still
                 // arrives as before. While nobody is speaking the streak stays at zero, so it cannot be pre-loaded.
-                if (speaking) {
-                    val cutLevel = BargeIn.threshold(ambient)
-                    loud = if (BargeIn.speaks(level, cutLevel)) loud + 1 else 0
-                    if (BargeIn.cuts(level, speaking, loud, BargeIn.FRAMES, cutLevel)) cutIn()
-                } else {
-                    loud = 0
+                val frame = buffer.copyOf(read)
+                val route = echo.route(
+                    playing = playing,
+                    sinceSpeechMs = if (lastPlayedAt == 0L) Long.MAX_VALUE else now - lastPlayedAt,
+                    level = level,
+                    bar = BargeIn.threshold(ambient),
+                )
+                if (route == EchoGuard.Route.INTERRUPT) {
+                    // The user is talking over the reply: stop it, and send the frames the guard held back so the
+                    // first syllable is not lost (v0.0.73).
+                    cutIn()
+                    lastPlayedAt = 0L
+                    while (held.isNotEmpty()) sendAudio(held.removeFirst())
+                }
+                val out = when (route) {
+                    EchoGuard.Route.SEND -> frame
+                    EchoGuard.Route.MUTE -> {
+                        echo.keep(held, frame)
+                        if (silence.size == read) silence else ByteArray(read)
+                    }
+                    EchoGuard.Route.INTERRUPT -> frame
                 }
                 if (muted || !ready) continue
-                // Every frame goes up, the quiet ones included (v0.0.58). The server's own voice detection ends a
-                // sentence on the silence it hears; a stream that stopped on a quiet stretch never told it the
-                // sentence was over (the gate's silence was not an `audioStreamEnd`, and that frame only means
-                // anything with automatic detection off), so the call sat there hearing nothing to answer. The price
-                // is the quiet audio the old gate saved: an answer that arrives is worth more than a thinner bill.
-                val frame = buffer.copyOf(read)
-                val payload = buildJsonObject {
-                    put(
-                        "realtimeInput",
-                        buildJsonObject {
-                            put(
-                                "audio",
-                                buildJsonObject {
-                                    put("data", Base64.encodeToString(frame, Base64.NO_WRAP))
-                                    put("mimeType", "audio/pcm;rate=$IN_RATE")
-                                },
-                            )
-                        },
-                    )
-                }
-                socket?.send(payload.toString())
+                sendAudio(out)
             }
         }
+    }
+
+    /**
+     * One microphone frame up the call's socket, as `realtimeInput.audio`. Every frame goes up, the quiet ones
+     * included (v0.0.58): the server's own voice detection ends a sentence on the silence it hears, and a stream that
+     * stopped on a quiet stretch never told it the sentence was over. v0.0.73 sends silence rather than nothing while
+     * a reply plays, so the stream is just as continuous and the echo is not in it.
+     */
+    private fun sendAudio(frame: ByteArray) {
+        if (closed.get() || frame.isEmpty()) return
+        val payload = buildJsonObject {
+            put(
+                "realtimeInput",
+                buildJsonObject {
+                    put(
+                        "audio",
+                        buildJsonObject {
+                            put("data", Base64.encodeToString(frame, Base64.NO_WRAP))
+                            put("mimeType", "audio/pcm;rate=$IN_RATE")
+                        },
+                    )
+                },
+            )
+        }
+        socket?.send(payload.toString())
     }
 
     /**
@@ -775,6 +827,22 @@ class GeminiLiveCall(
                                             add(
                                                 liveTool(
                                                     behavior = behavior,
+                                                    name = LiveTools.POINT_SCREEN,
+                                                    description = "Point at something on the screen instead of pressing it: the " +
+                                                        "user sees an arrow, a ring and your label over the app, and presses it himself. x " +
+                                                        "and y are on the 0-1000 scale of the screen (0,0 is the top-left). Use it when " +
+                                                        "he asked where something is or asked to be shown how.",
+                                                    properties = mapOf(
+                                                        "x" to integer("Left to right, 0-1000."),
+                                                        "y" to integer("Top to bottom, 0-1000."),
+                                                        "label" to string("Two or three Korean words to show with the arrow, e.g. \"여기를 누르세요\"."),
+                                                    ),
+                                                    required = listOf("x", "y"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.STEER_TASK,
                                                     description = "Change what the phone task that is already running should do, in the " +
                                                         "middle of it: \"no, the other one\", \"stop scrolling, tap the first one\". The task " +
@@ -838,7 +906,9 @@ class GeminiLiveCall(
                     "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
                     "picture (0,0 top-left). For work that needs several steps in an app, call " +
                     "run_phone_task once with the whole job. While a task is running, steer_task changes " +
-                    "it and stop_task ends it. If the same press does nothing twice, never a third " +
+                    "it and stop_task ends it. When he asks where something is or asks to be shown, " +
+                    "call point_screen instead of pressing: he sees your arrow, ring and label over the " +
+                    "app and presses it himself. If the same press does nothing twice, never a third " +
                     "time in the same place: scroll, find it by name, or take another way. " +
                     "Any screen is yours to work on, a password, a " +
                     "PIN or a card number field included: type what the user gave you or what is " +

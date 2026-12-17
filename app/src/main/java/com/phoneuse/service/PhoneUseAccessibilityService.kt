@@ -54,6 +54,28 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     var bubble: FloatingBubble? = null
         private set
 
+    /**
+     * The click-through layer that points at things on the user's screen without taking a touch (v0.0.73): a box, an
+     * arrow, an underline or a tap ring drawn over the app in front. Made the first time something is pointed at, so a
+     * phone that never uses it carries no window and no Compose tree.
+     */
+    private var guideLayer: com.phoneuse.overlay.GuideOverlay? = null
+
+    /** Puts guide marks on the screen (see [com.phoneuse.overlay.GuideOverlay]). Main thread. */
+    fun showGuide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean = true): Boolean {
+        if (items.isEmpty()) return true
+        val layer = guideLayer ?: com.phoneuse.overlay.GuideOverlay(this).also { guideLayer = it }
+        return layer.show(items, replace)
+    }
+
+    /** Takes the guide marks down; the layer's window goes with them. */
+    fun clearGuide() {
+        guideLayer?.clear()
+    }
+
+    /** The guide layer's current marks, for a test or a screenshot of the layer; empty when none is up. */
+    fun guideMarks(): List<com.phoneuse.overlay.GuideItem> = guideLayer?.marks?.value ?: emptyList()
+
     /** Follows the "플로팅 버튼" setting for the life of this connection. */
     private var bubbleJob: kotlinx.coroutines.Job? = null
 
@@ -346,6 +368,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay?.destroy()
         overlay = null
         controller.overlay = null
+        guideLayer?.destroy()
+        guideLayer = null
         debugReceiver?.let { runCatching { unregisterReceiver(it) } }
         debugReceiver = null
         routineWatcher?.stop()

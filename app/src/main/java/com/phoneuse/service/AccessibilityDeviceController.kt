@@ -459,6 +459,17 @@ class AccessibilityDeviceController(
         return dispatchPair(path(a), path(b), listOf(a.x1 to a.y1, b.x1 to b.y1), durationMs)
     }
 
+    /**
+     * Guide marks on the screen without a touch (v0.0.73). The window belongs to the accessibility service, not to a
+     * run, so it can be used from a call or a chat answer too; the marks take themselves down.
+     */
+    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean =
+        service().showGuide(items, replace)
+
+    override fun clearGuide() {
+        runCatching { PhoneUseAccessibilityService.instance?.clearGuide() }
+    }
+
     override fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int?) = edges(service()).rotate(x, y, degrees, spreadPx)
 
     override fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int) = edges(service()).twoFingerSwipe(x1, y1, x2, y2)

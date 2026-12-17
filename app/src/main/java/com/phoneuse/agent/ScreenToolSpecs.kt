@@ -144,7 +144,8 @@ internal object ScreenToolSpecs {
         ToolSpec(
             "pinch",
             "Two-finger pinch centered on a point: zoom in (fingers spread) or out (fingers close) on a map, photo, " +
-                "document or game board. Repeat it to zoom further.",
+                "document or game board. Repeat it to zoom further. pinch_out and pinch_in are the same gesture with " +
+                "the direction already chosen.",
             schema(
                 required = listOf("x", "y", "zoom"),
                 props = mapOf(
@@ -152,6 +153,20 @@ internal object ScreenToolSpecs {
                     "zoom" to enumProp("in makes things bigger, out smaller.", listOf("in", "out")),
                 ),
             ),
+        ),
+        // v0.0.73: the direction as its own tool, the way the open-source agents offer it — a model told to "zoom in"
+        // passes the point and forgets the extra word, and one call that always does what its name says costs nothing.
+        ToolSpec(
+            "pinch_out",
+            "Zoom in: two fingers start close together around (x, y) and spread apart, so a map, a photo, a document " +
+                "or a video gets bigger. Repeat to zoom further.",
+            schema(required = listOf("x", "y"), props = mapOf("x" to coordX, "y" to coordY) + RiskJudge.PROPS),
+        ),
+        ToolSpec(
+            "pinch_in",
+            "Zoom out: two fingers start apart around (x, y) and come together, so a map, a photo, a document or a " +
+                "video gets smaller. Repeat to zoom further out.",
+            schema(required = listOf("x", "y"), props = mapOf("x" to coordX, "y" to coordY) + RiskJudge.PROPS),
         ),
         ToolSpec(
             "rotate",

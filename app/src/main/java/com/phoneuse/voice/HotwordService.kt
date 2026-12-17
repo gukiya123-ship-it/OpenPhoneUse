@@ -104,6 +104,12 @@ class HotwordService : Service() {
     /** Sessions that ended in silence in a row, to back off on a phone that keeps hearing nothing. */
     private var quietEndings = 0
 
+    /**
+     * The ear (v0.0.73): the recognizer's own loudness readings decide whether a session that ended had somebody
+     * speaking in it, so the next one opens at once instead of after the quiet gap (see [HotwordEar]).
+     */
+    private val ear = HotwordEar()
+
     /** Errors of the engine itself in a row: what makes the loop breathe longer on the installed recognizer. */
     private var engineErrors = 0
 
@@ -326,6 +332,7 @@ class HotwordService : Service() {
             return
         }
         val id = ++session
+        ear.reset()
         r.setRecognitionListener(Listener(id))
         try {
             // One intent for the service's whole life: the same extras on every restart were an allocation every
@@ -382,6 +389,11 @@ class HotwordService : Service() {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Hotword.LANGUAGE_TAG)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, Hotword.LANGUAGE_TAG)
+            // v0.0.73: let a session live through a pause. The engine's own end-of-speech timers used to close the
+            // session a moment after the user stopped talking, so the next thing he said landed in a microphone that
+            // was opening again. Asking for the longest of both timers keeps one session listening through a breath.
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SESSION_SILENCE_MS)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SESSION_SILENCE_MS)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
     }
 
@@ -575,8 +587,12 @@ class HotwordService : Service() {
          * clock is written at most once a second instead of on every level reading.
          */
         override fun onRmsChanged(rmsdB: Float) {
-            if (id == session && SystemClock.elapsedRealtime() - lastCallbackAt >= RMS_TOUCH_MS) {
-                lastCallbackAt = SystemClock.elapsedRealtime()
+            if (id == session) {
+                // v0.0.73: the level is the ear's, so a session that ends after speech is replaced at once.
+                ear.onLevel(rmsdB)
+                if (SystemClock.elapsedRealtime() - lastCallbackAt >= RMS_TOUCH_MS) {
+                    lastCallbackAt = SystemClock.elapsedRealtime()
+                }
             }
         }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -607,7 +623,9 @@ class HotwordService : Service() {
                 micBusyStreak = 0
             }
             // Nothing said, or something else: a quiet session in a row, and the next one comes a little later.
-            val gap = HotwordCadence.quietGap(quietEndings, screenOn)
+            // A session that heard a voice but no phrase gets no gap at all: the person who spoke is still there and
+            // may say the name again (v0.0.73, see [HotwordEar]).
+            val gap = ear.gapFor(HotwordCadence.quietGap(quietEndings, screenOn))
             quietEndings++
             restart(gap)
         }
@@ -647,7 +665,7 @@ class HotwordService : Service() {
                     report(HotwordStatus.Kind.ENGINE_ERROR, errorName(error))
                 }
             }
-            restart(retry.delayMs, recreate = retry.recreate || retry.fallback)
+            restart(if (silence) ear.gapFor(retry.delayMs) else retry.delayMs, recreate = retry.recreate || retry.fallback)
         }
 
         private fun touch() {
@@ -763,6 +781,9 @@ class HotwordService : Service() {
 
         /** The longest a taken-microphone cool-down grows to, so a long recording is not fought. */
         private const val MAX_MIC_BUSY_MS = 30_000L
+
+        /** The longest a session waits through a pause before the engine calls it over (v0.0.73). */
+        private const val SESSION_SILENCE_MS = 10_000L
 
         /** How long a refused launch keeps its line in Settings before the ordinary state is shown again. */
         private const val CANNOT_OPEN_SHOWN_MS = 8_000L

@@ -21,12 +21,13 @@ class GeminiLiveToolTest {
         val speech = frame["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject
         val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
         assertEquals("Kore", voiceConfig["voiceName"]!!.jsonPrimitive.content)
-        // The phone's hands: one task call and six fast ones the model aims at what it sees (v0.0.68).
+        // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), and v0.0.73's
+        // point_screen that shows the user where to press instead of pressing.
         val tools = frame["tools"]!!.jsonArray
         val declarations = tools[0].jsonObject["functionDeclarations"]!!.jsonArray
-        assertEquals(7, declarations.size)
+        assertEquals(8, declarations.size)
         assertEquals(
-            listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "steer_task", "stop_task"),
+            listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "point_screen", "steer_task", "stop_task"),
             declarations.map { it.jsonObject["name"]!!.jsonPrimitive.content },
         )
         // v0.0.71: every tool runs NON_BLOCKING, so the call keeps listening and talking while a task works.

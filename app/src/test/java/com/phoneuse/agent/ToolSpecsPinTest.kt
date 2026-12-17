@@ -85,7 +85,7 @@ class ToolSpecsPinTest {
     @Test fun fullToolListIsPinned() {
         val specs = full().specs
         assertEquals(FULL_NAMES, specs.map { it.name })
-        assertEquals(FULL_HASH, hash(specs))
+        assertEquals("full list hash", FULL_HASH, hash(specs))
     }
 
     @Test fun noToolTellsTheModelToWriteKorean() {
@@ -95,19 +95,19 @@ class ToolSpecsPinTest {
     @Test fun bareToolListIsPinned() {
         val specs = ToolExecutor(device(), FakeUserGate()).specs
         assertEquals(BARE_NAMES, specs.map { it.name })
-        assertEquals(BARE_HASH, hash(specs))
+        assertEquals("bare list hash", BARE_HASH, hash(specs))
     }
 
     private companion object {
         val BARE_NAMES = listOf(
-            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "pinch_out", "pinch_in", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
             "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user", "open_route", "show_card", "finish", "update_plan",
-            "korea_apps", "system_shortcut",
+            "korea_apps", "guide_screen", "guide_mode", "system_shortcut",
         )
         val FULL_NAMES = listOf(
-            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "pinch_out", "pinch_in", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "list_apps",
             "screenshot", "drag", "wait_for", "wait", "batch", "batch_actions", "delegate", "get_screen",
             "list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files",
             "ask_user", "hand_to_user",
@@ -118,7 +118,7 @@ class ToolSpecsPinTest {
             "notifications_recent", "dismiss_notifications", "sms_search", "send_sms",
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
-            "korea_apps", "system_shortcut",
+            "korea_apps", "guide_screen", "guide_mode", "system_shortcut",
             "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop",
             "pc_screen", "pc_click", "pc_scroll", "pc_drag", "pc_type", "pc_hotkey", "pc_windows",
             "pc_window_action", "pc_open_url", "pc_shell", "pc_clipboard", "pc_files_search", "pc_files_open",
@@ -131,7 +131,10 @@ class ToolSpecsPinTest {
         // v0.0.59: korea_apps names 32 apps now (지그재그·컬리 added), so the two hashes moved on purpose.
         // v0.0.53: pc_open_link (the phone's link opened on the PC) joins the PC tools, and show_card gains the
         // receipt kind (title, app, lines, total, rerun), so both lists moved on purpose.
-        const val BARE_HASH = "fe7b33b79a91e8a3e4bd661d33bef9f55c24712197ba5aeb9c4f4cb1dcd94171"
-        const val FULL_HASH = "8b8130912606fadee7aff6f1c76cb247f49c772cb96b77a3b542057a2b9da038"
+        // v0.0.73: guide_screen and guide_mode (pointing at the screen instead of pressing it) join the list just above
+        // the system shortcuts, and pinch_out / pinch_in are the pinch gesture with its direction in the tool's name,
+        // so both pinned lists and their hashes moved on purpose.
+        const val BARE_HASH = "484c01450751985514fb4a2e305eb9c5ae83cc73491873905dc31642cd8e309a"
+        const val FULL_HASH = "b8f94fe216615b6aeedbad59c7fab26ad9f263f1d9b30748b5e5f257d042e6f8"
     }
 }

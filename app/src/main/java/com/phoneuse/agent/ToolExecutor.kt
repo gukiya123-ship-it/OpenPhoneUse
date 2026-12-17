@@ -559,6 +559,10 @@ class ToolExecutor(
         screenOrNull: CompressedScreen?,
         live: CompressedScreen? = null,
     ): String? {
+        // Guide mode (v0.0.73): a press becomes a mark on the screen — the control boxed, numbered and labelled, and
+        // the ring where the finger would land — and nothing is pressed. The step answers with what it pointed at, so
+        // the model says what to press instead of pressing it for the user.
+        if (GuideMode.intercepts(tool)) return guideInstead(tool, args, screenOrNull, live)
         actedOn = null
         tapTarget = null
         // Said after the step went through, never instead of it (v0.0.56, see [AntiMisfire.blindTapNote]).
@@ -680,6 +684,14 @@ class ToolExecutor(
                 }
                 liveScreen(live)
                 if (!device.pinch(args.requireInt("x"), args.requireInt("y"), zoomIn)) throw StepFail("$tool failed")
+            }
+            // v0.0.73: the same gesture with the direction in the tool's own name (see ScreenToolSpecs).
+            "pinch_out", "pinch_in" -> {
+                need(screenOrNull)
+                liveScreen(live)
+                val x = args.requireInt("x")
+                val y = args.requireInt("y")
+                if (!device.pinch(x, y, zoomIn = tool == "pinch_out")) throw StepFail("$tool failed")
             }
             in TWO_FINGER_TOOLS -> return twoFingerStep(tool, args, need(screenOrNull), live, seenInterruptions ?: device.interruptions())
             "press_key" -> {
@@ -823,6 +835,55 @@ class ToolExecutor(
     }
 
     private fun need(screen: CompressedScreen?): CompressedScreen = screen ?: throw StepFail("no screen")
+
+    /**
+     * What a press left on the screen in guide mode (v0.0.73), as the line the model reads back: the target is boxed
+     * (with its number and label) or pointed at, a ring shows where the finger would land, and the app is untouched.
+     * A target that cannot be read as a place fails the step the usual way instead of pressing anything.
+     */
+    private suspend fun guideInstead(
+        tool: String,
+        args: JsonObject,
+        screenOrNull: CompressedScreen?,
+        live: CompressedScreen?,
+    ): String {
+        val seen = need(screenOrNull)
+        val now = liveScreen(live)
+        val marks: List<com.phoneuse.overlay.GuideItem>
+        val label: String?
+        when (tool) {
+            "type_text" -> {
+                val index = liveIndex(args.requireInt("index"), seen, now)
+                val node = element(index, now)
+                val text = args.str("text").orEmpty()
+                val shown = if (text.length > 24) text.take(24) + "…" else text
+                label = tr("type \"$shown\" here", "여기에 \"$shown\" 입력")
+                marks = guideStepMarks(node.uncovered ?: node.bounds, label)
+            }
+            else -> {
+                val t = liveTarget(args, seen, now)
+                checkInside(t, now)
+                val name = t.index?.let { now.fullLabels[it] }?.takeIf { it.isNotBlank() }
+                val bounds = t.index?.let { now.elements[it]?.let { n -> n.uncovered ?: n.bounds } }
+                label = name ?: tr("press here", "여기를 누르세요")
+                marks = if (bounds != null) guideStepMarks(bounds, label)
+                else listOf(
+                    com.phoneuse.overlay.GuideItem.point(t.x, t.y, label),
+                    com.phoneuse.overlay.GuideItem.ripple(t.x, t.y),
+                )
+            }
+        }
+        if (!device.guide(marks)) throw StepFail("the screen cannot be pointed at right now")
+        // Nothing was pressed, so the screen is not waited on: the user is the one who will move it.
+        actedOn = now
+        return com.phoneuse.i18n.tr(
+            "GUIDE: marked \"${label ?: ""}\" on the screen instead of ${if (tool == "type_text") "typing" else "pressing"} " +
+                "it, because guide mode is on. Nothing was pressed. Say in one short Korean sentence what to do there, " +
+                "then stop.",
+            "GUIDE: 가이드 모드가 켜져 있어서 ${if (tool == "type_text") "입력하지 않고" else "누르지 않고"} 화면에 " +
+                "\"${label ?: ""}\" 자리를 표시했어요. 아무것도 누르지 않았어요. 무엇을 하면 되는지 한 문장으로 말하고 멈추세요.",
+        )
+    }
 
     private enum class Gate { DENIED, PASSED, CONFIRMED_SEND, CONFIRMED_OTHER }
 
@@ -1700,12 +1761,12 @@ class ToolExecutor(
         )
         private const val STALE = "the screen changed since you read it, so element numbers are stale; choose again on the screen below."
         private val TWO_FINGER_TOOLS = setOf("rotate", "two_finger_swipe")
-        private val COORDINATE_GESTURES = setOf("swipe", "pinch", "drag") + TWO_FINGER_TOOLS
+        private val COORDINATE_GESTURES = setOf("swipe", "pinch", "pinch_in", "pinch_out", "drag") + TWO_FINGER_TOOLS
         private val SCREEN_TOOLS = setOf("tap", "long_press", "type_text", "scroll", "scroll_until", "batch", "batch_actions", "wait_for") + COORDINATE_GESTURES
         /** Tools that act on or read the phone's main screen; their results carry deviceTool=true and engage touch blocking. */
         val DEVICE_TOOLS: Set<String> = setOf(
-            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions",
-            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "system_shortcut",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "pinch_in", "pinch_out", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "batch", "batch_actions",
+            "get_screen", "screenshot", "wait", "wait_for", "drag", "open_route", "system_shortcut", "guide_screen",
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 3000L
@@ -1750,7 +1811,7 @@ class ToolExecutor(
                 "(the app's own search, another tab, a deep link)."
 
         private val BATCH_TOOLS = setOf(
-            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
+            "tap", "long_press", "type_text", "scroll", "scroll_until", "swipe", "pinch", "pinch_in", "pinch_out", "rotate", "two_finger_swipe", "press_key", "open_app", "open_uri", "wait", "drag",
         )
 
         /** Steps whose failure says something about the app's screen (a hint for the next run, [NegativeMemory]). */

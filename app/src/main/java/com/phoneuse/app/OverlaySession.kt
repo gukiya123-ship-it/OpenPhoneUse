@@ -230,6 +230,14 @@ internal object LiveDeviceController : DeviceController {
         readyToAct().drag(x1, y1, x2, y2, durationMs)
     override suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long): Boolean =
         readyToAct().pinch(x, y, zoomIn, durationMs)
+
+    /** Guide marks need no permission to act: they take no touch, so they are drawn even mid-sentence. */
+    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean =
+        device().guide(items, replace)
+
+    override fun clearGuide() {
+        PhoneUseAccessibilityService.instance?.clearGuide()
+    }
     override fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int?) = device().planRotate(x, y, degrees, spreadPx)
     override fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int) = device().planTwoFingerSwipe(x1, y1, x2, y2)
     override suspend fun executeTwoFinger(plan: TwoFingerGesture, durationMs: Long) =

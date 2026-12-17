@@ -64,6 +64,11 @@ interface DeviceController {
     suspend fun click(node: UiNode, long: Boolean = false): Boolean = false
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long = 300): Boolean
 
+    /** A tap ring at (x, y) with nothing pressed: the flash a guide mark leaves where a finger would land. */
+    suspend fun ripple(x: Int, y: Int) {
+        guide(listOf(com.phoneuse.overlay.GuideItem.ripple(x, y)), replace = false)
+    }
+
     /**
      * Press at (x1, y1), hold, move to (x2, y2) and let go: a list item carried to a new position, a slider handle
      * pulled, an icon moved. False when the gesture cannot run.
@@ -72,6 +77,26 @@ interface DeviceController {
 
     /** Two fingers around (x, y): spreading apart when [zoomIn] (a map or photo grows), closing in otherwise. */
     suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long = 400): Boolean = false
+
+    /**
+     * Two fingers spreading around (x, y): a map, a photo or a document gets bigger. v0.0.73 offers the two directions
+     * as their own tools (`pinch_in` / `pinch_out`), because a model asked to "zoom in" says the direction and forgets
+     * the extra argument; both are [pinch] underneath.
+     */
+    suspend fun pinchOut(x: Int, y: Int, durationMs: Long = 400): Boolean = pinch(x, y, true, durationMs)
+
+    /** Two fingers closing around (x, y): the picture gets smaller. */
+    suspend fun pinchIn(x: Int, y: Int, durationMs: Long = 400): Boolean = pinch(x, y, false, durationMs)
+
+    /**
+     * Draws [items] over the app's screen without taking a touch (v0.0.73): boxes with numbers, arrows, underlines
+     * and tap rings, so the assistant can point at a control the user should press. A controller with no such layer
+     * says false and the step is answered as one that pointed nowhere.
+     */
+    suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean = true): Boolean = false
+
+    /** Takes the guide marks down. */
+    fun clearGuide() = Unit
     /** Fit both contacts on the live display before their actual starting points are checked. */
     fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int? = null): TwoFingerGesture? = null
     fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int): TwoFingerGesture? = null

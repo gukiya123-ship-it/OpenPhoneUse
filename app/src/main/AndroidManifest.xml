@@ -262,6 +262,24 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:showWhenLocked="true" />
 
+        <!-- v0.0.73: the phone's own assistant button (a long press of the power key on Android 12+, a corner swipe on
+             phones that keep it) opens Daisy, once the user has picked this app as the digital assistant. The activity
+             is a trampoline with no screen: it opens the voice sheet the other ways in use and finishes. -->
+        <activity
+            android:name=".assist.AssistLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:showWhenLocked="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Quick Settings: the voice tile and the latest-code tile (usually added from the panel's edit list). -->
         <service
             android:name=".assist.VoiceTileService"
@@ -277,6 +295,17 @@
             android:name=".assist.OtpTileService"
             android:exported="true"
             android:label="@string/tile_otp_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <!-- v0.0.73: the call, one tap from any screen ("데이지 통화"). -->
+        <service
+            android:name=".assist.CallTileService"
+            android:exported="true"
+            android:label="@string/tile_call_label"
             android:icon="@mipmap/ic_launcher"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
