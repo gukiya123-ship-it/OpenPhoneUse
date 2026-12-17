@@ -6,7 +6,6 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
@@ -35,13 +34,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.phoneuse.i18n.tr
 import com.phoneuse.service.PhoneUseAccessibilityService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The click-through layer that points at things on the app's screen (v0.0.73).
@@ -73,17 +70,14 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
     private var view: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
 
-    /** Whether the system refused the window (no overlay permission): nothing is drawn, nothing crashes. */
-    private val refused = AtomicBoolean(false)
-
     private val expire = Runnable { publish() }
 
     /** Puts [items] up for their own [GuideItem.ttlMs]. Main thread. False when the window could not be added. */
     fun show(items: List<GuideItem>, replace: Boolean = true): Boolean {
         if (items.isEmpty()) return true
-        val up = sheet.show(items, replace = replace)
+        sheet.show(items, replace = replace)
         publish()
-        return view != null || refused.get().not()
+        return view != null
     }
 
     /** A tap ring at a point: the same ring the agent's own taps draw, without pressing anything. */
@@ -121,12 +115,13 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
         if (wait > 0) main.postDelayed(expire, wait + 40)
     }
 
+    /**
+     * The window itself. A `TYPE_ACCESSIBILITY_OVERLAY` window is drawn by the accessibility service that is running
+     * this class, so it needs no separate "다른 앱 위에 표시" grant (that is for `TYPE_APPLICATION_OVERLAY`); the
+     * system still refuses it while the connection is being replaced, which is the one failure caught here.
+     */
     private fun addWindow() {
         if (view != null) return
-        if (!Settings.canDrawOverlays(service)) {
-            if (refused.compareAndSet(false, true)) Log.w(TAG, "no overlay permission; guide marks are not drawn")
-            return
-        }
         owner.resume()
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -180,14 +175,6 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
 
     companion object {
         private const val TAG = "PhoneUse"
-
-        /** The line a guide-mode step answers with, so the model knows it pointed instead of pressing. */
-        fun guideLine(count: Int, text: String?): String = tr(
-            "GUIDE: pointed at $count place(s) on the screen instead of pressing. Say what to press and stop" +
-                if (text.isNullOrBlank()) "." else " — \"$text\".",
-            "GUIDE: 누르지 않고 화면에 ${count}곳을 짚어 줬어요. 무엇을 누르면 되는지 말하고 멈추세요" +
-                if (text.isNullOrBlank()) "." else " — \"$text\".",
-        )
     }
 }
 
