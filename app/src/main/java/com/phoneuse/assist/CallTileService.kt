@@ -1,6 +1,7 @@
 package com.phoneuse.assist
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -63,8 +64,8 @@ class CallTileService : TileService() {
      */
     private fun startApp() {
         val intent = MainActivity.screenIntent(this, AppScreen.HOME)
-        val collapsed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val collapsed = runCatching {
                 val pending = PendingIntent.getActivity(
                     this,
                     REQUEST_OPEN,
@@ -73,14 +74,20 @@ class CallTileService : TileService() {
                 )
                 startActivityAndCollapse(pending)
             }.isSuccess
-        } else {
-            false
+            if (collapsed) return
+            // Android 14 refuses the Intent overload above, so nothing else is tried there.
+            runCatching { startActivity(intent) }
+            return
         }
-        if (collapsed) return
-        @Suppress("DEPRECATION") // The Intent overload is the only one before API 34.
-        val legacy = runCatching { startActivityAndCollapse(intent) }.isSuccess
-        if (!legacy) runCatching { startActivity(intent) }
+        // Below Android 14 the Intent overload is the only one this phone has: no PendingIntent form exists there. The
+        // suppression is that one case (lint judges the call by targetSdk 36, where it would throw — and the branch
+        // above keeps it from ever being reached there).
+        if (!collapseWithIntent(intent)) runCatching { startActivity(intent) }
     }
+
+    /** The pre-Android-14 way of collapsing the panel; see [startApp]. */
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun collapseWithIntent(intent: Intent): Boolean = runCatching { startActivityAndCollapse(intent) }.isSuccess
 
     private fun render() {
         val tile = qsTile ?: return
