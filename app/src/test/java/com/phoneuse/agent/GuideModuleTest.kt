@@ -130,12 +130,45 @@ class GuideModuleTest {
         assertTrue(GuideMode.intercepts("tap"))
         assertTrue(GuideMode.intercepts("long_press"))
         assertTrue(GuideMode.intercepts("type_text"))
-        // Looking around is not taking the decision away from the user: those tools still run.
+        // A press is pointed at; a screen move is redirected too (v0.0.75, see below), never intercepted as a press.
         assertFalse(GuideMode.intercepts("scroll"))
         assertFalse(GuideMode.intercepts("get_screen"))
         assertTrue(GuideMode.notice().startsWith("GUIDE MODE ON"))
         GuideMode.set(false)
         assertFalse(GuideMode.intercepts("tap"))
+    }
+
+    /**
+     * v0.0.75: in guide mode the phone is not moved for the user either. A scroll would have scrolled his list and an
+     * open_app would have switched his app, while the tap beside them only pointed — the mode promised him the phone.
+     */
+    @Test fun guideModeRedirectsScreenMovesAndNothingElse() {
+        assertFalse(GuideMode.redirects("scroll"))
+        GuideMode.set(true)
+        assertTrue(GuideMode.redirects("scroll"))
+        assertTrue(GuideMode.redirects("scroll_until"))
+        assertTrue(GuideMode.redirects("open_app"))
+        // Back, home and recents leave the screen; volume, camera and the like are not the user's screen.
+        assertTrue(GuideMode.redirects("press_key", "back"))
+        assertTrue(GuideMode.redirects("press_key", "home"))
+        assertTrue(GuideMode.redirects("press_key", "recents"))
+        assertFalse(GuideMode.redirects("press_key", "volume_up"))
+        assertFalse(GuideMode.redirects("press_key", null))
+        // Reading the screen is how guide mode works at all; a URL is not a press the user can make himself.
+        assertFalse(GuideMode.redirects("get_screen"))
+        assertFalse(GuideMode.redirects("open_uri"))
+        assertFalse(GuideMode.redirects("tap"))
+        GuideMode.set(false)
+        assertFalse(GuideMode.redirects("scroll"))
+        assertFalse(GuideMode.redirects("press_key", "back"))
+    }
+
+    /** The loop tells a guide step apart by its answer, so a pointed-at payment never owes the run a receipt. */
+    @Test fun aGuideAnswerIsRecognisedAndAnOrdinaryOneIsNot() {
+        assertTrue(ToolExecutor.wasGuide("GUIDE: marked \"로그인\" on the screen instead of pressing it"))
+        assertTrue(ToolExecutor.wasGuide("GUIDE: nothing was done — the phone stays where the user has it."))
+        assertFalse(ToolExecutor.wasGuide("OK"))
+        assertFalse(ToolExecutor.wasGuide("ERROR: tap failed"))
     }
 
     @Test fun theStepMarksBoxTheControlAndRingTheSpot() {

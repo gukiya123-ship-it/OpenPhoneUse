@@ -11,8 +11,14 @@ package com.phoneuse.voice
  * So while a reply is playing, the microphone's audio is not sent at all: the frame that goes up is silence of the same
  * length. The stream stays continuous (v0.0.58 taught us what a stream that stops costs: the server's own detection
  * never hears the end of the turn and the call sits there without answering), but nothing of the reply's echo reaches
- * the model. [tailMs] of the same silence follows the last played frame — the 200 ms of room reverb that outlives the
- * speaker — so the guard is still shut when the echo is dying away.
+ * the model. [tailMs] of the same silence follows the last played frame — the room's reverb plus whatever the speaker
+ * still had buffered — so the guard is still shut when the echo is dying away.
+ *
+ * The tail is [tailMs] = 340 ms, not the 200 ms it was in v0.0.73 (v0.0.75): a reply is heard to be over when the
+ * last chunk is written, but the track keeps playing what its own buffer already holds — [LiveAudioOut] asks for eight
+ * times the platform minimum, several hundred milliseconds at 24 kHz — so the room went on echoing after the guard had
+ * opened, and Daisy heard the end of her own sentence as the user and cut herself off. 340 ms covers that buffer and
+ * the room on top of it without making the user wait to be heard.
  *
  * A real barge-in still works, because the microphone is still *heard* (just not sent): a steady, loud voice over the
  * reply — [bargeFrames] frames in a row above [bar] — answers [Route.Interrupt], and the caller drops the queued reply
@@ -22,12 +28,16 @@ package com.phoneuse.voice
  * frame, so every rule here is checked in a unit test without a phone.
  */
 class EchoGuard(
-    /** How long the guard stays shut after the last played frame: room reverb is short, but it is not zero. */
-    val tailMs: Long = 200,
+    /** How long the guard stays shut after the last played frame: the speaker's own buffer plus the room's reverb. */
+    val tailMs: Long = 340,
     /** Consecutive loud frames that count as the user taking the turn over the reply. */
     val bargeFrames: Int = 6,
-    /** How many of the frames held back during a reply are kept to send after a barge-in: half a second. */
-    val heldFrames: Int = 25,
+    /**
+     * How many of the frames held back during a reply are kept to send after a barge-in: the last 200 ms (v0.0.75).
+     * It was half a second, which after a barge-in pushed ten frames too many of the *reply's own echo* up to the
+     * server at once — a spike the model read as noise, on top of a tail that had already kept that echo out.
+     */
+    val heldFrames: Int = 10,
 ) {
     /** What the call does with one microphone frame. */
     enum class Route {

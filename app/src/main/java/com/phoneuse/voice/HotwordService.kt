@@ -577,6 +577,11 @@ class HotwordService : Service() {
         override fun onReadyForSpeech(params: Bundle?) {
             if (id != session) return
             touch()
+            // The microphone is ours again (v0.0.75): a run of ERROR_AUDIOs built up while a call or the voice sheet
+            // held it (each one lengthening the cool-down), and without this the wake word stayed deaf for the longest
+            // of them after the call ended. A session that reached "ready" is proof the microphone came back.
+            micBusyStreak = 0
+            micBlockedUntil = 0L
             report(HotwordStatus.Kind.LISTENING)
         }
 

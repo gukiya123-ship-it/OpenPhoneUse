@@ -1,11 +1,13 @@
 package com.phoneuse.assist
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.os.Build
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.phoneuse.i18n.tr
 import com.phoneuse.notify.AppScreen
@@ -39,6 +41,7 @@ class CallTileService : TileService() {
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             // A tile cannot ask for a permission; the app can, and its call button asks for it in one tap.
+            Toast.makeText(this, tr("Allow the microphone in Daisy, then tap again", "데이지에서 마이크를 허용한 뒤 다시 눌러 주세요"), Toast.LENGTH_SHORT).show()
             startApp()
             render()
             return
@@ -49,10 +52,34 @@ class CallTileService : TileService() {
         render()
     }
 
-    /** Brings the app up; a call that is already active opens on its screen by itself. */
+    /**
+     * Brings the app up; a call that is already active opens on its screen by itself.
+     *
+     * Through `startActivityAndCollapse` rather than a plain `startActivity` (v0.0.75): a tile that starts an activity
+     * the old way leaves the Quick Settings panel over it, so the tap looked like it did nothing until the panel was
+     * swiped away by hand. Android 14 (API 34) only accepts the PendingIntent form of that call and throws on the old
+     * one, so the newer phone gets the PendingIntent and the older one the Intent; a plain start stays as the last
+     * resort if the system refuses both (a tile that opened nothing at all would be worse).
+     */
     private fun startApp() {
         val intent = MainActivity.screenIntent(this, AppScreen.HOME)
-        runCatching { startActivity(intent) }
+        val collapsed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching {
+                val pending = PendingIntent.getActivity(
+                    this,
+                    REQUEST_OPEN,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                startActivityAndCollapse(pending)
+            }.isSuccess
+        } else {
+            false
+        }
+        if (collapsed) return
+        @Suppress("DEPRECATION") // The Intent overload is the only one before API 34.
+        val legacy = runCatching { startActivityAndCollapse(intent) }.isSuccess
+        if (!legacy) runCatching { startActivity(intent) }
     }
 
     private fun render() {
@@ -64,5 +91,10 @@ class CallTileService : TileService() {
             tile.subtitle = if (call.active) tr("On a call — open", "통화 중 — 열기") else tr("Talk, hands free", "손 안 대고 말하기")
         }
         tile.updateTile()
+    }
+
+    private companion object {
+        /** One request code for the tile's own PendingIntent: it is only ever the app's home screen. */
+        const val REQUEST_OPEN = 4011
     }
 }

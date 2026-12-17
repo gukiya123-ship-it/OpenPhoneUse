@@ -754,6 +754,10 @@ class AgentLoop(
                 // pitfall note the next time the same app fails twice in a row.
                 val stepPackage = result.screen?.packageName ?: current?.packageName ?: before
                 val failedStep = result.output.startsWith("ERROR") || result.output.startsWith("CANCELLED")
+                // A guide step pointed at the screen instead of acting (v0.0.75): nothing was pressed, so it is not a
+                // failure to learn from, not a repeated dead tap, and — above all — not evidence that a payment, a send
+                // or a booking happened. [VerifyGate] would otherwise owe the run a receipt for a button nobody pressed.
+                val guideStep = ToolExecutor.wasGuide(result.output)
                 progress?.let { p ->
                     p.action(description, stepPackage)
                     if (failedStep) p.failed(result.output)
@@ -769,17 +773,17 @@ class AgentLoop(
                 // The same step's second failure ends that route (reroute), and an act that cost something now owes
                 // the run its evidence before any "done" (verify).
                 reroute.after(call, stepPackage ?: current?.packageName, failedStep)
-                verify.observe(call.name, description, result.output, failedStep)
+                if (!guideStep) verify.observe(call.name, description, result.output, failedStep)
                 if (result.screen != null) noteWall(result.screen)
-                if (learn != null) {
+                if (learn != null && !guideStep) {
                     if (failedStep) learn.fail(stepPackage, description, result.output) else learn.pass(stepPackage, description)
                 }
                 consecutiveFailures = if (failedStep) consecutiveFailures + 1 else 0
                 val sameScreen = result.screen != null && previousPrint != null && ScreenJournal.fingerprint(result.screen) == previousPrint
-                unchanged = if (sameScreen) unchanged + 1 else 0
+                unchanged = if (sameScreen && !guideStep) unchanged + 1 else 0
                 // v0.0.55 (AntiMisfire rule 1): a touch that left the screen exactly as it was is told out loud right
                 // away, not only after a long unchanged streak: the model must not quietly repeat the same dead tap.
-                if (sameScreen && call.name in TOUCH_TOOLS && unchanged <= WARNED_UNCHANGED_STEPS) {
+                if (sameScreen && !guideStep && call.name in TOUCH_TOOLS && unchanged <= WARNED_UNCHANGED_STEPS) {
                     input += InputItem.UserText(AntiMisfire.unchangedWarning())
                 }
                 // No step cap: a run that circles on one unchanged screen is the one case that could go on forever.
@@ -792,7 +796,7 @@ class AgentLoop(
                     )
                 }
                 // The supervisor is told what the steps did, so its correction fits the worker's actual trouble.
-                if (call.name in ToolExecutor.DEVICE_TOOLS) harness?.observe(description, result.output, sameScreen)
+                if (call.name in ToolExecutor.DEVICE_TOOLS && !guideStep) harness?.observe(description, result.output, sameScreen)
                 val riskyStep = call.name in RiskJudge.JUDGED_TOOLS && call.argumentsJson.contains("\"risk\"")
                 if (!escalated && escalate != null && EffortPolicy.escalate(consecutiveFailures, unchanged, riskyStep)) {
                     escalated = true

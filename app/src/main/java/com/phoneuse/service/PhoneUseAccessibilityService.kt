@@ -76,6 +76,13 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     /** The guide layer's current marks, for a test or a screenshot of the layer; empty when none is up. */
     fun guideMarks(): List<com.phoneuse.overlay.GuideItem> = guideLayer?.marks?.value ?: emptyList()
 
+    /**
+     * Keeps the guide marks out of [block]'s screenshots (v0.0.75): the layer is made transparent (see
+     * [com.phoneuse.overlay.GuideOverlay.hiddenForCapture]) while the capture runs, and back afterwards. A phone that
+     * never pointed at anything has no layer and pays nothing.
+     */
+    suspend fun <T> withoutGuideMarks(block: suspend () -> T): T = guideLayer?.hiddenForCapture(block) ?: block()
+
     /** Follows the "플로팅 버튼" setting for the life of this connection. */
     private var bubbleJob: kotlinx.coroutines.Job? = null
 

@@ -561,7 +561,7 @@ class GeminiLiveCall(
             }
         }.getOrNull()
         val buffer = ByteArray(CHUNK)
-        // v0.0.73: the echo guard. While a reply plays, and for 200 ms after its last frame, the microphone's audio is
+        // v0.0.73: the echo guard. While a reply plays, and for its tail after the last frame, the microphone's audio is
         // not sent at all — silence of the same length goes up instead, so the stream stays continuous (v0.0.58) while
         // Daisy never hears her own voice through the speaker and cuts her own sentence off. The microphone is still
         // heard for a real barge-in, and what it held back is sent when the user takes the turn.
@@ -579,6 +579,18 @@ class GeminiLiveCall(
                 onLevel(level)
                 val now = android.os.SystemClock.elapsedRealtime()
                 val playing = speaking || audioOut?.playing == true
+                // A microphone the call is not listening through (muted, or a socket that is not open yet) is not a
+                // turn (v0.0.75): none of its frames go up, so none of them may count as a barge-in either. Read
+                // after the guard, the room's noise was routed, held and — after six frames over the bar — cut Daisy
+                // off mid-sentence, and the frames held for a cut-in that never reached her ears fired up the socket
+                // in a spike. The guard starts over for when the microphone is heard again, and what it held is the
+                // echo of a reply nobody was listening to.
+                if (muted || !ready) {
+                    if (playing) lastPlayedAt = now
+                    echo.reset()
+                    held.clear()
+                    continue
+                }
                 if (playing) lastPlayedAt = now
                 if (!playing && level <= BargeIn.AMBIENT_CEIL) {
                     ambient += (level - ambient) * BargeIn.AMBIENT_ALPHA
@@ -611,7 +623,6 @@ class GeminiLiveCall(
                     }
                     EchoGuard.Route.INTERRUPT -> frame
                 }
-                if (muted || !ready) continue
                 sendAudio(out)
             }
         }

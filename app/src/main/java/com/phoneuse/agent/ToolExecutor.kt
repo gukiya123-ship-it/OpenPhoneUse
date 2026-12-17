@@ -563,6 +563,9 @@ class ToolExecutor(
         // the ring where the finger would land — and nothing is pressed. The step answers with what it pointed at, so
         // the model says what to press instead of pressing it for the user.
         if (GuideMode.intercepts(tool)) return guideInstead(tool, args, screenOrNull, live)
+        // A screen move points too (v0.0.75): the mode that leaves the button to the user cannot scroll his list, open
+        // another app or press back for him.
+        if (GuideMode.redirects(tool, args.str("key"))) return guideMoveInstead(tool, args, screenOrNull, live)
         actedOn = null
         tapTarget = null
         // Said after the step went through, never instead of it (v0.0.56, see [AntiMisfire.blindTapNote]).
@@ -887,6 +890,65 @@ class ToolExecutor(
 
     private enum class Gate { DENIED, PASSED, CONFIRMED_SEND, CONFIRMED_OTHER }
 
+    /**
+     * What a screen move became in guide mode (v0.0.75): nothing on the phone moves. A scroll is marked on the screen
+     * (an arrow and the line of a hand's push, at the middle of what scrolls), and going back or opening an app is
+     * said in words — there is no control to box on the screen the user is looking at, since the button or the app he
+     * needs is not there. The step answers with the line the model reads back, so the assistant says what to do and
+     * the user does it, exactly like a marked press.
+     */
+    private suspend fun guideMoveInstead(
+        tool: String,
+        args: JsonObject,
+        screenOrNull: CompressedScreen?,
+        live: CompressedScreen?,
+    ): String {
+        val now = liveScreen(live)
+        val label: String
+        val marks: List<com.phoneuse.overlay.GuideItem>
+        when (tool) {
+            "scroll", "scroll_until" -> {
+                val direction = (args.str("direction") ?: "down").lowercase()
+                label = when (direction) {
+                    "up" -> tr("Swipe up here", "여기서 위로 밀어 올리세요")
+                    "left" -> tr("Swipe left here", "여기서 왼쪽으로 밀으세요")
+                    "right" -> tr("Swipe right here", "여기서 오른쪽으로 밀으세요")
+                    else -> tr("Swipe down here", "여기서 아래로 밀어 내리세요")
+                }
+                // The middle of the element that would be swiped, or of the screen: where a finger naturally goes.
+                val element = args.int("index")?.let { asked -> runCatching { element(asked, now) }.getOrNull() }
+                val bounds = element?.uncovered ?: element?.bounds
+                val x = bounds?.let { (it.left + it.right) / 2 } ?: (now.displayWidth / 2)
+                val y = bounds?.let { (it.top + it.bottom) / 2 } ?: (now.displayHeight / 2)
+                marks = listOf(
+                    com.phoneuse.overlay.GuideItem.point(x, y, label),
+                    com.phoneuse.overlay.GuideItem.ripple(x, y),
+                )
+            }
+            "press_key" -> {
+                label = when (args.str("key")) {
+                    "home" -> tr("Press home", "홈으로 가기(홈 버튼)를 누르세요")
+                    "recents" -> tr("Press recents", "최근 앱(▣)을 누르세요")
+                    else -> tr("Press back", "뒤로 가기(←)를 누르세요")
+                }
+                marks = emptyList()
+            }
+            else -> {
+                val name = args.str("name") ?: args.str("package").orEmpty()
+                label = tr("Open \"$name\" yourself", "홈에서 \"$name\" 앱을 직접 여세요")
+                marks = emptyList()
+            }
+        }
+        // Nothing moves, so nothing is waited on and the screen stays the user's: no StepFail here. Marks that cannot
+        // be drawn (a connection that is changing) still leave the line, which is the part that tells him what to do.
+        if (marks.isNotEmpty()) device.guide(marks)
+        actedOn = now
+        return com.phoneuse.i18n.tr(
+            "GUIDE: nothing was done — the phone stays where the user has it. Tell him in one short Korean sentence: " +
+                "\"$label\". Then stop.",
+            "GUIDE: 폰을 움직이지 않았어요. 사용자에게 \"$label\"라고 한 문장으로 말하고 멈추세요.",
+        )
+    }
     private fun isSearchField(node: UiNode): Boolean {
         val hay = listOfNotNull(node.contentDescription, node.hint, node.viewId, node.className)
             .joinToString(" ").lowercase()
@@ -1358,6 +1420,9 @@ class ToolExecutor(
         var screen = readTree()
         var cleared = 0
         while (cleared < MAX_CLEARS) {
+            // Guide mode (v0.0.75): the screen is the user's. A popup, an intro page or an ad tab is closed by his own
+            // finger — the run points at what to press instead of tidying his screen for him.
+            if (GuideMode.on.value) break
             val popup = screen.popup
             if (popup != null) {
                 if (!device.click(popup.close, false)) break
@@ -1620,6 +1685,15 @@ class ToolExecutor(
     }
 
     companion object {
+        /**
+         * Every answer a guide step gives starts with this (v0.0.75, see [guideInstead] and [guideMoveInstead]): the
+         * step pointed at the screen instead of acting, so what follows it in the loop (evidence for a payment, the
+         * unchanged-screen warning, what the run learned) must not read it as something that happened.
+         */
+        const val GUIDE = "GUIDE"
+
+        fun wasGuide(output: String): Boolean = output.startsWith(GUIDE)
+
         /** At most this many tags on a marked screenshot; past it they hide the screen they label. */
         private const val MAX_MARKS = 120
 

@@ -35,10 +35,15 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.phoneuse.service.PhoneUseAccessibilityService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * The click-through layer that points at things on the app's screen (v0.0.73).
@@ -67,40 +72,116 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
     /** What the window draws, for the service and for a screenshot of the layer. */
     val marks: StateFlow<List<GuideItem>> = _marks.asStateFlow()
 
+    /**
+     * The window, touched on the main thread only (see [onMain]); volatile so a caller on another thread can tell
+     * whether there is anything to hide before a screenshot without reading a half-written field.
+     */
+    @Volatile
     private var view: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
 
+    /** How many captures are hiding the layer right now: the second one in a row restores it only after the first ends. */
+    private var captures = 0
+
     private val expire = Runnable { publish() }
 
-    /** Puts [items] up for their own [GuideItem.ttlMs]. Main thread. False when the window could not be added. */
+    /**
+     * Puts [items] up for their own [GuideItem.ttlMs]. A call from any thread is moved to the main one first: adding,
+     * hiding or removing a window from elsewhere throws (and used to leave marks half-shown). False when the window
+     * could not be added; a call made off the main thread cannot know yet and answers true (the marks go up).
+     */
     fun show(items: List<GuideItem>, replace: Boolean = true): Boolean {
         if (items.isEmpty()) return true
-        sheet.show(items, replace = replace)
-        publish()
-        return view != null
+        if (!isMain()) {
+            main.post { doShow(items, replace) }
+            return true
+        }
+        return doShow(items, replace)
     }
 
     /** A tap ring at a point: the same ring the agent's own taps draw, without pressing anything. */
-    fun ripple(x: Int, y: Int) {
+    fun ripple(x: Int, y: Int) = onMain {
         sheet.show(listOf(GuideItem.ripple(x, y)), replace = false)
         publish()
     }
 
     /** Takes everything down now (the window goes with the last mark). */
-    fun clear() {
+    fun clear() = onMain {
         sheet.clear()
         _marks.value = emptyList()
         main.removeCallbacks(expire)
         removeWindow()
     }
 
-    fun destroy() {
+    fun destroy() = onMain {
         sheet.clear()
         _marks.value = emptyList()
         main.removeCallbacks(expire)
         removeWindow()
         owner.destroy()
     }
+
+    private fun doShow(items: List<GuideItem>, replace: Boolean): Boolean {
+        sheet.show(items, replace = replace)
+        publish()
+        return view != null
+    }
+
+    /**
+     * Keeps the layer out of a screenshot of the screen (v0.0.75): the accessibility capture photographs the whole
+     * display, and the marks drawn here are not part of the app the model is looking at — a box or a label from the
+     * last step would come back in the next one as if the app showed it. The view is made transparent (alpha 0, not
+     * removed: removing and re-adding a window costs a relayout and blinks), its next frame is waited for, and the
+     * block runs; the layer comes back in a finally, however the capture ends. Nested captures (the call's screen
+     * reader inside a step) only count.
+     */
+    suspend fun <T> hiddenForCapture(block: suspend () -> T): T {
+        if (view == null) return block()
+        var entered = false
+        try {
+            withContext(NonCancellableMain) {
+                captures++
+                entered = true
+                view?.alpha = 0f
+            }
+            awaitDrawn()
+            return block()
+        } finally {
+            if (entered) {
+                withContext(NonCancellableMain) {
+                    captures = (captures - 1).coerceAtLeast(0)
+                    if (captures == 0) view?.alpha = 1f
+                }
+            }
+        }
+    }
+
+    /** Waits for the layer's next committed frame, so a transparent layer is really off the screen before a capture. */
+    private suspend fun awaitDrawn() {
+        val v = view ?: return
+        withTimeoutOrNull(FRAME_WAIT_MS) {
+            suspendCancellableCoroutine { cont ->
+                main.post {
+                    runCatching {
+                        v.viewTreeObserver.registerFrameCommitCallback { if (cont.isActive) cont.resume(Unit) }
+                        v.invalidate()
+                    }.onFailure { if (cont.isActive) cont.resume(Unit) }
+                }
+            }
+        }
+    }
+
+    /** Runs [block] on the main thread if it is not there already, and answers whether it was already there. */
+    private fun onMain(block: () -> Unit): Boolean {
+        if (isMain()) {
+            block()
+            return true
+        }
+        main.post(block)
+        return false
+    }
+
+    private fun isMain(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
     private fun publish() {
         val live = sheet.live()
@@ -173,8 +254,13 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
         runCatching { owner.pause() }
     }
 
-    companion object {
-        private const val TAG = "PhoneUse"
+    private companion object {
+        const val TAG = "PhoneUse"
+
+        /** The longest a capture waits for the layer's next frame (a window that is not drawing needs none). */
+        const val FRAME_WAIT_MS = 120L
+
+        val NonCancellableMain = Dispatchers.Main + kotlinx.coroutines.NonCancellable
     }
 }
 

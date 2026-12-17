@@ -28,6 +28,10 @@ class HotwordEar(
     val riseDb: Float = RISE_DB,
     /** A reading this high is a voice whatever the floor says: a loud room still has a voice over it. */
     val loudDb: Float = LOUD_DB,
+    /** How many sessions in a row may follow speech with no gap at all before one takes a breath. */
+    val maxInstant: Int = MAX_INSTANT,
+    /** The breath taken after [maxInstant] instant restarts in a row. */
+    val restMs: Long = REST_MS,
 ) {
     /** The room's noise floor, as it stands in this session; NaN until a reading has been taken. */
     var floorDb: Float = Float.NaN
@@ -37,6 +41,9 @@ class HotwordEar(
     private var voiceReadings = 0
 
     private var readings = 0
+
+    /** Sessions in a row that were restarted at once (see [gapFor]); survives [reset], which a new session always calls. */
+    private var instantStreak = 0
 
     /** One loudness reading (the recognizer's `onRmsChanged`, roughly -2..10 dB). */
     fun onLevel(db: Float) {
@@ -50,9 +57,21 @@ class HotwordEar(
         if (isVoice(db)) voiceReadings++
     }
 
+    /**
+     * The loudness that counts as a voice whatever the floor says (v0.0.75): the fixed [loudDb] is right for a quiet
+     * room, but a loud one (a bus, a fan, a TV beside the phone) sits above it, so every reading of the room's own
+     * noise was read as a voice — and a session that heard a voice is restarted at once, which is a microphone and a
+     * recognizer woken fifty times a minute for nothing. The bar lifts with the measured floor and stays [loudDb] in a
+     * quiet room, where [floorDb] is around zero.
+     */
+    fun loudThreshold(): Float {
+        val floor = if (floorDb.isNaN()) DEFAULT_FLOOR else floorDb
+        return maxOf(loudDb, floor + LOUD_OVER_FLOOR_DB)
+    }
+
     /** Whether [db] is a voice over the room as it stands. */
     fun isVoice(db: Float): Boolean {
-        if (db >= loudDb) return true
+        if (db >= loudThreshold()) return true
         val floor = if (floorDb.isNaN()) DEFAULT_FLOOR else floorDb
         return db >= floor + riseDb
     }
@@ -75,8 +94,27 @@ class HotwordEar(
      * The gap before the next session. A session that heard a voice gets none: the person is mid-sentence or about to
      * repeat the name, and a second of silence there is a missed wake. A quiet session gets [quietGapMs] as it always
      * did.
+     *
+     * No gap at all is right once or twice; a room that keeps sounding like a voice (a TV, a fan, a talk beside the
+     * phone) turned it into a loop that reopened the microphone and re-armed the engine back to back, with no rest for
+     * the CPU or the recognizer (v0.0.75). After [maxInstant] of them in a row, one session waits [restMs] — short
+     * enough that the owner saying the name through it is still heard a moment later.
      */
-    fun gapFor(quietGapMs: Long): Long = if (heardVoice()) 0L else quietGapMs
+    fun gapFor(quietGapMs: Long): Long {
+        if (!heardVoice()) {
+            instantStreak = 0
+            return quietGapMs
+        }
+        if (instantStreak < maxInstant) {
+            instantStreak++
+            return 0L
+        }
+        instantStreak = 0
+        return restMs
+    }
+
+    /** How many instant restarts in a row the loop is on, for the log and the tests. */
+    fun instantRestarts(): Int = instantStreak
 
     companion object {
         /** Above the room's own floor: a voice is a few dB over the noise, a tap or a rustle is not. */
@@ -84,6 +122,15 @@ class HotwordEar(
 
         /** A reading this loud is a voice in any room (a shop, a bus, a fan right beside the phone). */
         const val LOUD_DB = 6f
+
+        /** How far above a loud room's floor the fixed [LOUD_DB] is lifted with it (v0.0.75). */
+        const val LOUD_OVER_FLOOR_DB = 4f
+
+        /** Instant restarts in a row before one takes [REST_MS]. */
+        const val MAX_INSTANT = 3
+
+        /** The breath after them: short enough that the name said just after is still caught. */
+        const val REST_MS = 500L
 
         /** The floor assumed before one has been measured: the middle of the recognizer's range. */
         const val DEFAULT_FLOOR = 0f

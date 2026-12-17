@@ -314,8 +314,11 @@ class AccessibilityDeviceController(
         // A capture that keeps no pixels ("may this screen be photographed at all", checked once per read) cannot be
         // polluted by the overlay and has nothing to hide from: hiding the dock and the glow for it meant two window
         // relayouts, two frame waits and a 32 ms delay on every single step, and the dock blinking while it worked.
+        if (!copyPixels) return run()
         val o = overlay
-        return if (copyPixels && o != null) o.hiddenForCapture(run) else run()
+        // The guide marks are this same app's own drawing over the screen (v0.0.75): a box or a label from the step
+        // before must not come back inside the picture the model reads, or it looks like part of the app.
+        return s.withoutGuideMarks { if (o != null) o.hiddenForCapture(run) else run() }
     }
 
     /** The GPU readback and copy run off the main thread, so the overlay and event delivery do not stall. */

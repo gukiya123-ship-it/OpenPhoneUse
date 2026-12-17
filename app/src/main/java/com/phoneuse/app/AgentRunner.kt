@@ -20,6 +20,7 @@ import com.phoneuse.agent.AgentPrompt
 import com.phoneuse.agent.CallPrompt
 import com.phoneuse.agent.EffortPolicy
 import com.phoneuse.agent.FinishCheck
+import com.phoneuse.agent.GuideMode
 import com.phoneuse.agent.JevJudge
 import com.phoneuse.agent.RunLearnings
 import com.phoneuse.jev.JevClient
@@ -834,6 +835,10 @@ class AgentRunner(
             runBody(st, conversationId, text, source, overlay, attachments, routine, suggested)
         } finally {
             st.watcher?.cancel()
+            // Guide mode belongs to the run that turned it on (v0.0.75): the flag is process-wide, so a run that ended
+            // — done, failed or stopped — used to leave the next, ordinary task pointing at the screen instead of
+            // doing it. Cleared here, before the end is reported, whatever way the run left.
+            GuideMode.off()
             val runJob = currentCoroutineContext().job
             withContext(NonCancellable) {
                 // The run slot is freed by the job's completion (RunSlot, see send()), never here.
