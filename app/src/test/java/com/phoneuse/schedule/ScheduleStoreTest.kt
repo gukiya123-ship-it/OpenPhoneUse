@@ -20,15 +20,20 @@ class ScheduleStoreTest {
     private fun now(text: String = "2026-12-18T12:00:00+09:00"): Long = ZonedDateTime.parse(text).toInstant().toEpochMilli()
 
     @Test fun aNewScheduleGetsAnIdAndItsNextMoment() {
-        var clock = now()
+        // The store reads the phone's own zone, which is not the test machine's on CI: noon and tomorrow are local.
+        val local = ZoneId.systemDefault()
+        val noon = ZonedDateTime.now(local).withHour(12).withMinute(0).withSecond(0).withNano(0)
+        var clock = noon.toInstant().toEpochMilli()
         val store = ScheduleStore(temp()) { clock }
         val saved = store.save(Schedule(title = "아침", prompt = "날씨", repeat = ScheduleRepeat.DAILY, hour = 8, minute = 0))
         assertEquals(1L, saved.id)
-        // Saved at noon, the next eight is tomorrow's.
-        assertEquals(19, ZonedDateTime.parse(java.time.Instant.ofEpochMilli(saved.nextAt).toString()).withZoneSameInstant(zone).dayOfMonth)
+        // Saved at noon, the next eight is tomorrow's (today's already passed).
+        val next = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved.nextAt), local)
+        assertEquals(8, next.hour)
+        assertEquals(noon.toLocalDate().plusDays(1), next.toLocalDate())
         val second = store.save(Schedule(title = "저녁", prompt = "일정", repeat = ScheduleRepeat.DAILY, hour = 21, minute = 0))
         assertEquals(2L, second.id)
-        clock = now()
+        clock = noon.toInstant().toEpochMilli()
         assertEquals(2, store.all().size)
     }
 
