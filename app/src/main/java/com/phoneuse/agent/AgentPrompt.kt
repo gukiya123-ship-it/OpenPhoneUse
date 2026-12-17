@@ -3,6 +3,7 @@ package com.phoneuse.agent
 import com.phoneuse.i18n.Lang
 import com.phoneuse.i18n.tr
 import com.phoneuse.memory.MemoryRanker
+import com.phoneuse.memory.OpenThread
 
 /** How long answers should be (settings "말투와 호칭"); [verbosity] is sent as text.verbosity. */
 enum class AnswerLength(private val en: String, private val ko: String, val verbosity: String) {
@@ -294,6 +295,19 @@ What this phone already knows (use it, don't ask):
 - 동영상: video_notes watches the file and returns the summary, the [mm:ss] scenes, the lines actually spoken and the text on screen; never describe a video from its file name or thumbnail.
 """.trimIndent()
 
+    const val THREAD_HEADER = "Open threads (jobs still in the air, brought up before anything else):"
+
+    /** How to read the threads block: they come first, and a job that ended there is closed, not carried. */
+    const val THREAD_USE =
+        "\nThese are the user's own jobs with an end still to come. Bring the one that matters up first (a deadline today or tomorrow, an answer still waited for), in one line, without asking whether to look. A job that is finished, cancelled or no longer real: resolve_thread with its [number]."
+
+    private val THREAD_RULES = """
+        Open threads:
+        - When the user starts something that will end later (a submission with a deadline, a mail or application waiting for an answer, an order on its way, a booking, a refund), call track_thread once with one short sentence, the kind and the due date if there is one.
+        - When it ends — the reply came, the parcel arrived, the form was submitted, the booking was used — call resolve_thread with its [number] and one line on how it ended. Never leave a finished job in the list.
+        - Do not track ordinary chat, a question already answered, or something the user dropped.
+    """.trimIndent()
+
     private val MEMORY_RULES = """
         Memory:
         - The "Memories" list before the user's message is what they told you before; use it when it fits, and do not mention it when it does not.
@@ -340,6 +354,7 @@ What this phone already knows (use it, don't ask):
         // v0.0.66: the hand-off between apps, then the half second before the tap. Both are fixed text.
         append("\n\n").append(FLOW_RULES)
         append("\n\n").append(FIELD_RULES)
+        append("\n\n").append(PROOF_RULES)
         append("\n\n").append(WHOLE_JOB_RULES)
         append("\n\n").append(LEVERAGE_RULES)
         // His own rules come last and win where they differ: he wrote them about himself, for this phone.
@@ -363,6 +378,7 @@ What this phone already knows (use it, don't ask):
         if (harness) append("\n\n").append(AgentHarness.WORKER_RULES)
         if (memoryOn) {
             append("\n\n").append(MEMORY_RULES)
+            append("\n\n").append(THREAD_RULES)
             if (autoRemember) {
                 append("\n- ").append(AUTO_REMEMBER)
                 append("\n").append(REMEMBER_RULES)
@@ -370,6 +386,29 @@ What this phone already knows (use it, don't ask):
             append("\n- ").append(NO_THIRD_PARTY_MEMORY)
         }
     }
+
+    /**
+     * The "진행 중" block of [threads], sent with the memory block just before the user's message: the jobs with an end
+     * still to come, so the first line of the answer can be the one that matters today. Null when memory is off or
+     * nothing is open.
+     */
+    fun threadNote(threads: List<OpenThread>, memoryOn: Boolean): String? =
+        if (!memoryOn || threads.isEmpty()) null
+        else THREAD_HEADER + "\n" + threads.joinToString("\n") { threadLine(it) } + THREAD_USE
+
+    /** "[12] 답변 대기 · PwC 지원서 답변 기다리는 중 (기한 12/20)". */
+    fun threadLine(t: OpenThread): String =
+        "[${t.id}] " + t.kind.label + " · " + t.text + (t.due?.takeIf { it.isNotBlank() }?.let { " (" + tr("due ", "기한 ") + it + ")" } ?: "")
+
+    /**
+     * The half second after a step that cost something, and after a dead end (v0.0.74): a blocked step is not retried in
+     * another form, and a payment or a send is reported from its history, not from its button. Fixed text.
+     */
+    val PROOF_RULES: String = """
+Blocked steps, and proof:
+- "It is not sent again" is the end of that route, not an obstacle to work around: take the routes the app named (another element, a scroll, back, the app's search, a deep link, another app), and if none reaches the screen, finish with the blocker in one line.
+- A payment, an order, a send, a booking or a submission is reported from 내역·보낸편지함·예약내역·접수 화면: read it, then finish with what it shows (주문번호·금액·받는 사람·예약번호). "OK" or a toast is not the result.
+""".trimIndent()
 
     /** The "기억" block of [memories] (chosen by [MemoryRanker.top]), sent just before the user's message; null when memory is off or nothing matched. */
     fun memoryNote(memories: List<MemoryRanker.Scored>, memoryOn: Boolean): String? =

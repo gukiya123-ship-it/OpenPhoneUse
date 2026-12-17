@@ -35,9 +35,11 @@ import java.io.IOException
 import java.util.Base64
 
 /**
- * The Google connector's tools: gmail_search, gmail_read, gmail_draft, gmail_send, drive_search, drive_read_text.
+ * The Google connector's tools: gmail_search, gmail_read, gmail_draft, gmail_send, drive_search, drive_read_text, and
+ * the calendar's gcal_list, gcal_create, gcal_update (v0.0.74).
  * gmail_draft only saves a draft (and shows the draft card); gmail_send always asks SEND first and then sends via
- * drafts.send, reusing the draft gmail_draft made for the same mail.
+ * drafts.send, reusing the draft gmail_draft made for the same mail. The calendar tools work through the API, so
+ * nothing opens the Calendar app on the phone.
  */
 class GoogleTools(private val api: GoogleApi) {
     /** Drafts this process created, by (to, subject, body), so [send] sends that same draft. */
@@ -73,6 +75,48 @@ class GoogleTools(private val api: GoogleApi) {
             "q" to "Words to look for.",
         ),
         spec("drive_read_text", "Read a Google Drive file (from drive_search) as text: Docs, Sheets (CSV), Slides and text files.", "id" to "File id."),
+        specWith(
+            "gcal_list",
+            "Read the connected Google account's calendar (primary) through the API, without opening the Calendar app. " +
+                "Returns up to 20 events in time order: id, when, title, place. `from`/`to` are date-times like " +
+                "\"2026-12-18 09:00\" or dates like \"2026-12-18\"; left out, the window is now to 7 days ahead.",
+            required = emptyList(),
+            props = arrayOf(
+                "from" to "Window start (optional).",
+                "to" to "Window end (optional).",
+                "q" to "Words to look for in title, place or note (optional).",
+            ),
+        ),
+        specWith(
+            "gcal_create",
+            "Add an event to the connected Google account's calendar through the API. `start` is \"2026-12-18 09:00\" " +
+                "(a date alone makes a whole-day event). `end` is optional: a timed event defaults to an hour, a whole-day " +
+                "event to that day. Use it when the user asks to put something on their calendar.",
+            required = listOf("summary", "start"),
+            props = arrayOf(
+                "summary" to "Event title.",
+                "start" to "Start: \"2026-12-18 09:00\" or \"2026-12-18\".",
+                "end" to "End (optional).",
+                "location" to "Place (optional).",
+                "description" to "Note (optional).",
+                "all_day" to "\"true\" for a whole-day event (optional).",
+            ),
+        ),
+        specWith(
+            "gcal_update",
+            "Change an event on the connected account's calendar (from gcal_list) by id: any of title, start, end, " +
+                "place, note. Only what you pass changes.",
+            required = listOf("id"),
+            props = arrayOf(
+                "id" to "Event id.",
+                "summary" to "New title (optional).",
+                "start" to "New start (optional).",
+                "end" to "New end (optional).",
+                "location" to "New place (optional).",
+                "description" to "New note (optional).",
+                "all_day" to "\"true\" for a whole-day event (optional).",
+            ),
+        ),
     )
 
     val names: Set<String> = specs.mapTo(HashSet()) { it.name }
@@ -96,6 +140,52 @@ class GoogleTools(private val api: GoogleApi) {
             "drive_read_text" -> {
                 val (fileName, text) = api.readDriveText(args.need("id")) ?: return fail("텍스트로 읽을 수 없는 파일이에요")
                 ok("# $fileName\n$text")
+            }
+            "gcal_list" -> {
+                val from = args.point("from") ?: CalendarTime.now()
+                val to = args.point("to") ?: CalendarTime.daysAhead(7)
+                val events = api.listEvents(from, to, max = CAL_MAX_EVENTS, q = args.str("q"))
+                if (events.isEmpty()) {
+                    ok(tr("No events: ${CalendarTime.describe(from, to)}", "일정 없음: ${CalendarTime.describe(from, to)}"))
+                } else {
+                    ok(events.joinToString("\n") { e ->
+                        val whenText = CalendarTime.describe(e.start, e.end)
+                        val where = e.location?.let { " · $it" }.orEmpty()
+                        "[${e.id}] $whenText · ${e.summary}$where"
+                    })
+                }
+            }
+            "gcal_create" -> {
+                val summary = args.need("summary").trim()
+                val allDay = args.bool("all_day") || args.str("start")?.let { CalendarTime.parse(it) }?.allDay == true
+                val start = args.point("start") ?: return fail("start 형식이 올바르지 않아요(\"2026-12-18 09:00\" 또는 \"2026-12-18\")")
+                val end = when {
+                    allDay -> CalendarTime.allDayEnd(start, args.point("end"))
+                    else -> args.point("end") ?: CalendarTime.parse(
+                        java.time.OffsetDateTime.parse(start.dateTime).plusHours(1).format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+                    )!!
+                }
+                val created = api.createEvent(summary, start, end, args.str("description"), args.str("location"))
+                ok(
+                    tr(
+                        "OK: added to the calendar — ${CalendarTime.describe(created.start, created.end)} · ${created.summary} (id ${created.id})",
+                        "OK: 캘린더에 등록했어요 — ${CalendarTime.describe(created.start, created.end)} · ${created.summary} (id ${created.id})",
+                    ),
+                )
+            }
+            "gcal_update" -> {
+                val id = args.need("id")
+                val allDay = args.bool("all_day")
+                val start = args.point("start", optional = true)
+                val end = args.point("end", optional = true)
+                if (allDay && start != null && !start.allDay) {
+                    val day = start.instant(CalendarTime.SEOUL)?.atZone(CalendarTime.SEOUL)?.toLocalDate() ?: return fail("start 형식이 올바르지 않아요")
+                    val from = CalendarTime.allDay(day)
+                    val updated = api.updateEvent(id, args.str("summary"), from, CalendarTime.allDayEnd(from, end), args.str("description"), args.str("location"))
+                    return ok("OK: 일정을 수정했어요 — ${CalendarTime.describe(updated.start, updated.end)} · ${updated.summary} (id ${updated.id})")
+                }
+                val updated = api.updateEvent(id, args.str("summary"), start, end, args.str("description"), args.str("location"))
+                ok("OK: 일정을 수정했어요 — ${CalendarTime.describe(updated.start, updated.end)} · ${updated.summary} (id ${updated.id})")
             }
             else -> fail("unknown tool $name")
         }
@@ -149,14 +239,31 @@ class GoogleTools(private val api: GoogleApi) {
 
     private fun JsonObject.need(key: String): String = str(key)?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("$key required")
 
+    private fun JsonObject.bool(key: String): Boolean = str(key)?.trim()?.lowercase() in setOf("true", "1", "yes", "y")
+
+    /** [key] as a calendar point; null when absent (or [optional] and unreadable). Throws on a value that cannot be read. */
+    private fun JsonObject.point(key: String, optional: Boolean = false): CalendarPoint? {
+        val text = str(key)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parsed = CalendarTime.parse(text)
+        if (parsed == null && !optional) throw IllegalArgumentException("$key is not a date or date-time: $text")
+        return parsed
+    }
+
     private companion object {
         const val MAX_DRAFTS = 20
         const val PREVIEW_CHARS = 60
 
+        /** How many events a gcal_list returns; more than this is a calendar, not an answer. */
+        const val CAL_MAX_EVENTS = 20
+
         /** A mail body longer than this is shown cut, with the count of characters left out. */
         const val BODY_PREVIEW_CHARS = 4_000
 
-        fun spec(name: String, description: String, vararg props: Pair<String, String>) = ToolSpec(
+        fun spec(name: String, description: String, vararg props: Pair<String, String>) =
+            specWith(name, description, props.filter { it.first != "subject" }.map { it.first }, props)
+
+        /** [required] names the props that may not be left out; the rest are optional. */
+        fun specWith(name: String, description: String, required: List<String>, props: Array<out Pair<String, String>>) = ToolSpec(
             name,
             "[Google connector] $description",
             buildJsonObject {
@@ -167,7 +274,7 @@ class GoogleTools(private val api: GoogleApi) {
                         put("description", d)
                     }
                 }
-                putJsonArray("required") { props.filter { it.first != "subject" }.forEach { add(JsonPrimitive(it.first)) } }
+                putJsonArray("required") { required.forEach { add(JsonPrimitive(it)) } }
             },
         )
     }

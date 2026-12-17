@@ -328,6 +328,20 @@
         <receiver
             android:name=".routine.ReminderReceiver"
             android:exported="false" />
+        <!-- 예약 작업 (v0.0.74): the one alarm, and re-arming after a reboot or a clock change. -->
+        <receiver
+            android:name=".schedule.ScheduleAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".schedule.ScheduleBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <!-- In-app update: the system's answer to a PackageInstaller session (installed, declined, failed). -->
         <receiver
             android:name=".update.UpdateInstallReceiver"

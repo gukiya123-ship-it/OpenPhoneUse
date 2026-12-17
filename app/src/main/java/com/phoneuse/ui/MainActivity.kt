@@ -134,6 +134,7 @@ import com.phoneuse.ui.fold.ResultPane
 import com.phoneuse.ui.fold.rememberMultiWindow
 import com.phoneuse.ui.fold.rememberPosture
 import com.phoneuse.ui.routines.RoutinesScreen
+import com.phoneuse.ui.schedule.SchedulesScreen
 import com.phoneuse.proactive.ProactiveSystem
 import com.phoneuse.ui.home.runNudgeAction
 import com.phoneuse.ui.settings.NudgeSettingsScreen
@@ -686,6 +687,7 @@ private fun AppRoot(
             }
             AppScreen.DIGEST -> go(Screen.DIGEST)
             AppScreen.ROUTINES -> go(Screen.ROUTINES)
+            AppScreen.SCHEDULES -> go(Screen.SCHEDULES)
         }
     }
     // A nudge notification: its body shows the home screen (where its card is), a button does what the card's would.
@@ -1052,6 +1054,8 @@ private fun AppRoot(
             onOpenEffortSheet = { effortOpen = true },
             onOpenUsage = { go(Screen.USAGE) },
             onOpenMemory = { go(Screen.MEMORY) },
+            onOpenSchedules = { go(Screen.SCHEDULES) },
+            schedulesCount = AppGraph.schedules.store.schedules.value.count { it.enabled },
             onOpenVault = { go(Screen.VAULT) },
             vaultCount = AppGraph.vault.count(),
             onOpenTokens = { go(Screen.TOKENS) },
@@ -1108,6 +1112,12 @@ private fun AppRoot(
             label = "screen",
         ) { shown ->
         when (shown) {
+            Screen.SCHEDULES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                SchedulesScreen(
+                    onBack = { backTo() },
+                    modifier = Modifier.widthIn(max = 640.dp),
+                )
+            }
             Screen.ROUTINES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
                 RoutinesScreen(
                     onBack = { backTo() },
@@ -1163,6 +1173,7 @@ private fun AppRoot(
                         memoryOn = memoryOn,
                         onMemoryOn = { v -> scope.launch { settings.setMemoryEnabled(v) } },
                         onBack = null,
+                        threads = AppGraph.threads,
                         modifier = Modifier.weight(1f).fillMaxHeight(),
                         wide = true,
                     )
@@ -1175,6 +1186,7 @@ private fun AppRoot(
                         memoryOn = memoryOn,
                         onMemoryOn = { v -> scope.launch { settings.setMemoryEnabled(v) } },
                         onBack = { backTo() },
+                        threads = AppGraph.threads,
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }

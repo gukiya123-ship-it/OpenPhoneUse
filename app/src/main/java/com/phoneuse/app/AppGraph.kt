@@ -63,6 +63,14 @@ object AppGraph {
     lateinit var memories: SqliteMemoryStore
         private set
 
+    /** Jobs with an end still to come ("진행 중"), in threads.json (v0.0.74). */
+    lateinit var threads: com.phoneuse.memory.ThreadStore
+        private set
+
+    /** The user's scheduled tasks and the alarm that runs them (v0.0.74). */
+    lateinit var schedules: com.phoneuse.schedule.ScheduleSystem
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
@@ -266,6 +274,9 @@ object AppGraph {
         tokens = TokenStore(app)
         vault = com.phoneuse.vault.VaultStore(app)
         memories = SqliteMemoryStore(app)
+        threads = com.phoneuse.memory.ThreadStore(java.io.File(app.filesDir, com.phoneuse.memory.ThreadStore.FILE_NAME)).also {
+            it.prune()
+        }
         connectors = Connectors(
             http,
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),
@@ -292,6 +303,8 @@ object AppGraph {
         }
         // Routines: alarms, geofences and deferred runs; needs the runner.
         com.phoneuse.routine.RoutineSystem.get(app)
+        // Scheduled tasks: the store, the one exact alarm, and a run that started while the phone was off.
+        schedules = com.phoneuse.schedule.ScheduleSystem.get(app)
         // Home-screen widgets follow the runner, routines, tiles and memories from here.
         com.phoneuse.widget.WidgetSync.start(app)
         // "알아서 챙기기": the 15-minute check starts here (and again after a reboot, which starts the process).

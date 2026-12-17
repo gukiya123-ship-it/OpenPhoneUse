@@ -187,6 +187,9 @@ fun SettingsScreen(
     vaultCount: Int = 0,
     /** Settings › 토큰 통계. */
     onOpenTokens: () -> Unit = {},
+    /** Settings › 예약 작업 (v0.0.74): the tasks the phone runs by itself. */
+    onOpenSchedules: () -> Unit = {},
+    schedulesCount: Int = 0,
     /** Wipes everything; returns the line to show (what failed, if anything). */
     onDeleteAll: suspend () -> String,
     onBack: () -> Unit,
@@ -330,10 +333,15 @@ fun SettingsScreen(
             Section(tr("Memory and history", "기억과 기록"))
             Group {
                 SubRow(
+                    tr("Scheduled tasks", "예약 작업"),
+                    if (schedulesCount > 0) tr("$schedulesCount running by themselves", "${schedulesCount}개가 알아서 실행 중") else tr("Weather, briefings, a page checked later", "날씨·브리핑·나중에 다시 확인"),
+                    onClick = onOpenSchedules,
+                    first = true,
+                )
+                SubRow(
                     tr("Manage memory", "메모리 관리"),
                     if (memory.enabled) tr("${memory.count} things remembered", "기억하고 있는 것 ${memory.count}개") else tr("Off · ${memory.count} things remembered", "꺼짐 · 기억하고 있는 것 ${memory.count}개"),
                     onClick = onOpenMemory,
-                    first = true,
                 )
                 SwitchRow(tr("Use memory", "기억 사용"), tr("Uses what it remembered when answering", "답할 때 기억해 둔 것을 참고해요"), memory.enabled) { v -> scope.launch { settings.setMemoryEnabled(v) } }
                 SwitchRow(

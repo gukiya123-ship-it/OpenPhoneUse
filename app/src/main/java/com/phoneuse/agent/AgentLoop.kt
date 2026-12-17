@@ -225,6 +225,18 @@ class AgentLoop(
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
+    /**
+     * The same step failing twice is not sent a third time (v0.0.74): the run is given the other ways in instead
+     * (see [RerouteGuard]). One per run.
+     */
+    private val reroute = RerouteGuard()
+
+    /**
+     * An act that costs the user something (a payment, a booking, a send, a submission) is reported only after its
+     * evidence was read (v0.0.74, see [VerifyGate]). One per run.
+     */
+    private val verify = VerifyGate()
+
     /** Prompt cache use of this run, logged at its end (see [PromptCacheLayout.CacheTracker]). */
     private val cache = PromptCacheLayout.CacheTracker()
 
@@ -636,6 +648,8 @@ class AgentLoop(
             val ahead = HashMap<InputItem.FunctionCall, CompletableDeferred<ToolResult>>()
             for (call in runs) {
                 if (!ParallelCalls.safe(call.name) || call.name == "delegate") continue
+                // A step already failed twice: it is answered with the other routes, never run.
+                if (reroute.block(call, current?.packageName) != null) continue
                 val done = CompletableDeferred<ToolResult>()
                 ahead[call] = done
                 beside.launch {
@@ -693,7 +707,14 @@ class AgentLoop(
                     addSteering(input)
                     continue
                 }
-                val result = ahead[call]?.await() ?: executor.execute(call, current)
+                val blocked = reroute.block(call, current?.packageName)
+                val result = if (blocked != null) {
+                    input += call
+                    addOutput(InputItem.FunctionOutput(call.callId, blocked), null)
+                    continue
+                } else {
+                    ahead[call]?.await() ?: executor.execute(call, current)
+                }
                 // Debug builds only: arguments and outputs carry typed text, messages and screen contents.
                 if (BuildConfig.DEBUG) {
                     TRACE.info("step=$step call=${call.name} args=${call.argumentsJson.take(300)} -> ${result.output.take(1500).replace('\n', '|')}")
@@ -745,6 +766,10 @@ class AgentLoop(
                         PlanModule.progress(args)?.let { (done, total) -> p.plan(done, total, PlanModule.current(args)) }
                     }
                 }
+                // The same step's second failure ends that route (reroute), and an act that cost something now owes
+                // the run its evidence before any "done" (verify).
+                reroute.after(call, stepPackage ?: current?.packageName, failedStep)
+                verify.observe(call.name, description, result.output, failedStep)
                 if (result.screen != null) noteWall(result.screen)
                 if (learn != null) {
                     if (failedStep) learn.fail(stepPackage, description, result.output) else learn.pass(stepPackage, description)
@@ -823,6 +848,13 @@ class AgentLoop(
                     // wrongly. One check that passed and a second that gave up was how a half-done task ended: it is
                     // refused up to [MAX_FINISH_CHECKS] times, and the bound keeps a screen that never shows the
                     // result from looping for ever.
+                    // A payment, a send, a booking or a submission is not reported from the button it pressed: the
+                    // run is sent to the history screen that proves it (v0.0.74).
+                    val verifyNote = verify.refusal(result.finishedOk)
+                    if (verifyNote != null) {
+                        input += InputItem.UserText(verifyNote)
+                        continue
+                    }
                     if (finishChecks < MAX_FINISH_CHECKS && finishCheck != null && acted && result.finishedOk) {
                         finishChecks++
                         val doubt = try {

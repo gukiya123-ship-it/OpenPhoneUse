@@ -43,12 +43,25 @@ class GoogleApi(
     private val token: suspend () -> String,
     private val gmailBase: String = "https://gmail.googleapis.com/gmail/v1",
     private val driveBase: String = "https://www.googleapis.com/drive/v3",
+    private val calendarBase: String = "https://www.googleapis.com/calendar/v3",
+    private val zone: java.time.ZoneId = CalendarTime.SEOUL,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     data class MailSummary(val id: String, val from: String, val subject: String, val date: String, val snippet: String)
     data class Mail(val id: String, val from: String, val to: String, val subject: String, val date: String, val body: String)
     data class DriveFile(val id: String, val name: String, val mimeType: String, val modified: String?, val link: String?)
+
+    /** One event of the connected account's calendar (v0.0.74). */
+    data class CalEvent(
+        val id: String,
+        val summary: String,
+        val start: CalendarPoint,
+        val end: CalendarPoint?,
+        val location: String?,
+        val description: String?,
+        val link: String?,
+    )
 
     suspend fun searchMail(q: String, max: Int = 10): List<MailSummary> {
         val list = getJson(gmail("users/me/messages").addQueryParameter("q", q).addQueryParameter("maxResults", max.toString()).build())
@@ -116,17 +129,110 @@ class GoogleApi(
         return name to execute(Request.Builder().url(url).get(), maxBytes = MAX_TEXT_BYTES, prefixOnly = true).let { truncateText(it) }
     }
 
+    /**
+     * Events from [from] to [to] on the primary calendar, in time order. [q] is Google's own free-text search
+     * (summary, description, location). Repeating events come expanded, so each occurrence is its own row.
+     */
+    suspend fun listEvents(from: CalendarPoint, to: CalendarPoint, max: Int = 20, q: String? = null): List<CalEvent> {
+        val url = calendar("calendars/primary/events")
+            .addQueryParameter("timeMin", from.dateTime ?: (from.instant(zone)?.toString() ?: java.time.Instant.now().toString()))
+            .addQueryParameter("timeMax", to.dateTime ?: (to.instant(zone)?.toString() ?: java.time.Instant.now().plusSeconds(604_800).toString()))
+            .addQueryParameter("singleEvents", "true")
+            .addQueryParameter("orderBy", "startTime")
+            .addQueryParameter("maxResults", max.toString())
+            .apply { q?.trim()?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("q", it) } }
+            .build()
+        return (getJson(url)["items"] as? JsonArray).orEmpty().mapNotNull { el -> event(el as? JsonObject ?: return@mapNotNull null) }
+    }
+
+    /** Creates an event on the primary calendar; returns it as Google stored it. */
+    suspend fun createEvent(
+        summary: String,
+        start: CalendarPoint,
+        end: CalendarPoint,
+        description: String? = null,
+        location: String? = null,
+    ): CalEvent {
+        val body = eventBody(summary, start, end, description, location)
+        return event(sendJson(calendar("calendars/primary/events").build(), body, method = "POST"))
+            ?: throw GoogleApiException(tr("Couldn't read the event Google created", "Google이 만든 일정을 읽지 못했어요"))
+    }
+
+    /**
+     * Changes only what is given (Google's PATCH): a new title, a new start or end, place or note. Null keeps the
+     * stored value. The event must exist; a 404 comes back as an error the model can report.
+     */
+    suspend fun updateEvent(
+        id: String,
+        summary: String? = null,
+        start: CalendarPoint? = null,
+        end: CalendarPoint? = null,
+        description: String? = null,
+        location: String? = null,
+    ): CalEvent {
+        val body = buildJsonObject {
+            summary?.let { put("summary", it) }
+            start?.let { put("start", it.json(zone)) }
+            end?.let { put("end", it.json(zone)) }
+            description?.let { put("description", it) }
+            location?.let { put("location", it) }
+        }
+        if (body.isEmpty()) throw GoogleApiException(tr("Nothing to change", "바꿀 내용이 없어요"))
+        return event(sendJson(calendar("calendars/primary/events/${seg(id)}").build(), body, method = "PATCH"))
+            ?: throw GoogleApiException(tr("Couldn't read the updated event", "수정한 일정을 읽지 못했어요"))
+    }
+
+    private fun eventBody(summary: String, start: CalendarPoint, end: CalendarPoint, description: String?, location: String?) = buildJsonObject {
+        put("summary", summary)
+        put("start", start.json(zone))
+        put("end", end.json(zone))
+        description?.takeIf { it.isNotBlank() }?.let { put("description", it) }
+        location?.takeIf { it.isNotBlank() }?.let { put("location", it) }
+    }
+
+    /** One event of a Calendar API object; null when it has no id or no readable start. */
+    private fun event(o: JsonObject): CalEvent? {
+        val id = o.str("id") ?: return null
+        val start = point(o["start"] as? JsonObject) ?: return null
+        return CalEvent(
+            id = id,
+            summary = o.str("summary")?.takeIf { it.isNotBlank() } ?: tr("(no title)", "(제목 없음)"),
+            start = start,
+            end = point(o["end"] as? JsonObject),
+            location = o.str("location")?.takeIf { it.isNotBlank() },
+            description = o.str("description")?.takeIf { it.isNotBlank() },
+            link = o.str("htmlLink"),
+        )
+    }
+
+    private fun point(o: JsonObject?): CalendarPoint? {
+        if (o == null) return null
+        val dateTime = o.str("dateTime")
+        val date = o.str("date")
+        return when {
+            dateTime != null -> CalendarPoint(dateTime, null, false)
+            date != null -> CalendarPoint(null, date, true)
+            else -> null
+        }
+    }
+
     private fun gmail(path: String): HttpUrl.Builder = "$gmailBase/$path".toHttpUrl().newBuilder()
 
     private fun drive(path: String): HttpUrl.Builder = "$driveBase/$path".toHttpUrl().newBuilder()
+
+    private fun calendar(path: String): HttpUrl.Builder = "$calendarBase/$path".toHttpUrl().newBuilder()
 
     private fun seg(id: String) = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.ifEmpty { throw GoogleApiException(tr("The id is invalid", "id가 올바르지 않아요")) }
 
     private suspend fun getJson(url: HttpUrl): JsonObject = parse(execute(Request.Builder().url(url).get()))
 
 
-    private suspend fun sendJson(url: HttpUrl, body: JsonObject): JsonObject =
-        parse(execute(Request.Builder().url(url).post(body.toString().toRequestBody(JSON_TYPE))))
+    private suspend fun sendJson(url: HttpUrl, body: JsonObject, method: String = "POST"): JsonObject =
+        parse(
+            execute(
+                Request.Builder().url(url).method(method, body.toString().toRequestBody(JSON_TYPE)),
+            ),
+        )
 
     private fun parse(text: String): JsonObject = try {
         json.parseToJsonElement(text).jsonObject

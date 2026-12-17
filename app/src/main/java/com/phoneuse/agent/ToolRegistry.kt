@@ -28,6 +28,8 @@ internal object ToolRegistry {
             MemoryModule(d.memory, d.gate, { d.historyTainted || d.runTainted() }, d.learnLive),
             phone,
             RoutineModule(d.routines),
+            // Scheduled tasks (v0.0.74): the phone's alarm runs them; these tools only write them down.
+            d.context?.let { ScheduleModule(AppGraph.schedules) },
             // show_card measures a places card from this run's get_location fix.
             ReplyModule { phone.lastLocation },
             MessagingModule(d.messaging, d.gate, d.userFixedSend, d.userAskedDelete),

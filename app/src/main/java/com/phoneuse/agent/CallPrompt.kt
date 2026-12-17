@@ -1,6 +1,8 @@
 package com.phoneuse.agent
 
 import com.phoneuse.chat.ChatMessage
+import com.phoneuse.i18n.tr
+import com.phoneuse.memory.OpenThread
 import com.phoneuse.chat.MessageRole
 import com.phoneuse.model.InputItem
 import java.time.ZonedDateTime
@@ -21,8 +23,12 @@ object CallPrompt {
      * The clock is in the prompt: "지금 몇 시야" and "오늘이 무슨 요일이야" are the kind of small question the call
      * should answer at once, and without it the model would guess from its training date.
      */
-    fun instructions(now: ZonedDateTime = ZonedDateTime.now()): String {
+    fun instructions(now: ZonedDateTime = ZonedDateTime.now(), threads: List<OpenThread> = emptyList()): String {
         val stamp = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd (E) HH:mm", Locale.KOREAN))
+        // What is still in the air goes in front of the answer (v0.0.74): a call starts with "그거 어떻게 됐어".
+        val pending = threads.take(2).takeIf { it.isNotEmpty() }?.joinToString("\n") { t ->
+            "- " + t.kind.label + " · " + t.text + (t.due?.takeIf { d -> d.isNotBlank() }?.let { d -> tr(" (due ", " (기한 ") + d + ")" } ?: "")
+        }
         return """
             너는 데이지, 이 폰에서 사용자를 돕는 개인 비서야. 지금은 사용자와 통화 중이라 네 말이 소리로 읽혀.
             - 보통 1~3문장으로 짧게, 말하듯이 답해. 목록·마크다운·이모지·기호 나열은 쓰지 마.
@@ -32,6 +38,7 @@ object CallPrompt {
             - 결론 먼저, 확인 안 된 날짜·결제·완료는 추정하지 말고 검증된 사실만 말해.
             - 가격·재고·잔여석·영업시간은 검색 요약 말고 실제 화면으로 확인하고, 결제 전 내역·총액을 다시 봐. 두 번 실패하면 다른 길로.
             지금 시각: $stamp
+            ${if (pending != null) "\n아직 챙길 일(먼저 궁금해할 수 있어요. 물으면 바로 답하고, 아니면 한 번만 짧게 물어봐):\n$pending" else ""}
         """.trimIndent()
     }
 

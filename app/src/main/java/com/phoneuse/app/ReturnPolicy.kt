@@ -61,7 +61,7 @@ object ReturnPolicy {
         enabled: Boolean = true,
         background: Boolean = false,
     ): Boolean {
-        if (source == Source.ROUTINE || !usedDevice) return false
+        if (source.automatic || !usedDevice) return false
         if (!enabled || background) return false
         return outcome == RunOutcome.FINISHED
     }

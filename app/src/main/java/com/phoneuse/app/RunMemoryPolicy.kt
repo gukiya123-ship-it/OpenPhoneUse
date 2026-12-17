@@ -3,6 +3,7 @@ package com.phoneuse.app
 import com.phoneuse.agent.MemoryAccess
 import com.phoneuse.chat.ConversationSearch
 import com.phoneuse.memory.MemoryStore
+import com.phoneuse.memory.ThreadStore
 
 /**
  * What one run may do with memory, from the settings and where the message came from. Kept pure so the rules
@@ -25,6 +26,7 @@ data class RunMemoryPolicy(
         search: ConversationSearch,
         conversationId: Long?,
         origin: String?,
+        threads: ThreadStore? = null,
     ): MemoryAccess = MemoryAccess(
         store = store.takeIf { inject },
         search = search.takeIf { searchConversations },
@@ -34,11 +36,12 @@ data class RunMemoryPolicy(
         allowForget = forget,
         offerRemember = offerRemember && inject,
         offerForget = offerForget && inject,
+        threads = threads.takeIf { inject },
     )
 
     companion object {
         fun of(memoryOn: Boolean, autoRemember: Boolean, source: Source): RunMemoryPolicy {
-            val userWords = source != Source.CARD && source != Source.ROUTINE
+            val userWords = source != Source.CARD && !source.automatic
             return RunMemoryPolicy(
                 inject = memoryOn,
                 remember = memoryOn && autoRemember && userWords,

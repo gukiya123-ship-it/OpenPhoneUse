@@ -111,17 +111,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * on "확인 없이 보내기" for that routine ([RoutineRun.trustSend]); it never pulls the user back into the app.
  */
 enum class Source {
-    APP, ASSIST, CARD, ROUTINE;
+    APP, ASSIST, CARD, ROUTINE, SCHEDULE;
+
+    /** A run nobody just wrote: a routine that fired, a scheduled task. No questions are answered for it. */
+    val automatic: Boolean get() = this == ROUTINE || this == SCHEDULE
 
     /** Who started a run with [text], for writes confirmed on a card (ConfirmGate). */
     fun trigger(text: String, suggested: Boolean = false): RunTrigger = if (suggested) RunTrigger.Other else when (this) {
         APP -> RunTrigger.Typed
         CARD -> RunTrigger.CardButton(text)
-        ASSIST, ROUTINE -> RunTrigger.Other
+        ASSIST, ROUTINE, SCHEDULE -> RunTrigger.Other
     }
 
     /** The attachments a message from this source may carry: none for a card button or a routine. */
-    fun allowed(attachments: List<Attachment>): List<Attachment> = if (this == CARD || this == ROUTINE) emptyList() else attachments
+    fun allowed(attachments: List<Attachment>): List<Attachment> = if (this == CARD || automatic) emptyList() else attachments
 
     /**
      * Whether the user message itself carries text the user did not write: a routine quoting a notification or
@@ -132,7 +135,7 @@ enum class Source {
         routine?.thirdParty == true || suggested || allowed(attachments).isNotEmpty()
 
     /** Whether runs from this source get the conversation's history; a routine run starts from its prompt alone. */
-    fun usesHistory(): Boolean = this != ROUTINE
+    fun usesHistory(): Boolean = !automatic
 
     /** The history taint a run from this source carries, given the conversation's third-party flag. */
     fun historyTainted(conversationFlag: Boolean): Boolean = usesHistory() && conversationFlag
@@ -140,7 +143,8 @@ enum class Source {
     /** Whether the model's user_authorized may skip the SEND confirmation in a run from this source. */
     fun trustsUserAuthorized(routine: RoutineRun?): Boolean = when (this) {
         CARD -> false
-        ROUTINE -> routine?.trustSend == true
+        // A routine and a scheduled task only when the user approved that exact send in advance.
+        ROUTINE, SCHEDULE -> routine?.trustSend == true
         APP, ASSIST -> true
     }
 }
@@ -268,7 +272,7 @@ class AgentRunner(
                 if (card == null) {
                     if (shown != null) Notifier.cancelNeedsOk(context)
                     shown = null
-                } else if (card.id != shown && (!visible || runSource == Source.ROUTINE)) {
+                } else if (card.id != shown && (!visible || runSource?.automatic == true)) {
                     val id = _activeConversation.value
                     val title = id?.let { c -> chats.conversations().first().firstOrNull { it.id == c }?.title }
                     if (Notifier.needsOk(context, card, id, title, quietNow())) shown = card.id
@@ -336,7 +340,7 @@ class AgentRunner(
         routine: RoutineRun? = null,
         suggested: Boolean = false,
         /** No "already running" toast: a routine firing in the background defers its run by itself. */
-        quiet: Boolean = source == Source.ROUTINE,
+        quiet: Boolean = source.automatic,
         /** Daisy's own follow-up (an urgent task, or the continuation of a paused one), not the user's next message. */
         internal: Boolean = false,
     ): Boolean {
@@ -730,7 +734,7 @@ class AgentRunner(
             rawStream = ""
             _streamingText.value = ""
             val turn = client.next(
-                instructions = CallPrompt.instructions(),
+                instructions = CallPrompt.instructions(threads = runCatching { AppGraph.threads.open(CALL_THREADS) }.getOrDefault(emptyList())),
                 input = CallPrompt.turns(earlier, CALL_TURNS) + InputItem.UserText(said),
                 tools = emptyList(),
                 onTextDelta = { delta ->
@@ -878,7 +882,7 @@ class AgentRunner(
             val id = st.conversation ?: return false
             if (!overlay.engage(id, tr("Start: $text", "시작: $text"))) return false
             // A routine never turns the screen on by itself (it may fire at 3 a.m.); it only keeps a lit one on.
-            awake.hold(wakeUp = source != Source.ROUTINE)
+            awake.hold(wakeUp = !source.automatic)
             st.watcher = scope.launch {
                 PhoneUseAccessibilityService.connected.first { !it }
                 st.serviceLost.set(true)
@@ -978,7 +982,15 @@ class AgentRunner(
                 pc = pcConfig.usable,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
-            val combinedNote = memoryNote
+            // What is still in the air (v0.0.74) goes in front of the memories: the first line can be the job that
+            // matters today, before the chat even starts.
+            val openThreads = try {
+                AppGraph.threads.open()
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val threadNote = AgentPrompt.threadNote(openThreads, policy.inject)
+            val combinedNote = listOfNotNull(threadNote, memoryNote).joinToString("\n\n").ifBlank { null }
             val title = chats.conversations().first().firstOrNull { it.id == id }?.title
             st.runTitle = title
             st.progress = watchProgress(id, title ?: text)
@@ -995,7 +1007,7 @@ class AgentRunner(
             }
             val options = ModelOptions(
                 // Routines use the light model when "루틴은 가벼운 모델로" is on.
-                if (source == Source.ROUTINE) settings.routineModel.first() else settings.model.first(),
+                if (source.automatic) settings.routineModel.first() else settings.model.first(),
                 settings.fastMode.first(),
                 settings.reasoningEffort.first().wire,
                 webSearch = settings.webSearch.first(),
@@ -1010,7 +1022,7 @@ class AgentRunner(
                 val ciBase = settings.compatibleBaseUrl.first()
                 val shots = screenshotMode.sendsScreenshots
                 when {
-                    !settings.jevAssist.first() || source == Source.ROUTINE -> null
+                    !settings.jevAssist.first() || source.automatic -> null
                     // A separate TypeSafe key speaks TypeSafe's own shape (images and boxes included).
                     typeSafeKey.isNotBlank() -> JevJudge(JevClient(http, typeSafeKey, com.phoneuse.jev.JevProtocol.TYPESAFE), shots)
                     // Otherwise the CheaperInference key this app already has serves jev-1.14.0 over /v1/decisions.
@@ -1090,7 +1102,7 @@ class AgentRunner(
                         // Every step goes ahead; only the payment itself asks (a password is still typed by the user).
                         val auto = AutoApproveGate(gate)
                         // Nobody may be watching a routine: say a question is waiting, and give up after a while.
-                        if (source != Source.ROUTINE) {
+                        if (!source.automatic) {
                             auto
                         } else {
                             // The waiting card is announced by announceCards (with Approve / Deny where allowed).
@@ -1103,7 +1115,7 @@ class AgentRunner(
                         null
                     },
                     trustUserAuthorized = source.trustsUserAuthorized(routine) && !suggested,
-                    memory = policy.access(memories, conversationSearch, id, title),
+                    memory = policy.access(memories, conversationSearch, id, title, AppGraph.threads),
                     // A side-button suggestion's text was written from the screen: it never counts as typed.
                     phone = AndroidPhone.access(context, http, vision, source.trigger(text, suggested)) {
                         chats.messages(id).first().flatMap { it.cards }
@@ -1113,7 +1125,7 @@ class AgentRunner(
                     routines = routineAccess(),
                     historyTainted = historyTainted,
                     // The switch never widens a routine run: nobody wrote this request just now.
-                    confirmSend = settings.confirmSend.first() || source == Source.ROUTINE,
+                    confirmSend = settings.confirmSend.first() || source.automatic,
                     screenshotMode = screenshotMode,
                     fixedSend = routine?.fixedSend,
                     appContext = context,
@@ -1606,9 +1618,18 @@ class AgentRunner(
                 }
             }
         }
+        // Jobs that are still in the air (v0.0.74): an order on its way, a mail waiting for an answer, a booking made.
+        // The model's own track_thread is the main path; this picks up the clear ones it did not call it for.
+        if (e.tipsOn && !e.cancelled && e.reply != null && !e.source.automatic) {
+            guarded("thread reflection") {
+                for (t in com.phoneuse.memory.ThreadReflector.reflect(e.request, e.reply, e.outcome == RunOutcome.FINISHED)) {
+                    AppGraph.threads.add(t)
+                }
+            }
+        }
         // What the run learned, kept for the next one: the task and how it ended, a rule the user stated, and the
         // pitfalls of this app (see PostRunReflector). Only for a run that worked on the phone, never for a routine.
-        if (e.tipsOn && !e.cancelled && e.deviceUsed && e.source != Source.ROUTINE && e.reply != null) {
+        if (e.tipsOn && !e.cancelled && e.deviceUsed && !e.source.automatic && e.reply != null) {
             guarded("run reflection") {
                 val pkg = e.learned?.packageName
                 val label = pkg?.let { runCatching { com.phoneuse.agent.appLabelOf(context, it) }.getOrNull() }
@@ -1638,7 +1659,7 @@ class AgentRunner(
         val calls = e.modelCalls
         if (calls > 0) {
             val kind = when {
-                e.source == Source.ROUTINE -> RequestKind.ROUTINE
+                e.source.automatic -> RequestKind.ROUTINE
                 e.deviceUsed -> RequestKind.DEVICE
                 e.searches > 0 -> RequestKind.SEARCH
                 else -> RequestKind.CHAT
@@ -1665,7 +1686,7 @@ class AgentRunner(
         )
         // Finish any open dictation before bringing another activity forward or reading the reply aloud.
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
-        if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
+        if (id != null && answer != null && !e.cancelled && !e.source.automatic) {
             guarded("read aloud") {
                 // A call speaks the reply itself (Supertonic 3 with its own barge-in); reading it twice would echo.
                 if (settings.readAloud.first() && !com.phoneuse.voice.CallSession.active) {
@@ -1697,7 +1718,7 @@ class AgentRunner(
         }
         // The whole reply, not the overlay's last line: the notification shows its first line and expands.
         val summary = answer ?: last
-        if (e.source == Source.ROUTINE) {
+        if (e.source.automatic) {
             // Routine results always come as a notification that opens the routine's conversation.
             if (summary != null) notifyRoutineResult(id, e.routine, summary, usageLimit)
             guarded("routine result") { e.routine?.onDone?.invoke(if (e.cancelled) null else answer) }
@@ -1850,6 +1871,9 @@ class AgentRunner(
 
         /** How many earlier turns a call's plain answer is given (see [quickTurn]); each is cut to 300 characters. */
         const val CALL_TURNS = 6
+
+        /** How many open threads a call hears about: two is what can be said before the answer. */
+        const val CALL_THREADS = 2
 
         /** Step thumbnails kept for the chat (the newest); each is a small sampled bitmap. */
         const val MAX_SHOTS = 12

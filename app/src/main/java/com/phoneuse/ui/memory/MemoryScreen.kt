@@ -74,6 +74,8 @@ import com.phoneuse.memory.MemoryRanker
 import com.phoneuse.memory.MemoryStore
 import com.phoneuse.memory.MemoryText
 import com.phoneuse.memory.NewMemory
+import com.phoneuse.memory.OpenThread
+import com.phoneuse.memory.ThreadStore
 import com.phoneuse.ui.theme.IconBtn
 import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PlexSans
@@ -120,6 +122,44 @@ object MemoryLabels {
     private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
 }
 
+/**
+ * The "진행 중" block at the top of the memory screen: each open thread with its kind, due date and a done/delete
+ * button. Small and above the memories because it is the part that is still moving; [onDone] closes it, [onDrop]
+ * removes the row.
+ */
+@Composable
+private fun ThreadsCard(threads: List<OpenThread>, onDone: (OpenThread) -> Unit, onDrop: (OpenThread) -> Unit) {
+    val c = pu
+    Column(
+        Modifier.padding(bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.accentSoft).padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            tr("In progress · ${threads.size}", "진행 중 · ${threads.size}"),
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
+            color = c.text,
+        )
+        threads.forEach { t ->
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t.text, fontSize = 13.5.sp, lineHeight = 19.sp, color = c.text2)
+                    Text(
+                        listOfNotNull(t.kind.label, t.due?.takeIf { it.isNotBlank() }?.let { tr("due $it", "기한 $it") }).joinToString(" · "),
+                        fontSize = 11.5.sp,
+                        color = c.textSub,
+                    )
+                }
+                TextButton(onClick = { onDone(t) }) {
+                    Text(tr("Done", "완료"), fontSize = 12.5.sp, color = c.accent)
+                }
+                TextButton(onClick = { onDrop(t) }) {
+                    Text(tr("Delete", "삭제"), fontSize = 12.5.sp, color = c.textSub)
+                }
+            }
+        }
+    }
+}
+
 /** Tabs: 전체, the four everyday kinds, and the others once something of that kind exists. */
 private val BASE_TABS = listOf(MemoryKind.ME, MemoryKind.PERSON, MemoryKind.PLACE, MemoryKind.HABIT)
 
@@ -136,6 +176,8 @@ fun MemoryScreen(
     memoryOn: Boolean,
     onMemoryOn: (Boolean) -> Unit,
     onBack: (() -> Unit)?,
+    /** The app's open threads (v0.0.74); null hides the "진행 중" block. */
+    threads: ThreadStore? = null,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
 ) {
@@ -143,6 +185,8 @@ fun MemoryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val memories by remember(store) { store.observe() }.collectAsState(emptyList())
+    // Jobs still in the air (v0.0.74): the same screen hears them, so a wrong one is closed where memories are.
+    val openThreads by (threads?.threads ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList<OpenThread>())).collectAsState(emptyList())
     var query by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf<MemoryKind?>(null) }
     var editing by remember { mutableStateOf<Memory?>(null) }
@@ -237,6 +281,13 @@ fun MemoryScreen(
                         lineHeight = 19.sp,
                         color = c.text2,
                     )
+                }
+            }
+            val live = openThreads.filter { it.open }
+            val threadStore = threads
+            if (live.isNotEmpty() && memoryOn && threadStore != null) {
+                item(key = "threads") {
+                    ThreadsCard(live, onDone = { t -> act { threadStore.resolve(t.id) } }, onDrop = { t -> act { threadStore.delete(t.id) } })
                 }
             }
             item(key = "search") {

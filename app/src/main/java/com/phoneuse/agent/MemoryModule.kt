@@ -7,8 +7,13 @@ import com.phoneuse.chat.MemoryRef
 import com.phoneuse.memory.Confidence
 import com.phoneuse.memory.MemoryKind
 import com.phoneuse.memory.MemoryRanker
+import com.phoneuse.memory.MemorySecrets
 import com.phoneuse.memory.MemoryStore
 import com.phoneuse.memory.NewMemory
+import com.phoneuse.memory.NewThread
+import com.phoneuse.memory.OpenThread
+import com.phoneuse.memory.ThreadKind
+import com.phoneuse.memory.ThreadStore
 import com.phoneuse.model.ToolSpec
 import com.phoneuse.risk.RiskCategory
 import kotlinx.serialization.json.JsonNull
@@ -36,6 +41,8 @@ class MemoryAccess(
     val allowForget: Boolean = true,
     val offerRemember: Boolean = allowRemember,
     val offerForget: Boolean = allowForget,
+    /** The user's open threads (v0.0.74: track_thread / resolve_thread); null = not in this run's tool list. */
+    val threads: ThreadStore? = null,
 )
 
 /**
@@ -72,6 +79,10 @@ internal class MemoryModule(
             if (a.allowForget) add("forget")
             add("recall")
         }
+        if (a.threads != null && a.allowRemember) {
+            add("track_thread")
+            add("resolve_thread")
+        }
         if (a.search != null) add("search_conversations")
     }
 
@@ -82,6 +93,10 @@ internal class MemoryModule(
         if (a.store != null) {
             if (a.offerRemember) add("remember")
             if (a.offerForget) add("forget")
+        }
+        if (a.threads != null && a.offerRemember) {
+            add("track_thread")
+            add("resolve_thread")
         }
     }
 
@@ -108,6 +123,8 @@ internal class MemoryModule(
                         ),
                     )
                 }
+                "track_thread" -> trackThread(a, args)
+                "resolve_thread" -> resolveThread(a, args)
                 "recall" -> {
                     // Unconfirmed guesses stay out of the model's view, as in the prompt's memory block.
                     val found = a.store!!.search(args.str("query") ?: throw IllegalArgumentException("query required"), RECALL_LIMIT * 3)
@@ -177,6 +194,45 @@ internal class MemoryModule(
         )
     }
 
+    /**
+     * Track or update a job that ends later. The same text as an open thread touches that one (with the due date
+     * filled in), so a delivery noticed twice is still one row.
+     */
+    private suspend fun trackThread(a: MemoryAccess, args: JsonObject): ToolResult {
+        val store = a.threads ?: return fail("track_thread is not available")
+        val text = MemoryStore.clean(args.str("text") ?: throw IllegalArgumentException("text required"))
+        if (text.isEmpty()) throw IllegalArgumentException("text is empty")
+        val kind = ThreadKind.fromWire(args.str("kind")) ?: ThreadKind.OTHER
+        val due = args.str("due")?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+        if (MemorySecrets.refusal(text) != null) return fail("그 내용은 저장하지 않아요(비밀값으로 보여요)")
+        val saved = store.add(NewThread(text, kind, due, a.conversationId, a.origin))
+        val dueText = saved.due?.let { " (" + tr("due ", "기한 ") + it + ")" }.orEmpty()
+        return ok(
+            tr(
+                "OK: tracking [${saved.id}] ${saved.kind.label} · ${saved.text}$dueText. It comes up first in the next chat or call, and resolve_thread [${saved.id}] closes it.",
+                "OK: 진행 중 [${saved.id}] ${saved.kind.label} · ${saved.text}$dueText 로 잡아 뒀어요. 다음 대화·통화에서 먼저 챙겨 말하고, 끝나면 resolve_thread [${saved.id}]로 닫아요.",
+            ),
+        )
+    }
+
+    /** Close a thread by its [number]; without one, the open thread whose words match [query]. */
+    private suspend fun resolveThread(a: MemoryAccess, args: JsonObject): ToolResult {
+        val store = a.threads ?: return fail("resolve_thread is not available")
+        val id = args.long("id")
+        val target: OpenThread? = if (id != null) store.get(id)?.takeIf { it.open } else args.str("query")?.let { store.find(it) }
+        val thread = target ?: return fail(
+            if (id != null) tr("No open thread [$id]", "진행 중인 [$id]이 없어요") else tr("No open thread matches", "해당하는 진행 중 일이 없어요"),
+        )
+        val resolution = args.str("result")?.trim()?.takeIf { it.isNotEmpty() }
+        val closed = store.resolve(thread.id, resolution) ?: return fail("no open thread [${thread.id}]")
+        return ok(
+            tr(
+                "OK: closed [${closed.id}] ${closed.text}${resolution?.let { " — $it" }.orEmpty()}.",
+                "OK: 진행 중 [${closed.id}] ${closed.text}${resolution?.let { " — $it" }.orEmpty()} 닫았어요.",
+            ),
+        )
+    }
+
     private fun JsonObject.long(key: String): Long? = when (val v = this[key]) {
         null, is JsonNull -> null
         is JsonPrimitive -> v.longOrNull ?: v.content.trim().trim('[', ']').toLongOrNull() ?: throw IllegalArgumentException("$key must be an integer")
@@ -216,6 +272,33 @@ internal class MemoryModule(
                 "forget",
                 "Delete a saved memory by its number, when the user asks you to forget it or says it is wrong.",
                 schema(required = listOf("id"), props = mapOf("id" to prop("integer", "The memory number [n]."))),
+            ),
+            ToolSpec(
+                "track_thread",
+                "Keep a job that ends later: something submitted with a deadline, a mail or application waiting for an " +
+                    "answer, an order on its way, a booking, a refund. One short sentence. It is brought up first in the " +
+                    "next chat or call, so the user does not have to remember it.",
+                schema(
+                    required = listOf("text"),
+                    props = mapOf(
+                        "text" to prop("string", "One short sentence ${AgentPrompt.IN_USER_LANGUAGE}, e.g. \"PwC 지원서 답변 기다리는 중\"."),
+                        "kind" to enumProp("What it is waiting on.", listOf("deadline", "reply", "delivery", "payment", "booking", "other")),
+                        "due" to prop("string", "When it is due or expected, e.g. \"2026-12-20\" (optional)."),
+                    ),
+                ),
+            ),
+            ToolSpec(
+                "resolve_thread",
+                "Close a tracked job once it ended (the reply came, the parcel arrived, the form was submitted, the " +
+                    "booking was used). Give its [number], or words from its sentence.",
+                schema(
+                    required = emptyList(),
+                    props = mapOf(
+                        "id" to prop("integer", "The thread's number [n] (optional)."),
+                        "query" to prop("string", "Words from the thread instead of its number (optional)."),
+                        "result" to prop("string", "How it ended, in a few words (optional)."),
+                    ),
+                ),
             ),
             ToolSpec(
                 "recall",

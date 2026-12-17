@@ -29,6 +29,7 @@ internal enum class Screen(val tab: MainTab?) {
     CONNECTORS(null),
     DIGEST(null),
     ROUTINES(null),
+    SCHEDULES(null),
     NUDGES(null),
 }
 

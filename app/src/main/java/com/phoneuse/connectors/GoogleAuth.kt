@@ -19,20 +19,24 @@ object GoogleOAuth {
         "https://www.googleapis.com/auth/gmail.readonly",
         "https://www.googleapis.com/auth/gmail.compose",
         "https://www.googleapis.com/auth/drive.readonly",
+        // v0.0.74: the calendar, read and written through the API instead of by opening the Calendar app.
+        "https://www.googleapis.com/auth/calendar.events",
     )
 
     /** Shown on the connectors screen next to the client ID field. */
     val GUIDE: String get() = tr(
-        "1. In the Google Cloud console (console.cloud.google.com), create a project and turn on the Gmail API and the Google Drive API.\n" +
+        "1. In the Google Cloud console (console.cloud.google.com), create a project and turn on the Gmail API, the Google Calendar API and the Google Drive API.\n" +
             "2. Set up the OAuth consent screen as External in testing mode and add your Google account as a test user.\n" +
             "3. Under Credentials › Create OAuth client ID, choose the type Desktop app.\n" +
             "4. Paste the client ID and client secret below and tap [Connect Google].\n" +
-            "The values are stored encrypted on this phone only. Sending mail always asks you first, even when connected.",
-        "1. Google Cloud 콘솔(console.cloud.google.com)에서 프로젝트를 만들고 Gmail API와 Google Drive API를 켜요.\n" +
+            "The values are stored encrypted on this phone only. Sending mail always asks you first, even when connected. " +
+            "A connection made before v0.0.74 has no calendar permission: reconnect once to use the calendar tools.",
+        "1. Google Cloud 콘솔(console.cloud.google.com)에서 프로젝트를 만들고 Gmail API·Google Calendar API·Google Drive API를 켜요.\n" +
             "2. ‘OAuth 동의 화면’을 외부·테스트 모드로 만들고 내 Google 계정을 테스트 사용자로 넣어요.\n" +
             "3. ‘사용자 인증 정보 › OAuth 클라이언트 ID 만들기’에서 유형을 ‘데스크톱 앱’으로 골라요.\n" +
             "4. 만들어진 클라이언트 ID와 클라이언트 보안 비밀번호를 아래에 붙여 넣고 [Google로 연결]을 눌러요.\n" +
-            "값은 이 폰에만 암호화해서 저장해요. 메일 보내기는 연결해도 항상 확인받아요.",
+            "값은 이 폰에만 암호화해서 저장해요. 메일 보내기는 연결해도 항상 확인받아요. " +
+            "v0.0.74 전에 연결했다면 캘린더 권한이 없으니 한 번 다시 연결해 주세요.",
     )
 
     fun authorizeUrl(clientId: String, redirectUri: String, challenge: String, state: String): String =

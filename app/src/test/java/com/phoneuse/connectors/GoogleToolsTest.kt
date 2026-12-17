@@ -16,6 +16,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -30,7 +31,7 @@ class GoogleToolsTest {
     @Before fun setUp() {
         server = MockWebServer().also { it.start() }
         val base = server.url("/").toString().trimEnd('/')
-        tools = GoogleTools(GoogleApi(OkHttpClient(), token = { "gtok" }, gmailBase = "$base/gmail/v1", driveBase = "$base/drive/v3"))
+        tools = GoogleTools(GoogleApi(OkHttpClient(), token = { "gtok" }, gmailBase = "$base/gmail/v1", driveBase = "$base/drive/v3", calendarBase = "$base/calendar/v3"))
     }
 
     @After fun tearDown() {
@@ -43,11 +44,85 @@ class GoogleToolsTest {
 
     private fun b64url(s: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray())
 
-    @Test fun specsAreTheSixGoogleTools() {
+    @Test fun specsAreTheGoogleTools() {
         assertEquals(
-            listOf("gmail_search", "gmail_read", "gmail_draft", "gmail_send", "drive_search", "drive_read_text"),
+            listOf(
+                "gmail_search", "gmail_read", "gmail_draft", "gmail_send", "drive_search", "drive_read_text",
+                // v0.0.74: the calendar, through the API.
+                "gcal_list", "gcal_create", "gcal_update",
+            ),
             tools.specs.map { it.name },
         )
+    }
+
+    @Test fun gcalListReadsThePrimaryCalendarInTimeOrder() = runBlocking {
+        server.enqueue(
+            json(
+                """{"items":[
+                  {"id":"e1","summary":"팀 회의","start":{"dateTime":"2026-12-18T09:00:00+09:00"},"end":{"dateTime":"2026-12-18T10:00:00+09:00"},"location":"310관"},
+                  {"id":"e2","summary":"종강","start":{"date":"2026-12-20"},"end":{"date":"2026-12-21"}}]}""",
+            ),
+        )
+        val out = tools.call("gcal_list", args("from" to "2026-12-18", "to" to "2026-12-21"), gate)
+        assertTrue(out.output, out.output.contains("e1"))
+        assertTrue(out.output.contains("팀 회의"))
+        assertTrue(out.output.contains("310관"))
+        assertTrue(out.output.contains("e2"))
+        val req = server.takeRequest().requestUrl!!
+        assertEquals("/calendar/v3/calendars/primary/events", req.encodedPath)
+        assertEquals("true", req.queryParameter("singleEvents"))
+        assertEquals("startTime", req.queryParameter("orderBy"))
+        assertNotNull(req.queryParameter("timeMin"))
+        assertNotNull(req.queryParameter("timeMax"))
+    }
+
+    @Test fun gcalCreatePostsTheEventAndReportsIt() = runBlocking {
+        server.enqueue(
+            json(
+                """{"id":"new1","summary":"치과","start":{"dateTime":"2026-12-19T15:00:00+09:00"},"end":{"dateTime":"2026-12-19T16:00:00+09:00"}}""",
+            ),
+        )
+        val out = tools.call("gcal_create", args("summary" to "치과", "start" to "2026-12-19 15:00"), gate)
+        assertTrue(out.output, out.output.startsWith("OK"))
+        assertTrue(out.output.contains("new1"))
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/calendar/v3/calendars/primary/events", req.requestUrl!!.encodedPath)
+        val body = req.body.readUtf8()
+        assertTrue(body, body.contains("\"summary\":\"치과\""))
+        // No end given: one hour later, in Seoul time.
+        assertTrue(body, body.contains("2026-12-19T16:00:00+09:00"))
+    }
+
+    @Test fun gcalCreateWholeDayUsesDatesAndTheNextDayAsEnd() = runBlocking {
+        server.enqueue(
+            json("""{"id":"new2","summary":"생일","start":{"date":"2026-12-20"},"end":{"date":"2026-12-21"}}"""),
+        )
+        val out = tools.call("gcal_create", args("summary" to "생일", "start" to "2026-12-20"), gate)
+        assertTrue(out.output, out.output.startsWith("OK"))
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body, body.contains("\"start\":{\"date\":\"2026-12-20\""))
+        assertTrue(body, body.contains("\"end\":{\"date\":\"2026-12-21\""))
+    }
+
+    @Test fun gcalUpdatePatchesOnlyWhatWasGiven() = runBlocking {
+        server.enqueue(
+            json("""{"id":"e1","summary":"팀 회의(변경)","start":{"dateTime":"2026-12-18T09:00:00+09:00"},"end":{"dateTime":"2026-12-18T10:00:00+09:00"}}"""),
+        )
+        val out = tools.call("gcal_update", args("id" to "e1", "summary" to "팀 회의(변경)"), gate)
+        assertTrue(out.output, out.output.startsWith("OK"))
+        val req = server.takeRequest()
+        assertEquals("PATCH", req.method)
+        assertEquals("/calendar/v3/calendars/primary/events/e1", req.requestUrl!!.encodedPath)
+        val body = req.body.readUtf8()
+        assertTrue(body, body.contains("팀 회의(변경)"))
+        assertFalse(body, body.contains("start"))
+    }
+
+    @Test fun aBadDateIsRefusedWithoutACall() = runBlocking {
+        val out = tools.call("gcal_create", args("summary" to "치과", "start" to "내일 오후 3시"), gate)
+        assertTrue(out.output, out.output.startsWith("ERROR"))
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun gmailSearchListsThenReadsMetadata() = runBlocking {
@@ -196,7 +271,8 @@ class GoogleToolsTest {
         assertEquals("st", url.queryParameter("state"))
         assertEquals("offline", url.queryParameter("access_type"))
         assertEquals(
-            "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose " +
+                "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.events",
             url.queryParameter("scope"),
         )
     }
