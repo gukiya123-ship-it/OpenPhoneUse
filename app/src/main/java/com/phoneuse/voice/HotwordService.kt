@@ -442,7 +442,11 @@ class HotwordService : Service() {
                 callActive = com.phoneuse.voice.CallSession.state.value.active,
                 speaking = com.phoneuse.app.ReadAloud.speaking.value,
             )
-        ) return
+        ) {
+            // Heard and ignored: the listening goes straight on (a fresh session), and nothing is opened.
+            restart(HotwordCadence.FIRST_MS)
+            return
+        }
         val attempt = ++wakeAttempt
         quiet()
         lightUp()
