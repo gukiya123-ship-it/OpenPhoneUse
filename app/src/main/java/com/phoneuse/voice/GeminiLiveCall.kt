@@ -605,7 +605,9 @@ class GeminiLiveCall(
                     EchoGuard.Route.SEND -> frame
                     EchoGuard.Route.MUTE -> {
                         echo.keep(held, frame)
-                        if (silence.size == read) silence else ByteArray(read)
+                        // The whole frame's worth of silence, always: a partial read is padded rather than allocated
+                        // again on every frame of a reply (fifty a second is fifty objects the call does not need).
+                        silence
                     }
                     EchoGuard.Route.INTERRUPT -> frame
                 }
