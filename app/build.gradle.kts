@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 75
-        versionName = "0.0.75"
+        versionCode = 76
+        versionName = "0.0.76"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -130,6 +130,18 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "PERSONAL_UPDATE_URL", "\"$personalUpdate\"")
+        // The PC remote agent's address store (v0.0.76): the private ntfy topic it publishes to, and its Bearer
+        // token. Both are the owner's own, so neither is in this repository: a personal build reads them from
+        // local.properties (never committed), a public build carries "" and the address and token come from
+        // Settings › PC 원격제어.
+        fun personalProp(key: String, env: String): String =
+            (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+                Properties().apply { file.inputStream().use { load(it) } }.getProperty(key)
+            } ?: System.getenv(env)).orEmpty().trim()
+                .replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+        buildConfigField("String", "PC_SYNC_TOPIC", "\"${personalProp("pc.syncTopic", "PC_SYNC_TOPIC")}\"")
+        buildConfigField("String", "PC_TOKEN", "\"${personalProp("pc.token", "PC_TOKEN")}\"")
     }
 }
 

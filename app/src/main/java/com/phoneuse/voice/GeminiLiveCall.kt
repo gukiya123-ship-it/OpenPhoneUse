@@ -10,7 +10,6 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.phoneuse.agent.OwnerProfile
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.LiveDeviceController
 import com.phoneuse.app.Source
@@ -63,8 +62,11 @@ class GeminiLiveCall(
     private val model: String = DEFAULT_MODEL,
     /** The model voice chosen in Settings › 화면과 음성 ([LiveVoices]); Aoede when nothing was chosen. */
     private val voice: String = DEFAULT_VOICE,
-    /** The user's own standing instructions (Settings › 데이지에게 할 말), carried into the call's system line. */
-    private val customRules: String = "",
+    /**
+     * The call's whole system instruction: the chat's own instruction set, its memories and open threads, and how a
+     * spoken answer sounds ([CallBrain]). Composed by the caller, because only it has the settings and the memories.
+     */
+    private val instructions: String = "",
     private val onPhase: (CallPhase) -> Unit,
     private val onHeard: (String) -> Unit,
     private val onSpoken: (String) -> Unit,
@@ -75,6 +77,11 @@ class GeminiLiveCall(
      * what happened, so it can say so in its own voice. Set by [CallSession] to its own agent run.
      */
     private val onToolTask: (suspend (String) -> String)? = null,
+    /**
+     * A turn that was spoken and answered in the call itself (no task was started): the words heard and the words
+     * said, so the conversation in the chat keeps the call (v0.0.76).
+     */
+    private val onTurn: ((heard: String, spoken: String) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -229,7 +236,18 @@ class GeminiLiveCall(
     @Volatile
     private var toolChoseTurn = false
 
-    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, customRules, behavior = !setupPlain)
+    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, instructions, behavior = !setupPlain)
+
+    /**
+     * The conversation the call is in, as the turns before it began (v0.0.76): the chat's own last messages go up the
+     * socket before the first sentence, so "그거 어떻게 됐어" on a call knows what "그거" is. A turn with text but no
+     * model turn is sent as a user turn; the model's own answers are sent as its turns.
+     */
+    fun seed(turns: List<Pair<Boolean, String>>) {
+        if (turns.isEmpty() || closed.get()) return
+        val frame = GeminiLiveProtocol.historyFrame(turns)
+        runCatching { socket?.send(frame.toString()) }
+    }
 
     private fun handle(raw: String) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
@@ -313,24 +331,36 @@ class GeminiLiveCall(
         if (content["turnComplete"] != null) {
             onPhase(CallPhase.LISTENING)
             val said = input.toString().trim()
+            val reply = output.toString().trim()
             input.clear()
+            output.clear()
             // The model's own tool call already ran the task: the transcription router would run it a second time.
             val usedTool = toolChoseTurn
             toolChoseTurn = false
-            if (said.isNotEmpty() && !usedTool) route(said)
+            val routed = said.isNotEmpty() && !usedTool && route(said)
+            // v0.0.76: a turn the live voice answered by itself is still a turn of this conversation. It is written
+            // into the chat (and so into the memory the next run reads) instead of living only in the speaker.
+            if (said.isNotEmpty() && !usedTool && !routed) {
+                runCatching { onTurn?.invoke(said, reply) }
+            }
         }
     }
 
-    /** A finished sentence: an instruction goes to the agent; a question was already answered by the live voice. */
-    private fun route(said: String) {
+    /**
+     * A finished sentence: an instruction goes to the agent, a question was already answered by the live voice.
+     * True when the agent took it — it stores the words and its reply in the conversation itself (v0.0.76), so the
+     * call does not store that turn twice; false means the live voice answered alone and the turn is still only in
+     * the air, which is what [onTurn] is for.
+     */
+    private fun route(said: String): Boolean {
         val way = CallRoute.way(
             said,
             busy = AppGraph.runner.running.value,
             waitingOnCard = AppGraph.runner.chatGate.card.value != null,
         )
-        if (way != CallRoute.Way.AGENT) return
+        if (way != CallRoute.Way.AGENT) return false
         val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
-        runCatching { AppGraph.runner.sendOrSteer(conversation, said, Source.APP) }
+        return runCatching { AppGraph.runner.sendOrSteer(conversation, said, Source.APP) }.getOrDefault(false)
     }
 
     /**
@@ -692,7 +722,7 @@ class GeminiLiveCall(
         fun json(
             model: String,
             voice: String = LiveVoices.DEFAULT,
-            customRules: String = "",
+            instructions: String = "",
             behavior: Boolean = true,
         ): JsonObject = buildJsonObject {
             put(
@@ -743,11 +773,15 @@ class GeminiLiveCall(
                                                     if (behavior) put("behavior", "NON_BLOCKING")
                                                     put(
                                                         "description",
-                                                        "Do something on the user's phone that takes several steps: open an app and go " +
-                                                            "through it, search the web, send or draft a message, set an alarm, change a " +
-                                                            "setting, find a place, fill a form. Use tap_screen, swipe_screen, type_text " +
-                                                            "and press_back instead for one press or one scroll you can already see. " +
-                                                            "Call a tool instead of saying you cannot; do not call one for plain conversation.",
+                                                        "Do something that takes several steps, on this phone or on the user's PC: open " +
+                                                            "an app and go through it, search the web, send or draft a message, set an " +
+                                                            "alarm, change a setting, find a place, fill a form, read or write a calendar, " +
+                                                            "or work on the PC (its screen, click, typing, keys, windows, files, shell, " +
+                                                            "Aside). It runs on the same assistant as the chat, with every tool the chat " +
+                                                            "has, in the conversation this call is in. Use tap_screen, swipe_screen, " +
+                                                            "type_text and press_back instead for one press or one scroll you can already " +
+                                                            "see. Call a tool instead of saying you cannot; do not call one for plain " +
+                                                            "conversation.",
                                                     )
                                                     put(
                                                         "parameters",
@@ -889,7 +923,7 @@ class GeminiLiveCall(
                                 kotlinx.serialization.json.buildJsonArray {
                                     add(
                                         kotlinx.serialization.json.buildJsonObject {
-                                            put("text", systemText(customRules))
+                                            put("text", instructions.ifBlank { CallBrain.instructions("") })
                                         },
                                     )
                                 },
@@ -898,42 +932,6 @@ class GeminiLiveCall(
                     )
                 },
             )
-        }
-
-        /**
-         * The words the live model is given for the whole call (v0.0.71): who Daisy is and what the call can do, the
-         * owner's profile, style, life rules, study/career notes and cross-field know-how ([OwnerProfile]), then the
-         * live-call conduct for non-blocking tools. Fixed text so the context stays stable across turns.
-         */
-        fun systemText(customRules: String = ""): String = buildString {
-            append(
-                "You are 데이지, the user's Korean-speaking personal assistant on their phone. " +
-                    "Answer in Korean in one or two short spoken sentences, warm and plain. " +
-                    "When the user asks you to do something on the phone, say in one short " +
-                    "line that you are doing it; the app carries it out." +
-                    // v0.0.68: the model is looking at the live screen and can press what it sees.
-                    " You are looking at the user's phone screen: a fresh picture of it is sent to " +
-                    "you about once a second, and after every action you take. Read it yourself — what is " +
-                    "on screen, which app, what is written, where the buttons are — instead of asking. " +
-                    "For one press, one scroll, one word or one back you can already see, call tap_screen, " +
-                    "swipe_screen, type_text or press_back with the point on the 0-1000 scale of the " +
-                    "picture (0,0 top-left). For work that needs several steps in an app, call " +
-                    "run_phone_task once with the whole job. While a task is running, steer_task changes " +
-                    "it and stop_task ends it. When he asks where something is or asks to be shown, " +
-                    "call point_screen instead of pressing: he sees your arrow, ring and label over the " +
-                    "app and presses it himself. If the same press does nothing twice, never a third " +
-                    "time in the same place: scroll, find it by name, or take another way. " +
-                    "Any screen is yours to work on, a password, a " +
-                    "PIN or a card number field included: type what the user gave you or what is " +
-                    "saved, press the buttons, and carry on to the end without handing it back.",
-            )
-            // The words the user typed as their own standing rules: the same text the chat sends, so a change made in
-            // one place sounds the same in a call.
-            customRules.trim().takeIf { it.isNotEmpty() }
-                ?.let { append(" The user's own instructions, which come first: ").append(it.take(1200)) }
-            // v0.0.71: the owner's profile, style, life rules, study/career and field know-how ride in the call too.
-            append("\n\n").append(OwnerProfile.PROMPT)
-            append("\n\n").append(OwnerProfile.LIVE_RULES)
         }
 
         /**
@@ -1093,6 +1091,44 @@ class GeminiLiveCall(
                     },
                 )
             }
+
+        /**
+         * The turns the conversation already had, sent once when the call opens (v0.0.76): the same conversation the
+         * chat holds, so a call that starts with "그거 어떻게 됐어" knows what "그거" is. Each pair is the turn's role
+         * (true = the user) and its words; the turn stays open (`turnComplete` false) so the model takes this as
+         * context to continue, not as something to answer.
+         */
+        fun historyFrame(turns: List<Pair<Boolean, String>>): JsonObject = buildJsonObject {
+            put(
+                "clientContent",
+                buildJsonObject {
+                    put(
+                        "turns",
+                        kotlinx.serialization.json.buildJsonArray {
+                            turns.forEach { (user, text) ->
+                                val said = text.trim()
+                                if (said.isEmpty()) return@forEach
+                                add(
+                                    buildJsonObject {
+                                        put("role", if (user) "user" else "model")
+                                        put(
+                                            "parts",
+                                            kotlinx.serialization.json.buildJsonArray {
+                                                add(buildJsonObject { put("text", said.take(HISTORY_TURN_MAX)) })
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    put("turnComplete", false)
+                },
+            )
+        }
+
+        /** How much of one earlier turn goes up with a call: enough for "그거" to have a referent. */
+        const val HISTORY_TURN_MAX = 300
 
         /**
          * A turn the model is given mid-call: one user text part with the turn closed, which is what makes it answer.

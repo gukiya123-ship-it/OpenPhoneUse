@@ -32,15 +32,46 @@ import java.util.Base64
  * touches the phone's screen.
  */
 data class PcRemoteConfig(
-    /** The tunnel address the user typed; empty = find it in the ntfy topic. */
+    /** The address the user typed; empty = find one in the ntfy topic. */
     val url: String = "",
-    /** The agent's Bearer token; empty = [PcRemote.DEFAULT_TOKEN]. */
+    /** The agent's Bearer token; empty = the personal build's own default (see [PcRemote.defaultToken]). */
     val token: String = "",
     /** Look the address up in the ntfy topic when none is typed (and again when the tunnel moved). */
     val autoDiscover: Boolean = true,
+    /**
+     * The ntfy topic the agent publishes its addresses to; empty = the personal build's own (see
+     * [PcRemote.defaultTopic]). A topic typed in Settings wins, so the owner can move the agent to another one.
+     */
+    val topic: String = "",
 ) {
-    /** True when this config can reach a PC at all: an address, or the lookup switched on. */
-    val usable: Boolean get() = url.isNotBlank() || autoDiscover
+    /** True when this config can reach a PC at all: an address, the lookup switched on, or a topic to look in. */
+    val usable: Boolean get() = url.isNotBlank() || autoDiscover || topic.isNotBlank()
+}
+
+/**
+ * The addresses one agent published (v0.0.76): `lan` is the PC's own address on the local network
+ * (`http://192.168.x.x:8765`, no tunnel, about a millisecond away on the same Wi-Fi) and `tunnel` is its
+ * cloudflared address for anywhere else. A message from an older agent carries only the tunnel, so `lan` is empty
+ * then and nothing changes for it.
+ */
+data class PcEndpoints(
+    val lan: String = "",
+    val tunnel: String = "",
+    val host: String = "",
+) {
+    /** The addresses to try, in the order they should be tried: the LAN one first. */
+    val addresses: List<String> get() = listOf(lan, tunnel).filter { it.isNotBlank() }.distinct()
+
+    val empty: Boolean get() = addresses.isEmpty()
+
+    companion object {
+        /** Only a private IPv4 address of the owner's own network is a LAN address; anything else is not tried. */
+        private val LAN = Regex(
+            """^http://(10\.\d{1,3}|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}:\d{2,5}(/.*)?$""",
+        )
+
+        fun isLan(url: String): Boolean = LAN.matches(url.trim().trimEnd('/'))
+    }
 }
 
 /** What `/health` says: the PC's name, the agent version, whether Aside is installed there and the screen size. */
@@ -222,20 +253,50 @@ interface PcRemote {
     suspend fun stop(jobId: String = ""): Result<String>
 
     companion object {
-        /** The topic the agent publishes its tunnel address to (see pc-agent.py: SYNC_TOPIC). */
         const val NTFY_BASE = "https://ntfy.sh"
-        const val SYNC_TOPIC = "picklepc-12d8482474ea5078d2ced3191557ec316d06"
 
-        /** The agent's built-in token (`DEFAULT_TOKEN` in pc-agent.py, and the PWA's default). */
-        const val DEFAULT_TOKEN = "3EvSGuDhlG1AumjiIjE2_O1Jbkao-4oBM0rI9fIewFc"
+        /**
+         * How long an address of the PC's own network is waited for (v0.0.76): it either answers at once or the
+         * phone is on another network, and the tunnel takes over.
+         */
+        const val LAN_CONNECT_MS = 900
+
+        /**
+         * The topic the agent publishes its addresses to (pc-agent.py: SYNC_TOPIC), and the agent's built-in token
+         * (`DEFAULT_TOKEN` there). Neither is in this repository (v0.0.76): both come from local.properties into
+         * BuildConfig, so a personal build knows them and a public build ships with both empty, reading them from
+         * Settings instead.
+         */
+        fun defaultTopic(): String = runCatching { com.phoneuse.BuildConfig.PC_SYNC_TOPIC }.getOrDefault("")
+
+        fun defaultToken(): String = runCatching { com.phoneuse.BuildConfig.PC_TOKEN }.getOrDefault("")
+
+        /** The topic to read: the one typed in Settings, else the personal build's own. */
+        fun topicOf(typed: String = ""): String = typed.trim().ifBlank { defaultTopic() }
 
         /** The address the PWA ignores: cloudflared's API host, never the tunnel. */
         private const val NOT_A_TUNNEL = "https://api.trycloudflare.com"
         private val TUNNEL = Regex("""https://[a-z0-9][a-z0-9-]*\.trycloudflare\.com""")
 
         /** The newest tunnel address in the ntfy topic; a [PcRemoteException] when there is none. */
-        suspend fun discover(token: String = ""): String = withContext(Dispatchers.IO) {
-            val url = "${NTFY_BASE}/${SYNC_TOPIC}/json?poll=1&since=all"
+        suspend fun discover(token: String = "", topic: String = ""): String = discoverAll(token, topic).tunnel
+
+        /**
+         * Both addresses the newest message in the topic carries (v0.0.76): the PC's LAN address and its tunnel,
+         * so a phone on the same Wi-Fi goes straight to the PC and only a phone elsewhere pays for the tunnel. A
+         * message from an agent older than this build has no LAN field: its tunnel is used, as before.
+         */
+        suspend fun discoverAll(token: String = "", topic: String = ""): PcEndpoints = withContext(Dispatchers.IO) {
+            val room = topicOf(topic)
+            if (room.isBlank()) {
+                throw PcRemoteException(
+                    tr(
+                        "No PC address store is set. Enter the topic or the address in Settings › PC remote.",
+                        "PC 주소 저장소(ntfy 토픽)가 없어요. 설정 › PC 원격제어에서 토픽이나 주소를 넣어 주세요.",
+                    ),
+                )
+            }
+            val url = "${NTFY_BASE}/${room}/json?poll=1&since=all"
             val body = try {
                 request(url, token = null, body = null, timeoutMs = 12_000)
             } catch (e: Exception) {
@@ -244,23 +305,8 @@ interface PcRemote {
                     unreachable = true,
                 )
             }
-            var bestTime = -1L
-            var best = ""
-            body.lineSequence().forEach { line ->
-                if (line.isBlank()) return@forEach
-                val event = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@forEach
-                if (event["event"]?.jsonPrimitive?.contentOrNull != "message") return@forEach
-                val message = runCatching { Json.parseToJsonElement(event["message"]?.jsonPrimitive?.contentOrNull.orEmpty()).jsonObject }.getOrNull()
-                    ?: return@forEach
-                val found = message["url"]?.jsonPrimitive?.contentOrNull?.trim()?.trimEnd('/').orEmpty()
-                if (found.isEmpty() || found == NOT_A_TUNNEL) return@forEach
-                val time = event["time"]?.jsonPrimitive?.longOrNull ?: 0L
-                if (time > bestTime) {
-                    bestTime = time
-                    best = found
-                }
-            }
-            if (best.isEmpty() || !TUNNEL.matches(best)) {
+            val best = endpointsFrom(body)
+            if (best.empty) {
                 throw PcRemoteException(
                     tr(
                         "The PC hasn't published its address yet. Check that the PC is on and pc-agent.py is running.",
@@ -272,14 +318,56 @@ interface PcRemote {
         }
 
         /**
+         * The newest message of an ntfy poll as addresses (v0.0.76): `url` is the tunnel and `local_url` the PC's
+         * own address on its network, so a phone beside the PC can go straight to it. A message from an agent older
+         * than this build has no LAN field and reads exactly as before, and the cloudflared API host is never a
+         * tunnel. Kept pure so a test can read the exact payload the agent sends.
+         */
+        internal fun endpointsFrom(body: String): PcEndpoints {
+            var bestTime = -1L
+            var best = PcEndpoints()
+            body.lineSequence().forEach { line ->
+                if (line.isBlank()) return@forEach
+                val event = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return@forEach
+                if (event["event"]?.jsonPrimitive?.contentOrNull != "message") return@forEach
+                val message = runCatching { Json.parseToJsonElement(event["message"]?.jsonPrimitive?.contentOrNull.orEmpty()).jsonObject }.getOrNull()
+                    ?: return@forEach
+                val found = message["url"]?.jsonPrimitive?.contentOrNull?.trim()?.trimEnd('/').orEmpty()
+                // The PC's own address on its network, sent beside the tunnel (pc-agent.py `local_url`).
+                val lan = listOf("local_url", "lan_url", "local")
+                    .firstNotNullOfOrNull { key -> message[key]?.jsonPrimitive?.contentOrNull?.trim()?.trimEnd('/') }
+                    ?.takeIf { PcEndpoints.isLan(it) }
+                    .orEmpty()
+                val tunnel = found.takeIf { it.isNotEmpty() && it != NOT_A_TUNNEL && TUNNEL.matches(it) }.orEmpty()
+                if (tunnel.isEmpty() && lan.isEmpty()) return@forEach
+                val time = event["time"]?.jsonPrimitive?.longOrNull ?: 0L
+                if (time > bestTime) {
+                    bestTime = time
+                    best = PcEndpoints(lan = lan, tunnel = tunnel, host = message["host"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                }
+            }
+            return best
+        }
+
+        /**
          * One HTTP call. A non-2xx answer becomes a [PcRemoteException] carrying the agent's own `error` line; a
          * connection failure is marked [PcRemoteException.unreachable] so the caller can look the tunnel up again.
          */
-        internal fun request(url: String, token: String?, body: String?, timeoutMs: Int = 20_000): String {
+        internal fun request(
+            url: String,
+            token: String?,
+            body: String?,
+            timeoutMs: Int = 20_000,
+            /** How long to wait for the connection itself: short for a LAN address that is not there. */
+            connectMs: Int? = null,
+        ): String {
             var connection: HttpURLConnection? = null
             try {
+                // v0.0.76: a LAN address either answers at once or is not reachable from here (the phone is on
+                // another network), so it never holds a call up for the six seconds a tunnel may need.
+                val connect = connectMs ?: if (PcEndpoints.isLan(url)) LAN_CONNECT_MS else 6_000
                 connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6_000
+                    connectTimeout = connect.coerceIn(200, 60_000)
                     readTimeout = timeoutMs
                     if (token != null) setRequestProperty("Authorization", "Bearer " + com.phoneuse.app.KeyText.key(token))
                     if (body != null) {
@@ -324,54 +412,136 @@ interface PcRemote {
     }
 }
 
-/** [PcRemote] over HTTP: the typed address, or the newest one in the ntfy topic. */
-class HttpPcRemote(private val config: PcRemoteConfig) : PcRemote {
-    @Volatile private var found: String = ""
+/** [PcRemote] over HTTP: a typed address, else the PC's LAN address first and its tunnel after it. */
+class HttpPcRemote(
+    private val config: PcRemoteConfig,
+    /** How the addresses are looked up; a test hands its own. Null: the ntfy topic. */
+    private val lookup: (suspend () -> PcEndpoints)? = null,
+) : PcRemote {
+    @Volatile private var found: PcEndpoints = PcEndpoints()
     @Volatile private var foundAt: Long = 0L
 
-    override val endpoint: String get() = config.url.trim().trimEnd('/').ifBlank { found }
+    /** The address that answered last (the LAN one on the same Wi-Fi), so the next call skips the search. */
+    @Volatile private var active: String = ""
+    @Volatile private var activeAt: Long = 0L
 
-    private fun token(): String = config.token.trim().ifBlank { PcRemote.DEFAULT_TOKEN }
+    /** True when the last call was answered by the PC's own LAN address rather than the tunnel. */
+    val onLan: Boolean get() = active.isNotEmpty() && PcEndpoints.isLan(active)
 
-    /** The address to use now; [fresh] re-reads the ntfy topic even when one was found recently. */
-    private suspend fun base(fresh: Boolean = false): String {
+    override val endpoint: String get() = config.url.trim().trimEnd('/').ifBlank { active.ifBlank { found.tunnel.ifBlank { found.lan } } }
+
+    private fun token(): String = config.token.trim().ifBlank { PcRemote.defaultToken() }
+
+    /**
+     * The addresses to try, in order (v0.0.76). An address the user typed goes first and is never skipped: it is
+     * what they told the app to use. With nothing typed, the PC's own LAN address comes before its tunnel, so the
+     * same Wi-Fi makes every call one round trip on the local network instead of a cloudflared hop, and a phone
+     * anywhere else falls back to the tunnel without the user noticing.
+     *
+     * The topic is read only when it has to be (nothing typed), so a typed address costs no lookup and a call
+     * answered a moment ago costs neither.
+     */
+    private suspend fun addresses(fresh: Boolean = false): List<String> {
         val typed = config.url.trim().trimEnd('/')
-        if (!fresh && typed.isNotEmpty()) return typed
+        val order = ArrayList<String>()
+        if (typed.isNotEmpty()) order += typed
+        if (!fresh) {
+            // The address that answered a moment ago first, whichever it was (LAN or tunnel).
+            active.takeIf { it.isNotEmpty() && System.currentTimeMillis() - activeAt < ACTIVE_MS }?.let { order += it }
+        }
+        if (typed.isEmpty()) {
+            order += (knownAt(fresh) ?: discoverNow()).addresses
+        } else if (order.isEmpty()) {
+            order += discoverNow().addresses
+        }
+        return order.filter { it.isNotBlank() }.distinct()
+    }
+
+    /** The discovery made less than [FOUND_MS] ago, or null when it is missing or stale. */
+    private fun knownAt(fresh: Boolean): PcEndpoints? {
+        if (fresh) return null
         val known = found
-        if (!fresh && known.isNotEmpty() && System.currentTimeMillis() - foundAt < 10 * 60_000L) return known
-        if (!config.autoDiscover) {
-            if (typed.isNotEmpty()) return typed
+        if (known.empty) return null
+        if (System.currentTimeMillis() - foundAt >= FOUND_MS) return null
+        return known
+    }
+
+    /** Reads the published addresses; with the lookup off and no topic named, only a typed address may be used. */
+    private suspend fun discoverNow(): PcEndpoints {
+        val typed = config.url.trim().trimEnd('/')
+        if (!looksUp()) {
+            if (typed.isNotEmpty()) return PcEndpoints()
             throw PcRemoteException(
                 tr("No PC address is set. Enter the tunnel address in Settings › PC remote.", "PC 주소가 없어요. 설정 › PC 원격제어에서 터널 주소를 넣어 주세요."),
             )
         }
-        val discovered = try {
-            PcRemote.discover()
+        val foundNow = try {
+            lookup?.invoke() ?: PcRemote.discoverAll(token(), PcRemote.topicOf(config.topic))
         } catch (e: PcRemoteException) {
             // The topic could not be read: an address the user typed may still work, so it is the last resort.
-            if (typed.isNotEmpty()) return typed
+            if (typed.isNotEmpty()) return PcEndpoints()
             throw e
         }
-        found = discovered
+        found = foundNow
         foundAt = System.currentTimeMillis()
-        return discovered
+        return foundNow
     }
 
     /**
-     * Runs [call] against the current address. An unreachable address with no typed one is one the tunnel may have
-     * left behind: the topic is read once more, and the call retried if the address moved.
+     * Whether the topic may be read at all: 자동 찾기 is on, or the owner named a topic. A topic typed in Settings
+     * is a lookup of its own, because it says where to look.
+     */
+    private fun looksUp(): Boolean = config.autoDiscover || config.topic.trim().isNotEmpty()
+
+    /**
+     * Runs [call] against the first address that answers. A LAN address that does not answer (the phone left the
+     * house, the PC is off, the address changed) costs only [PcRemote.LAN_CONNECT_MS] before the tunnel is tried, so
+     * a call that would have worked through the tunnel is never held up by a stale local address. When nothing
+     * answers at all the topic is read once more, for a tunnel that has moved.
      */
     private suspend fun <T> withPc(call: suspend (String, String) -> T): T {
-        val first = base()
-        try {
-            return call(first, token())
-        } catch (e: PcRemoteException) {
-            // The typed address may be a tunnel that has since moved; with the lookup on, it is read again.
-            if (!e.unreachable || !config.autoDiscover) throw e
-            val moved = base(fresh = true)
-            if (moved == first) throw e
-            return call(moved, token())
+        val tried = addresses()
+        var last: PcRemoteException? = null
+        for (candidate in tried) {
+            try {
+                return answered(candidate, call)
+            } catch (e: PcRemoteException) {
+                if (!e.unreachable) throw e
+                last = e
+            }
         }
+        if (looksUp()) {
+            val moved = try {
+                addresses(fresh = true)
+            } catch (e: PcRemoteException) {
+                if (tried.isNotEmpty()) emptyList() else throw e
+            }
+            for (candidate in moved) {
+                if (candidate in tried) continue
+                try {
+                    return answered(candidate, call)
+                } catch (e: PcRemoteException) {
+                    if (!e.unreachable) throw e
+                    last = e
+                }
+            }
+        }
+        throw last ?: PcRemoteException(
+            tr("No PC address is set. Enter the address in Settings › PC remote.", "PC 주소가 없어요. 설정 › PC 원격제어에서 주소를 넣어 주세요."),
+        )
+    }
+
+    /** One address's answer, remembered as the one to use next time. */
+    private suspend fun <T> answered(candidate: String, call: suspend (String, String) -> T): T {
+        val result = call(candidate, token())
+        active = candidate
+        activeAt = System.currentTimeMillis()
+        return result
+    }
+
+    private companion object {
+        private const val FOUND_MS = 10 * 60_000L
+        private const val ACTIVE_MS = 5 * 60_000L
     }
 
     override suspend fun health(): Result<PcHealth> = withContext(Dispatchers.IO) {

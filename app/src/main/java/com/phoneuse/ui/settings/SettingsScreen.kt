@@ -240,6 +240,8 @@ fun SettingsScreen(
     val pcToken by settings.pcRemoteToken.collectAsState("")
     // On from a fresh install (v0.0.67): the PC tools work before the user finds this screen; off only if he chooses it.
     val pcAuto by settings.pcAutoDiscover.collectAsState(true)
+    // v0.0.76: the ntfy topic the agent publishes to, when the owner moves it off the build's own.
+    val pcTopic by settings.pcRemoteTopic.collectAsState("")
     var pcDialog by remember { mutableStateOf(false) }
     val understand by settings.understandNotifications.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(AssistAction.SUGGEST)
@@ -985,11 +987,13 @@ fun SettingsScreen(
             initialUrl = pcUrl,
             initialToken = pcToken,
             initialAuto = pcAuto,
-            onSave = { url, token, auto ->
+            initialTopic = pcTopic,
+            onSave = { url, token, auto, topic ->
                 scope.launch {
                     settings.setPcRemoteUrl(url)
                     settings.setPcRemoteToken(token)
                     settings.setPcAutoDiscover(auto)
+                    settings.setPcRemoteTopic(topic)
                 }
             },
             onDismiss = { pcDialog = false },
@@ -1290,7 +1294,8 @@ private fun PcRemoteDialog(
     initialUrl: String,
     initialToken: String,
     initialAuto: Boolean,
-    onSave: (url: String, token: String, auto: Boolean) -> Unit,
+    initialTopic: String = "",
+    onSave: (url: String, token: String, auto: Boolean, topic: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val c = pu
@@ -1298,6 +1303,7 @@ private fun PcRemoteDialog(
     var url by rememberSaveable { mutableStateOf(initialUrl) }
     var token by rememberSaveable { mutableStateOf(initialToken) }
     var auto by rememberSaveable { mutableStateOf(initialAuto) }
+    var topic by rememberSaveable { mutableStateOf(initialTopic) }
     var shown by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -1308,7 +1314,7 @@ private fun PcRemoteDialog(
         busy = true
         status = null
         scope.launch {
-            val config = PcRemoteConfig(url = url.trim(), token = token.trim(), autoDiscover = auto)
+            val config = PcRemoteConfig(url = url.trim(), token = token.trim(), autoDiscover = auto, topic = topic.trim())
             val remote = HttpPcRemote(config)
             val result = remote.health()
             statusOk = result.isSuccess
@@ -1316,7 +1322,9 @@ private fun PcRemoteDialog(
                 onSuccess = { h ->
                     // The address that answered, not one saved into the field: a saved address would win over the
                     // lookup and stop following the tunnel when it moves.
-                    val at = remote.endpoint.removePrefix("https://")
+                    // v0.0.76: whether this call went over the PC's own network (same Wi-Fi) or the tunnel.
+                    val at = remote.endpoint.removePrefix("https://") +
+                        if (remote.onLan) tr(" (same Wi-Fi)", " (같은 와이파이)") else ""
                     tr("Connected", "연결됨") + " · " + at + " · " + h.summary()
                 },
                 onFailure = { e -> tr("Couldn't connect", "연결하지 못했어요") + " · " + (e.message ?: e.toString()) },
@@ -1352,6 +1360,15 @@ private fun PcRemoteDialog(
                     48.dp,
                     singleLine = true,
                     label = tr("PC address", "PC 주소"),
+                )
+                Text(tr("Topic", "토픽"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.textSub)
+                DialogField(
+                    topic,
+                    { topic = it.take(120) },
+                    tr("Empty = this build's own topic", "비우면 이 빌드의 기본 토픽"),
+                    48.dp,
+                    singleLine = true,
+                    label = tr("ntfy topic", "ntfy 토픽"),
                 )
                 Text(tr("Token", "토큰"), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.textSub)
                 DialogField(
@@ -1400,7 +1417,7 @@ private fun PcRemoteDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(url.trim().trimEnd('/'), cleanKey(token), auto)
+                onSave(url.trim().trimEnd('/'), cleanKey(token), auto, topic.trim())
                 onDismiss()
             }) { Text(tr("Save", "저장"), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
         },

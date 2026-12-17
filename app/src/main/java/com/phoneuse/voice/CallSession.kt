@@ -442,11 +442,15 @@ object CallSession {
         val ended = CompletableDeferred<Unit>()
         // The server's own words for the failure, so a quota error can be told from a refused key.
         val lastError = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        // v0.0.76: the call is the chat's own brain. Its instruction set is the one a typed message is sent with
+        // ([AgentPrompt.build]) plus this conversation's memories and open jobs, so the same owner, the same rules,
+        // the same tools and the same memory answer either way ([CallBrain]).
+        val instructions = callInstructions()
         val call = GeminiLiveCall(
             context = context,
             apiKey = key,
             voice = runCatching { AppGraph.settings.liveVoice.first() }.getOrDefault(LiveVoices.DEFAULT),
-            customRules = runCatching { AppGraph.settings.customRules.first() }.getOrDefault(""),
+            instructions = instructions,
             onPhase = { phase ->
                 _state.update { it.copy(phase = phase) }
                 if (phase == CallPhase.LISTENING) up.complete(true)
@@ -459,6 +463,9 @@ object CallSession {
                 if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
             },
             onToolTask = { instruction -> runPhoneTask(instruction) },
+            // A turn the live voice answered alone is still a turn of this conversation: it is written into the chat,
+            // so the next run (and the memories it reads) know what was said on the call.
+            onTurn = { heard, spoken -> rememberTurn(heard, spoken) },
         )
         liveCall = call
         call.start()
@@ -475,6 +482,9 @@ object CallSession {
         }
         // The line is up: nothing failed, whatever an earlier key said.
         liveFailure = null
+        // The chat this call continues goes up the socket before the first sentence, so "그거 어떻게 됐어" on a call
+        // knows what "그거" is (v0.0.76).
+        seedHistory(call)
         try {
             // Until the user ends the call (the job is cancelled) or the socket drops after it was up.
             ended.await()
@@ -484,6 +494,107 @@ object CallSession {
         }
         // A call that was up and then hit a quota error may continue on the next key; any other ending is the end.
         return if (lastError.get() != null && LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.ENDED
+    }
+
+    /**
+     * What the live call is told for the whole call (v0.0.76): the chat's own instruction set, from the same settings
+     * a typed message is built from, with this conversation's matching memories and open jobs in front of it — the
+     * same blocks a chat message carries — and how a spoken answer sounds ([CallBrain]).
+     *
+     * Nothing here is a second copy of the assistant's rules: a change made to the chat prompt reaches the call as
+     * it is, and a fact the chat remembers is a fact the call knows.
+     */
+    private suspend fun callInstructions(): String {
+        val settings = AppGraph.settings
+        return try {
+            val personalization = settings.personalization.first()
+            val memoryOn = settings.memoryEnabled.first()
+            val autoRemember = settings.autoRemember.first()
+            val customRules = settings.customRules.first()
+            // Settings › PC 원격제어: the PC guidance and the PC tools it describes are part of the same instruction
+            // set, so a call can drive that PC exactly as a chat can.
+            val pc = runCatching {
+                com.phoneuse.pc.PcRemoteConfig(
+                    url = settings.pcRemoteUrl.first(),
+                    token = settings.pcRemoteToken.first(),
+                    autoDiscover = settings.pcAutoDiscover.first(),
+                    topic = settings.pcRemoteTopic.first(),
+                ).usable
+            }.getOrDefault(false)
+            val chat = com.phoneuse.agent.AgentPrompt.build(
+                personalization,
+                memoryOn,
+                autoRemember,
+                settings.webSearch.first(),
+                harness = settings.harnessOn.first(),
+                screenshots = settings.screenshotMode.first(),
+                customRules = customRules,
+                pc = pc,
+            )
+            // The memories that match the last thing said in this conversation, and the jobs still open: exactly what
+            // the next chat message would be given.
+            val last = conversationNow()?.let { id ->
+                runCatching {
+                    AppGraph.chats.messages(id).first().lastOrNull { it.role == MessageRole.USER }?.text
+                }.getOrNull()
+            }.orEmpty()
+            val chosen = if (memoryOn && last.isNotBlank()) {
+                runCatching { com.phoneuse.memory.MemoryRanker.top(last, AppGraph.memories.candidates(last, 200)) }
+                    .getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val threads = runCatching { AppGraph.threads.open() }.getOrDefault(emptyList())
+            val note = listOfNotNull(
+                com.phoneuse.agent.AgentPrompt.threadNote(threads, memoryOn),
+                com.phoneuse.agent.AgentPrompt.memoryNote(chosen, memoryOn),
+            ).joinToString("\n\n").ifBlank { null }
+            CallBrain.instructions(chat, note, customRules)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A call must still open when a setting or the memory store cannot be read: the chat's plain rules.
+            Log.w(TAG, "call instructions fell back to the plain set", e)
+            CallBrain.instructions("")
+        }
+    }
+
+    /** The turns this conversation already had, sent up the call's socket once it is open. */
+    private suspend fun seedHistory(call: GeminiLiveCall) {
+        val id = conversationNow() ?: return
+        val turns = runCatching {
+            AppGraph.chats.messages(id).first()
+                .filter { it.text.isNotBlank() }
+                .takeLast(CALL_HISTORY_TURNS)
+                .map { (it.role == MessageRole.USER) to it.text }
+        }.getOrDefault(emptyList())
+        if (turns.isNotEmpty()) call.seed(turns)
+    }
+
+    /**
+     * A turn the call answered by itself, written into the chat (v0.0.76): the user's words as a message and what
+     * Daisy said as the reply, in the conversation the call is in — the one the chat shows, or a new one made for
+     * this call, which every later turn of the same call keeps using.
+     */
+    private fun rememberTurn(heard: String, spoken: String) {
+        val said = heard.trim()
+        if (said.isEmpty()) return
+        val s = scope ?: return
+        s.launch {
+            try {
+                val id = conversationNow() ?: callConversation ?: runCatching {
+                    AppGraph.chats.createConversation(com.phoneuse.chat.Attachment.title(said, emptyList(), 30))
+                }.getOrNull()?.also { callConversation = it } ?: return@launch
+                AppGraph.chats.addMessage(id, MessageRole.USER, said)
+                spoken.trim().takeIf { it.isNotEmpty() }?.let { reply ->
+                    AppGraph.chats.addMessage(id, MessageRole.ASSISTANT, reply)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "storing a call turn failed", e)
+            }
+        }
     }
 
     /**
@@ -834,6 +945,8 @@ object CallSession {
     }
 
     /** How often the streamed text is read for the next sentence: short, so a sentence is spoken as it completes. */
+    private const val TAG = "CallSession"
+
     private const val STREAM_POLL_MS = 20L
 
     /** How often a brand-new conversation's id is looked for: at the front of its first reply, so not a tenth second. */
@@ -856,6 +969,13 @@ object CallSession {
 
     /** How often that late result looks for the run to land: a fifth of a second is not worth more. */
     private const val LATE_RESULT_POLL_MS = 200L
+
+    /** How many turns of the conversation a call is given at its start, and how much of each (v0.0.76). */
+    private const val CALL_HISTORY_TURNS = 8
+
+    /** The conversation a call made for itself, when the chat was showing none: every turn of the call stays in it. */
+    @Volatile
+    private var callConversation: Long? = null
 
     private val NUMBER_WORDS = listOf("1", "2", "3", "4", "5")
 

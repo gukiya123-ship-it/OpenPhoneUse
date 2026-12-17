@@ -209,11 +209,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         }
         // The system's pairing window: read the code off it and pair by ourselves (Settings › 무선 디버깅 연결).
         com.phoneuse.virtual.PairingWatch.onEvent(this, e)
-        // Which app the user is looking at, for the floating sheet's one-tap chips (no read, no model call).
-        com.phoneuse.overlay.ForegroundApp.onEvent(e)
-        // The screen magnifier: when another app comes to the front, read it once (debounced, never during a run) so
-        // the sheet can offer the three actions the screen itself supports.
-        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) scheduleScreenChips(e.packageName?.toString())
+        // The one-tap chips of the order sheet are gone (v0.0.76), so nothing is read when an app comes to the front
+        // any more: the app switch itself costs no screen read.
         // A routine the user is demonstrating right now: keep the buttons they tap and the screens that open.
         if (RoutineRecorderHub.recording) recordRoutineStep(e, type)
         // The user's own touch while a task works: hold it there for a moment, then let it go on by itself from the
@@ -221,29 +218,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay?.onUserInteraction(e.packageName?.toString(), type)
         // IdleWaiter keeps only the event types that mean the app's screen changed.
         idleWaiter.onEvent(e.packageName, type, e.windowId, e.className)
-    }
-
-    /** The magnifier's read waiting to run, and when the last one was taken (a burst of events is one read). */
-    private var chipJob: kotlinx.coroutines.Job? = null
-    private var chipReadAt = 0L
-
-    /**
-     * Reads the app that just came to the front and publishes its three action chips. Debounced (an app switch sends
-     * several events), skipped while a run owns the screen, and never more often than [CHIP_GAP_MS].
-     */
-    private fun scheduleScreenChips(pkg: String?) {
-        if (pkg.isNullOrBlank() || pkg == com.phoneuse.AppId.PACKAGE) return
-        chipJob?.cancel()
-        chipJob = scope.launch {
-            delay(CHIP_DEBOUNCE_MS)
-            if (overlay == null || com.phoneuse.app.AppGraph.runner.running.value) return@launch
-            val now = System.currentTimeMillis()
-            if (now - chipReadAt < CHIP_GAP_MS) return@launch
-            chipReadAt = now
-            val screen = runCatching { com.phoneuse.screen.TreeCompressor.compress(controller.snapshot()) }.getOrNull()
-                ?: return@launch
-            if (screen.packageName == pkg) com.phoneuse.overlay.ScreenChips.publish(screen)
-        }
     }
 
     /** Hands one event to the routine recording in progress (see [RoutineRecorderHub]). */
@@ -582,8 +556,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         /** The two volume keys must go down this close together to count as one press. */
         private const val CHORD_MS = 220L
         /** A magnifier read waits for the window events of one app switch to settle, and two never come closer. */
-        const val CHIP_DEBOUNCE_MS = 450L
-        const val CHIP_GAP_MS = 2_000L
 
         const val ACTION_DUMP = "com.phoneuse.DEBUG_DUMP"
         const val ACTION_TAP = "com.phoneuse.DEBUG_TAP"

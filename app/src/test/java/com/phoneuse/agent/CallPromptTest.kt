@@ -10,18 +10,25 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * The call's short prompt: under a kilobyte, no tools, and the clock in it — it is the whole reason a spoken question
- * is answered in a second rather than after a 27 KB instruction set.
+ * The call's short prompt: a few kilobytes at most, no tools, and the clock in it — it is the whole reason a spoken
+ * question is answered in a second rather than after a 27 KB instruction set.
+ *
+ * v0.0.76: the light lane knows the owner (profile and voice) and the memories that match the sentence, because
+ * "통화랑 채팅이 다른 애 같다" was the owner's complaint. It is still a fraction of the agent's own prompt.
  */
 class CallPromptTest {
     private fun message(id: Long, role: MessageRole, text: String) =
         ChatMessage(id, 1L, role, text, emptyList(), System.currentTimeMillis())
 
     @Test
-    fun `the call prompt stays under a kilobyte`() {
+    fun `the call prompt stays short`() {
         val text = CallPrompt.instructions()
-        // UTF-8 bytes: Korean is three bytes a character, and the size is what the request waits on.
-        assertTrue("${text.toByteArray().size} bytes", text.toByteArray().size < 1024)
+        // UTF-8 bytes: Korean is three bytes a character, and the size is what the request waits on. The agent's own
+        // instruction set is about 27 KB, so this is still the fast lane (v0.0.76 raised it from 1 KB).
+        assertTrue("${text.toByteArray().size} bytes", text.toByteArray().size < 4_096)
+        // The owner is not a stranger here: who he is and how he writes ride along.
+        assertTrue(text.contains("김민국"))
+        assertTrue(text.contains("Conclusion first"))
         // No tool language: a call turn that needs a tool never gets here (CallRoute).
         listOf("open_app", "finish(", "tool", "JSON").forEach { word ->
             assertTrue(word, !text.contains(word))

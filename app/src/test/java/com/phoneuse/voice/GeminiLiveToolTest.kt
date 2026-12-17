@@ -14,7 +14,8 @@ import org.junit.Test
 class GeminiLiveToolTest {
 
     @Test fun theSetupDeclaresThePhoneTaskAndTheChosenVoice() {
-        val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", "항상 반말로 짧게")
+        // v0.0.76: the call's instruction is the chat's own, with the owner's standing rules inside it ([CallBrain]).
+        val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", liveInstructions("항상 반말로 짧게"))
         val frame = setup["setup"]!!.jsonObject
         assertEquals("models/gemini-4-live", frame["model"]!!.jsonPrimitive.content)
         // The voice is the one chosen in settings, not a fixed name.
@@ -64,7 +65,7 @@ class GeminiLiveToolTest {
         // Never any Pickle-internal rules or raw secrets.
         assertTrue(!system.contains("Pickle") && !system.contains("SOUL.md"))
         // The behavior field can be left out for a model that refuses it (v0.0.71 retry path).
-        val plain = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", "", behavior = false)
+        val plain = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", liveInstructions(""), behavior = false)
         val plainDecl = plain["setup"]!!.jsonObject["tools"]!!.jsonArray[0].jsonObject["functionDeclarations"]!!.jsonArray[0].jsonObject
         assertTrue(!plainDecl.containsKey("behavior"))
         // Transcriptions stay at the top of setup (the v0.0.52 fix).
@@ -184,7 +185,8 @@ class GeminiLiveToolTest {
 
     @Test fun theLiveSystemTextCarriesTheOwnersWholeProfileAndFieldKnowHow() {
         // v0.0.71: the call prompt is the same single source the agent uses ([com.phoneuse.agent.OwnerProfile]).
-        val text = GeminiLiveCall.GeminiLiveSetup.systemText("항상 반말로 짧게")
+        // v0.0.76: and the call's whole instruction is now composed by [CallBrain] from the chat's own prompt.
+        val text = liveInstructions("항상 반말로 짧게")
         val owner = com.phoneuse.agent.OwnerProfile.PROMPT
         assertTrue(text.contains(owner))
         assertTrue(text.contains(com.phoneuse.agent.OwnerProfile.LIVE_RULES))
@@ -208,6 +210,18 @@ class GeminiLiveToolTest {
         assertTrue(!text.contains("Pickle") && !text.contains("SOUL"))
         assertTrue(!text.contains("OPENLUX_KEY") && !text.contains("apiKey"))
     }
+
+    /** The instruction a call is opened with, built the way CallSession builds it: the chat's own text plus the rules. */
+    private fun liveInstructions(customRules: String): String = CallBrain.instructions(
+        com.phoneuse.agent.AgentPrompt.build(
+            com.phoneuse.agent.Personalization(),
+            memoryOn = true,
+            autoRemember = true,
+            webSearch = true,
+        ),
+        contextNote = null,
+        customRules = customRules,
+    )
 
     @Test fun theVoiceListIsTheApisOwnNames() {
         assertEquals(listOf("Aoede", "Kore", "Zephyr", "Leda", "Puck", "Charon", "Fenrir", "Orus"), LiveVoices.all.map { it.name })

@@ -735,7 +735,18 @@ class AgentRunner(
             rawStream = ""
             _streamingText.value = ""
             val turn = client.next(
-                instructions = CallPrompt.instructions(threads = runCatching { AppGraph.threads.open(CALL_THREADS) }.getOrDefault(emptyList())),
+                instructions = CallPrompt.instructions(
+                    threads = runCatching { AppGraph.threads.open(CALL_THREADS) }.getOrDefault(emptyList()),
+                    // v0.0.76: what the chat remembers about this sentence, so the call's light turn is not a
+                    // stranger to it (the same ranking a typed message gets, asked for this one sentence).
+                    memories = if (settings.memoryEnabled.first()) {
+                        runCatching {
+                            com.phoneuse.memory.MemoryRanker.top(said, memories.candidates(said), n = 6)
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    },
+                ),
                 input = CallPrompt.turns(earlier, CALL_TURNS) + InputItem.UserText(said),
                 tools = emptyList(),
                 onTextDelta = { delta ->
@@ -978,6 +989,8 @@ class AgentRunner(
                 url = settings.pcRemoteUrl.first(),
                 token = settings.pcRemoteToken.first(),
                 autoDiscover = settings.pcAutoDiscover.first(),
+                // v0.0.76: the address store, so the PC's LAN address is found on the same Wi-Fi.
+                topic = settings.pcRemoteTopic.first(),
             )
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),

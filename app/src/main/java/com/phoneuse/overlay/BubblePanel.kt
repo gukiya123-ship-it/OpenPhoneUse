@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -87,8 +86,9 @@ import kotlinx.coroutines.launch
  * With [autoSend] the sheet is opened by holding a button: it listens straight away and sends what was said by
  * itself when the words end, so one hold carries the whole order.
  *
- * Above the field sit the [OneTapChips] for [foreground], the app that was in front when the sheet opened: one tap
- * sends that chip's whole request, so the usual things asked of a chat, shop or map app take no typing at all.
+ * Nothing sits above the field (v0.0.76): the one-tap chips that used to be there are gone — the owner asked for the
+ * shortcut menu over the command line to disappear ("채팅 명령 위에 단축메뉴들 다 없애줘"), and the field is what
+ * an order is written or said into.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -107,8 +107,6 @@ internal fun BubbleSheet(
     voiceSignal: Int = 0,
     /** Held rather than tapped: send what is said as soon as the words end, without a tap on the send button. */
     autoSend: Boolean = false,
-    /** The package of the app that was in front before the sheet opened (null: a home screen or unknown). */
-    foreground: String? = null,
 ) {
     val c = pu
     val runner = AppGraph.runner
@@ -117,6 +115,10 @@ internal fun BubbleSheet(
     val steps by runner.liveSteps.collectAsState()
     var draft by remember { mutableStateOf(TextFieldValue("")) }
     val text = draft.text
+    // v0.0.76: bumped whenever a send emptied the field, so the text field itself is a new node. The keyboard can
+    // still hold half a Korean syllable when 보내기 is pressed; a rebuilt field has nothing to put the sent words
+    // back into (the owner: "아직도 추가입력할때 안사라져" — the chat's own field already worked this way).
+    var fieldEpoch by remember { mutableStateOf(0) }
     // A refusal belongs to the words that were refused: new words (typed or spoken) clear it.
     var refused by remember(text) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -149,26 +151,14 @@ internal fun BubbleSheet(
         keyboard?.show()
     }
 
-    // The chips for the app behind the sheet: fixed locally, in no time, and only while nothing is being typed.
-    val hasLastTask = runner.currentTask.collectAsState().value.isNotBlank()
-    // The screen magnifier: the three actions the screen in front actually supports, from its own labels. It is a
-    // reading the service took when the app came forward, so the sheet opens with them and nothing is read behind
-    // its own window.
-    val magnifier by ScreenChips.latest.collectAsState()
-    val guided = remember(foreground, magnifier) { ScreenChips.fresh(foreground, magnifier) }
-    val chips = remember(foreground, hasLastTask, guided) {
-        guided?.chips?.takeIf { it.isNotEmpty() }
-            ?: if (foreground == null) OneTapChips.generic(hasLastTask) else OneTapChips.forPackage(foreground)
-    }
-    // The modes are one row of their own: a mode is a chain of steps run in one task, not a question about the screen.
-    val modes = remember { OneTapChips.modes() }
-
     /**
      * The run took the words (v0.0.68): the field empties and the sheet puts itself away, with the keyboard. Sending
      * while a task was already running used to leave the sheet, the typed words and the keyboard on top of the app.
      */
     fun went() {
         draft = TextFieldValue("")
+        // The field is rebuilt rather than cleared in place: the IME's half-typed syllable has nothing left to land on.
+        fieldEpoch++
         focusManager.clearFocus()
         keyboard?.hide()
         onClose()
@@ -362,29 +352,6 @@ internal fun BubbleSheet(
                 },
             )
 
-            // What people ask of this kind of app, one tap each: the whole request goes, not just the words.
-            if (chips.isNotEmpty() && text.isEmpty()) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (chip in chips) {
-                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt); if (!refused) went() })
-                    }
-                }
-            }
-            // 공부 · 외출 · 취침: one request that carries the whole chain, run in this one task.
-            if (modes.isNotEmpty() && text.isEmpty()) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (chip in modes) {
-                        ActionChip(chip.label, onClick = { refused = !onSend(chip.prompt); if (!refused) went() })
-                    }
-                }
-            }
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier
@@ -410,20 +377,22 @@ internal fun BubbleSheet(
                                     color = c.textSub, fontSize = 15.sp, maxLines = 1,
                                 )
                             }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focus)
-                                    .semantics { contentDescription = tr("Order", "지시") },
-                                textStyle = TextStyle(color = c.text, fontSize = 15.sp),
-                                cursorBrush = SolidColor(c.accent),
-                                // A TextFieldValue, not a plain string: the open Korean syllable keeps its composition.
-                                maxLines = 4,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = { send() }),
-                            )
+                            key(fieldEpoch) {
+                                BasicTextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focus)
+                                        .semantics { contentDescription = tr("Order", "지시") },
+                                    textStyle = TextStyle(color = c.text, fontSize = 15.sp),
+                                    cursorBrush = SolidColor(c.accent),
+                                    // A TextFieldValue, not a plain string: the open Korean syllable keeps its composition.
+                                    maxLines = 4,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = { send() }),
+                                )
+                            }
                         }
                         // Inside the field, at the end of the words: one tap wipes everything typed or spoken and the
                         // keyboard stays up for the next take. Always drawn (faint when there is nothing to clear),
@@ -546,23 +515,6 @@ private fun ClosePill(onClick: () -> Unit) {
         Icon(PuIcons.Close, contentDescription = null, tint = c.text, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
         Text(tr("Close", "닫기"), color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
-}
-
-/** A one-tap action chip over the order field: its whole request goes when it is tapped. */
-@Composable
-private fun ActionChip(label: String, onClick: () -> Unit) {
-    val c = pu
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(c.chip)
-            .border(1.dp, c.line, RoundedCornerShape(16.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

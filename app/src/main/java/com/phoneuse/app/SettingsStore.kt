@@ -517,6 +517,13 @@ class SettingsStore internal constructor(
      */
     val pcAutoDiscover: Flow<Boolean> = store.data.map { it[PC_AUTO_DISCOVER] ?: true }
 
+    /**
+     * Settings "PC 원격제어": the ntfy topic the agent publishes its addresses to (v0.0.76). Empty = the personal
+     * build's own topic (BuildConfig, only in a build made here); a topic typed here is used instead, so the agent
+     * can be moved to another one without a new APK.
+     */
+    val pcRemoteTopic: Flow<String> = store.data.map { prefs -> prefs[PC_REMOTE_TOPIC]?.trim().orEmpty() }
+
     suspend fun setPcRemoteUrl(v: String) {
         val url = v.trim().take(300)
         store.edit { prefs -> if (url.isEmpty()) prefs.remove(PC_REMOTE_URL) else prefs[PC_REMOTE_URL] = url }
@@ -528,6 +535,11 @@ class SettingsStore internal constructor(
 
     suspend fun setPcAutoDiscover(v: Boolean) {
         store.edit { it[PC_AUTO_DISCOVER] = v }
+    }
+
+    suspend fun setPcRemoteTopic(v: String) {
+        val topic = v.trim().take(120)
+        store.edit { prefs -> if (topic.isEmpty()) prefs.remove(PC_REMOTE_TOPIC) else prefs[PC_REMOTE_TOPIC] = topic }
     }
 
     val notificationsAsked: Flow<Boolean> = store.data.map { it[NOTIF_ASKED] ?: false }
@@ -1019,6 +1031,7 @@ class SettingsStore internal constructor(
         private val SCREEN_CONTENT = stringPreferencesKey("screen_content")
         private val PC_REMOTE_URL = stringPreferencesKey("pc_remote_url")
         private val PC_AUTO_DISCOVER = booleanPreferencesKey("pc_remote_auto_discover")
+        private val PC_REMOTE_TOPIC = stringPreferencesKey("pc_remote_topic")
         /** What the old "모델에 보내는 화면 내용" switch (everything / text only) stored under the same key. */
         private const val LEGACY_SCREEN_ALL = "ALL"
         private const val LEGACY_SCREEN_TEXT_ONLY = "TEXT_ONLY"

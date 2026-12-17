@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -234,6 +235,9 @@ private fun AssistSheet(
     val recent = recentConversation(conversations)
     var chipSelected by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
+    // v0.0.76: the field is rebuilt whenever a send empties it, so the keyboard's open Korean syllable has nothing
+    // to put the sent words back into (the chat and the dock work this way; this sheet is the third input).
+    var fieldEpoch by remember { mutableStateOf(0) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val target = targetConversation(chipSelected, recent)
@@ -241,7 +245,13 @@ private fun AssistSheet(
     var notice by remember { mutableStateOf<String?>(null) }
     val submit = {
         val result = onSend(text, target, false)
-        if (result is SubmitResult.Blocked) notice = result.reason
+        if (result is SubmitResult.Blocked) {
+            notice = result.reason
+        } else {
+            // The words went: the field is emptied and rebuilt, so nothing of them can come back.
+            text = ""
+            fieldEpoch++
+        }
     }
     // "이 화면에서" (null while they load); none = the plain input with the keyboard up.
     var suggestions by remember { mutableStateOf<AssistSuggestions?>(null) }
@@ -353,25 +363,27 @@ private fun AssistSheet(
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (text.isEmpty()) Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
-                        BasicTextField(
-                            value = text,
-                            onValueChange = {
-                                text = it
-                                notice = null
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focus)
-                                .semantics { contentDescription = placeholder },
-                            textStyle = TextStyle(fontFamily = PlexSans, fontSize = 16.sp, lineHeight = 22.sp, color = c.text),
-                            cursorBrush = SolidColor(c.accent),
-                            maxLines = 4,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Send,
-                            ),
-                            keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank()) submit() }),
-                        )
+                        key(fieldEpoch) {
+                            BasicTextField(
+                                value = text,
+                                onValueChange = {
+                                    text = it
+                                    notice = null
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focus)
+                                    .semantics { contentDescription = placeholder },
+                                textStyle = TextStyle(fontFamily = PlexSans, fontSize = 16.sp, lineHeight = 22.sp, color = c.text),
+                                cursorBrush = SolidColor(c.accent),
+                                maxLines = 4,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Send,
+                                ),
+                                keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank()) submit() }),
+                            )
+                        }
                     }
                     MicOrSend(
                         send = text.isNotBlank(),
