@@ -38,6 +38,17 @@ internal object HotwordPolicy {
     /** While another app records — the engine answers ERROR_AUDIO and the mic is looked at again after this. */
     const val AUDIO_MS = 2_500L
 
+    /**
+     * Whether a heard wake phrase may open anything (v0.0.72).
+     *
+     * The phrase is matched anywhere in a whole transcript, and Daisy's own voice carries the name: a reply read
+     * aloud or a call's speaker says "데이지", and the listener woke itself in the middle of a task. While a run is
+     * going, a call is up, or a reply is being read aloud, the phrase is heard but nothing opens — the task keeps the
+     * screen it is working on.
+     */
+    fun wakeAllowed(running: Boolean, callActive: Boolean, speaking: Boolean): Boolean =
+        !running && !callActive && !speaking
+
     fun afterError(
         error: Int,
         engine: VoiceEngine?,

@@ -98,6 +98,8 @@ internal fun BubbleSheet(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
+    /** Starts a live call, or goes back to the one that is up (v0.0.72: the button's own way into a call). */
+    onCall: () -> Unit = {},
     onClose: () -> Unit,
     /** Turns the floating button itself off, from the sheet that belongs to it. */
     onHideButton: () -> Unit,
@@ -305,6 +307,8 @@ internal fun BubbleSheet(
                         BubbleChip(PuIcons.Pause, tr("Pause", "일시정지"), onClick = onPause)
                     }
                     BubbleChip(PuIcons.Close, tr("Stop", "중단"), danger = true, onClick = onStop)
+                    // The call stays one tap away while Daisy works, the way the dock's chip used to be.
+                    BubbleChip(PuIcons.Phone, tr("Call", "통화"), onClick = onCall)
                 }
             }
 

@@ -1677,7 +1677,8 @@ class AgentRunner(
         if (id != null && shouldReturn) {
             val launchedAt = SystemClock.elapsedRealtime()
             guarded("return to chat") {
-                MainActivity.open(PhoneUseAccessibilityService.instance ?: context, id)
+                // The run has finished here, so the chat may come forward even though the slot is still held.
+                MainActivity.open(PhoneUseAccessibilityService.instance ?: context, id, force = true)
                 returned = true
             }
             // Fallback for a launch the system blocked: the chat never resumed after it, so notify.

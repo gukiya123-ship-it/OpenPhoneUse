@@ -13,6 +13,7 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.Source
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.ui.MainActivity
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,6 +77,7 @@ class BubbleAskActivity : ComponentActivity() {
                     onPause = { AppGraph.runner.pause() },
                     onResume = { AppGraph.runner.resume() },
                     onStop = { AppGraph.runner.stop() },
+                    onCall = { startOrShowCall() },
                     onClose = { finish() },
                     onHideButton = ::hideButton,
                     voiceSignal = voice,
@@ -83,6 +85,23 @@ class BubbleAskActivity : ComponentActivity() {
                     foreground = foreground,
                 )
             }
+        }
+    }
+
+    /** The sheet's 통화 chip: a live call brings its own screen back, and without one a call starts here. */
+    private fun startOrShowCall() {
+        if (com.phoneuse.voice.CallSession.state.value.active) {
+            startActivity(
+                android.content.Intent(this, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+            return
+        }
+        if (!com.phoneuse.voice.CallService.launch(this)) {
+            startActivity(
+                android.content.Intent(this, MainActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
         }
     }
 

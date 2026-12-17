@@ -8,9 +8,8 @@ import com.phoneuse.phone.StoredNotification
  * the kinds people re-read twice and answer late.
  *
  * Deciding this costs nothing (no model, no screen): the notification already holds the words, and the patterns are
- * the same ones the digest uses. The peek itself is a small floating card (see
- * [com.phoneuse.overlay.FloatingPeek]) offering "요약" and "답장 초안"; the work starts only when one is tapped, so a
- * busy chat does not spend a model call per message.
+ * the same ones the digest uses. v0.0.72: the floating card it once drew at the top of the screen is gone (the owner
+ * asked for that box to go); the rules here still say which messages the digest should lead with.
  */
 object MessagePeek {
     /** The apps whose messages are conversations: KakaoTalk and the phone's own text apps. */

@@ -49,6 +49,13 @@ interface ChatRunner {
     ): Boolean
     fun steer(text: String): Boolean
 
+    /**
+     * The words steer the run in progress, and when its mailbox has just closed they wait for its slot as that
+     * conversation's next message instead of being refused (v0.0.72: the composer used to keep them). False only when
+     * nothing could take them at all.
+     */
+    fun steerOrSend(conversationId: Long?, text: String): Boolean = steer(text) || send(conversationId, text)
+
     /** The user's urgent task while a run is going: that run is held and comes back after it. False if nothing runs. */
     fun prioritize(text: String): Boolean = false
     fun stop()
@@ -79,6 +86,8 @@ fun AgentRunner.asChatRunner(): ChatRunner {
         override fun send(conversationId: Long?, text: String, fromCard: Boolean, attachments: List<Attachment>) =
             (if (fromCard) Source.CARD else Source.APP).let { source -> runner.send(conversationId, text, source, source.allowed(attachments)) }
         override fun steer(text: String) = runner.steer(text)
+        override fun steerOrSend(conversationId: Long?, text: String) =
+            runner.sendOrSteer(conversationId, text, Source.APP)
         override fun prioritize(text: String) = runner.prioritize(text, runner.activeConversation.value)
         override fun stop() = runner.stop()
         override suspend fun stopAndWait() = runner.stopAndWait()
@@ -307,9 +316,14 @@ class ChatViewModel(
                         if (!isHere(true, target, _current.value, following.value) && target != null) select(target)
                         true
                     } else {
-                        // The run is already finishing (or was just stopped): the text becomes its next message instead
-                        // of being dropped, and the runner starts it the moment the run has ended.
-                        runner.send(target, t).also { next -> if (next && target != null) select(target) }
+                        // The run is already finishing (or was just stopped) and its mailbox is closed: the words wait
+                        // for its slot and go on as that conversation's next message, so they are always taken.
+                        // v0.0.72: this used to be a bare `runner.send(...)`, which is refused while the ending run
+                        // still holds the slot — the composer then kept the words ("추가작업 보내면 입력창에서 내용
+                        // 안 사라져"). [steerOrSend] is the same path the floating sheet's field takes.
+                        runner.steerOrSend(target, t).also { next ->
+                            if (next && target != null && !isHere(true, target, _current.value, following.value)) select(target)
+                        }
                     }
                 }
             }

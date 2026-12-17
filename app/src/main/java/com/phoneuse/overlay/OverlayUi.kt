@@ -214,6 +214,9 @@ fun DockContent(
         )
         return
     }
+    // v0.0.72: with nothing to answer, the dock draws nothing at all — no working card, no one-line bar, no field.
+    // The app under the run keeps its screen, and the run's controls are on the floating button (see [DockVisibility]).
+    if (!DockVisibility.shows(state)) return
 
     var wantKeyboard by remember { mutableStateOf(false) }
     var sendRefused by remember(draft.text) { mutableStateOf(false) }

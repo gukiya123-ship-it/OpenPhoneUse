@@ -55,6 +55,28 @@ class BubbleMenuLogicTest {
         assertEquals(600 + 300, box.bottom)
     }
 
+    @Test fun theRunAddsItsOwnRowsWhileItWorks() {
+        // v0.0.72: pause/resume and stop live on the button while a task runs — the dock no longer covers the screen.
+        assertEquals(
+            listOf(BubbleMenuLogic.Row.ORDER, BubbleMenuLogic.Row.CALL),
+            BubbleMenuLogic.rows(running = false),
+        )
+        assertEquals(
+            listOf(BubbleMenuLogic.Row.ORDER, BubbleMenuLogic.Row.PAUSE, BubbleMenuLogic.Row.STOP, BubbleMenuLogic.Row.CALL),
+            BubbleMenuLogic.rows(running = true),
+        )
+    }
+
+    @Test fun theFrameGrowsWithEachRow() {
+        // The placement clamps against the frame's height, so the rows a run adds must be in it or the menu would run
+        // off the bottom of the screen on exactly those.
+        assertEquals(74, BubbleMenuLogic.frameHeight(74, 1))
+        assertEquals(74 + BubbleMenuLogic.ROW_DP * 2, BubbleMenuLogic.frameHeight(74, 3))
+        assertEquals(74, BubbleMenuLogic.frameHeight(74, 0))
+        val box = place(10, 2400 - 10, height = BubbleMenuLogic.frameHeight(74, 3))
+        assertTrue(box.bottom <= 2400)
+    }
+
     @Test fun aTapOnTheButtonTogglesTheMenu() {
         assertTrue(BubbleMenuLogic.toggled(false))
         assertFalse(BubbleMenuLogic.toggled(true))

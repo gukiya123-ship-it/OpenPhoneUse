@@ -54,9 +54,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     var bubble: FloatingBubble? = null
         private set
 
-    /** The message peek card (a long or money/date message): drawn here, above other apps, one at a time. */
-    private var peekCard: com.phoneuse.overlay.FloatingPeek? = null
-
     /** Follows the "플로팅 버튼" setting for the life of this connection. */
     private var bubbleJob: kotlinx.coroutines.Job? = null
 
@@ -92,18 +89,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         overlay = manager
         controller.overlay = manager
         return manager
-    }
-
-    /** A message worth a peek arrived: one card at the top of the screen (see [FloatingPeek]). */
-    fun showPeek(peek: com.phoneuse.agent.MessagePeek.Peek) {
-        val card = peekCard ?: com.phoneuse.overlay.FloatingPeek(this).also { peekCard = it }
-        card.show(peek)
-    }
-
-    /** Takes the peek card away (a run started, or the user closed it). */
-    fun dismissPeek() {
-        peekCard?.dismiss()
-        peekCard = null
     }
 
     /** Shows or hides the floating button as the setting changes (and once with the value it has now). */
@@ -354,7 +339,6 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
-        dismissPeek()
         bubbleJob?.cancel()
         chordJob?.cancel()
         bubbleJob = null

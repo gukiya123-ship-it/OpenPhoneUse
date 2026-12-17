@@ -198,15 +198,21 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         if (BubbleAskActivity.isOpen()) BubbleAskActivity.startVoice() else openPanel(voice = true, autoSend = true)
     }
 
-    /** The two buttons, in a window of their own beside the button (a tap outside folds them). Main thread. */
+    /** The menu rows, in a window of their own beside the button (a tap outside folds them). Main thread. */
     private fun showMenu() = onMain {
         if (closed || capturing || dot == null || menu != null) return@onMain
         val p = dotParams ?: return@onMain
         val area = area()
         val size = dp(WINDOW_DP)
+        // v0.0.72: a run in progress puts its own controls here — pause (or resume) and stop — and a call is always
+        // one row away, since the dock at the bottom of the screen is gone while Daisy works.
+        val running = AppGraph.runner.running.value
+        val paused = AppGraph.runner.paused.value
+        val callActive = com.phoneuse.voice.CallSession.state.value.active
+        val rows = BubbleMenuLogic.rows(running)
         val box = BubbleMenuLogic.place(
             p.x, p.y, size,
-            dp(MENU_W_DP), dp(MENU_H_DP), dp(MENU_GAP_DP),
+            dp(MENU_W_DP), dp(BubbleMenuLogic.frameHeight(MENU_H_DP, rows.size)), dp(MENU_GAP_DP),
             area.left, area.top, area.right, area.bottom,
         )
         // As big as the usable screen: a tap anywhere else, on the button itself included, folds the two buttons
@@ -230,6 +236,9 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val view = composeView {
             BubbleMenu(
                 at = at,
+                rows = rows,
+                paused = paused,
+                callActive = callActive,
                 onDismiss = { removeMenu() },
                 onChat = {
                     removeMenu()
@@ -238,6 +247,22 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 onSpeak = {
                     removeMenu()
                     openPanel(voice = true, autoSend = true)
+                },
+                onPause = {
+                    removeMenu()
+                    AppGraph.runner.pause()
+                },
+                onResume = {
+                    removeMenu()
+                    AppGraph.runner.resume()
+                },
+                onStop = {
+                    removeMenu()
+                    AppGraph.runner.stop()
+                },
+                onCall = {
+                    removeMenu()
+                    startOrShowCall()
                 },
             )
         }
@@ -268,6 +293,28 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     private fun raise(v: android.view.View, p: WindowManager.LayoutParams) {
         runCatching { wm.removeView(v) }
         runCatching { wm.addView(v, p) }.onFailure { Log.w(TAG, "raise failed", it) }
+    }
+
+    /**
+     * The call row: a live call brings its own screen back, and without one a call starts where the user is — the
+     * same path the dock's call chip took before the dock stopped covering the screen (v0.0.72).
+     */
+    private fun startOrShowCall() {
+        if (com.phoneuse.voice.CallSession.state.value.active) {
+            openApp()
+            return
+        }
+        if (!com.phoneuse.voice.CallService.launch(service)) openApp()
+    }
+
+    /** The app's own screen, in front (a tap of the user's, so the system allows it). */
+    private fun openApp() {
+        runCatching {
+            service.startActivity(
+                Intent(service, com.phoneuse.ui.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            )
+        }
     }
 
     /**

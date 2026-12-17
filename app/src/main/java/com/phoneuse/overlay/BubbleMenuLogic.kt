@@ -16,6 +16,45 @@ data class OverlayBox(val x: Int, val y: Int, val width: Int, val height: Int) {
  */
 object BubbleMenuLogic {
 
+    /** What one row of the menu does. */
+    enum class Row {
+        /** An order in the chat (a hold on it speaks instead). */
+        ORDER,
+
+        /** The run in progress: hold it where it stands, or let it go on. */
+        PAUSE,
+
+        /** The run in progress: stop it. */
+        STOP,
+
+        /** A live voice call: start one, or go back to the one that is up. */
+        CALL,
+    }
+
+    /** One more row is this tall (a 22dp mark, its padding and the gap between rows). */
+    const val ROW_DP = 40
+
+    /**
+     * The rows the menu shows now (v0.0.72). The order is always there; the run's pause and stop join it only while a
+     * task is in progress — that is what makes the button the run's own control now that the dock no longer covers the
+     * bottom of the screen (the owner: "플로팅 버튼 안에 일시정지, 중단 버튼 추가로 만들어주고" and, later, a call
+     * button too). The call row is always there: a call is one tap from wherever the user is.
+     */
+    fun rows(running: Boolean): List<Row> = buildList {
+        add(Row.ORDER)
+        if (running) {
+            add(Row.PAUSE)
+            add(Row.STOP)
+        }
+        add(Row.CALL)
+    }
+
+    /**
+     * The menu frame's height for [rowCount] rows: the one-row frame plus a row for each one after it. The placement
+     * needs the real height, or the box would run off the bottom of the screen on the rows a run adds.
+     */
+    fun frameHeight(baseDp: Int, rowCount: Int): Int = baseDp + (rowCount - 1).coerceAtLeast(0) * ROW_DP
+
     /**
      * The menu's frame for a button of [size] at ([bubbleX], [bubbleY]). It opens on the button's outside edge (the
      * side away from the screen edge the button is snapped to) when that side has room, and is otherwise slid back

@@ -424,6 +424,9 @@ class MainActivity : ComponentActivity() {
      * front (the agent operating something, the user in another app), is never pulled forward.
      */
     private fun onDisplayComesBack() {
+        // v0.0.72: a task in progress keeps the screen it is working on; the chat is not pulled back over it when the
+        // display comes back (the owner: "자꾸 작업중에 돌아오는데").
+        if (AppGraph.runner.running.value) return
         val comesBack = LockScreenFront.comesBackToDaisy(frontAtScreenOff, CallSession.state.value.active)
         if (!LockScreenFront.reclaimsScreen(comesBack, keyguardLocked())) return
         keepOverKeyguard()
@@ -495,8 +498,13 @@ class MainActivity : ComponentActivity() {
         /**
          * Brings the chat to the front showing [conversationId] (after a run that operated another app).
          * Callable from the accessibility service or the application context.
+         *
+         * v0.0.72: never while a run is still going. The owner asked for the chat not to come back until the task is
+         * really over ("작업 다 끝나기 전까지 못 돌아오게 해줘"); a run that has already written its report passes
+         * [force] so the end of the task still hands the summary back.
          */
-        fun open(context: Context, conversationId: Long) {
+        fun open(context: Context, conversationId: Long, force: Boolean = false) {
+            if (!force && AppGraph.runner.running.value) return
             context.startActivity(openIntent(context, conversationId))
         }
 

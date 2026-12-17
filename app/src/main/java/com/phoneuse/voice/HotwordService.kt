@@ -432,6 +432,17 @@ class HotwordService : Service() {
      */
     private fun wake(heard: String) {
         Log.i(TAG, "wake word heard: ${heard.take(60)}")
+        // v0.0.72: never over a task that is still going. While the agent works the phone it talks (and reads its
+        // reply aloud), and its own voice said "데이지" often enough to wake the listener in the middle of a task —
+        // the sheet then opened over the app being worked in, and with notifications off the chat was brought
+        // forward instead (the owner: "자꾸 작업중에 돌아오는데 작업 다 끝나기 전까지 못 돌아오게 해줘"). A call is
+        // the same voice on the speaker, so it is left alone too.
+        if (!HotwordPolicy.wakeAllowed(
+                running = AppGraph.runner.running.value,
+                callActive = com.phoneuse.voice.CallSession.state.value.active,
+                speaking = com.phoneuse.app.ReadAloud.speaking.value,
+            )
+        ) return
         val attempt = ++wakeAttempt
         quiet()
         lightUp()
@@ -509,6 +520,8 @@ class HotwordService : Service() {
 
     /** No sheet and no notification (an activity start the system refused): the chat opens ready for the order. */
     private fun openChat() {
+        // A task in progress is not interrupted to show the chat (v0.0.72, see [wake]).
+        if (AppGraph.runner.running.value) return
         AppGraph.focusComposer()
         // The activity is the one that turns the screen on (setTurnScreenOn); this only says it is that launch.
         AppGraph.markHotwordWake()

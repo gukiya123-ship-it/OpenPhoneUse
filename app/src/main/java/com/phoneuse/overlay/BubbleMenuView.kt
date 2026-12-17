@@ -39,19 +39,26 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 
 /**
- * What the floating button opens on a tap: one button for an order in the chat. Tapping it opens the order sheet;
- * holding it opens the same sheet already listening, and what is said is sent by itself when the words end, without
- * a second tap.
+ * What the floating button opens on a tap: an order in the chat, the run's own pause / stop while a task is in
+ * progress, and a call (v0.0.72). Tapping the order row opens the order sheet; holding it opens the same sheet already
+ * listening, and what is said is sent by itself when the words end, without a second tap.
  *
  * The window behind it is as big as the usable screen so that a tap anywhere else — on the button itself included —
- * folds the two buttons away, the way a tap outside any other popup does. [at] is where they sit in it, in pixels.
+ * folds the buttons away, the way a tap outside any other popup does. [at] is where they sit in it, in pixels.
  */
 @Composable
 internal fun BubbleMenu(
     at: OverlayBox,
+    rows: List<BubbleMenuLogic.Row>,
+    paused: Boolean,
+    callActive: Boolean,
     onDismiss: () -> Unit,
     onChat: () -> Unit,
     onSpeak: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+    onCall: () -> Unit,
 ) {
     val c = pu
     val shape = RoundedCornerShape(18.dp)
@@ -75,20 +82,42 @@ internal fun BubbleMenu(
                 .padding(horizontal = 4.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            MenuRow(
-                PuIcons.Lines,
-                tr("Give an order in chat", "채팅으로 명령하기"),
-                onClick = onChat,
-                onLongClick = onSpeak,
-            )
-            Text(
-                tr("Hold to speak, then let go", "꾹 누르면 말해서 바로 보내요"),
-                color = c.textSub,
-                fontSize = 9.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 8.dp, bottom = 1.dp),
-            )
+            for (row in rows) {
+                when (row) {
+                    BubbleMenuLogic.Row.ORDER -> {
+                        MenuRow(
+                            PuIcons.Lines,
+                            tr("Give an order in chat", "채팅으로 명령하기"),
+                            onClick = onChat,
+                            onLongClick = onSpeak,
+                        )
+                        Text(
+                            tr("Hold to speak, then let go", "꾹 누르면 말해서 바로 보내요"),
+                            color = c.textSub,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp, bottom = 1.dp),
+                        )
+                    }
+                    BubbleMenuLogic.Row.PAUSE -> MenuRow(
+                        if (paused) PuIcons.Play else PuIcons.Pause,
+                        if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"),
+                        onClick = if (paused) onResume else onPause,
+                    )
+                    BubbleMenuLogic.Row.STOP -> MenuRow(
+                        PuIcons.Close,
+                        tr("Stop task", "작업 중단"),
+                        onClick = onStop,
+                        danger = true,
+                    )
+                    BubbleMenuLogic.Row.CALL -> MenuRow(
+                        PuIcons.Phone,
+                        if (callActive) tr("Go to call", "통화 화면") else tr("Start a call", "통화 걸기"),
+                        onClick = onCall,
+                    )
+                }
+            }
         }
     }
 }
@@ -100,8 +129,10 @@ private fun MenuRow(
     label: String,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    danger: Boolean = false,
 ) {
     val c = pu
+    val ink = if (danger) c.danger else c.text
     Row(
         Modifier
             .fillMaxWidth()
@@ -123,12 +154,12 @@ private fun MenuRow(
                 .background(c.sunken),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription = null, tint = c.text, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(13.dp))
         }
         Spacer(Modifier.width(7.dp))
         Text(
             label,
-            color = c.text,
+            color = ink,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

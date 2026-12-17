@@ -21,6 +21,16 @@ class HotwordPolicyTest {
         screenOn: Boolean = true,
     ) = HotwordPolicy.afterError(error, engine, failures, engineFailures, screenOn)
 
+    @Test fun thePhraseOpensNothingWhileATaskIsGoingOrAvoiceIsOnTheSpeaker() {
+        // v0.0.72: the matcher takes "데이지" anywhere in a transcript, and Daisy's own voice says it — a reply read
+        // aloud or a call woke the listener in the middle of a task, and the chat came forward over the app being
+        // worked in. Quiet ears while any of that is true.
+        assertFalse(HotwordPolicy.wakeAllowed(running = true, callActive = false, speaking = false))
+        assertFalse(HotwordPolicy.wakeAllowed(running = false, callActive = true, speaking = false))
+        assertFalse(HotwordPolicy.wakeAllowed(running = false, callActive = false, speaking = true))
+        assertTrue(HotwordPolicy.wakeAllowed(running = false, callActive = false, speaking = false))
+    }
+
     @Test fun silenceIsNotAFault() {
         for (error in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
             val r = retry(error)

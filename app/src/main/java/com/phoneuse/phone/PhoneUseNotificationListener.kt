@@ -69,10 +69,8 @@ class PhoneUseNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn?.let { stored(it) } ?: return
         com.phoneuse.routine.RoutineEngine.onNotification(n.packageName, n.title, n.text, n.postedAt)
-        // A long or money/date/address message gets a small card with 요약 / 답장 초안 (no model call until one is tapped).
-        if (com.phoneuse.agent.MessagePeek.worth(n)) {
-            com.phoneuse.agent.MessagePeek.consider(n, com.phoneuse.service.PhoneUseAccessibilityService.instance?.let { svc -> svc::showPeek })
-        }
+        // v0.0.72: no card at the top of the screen for a message any more — the owner asked for that box to go
+        // ("데이지 알림창 계속 뜨는데 위에 박스로 이거 없애주고"). The message is still stored and read in the digest.
         com.phoneuse.proactive.ProactiveSystem.onPhoneEvent(applicationContext)
         scope.launch {
             try {
