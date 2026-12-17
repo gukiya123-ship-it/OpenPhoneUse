@@ -711,6 +711,8 @@ private fun AppRoot(
     var accountVersion by remember { mutableIntStateOf(0) }
     // Settings' 커넥터 line: what is connected.
     val connectorServers by AppGraph.connectors.store.servers.collectAsState()
+    // Settings' 예약 작업 line: how many run by themselves (a StateFlow read inside composition would never update).
+    val schedules by AppGraph.schedules.store.schedules.collectAsState()
     val connectorGoogle by AppGraph.connectors.store.google.collectAsState()
     LaunchedEffect(Unit) {
         try {
@@ -1055,7 +1057,7 @@ private fun AppRoot(
             onOpenUsage = { go(Screen.USAGE) },
             onOpenMemory = { go(Screen.MEMORY) },
             onOpenSchedules = { go(Screen.SCHEDULES) },
-            schedulesCount = AppGraph.schedules.store.schedules.value.count { it.enabled },
+            schedulesCount = schedules.count { it.enabled },
             onOpenVault = { go(Screen.VAULT) },
             vaultCount = AppGraph.vault.count(),
             onOpenTokens = { go(Screen.TOKENS) },
