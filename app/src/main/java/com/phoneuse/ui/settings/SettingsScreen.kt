@@ -569,8 +569,8 @@ fun SettingsScreen(
                         )
                     } else {
                         tr(
-                            "Needs the wireless-debugging connection · the floating button can turn it on too",
-                            "무선 디버깅 연결이 필요해요 · 플로팅 버튼에서도 켤 수 있어요",
+                            "Needs Shizuku (running and allowed) or the wireless-debugging connection · the floating button can turn it on too",
+                            "시주쿠가 실행 중이고 허용돼 있거나 무선 디버깅 연결이 필요해요 · 플로팅 버튼에서도 켤 수 있어요",
                         )
                     },
                     bgOn,
@@ -587,6 +587,9 @@ fun SettingsScreen(
                         result.exceptionOrNull()?.let { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
                     }
                 }
+                // Shizuku (v0.0.79): when it is running and Daisy is allowed, the background display runs through it;
+                // this row shows its state and asks for the permission (or opens Shizuku) in one tap.
+                ShizukuRow()
                 ValueRow(tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE })
                 SwitchRow(
                     tr("AI speech recognition", "AI 음성 인식"),
@@ -1073,6 +1076,107 @@ private fun StatusRow(title: String, value: String, dot: Color?, onClick: () -> 
             Text(value, fontSize = 12.5.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/**
+ * Shizuku's row in Settings (v0.0.79): its state and the one tap that moves it forward — allow Daisy in Shizuku's
+ * dialog, open Shizuku to start it, or its download page when it is not installed. While it is running and allowed
+ * the background display runs through it instead of the app's own wireless-debugging connection.
+ */
+@Composable
+private fun ShizukuRow(first: Boolean = false) {
+    val c = pu
+    val context = LocalContext.current
+    var state by remember { mutableStateOf(com.phoneuse.virtual.ShizukuLink.state(context)) }
+    val lifecycle = LocalActivity.current as? LifecycleOwner
+    DisposableEffect(lifecycle) {
+        // Shizuku's dialog and the Shizuku app are other screens: read the state again when we come back, and when
+        // the permission answer arrives.
+        val answer = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ ->
+            com.phoneuse.virtual.ShizukuLink.invalidate()
+            state = com.phoneuse.virtual.ShizukuLink.state(context)
+        }
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(answer) }
+        val binderUp = rikka.shizuku.Shizuku.OnBinderReceivedListener {
+            com.phoneuse.virtual.ShizukuLink.invalidate()
+            state = com.phoneuse.virtual.ShizukuLink.state(context)
+        }
+        val binderDown = rikka.shizuku.Shizuku.OnBinderDeadListener {
+            com.phoneuse.virtual.ShizukuLink.invalidate()
+            state = com.phoneuse.virtual.ShizukuLink.state(context)
+        }
+        runCatching {
+            rikka.shizuku.Shizuku.addBinderReceivedListener(binderUp)
+            rikka.shizuku.Shizuku.addBinderDeadListener(binderDown)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                com.phoneuse.virtual.ShizukuLink.invalidate()
+                state = com.phoneuse.virtual.ShizukuLink.state(context)
+            }
+        }
+        lifecycle?.lifecycle?.addObserver(observer)
+        onDispose {
+            runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(answer) }
+            runCatching {
+                rikka.shizuku.Shizuku.removeBinderReceivedListener(binderUp)
+                rikka.shizuku.Shizuku.removeBinderDeadListener(binderDown)
+            }
+            lifecycle?.lifecycle?.removeObserver(observer)
+        }
+    }
+    val (sub, action, dot) = when (state) {
+        com.phoneuse.virtual.ShizukuState.READY -> Triple(
+            tr("Connected · runs the background display", "연결됨 · 시주쿠로 백그라운드 화면 실행"),
+            tr("Open", "열기"),
+            c.success,
+        )
+        com.phoneuse.virtual.ShizukuState.PERMISSION_DENIED -> Triple(
+            tr("Needs Shizuku permission · tap to allow", "데이지 시주쿠 권한 필요 · 눌러서 허용"),
+            tr("Allow", "허용"),
+            c.accentText,
+        )
+        com.phoneuse.virtual.ShizukuState.NOT_RUNNING -> Triple(
+            tr("Not running · tap to open Shizuku", "시주쿠 꺼짐 · 눌러서 열어 실행"),
+            tr("Open", "열기"),
+            c.accentText,
+        )
+        com.phoneuse.virtual.ShizukuState.NOT_INSTALLED -> Triple(
+            tr("Not installed · tap to install", "없음 · 설치하면 무선 디버깅 없이 동작"),
+            tr("Install", "설치"),
+            c.textSub,
+        )
+    }
+    ValueRow(
+        tr("Shizuku shell", "시주쿠(Shizuku) 셸"),
+        action,
+        onClick = {
+            when (state) {
+                com.phoneuse.virtual.ShizukuState.READY,
+                com.phoneuse.virtual.ShizukuState.NOT_RUNNING -> {
+                    if (!com.phoneuse.virtual.ShizukuLink.openApp(context)) {
+                        Toast.makeText(context, tr("Couldn't open Shizuku", "시주쿠를 열 수 없어요"), Toast.LENGTH_SHORT).show()
+                    }
+                }
+                com.phoneuse.virtual.ShizukuState.PERMISSION_DENIED -> {
+                    com.phoneuse.virtual.ShizukuLink.invalidate()
+                    if (com.phoneuse.virtual.ShizukuLink.requestPermission()) {
+                        Toast.makeText(
+                            context,
+                            tr("Allow Daisy in the Shizuku dialog", "시주쿠 창에서 데이지를 허용해 주세요"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        com.phoneuse.virtual.ShizukuLink.openApp(context)
+                    }
+                }
+                com.phoneuse.virtual.ShizukuState.NOT_INSTALLED -> com.phoneuse.virtual.ShizukuLink.openDownloadPage(context)
+            }
+        },
+        first = first,
+        sub = sub,
+        dot = dot,
+    )
 }
 
 @Composable
@@ -2314,8 +2418,8 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
             )
             Text(
                 tr(
-                    "With the app's own wireless-debugging connection every switch is turned on at once, and the app's own limits (send/payment confirmation, AI safety hold, a paused plan) are put back to off. Without it, the missing Settings pages open one after another, with the accessibility notice first.",
-                    "앱 자체 무선 디버깅 연결이 있으면 모든 스위치를 한 번에 켜고, 앱 안의 제한(보내기·결제 확인, AI 안전 검사, 멈춘 요금제)도 모두 꺼요. 없으면 꺼진 설정 화면을 차례대로 열어 드려요(접근성 고지가 먼저예요).",
+                    "With the app's own wireless-debugging connection or a running Shizuku every switch is turned on at once, and the app's own limits (send/payment confirmation, AI safety hold, a paused plan) are put back to off. Without it, the missing Settings pages open one after another, with the accessibility notice first.",
+                    "앱 자체 무선 디버깅 연결이나 실행 중인 시주쿠가 있으면 모든 스위치를 한 번에 켜고, 앱 안의 제한(보내기·결제 확인, AI 안전 검사, 멈춘 요금제)도 모두 꺼요. 없으면 꺼진 설정 화면을 차례대로 열어 드려요(접근성 고지가 먼저예요).",
                 ),
                 Modifier.padding(horizontal = 4.dp),
                 fontSize = 12.5.sp,
@@ -2327,6 +2431,21 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
                     PermissionRow(p, first = i == 0) { Permissions.open(context, p.key) }
                 }
             }
+            // Shizuku: the other shell user, beside the app's own wireless-debugging connection (v0.0.79).
+            Section(tr("Shell access", "셸 권한"))
+            Group {
+                ShizukuRow(first = true)
+            }
+            Text(
+                tr(
+                    "With Shizuku running and Daisy allowed, the background display and the one-tap permission script run through it. Without Shizuku the app's own wireless-debugging connection is used.",
+                    "시주쿠가 실행 중이고 데이지가 허용돼 있으면 백그라운드 화면과 모든 권한 한 번에 켜기가 시주쿠(셸 권한)로 동작해요. 시주쿠가 없으면 앱 자체 무선 디버깅 연결을 씁니다.",
+                ),
+                Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = c.textSub,
+            )
             // The disclosure behind the accessibility row, readable again at any time (and where a Play reviewer
             // looks for it): the same notice, with the same agree/cancel answer.
             Text(

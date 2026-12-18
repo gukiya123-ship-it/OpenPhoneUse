@@ -19,9 +19,9 @@ import kotlinx.coroutines.withContext
  * Nothing here is drawn over the user's screen and nothing steals focus: the app on the background display runs on
  * its own displayId, so the phone in their hand keeps showing what they were doing.
  *
- * It needs the shell user (see [ShellAccess]): the app's own adb connection, paired once over wireless debugging and
- * needing no other app at all. The app's own uid cannot create an overlay display or inject input into it; without
- * that connection the calls say so and change nothing.
+ * It needs the shell user (see [ShellAccess]): Shizuku when it is running on the phone and this app is allowed, or
+ * the app's own adb connection paired once over wireless debugging. The app's own uid cannot create an overlay
+ * display or inject input into it; without either route the calls say so and change nothing.
  */
 object BackgroundDisplay {
     private const val PREFS = "background_display"
@@ -100,7 +100,7 @@ object BackgroundDisplay {
 
     /**
      * Brings a background display up (or reuses the one already up) and returns its id, or a message saying why it
-     * could not.
+     * could not. The shell user comes from Shizuku when it is ready, otherwise from the app's own ADB.
      */
     suspend fun enable(context: Context, width: Int = 1080, height: Int = 2400, dpi: Int = 420): Result<Int> {
         if (!ShellAccess.ensureShellUser()) {
@@ -231,9 +231,11 @@ object BackgroundDisplay {
     }
 
     fun noShellMessage(): String = tr(
-        "This needs the shell user: connect this phone's wireless debugging once with its six-digit code (Settings > " +
-            "Connect wireless debugging), then turn background mode on again.",
-        "셸 권한이 필요해요. 설정 > 무선 디버깅 연결에서 6자리 코드로 한 번만 연결한 뒤 백그라운드 모드를 다시 켜 주세요.",
+        "This needs the shell user: start Shizuku and allow Daisy there (Settings > Shizuku shell), or connect this " +
+            "phone's wireless debugging once with its six-digit code (Settings > Connect wireless debugging), then " +
+            "turn background mode on again.",
+        "셸 권한이 필요해요. Shizuku 앱을 실행해 데이지를 허용하거나(설정 › 시주쿠(Shizuku) 셸), 설정 > 무선 디버깅 " +
+            "연결에서 6자리 코드로 한 번만 연결한 뒤 백그라운드 모드를 다시 켜 주세요.",
     )
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

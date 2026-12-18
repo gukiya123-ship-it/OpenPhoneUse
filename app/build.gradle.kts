@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 78
-        versionName = "0.0.78"
+        versionCode = 79
+        versionName = "0.0.79"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -156,6 +156,10 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
     implementation(libs.okhttp)
+    // Shizuku (v0.0.79): when Shizuku is running and this app is allowed, shell commands (the background display
+    // and the one-tap permission script) run through its user service. The provider delivers Shizuku's binder.
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(libs.datastore.preferences)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.service)

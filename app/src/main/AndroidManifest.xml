@@ -313,6 +313,16 @@
             </intent-filter>
         </service>
 
+        <!-- Shizuku (v0.0.79): Shizuku's server sends its binder to this provider when the app starts. It must be
+             exported (Shizuku runs as shell/root) and guarded by a permission only shell and the app itself hold. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- Background screen reading: the consent dialog, and the foreground service that keeps the projection. -->
         <activity
             android:name=".service.ProjectionPermissionActivity"

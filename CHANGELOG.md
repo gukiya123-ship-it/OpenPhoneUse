@@ -2,6 +2,13 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.79] - 2026-12-18
+
+- **백그라운드 화면이 Shizuku로도 바로 떠요.** 지금까지 백그라운드 화면(`BackgroundDisplay`)은 앱 자체 무선 디버깅 연결(`AdbLink`)만 썼어요 — Wi‑Fi가 바뀌거나 Shizuku와 무선 디버깅 페어링이 겹치면 셸 권한을 잡지 못해 화면이 아예 안 떴죠. 이제 `ShellAccess`가 **① 실행 중이고 이 앱이 허용된 Shizuku** → **② 연결된 앱 자체 ADB** → **③ 앱 자체 권한** 순으로 자동 선택·폴백해요(`ShellBackend.SHIZUKU` 추가, `ShellAccess.backend()`로 현재 경로 확인).
+- **Shizuku 백엔드 구현.** `dev.rikka.shizuku:api`·`provider` 13.1.5를 넣고 매니페스트에 `ShizukuProvider`(`${applicationId}.shizuku`, exported, `INTERACT_ACROSS_USERS_FULL` 권한)를 등록했어요. `ShizukuLink`가 `pingBinder`·`checkSelfPermission`으로 상태(미설치/꺼짐/권한 필요/준비됨)를 읽고, `Shizuku.bindUserService`로 앱 APK의 `ShizukuShellService`(일반 `Binder`, AIDL 불필요)를 **셸 uid(2000, 루트면 0)** 프로세스로 띄워 `sh -c` 스크립트를 실행해 종료 코드·출력을 받아요. `exec`는 Shizuku가 바인딩에 실패하거나 바인더가 죽으면 자체 ADB로, 그것도 없으면 앱 권한으로 넘어가요. `keepConnected`는 Shizuku가 준비돼 있으면 자체 ADB 재연결을 하지 않고 Shizuku로만 하트비트를 쳐서 페어링 충돌을 없앴어요.
+- **설정 › 화면과 음성 / 폰 권한에 「시주쿠(Shizuku) 셸」 행.** 상태를 보여 주고 한 번 누르면 — 권한 필요 → `Shizuku.requestPermission` 다이얼로그, 꺼짐 → Shizuku 앱 열기, 미설치 → 다운로드 페이지 — 로 이어져요. 권한 결과·화면 복귀(`ON_RESUME`) 때 상태를 다시 읽어요. 백그라운드 화면 안내 문구와 `background_status` 도구 출력도 Shizuku 경로를 표시하도록 고쳤어요.
+- 단위 테스트: `ShizukuShellTest` — 백엔드 우선순위(`Shizuku > ADB > APP`), Shizuku 상태 순서(미설치→꺼짐→권한 필요→준비), 매니페스트 프로바이더·Gradle 의존성·`ShizukuShellService`의 `destroy` 처리·`ShellAccess`/`BackgroundModule`/`SettingsScreen` 연결을 고정.
+
 ## [0.0.78] - 2026-12-18
 
 - **"화면에서 계속 멈추는데 추론이 문제인가?" — 원인은 추론 강도 역전이었어요.** 실측 벤치마크(`CheaperInference` `muse-ember-1.1`): `reasoning_effort` 생략(`none`) **2.46초**, `low` **5.42초**, `minimal` **8.38초** — v0.0.77은 단순 스텝에 `minimal`, 일반 스텝에 `low`를 보내서 **추론을 안 보낼 때보다 2.2~3.4배 느려지는 역전**이 있었어요. 이제 `StepEffort.of`는 단순 스텝에 **절대 `MINIMAL`을 쓰지 않고 `NONE`(필드 생략)**, `ReasoningEffort`에 **`NONE("none", "끄기")`** 단계를 추가하고(`끄기 · 낮음 · 보통 · 높음 · 매우 높음 · 최대`), 기본값(`ReasoningEffort.DEFAULT`, `OPENLUX_EFFORT`, `OpenLuxSeed`)을 **`NONE`**으로 내렸어요. 업데이트 설치에는 한 번만 도는 **`SPEED_V78`** 마이그레이션이 저장된 `low`/빈값을 `none`으로 내리고, v0.0.77 상단 시트에서 직접 고른 `보통/높음/매우 높음/최대`는 그대로 둬요.

@@ -1,0 +1,239 @@
+package com.phoneuse.virtual
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.IBinder
+import android.os.Parcel
+import com.phoneuse.BuildConfig
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import rikka.shizuku.Shizuku
+
+/** How ready Shizuku is to run shell commands for this app. */
+enum class ShizukuState {
+    /** Shizuku (or Sui) is not on this phone. */
+    NOT_INSTALLED,
+
+    /** Shizuku is installed but its server is not running (it needs a start after every reboot). */
+    NOT_RUNNING,
+
+    /** The server is running; this app has not been allowed yet. */
+    PERMISSION_DENIED,
+
+    /** Running and allowed: shell commands go through Shizuku. */
+    READY,
+}
+
+/** Pure ordering of the states, for tests: installed → running → permission → ready. */
+internal fun shizukuState(installed: Boolean, running: Boolean, permitted: Boolean): ShizukuState = when {
+    !installed -> ShizukuState.NOT_INSTALLED
+    !running -> ShizukuState.NOT_RUNNING
+    !permitted -> ShizukuState.PERMISSION_DENIED
+    else -> ShizukuState.READY
+}
+
+/**
+ * Shizuku, the other way to be the shell user (v0.0.79). When Shizuku is running on the phone and this app has its
+ * permission, shell commands run in a Shizuku user service — a process Shizuku starts from this app's APK as the
+ * shell user (or root) — so the background display does not depend on the app's own wireless-debugging pairing,
+ * which Wi-Fi changes and Shizuku's own pairing can break.
+ *
+ * [ShellAccess] asks [isReady] first and falls back to its own [com.phoneuse.virtual.adb.AdbLink] connection when
+ * Shizuku is absent, stopped, not allowed, or fails to bind. Nothing here is cached for long: the binder can come
+ * and go with Shizuku's server, so the state is re-read at most every [CACHE_NS] nanoseconds and on every binder or
+ * permission event.
+ */
+object ShizukuLink {
+    const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+    const val DOWNLOAD_URL = "https://shizuku.rikka.app/download/"
+    const val PERMISSION_REQUEST_CODE = 0x5348
+
+    /** Output kept from one script, the same cap as the app's own shell ([ShellAccess]). */
+    internal const val MAX_OUTPUT = 64_000
+
+    private const val BIND_TIMEOUT_MS = 4_000L
+    private const val CACHE_NS = 300_000_000L
+
+    private var appContext: Context? = null
+    private val bindLock = Mutex()
+
+    @Volatile private var cachedAt = 0L
+    @Volatile private var cachedReady = false
+
+    /** The bound Shizuku user service, when one is connected. */
+    @Volatile private var binder: IBinder? = null
+    @Volatile private var connection: ServiceConnection? = null
+
+    /** Once at app start: the context (for the package and the service component) and the Shizuku listeners. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        runCatching {
+            Shizuku.addBinderReceivedListener { invalidate() }
+            Shizuku.addBinderDeadListener {
+                binder = null
+                connection = null
+                invalidate()
+            }
+            Shizuku.addRequestPermissionResultListener { _, _ -> invalidate() }
+        }
+    }
+
+    /** Forgets the cached readiness, so the next [isReady] asks Shizuku again. */
+    fun invalidate() {
+        cachedAt = 0L
+    }
+
+    /** Whether the Shizuku app is on this phone. */
+    fun isInstalled(context: Context? = appContext): Boolean {
+        val ctx = context ?: return false
+        return runCatching {
+            ctx.packageManager.getApplicationInfo(SHIZUKU_PACKAGE, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Whether Shizuku's server is running right now (its binder is alive). */
+    fun isRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
+    /** Whether this app has been allowed in Shizuku. */
+    fun hasPermission(): Boolean = runCatching {
+        !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    /** Running and allowed: where commands can go through Shizuku now. */
+    fun isReady(): Boolean {
+        val now = System.nanoTime()
+        val last = cachedAt
+        if (last != 0L && now - last in 0..CACHE_NS) return cachedReady
+        val ready = isRunning() && hasPermission()
+        cachedReady = ready
+        cachedAt = now
+        return ready
+    }
+
+    fun state(context: Context? = appContext): ShizukuState =
+        shizukuState(installed = isInstalled(context), running = isRunning(), permitted = hasPermission())
+
+    /**
+     * Asks the Shizuku app for this app's permission. Shizuku shows its own dialog; the answer arrives at the
+     * permission-result listener (and [invalidate] drops the cached state). Needs the server to be running.
+     */
+    fun requestPermission(): Boolean {
+        invalidate()
+        if (!isRunning()) return false
+        return runCatching {
+            Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Opens the Shizuku app itself (to start the server or manage this app's permission). */
+    fun openApp(context: Context): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(SHIZUKU_PACKAGE)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Opens Shizuku's download page when the app is not installed. */
+    fun openDownloadPage(context: Context): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Runs [script] through the Shizuku user service as the shell user. Returns null when Shizuku cannot take the
+     * command right now (not running, not allowed, the service did not bind, or the binder died) so [ShellAccess]
+     * can fall back to its own connection; a command that ran comes back as its own [ShellResult], non-zero or not.
+     */
+    suspend fun exec(script: String, timeoutMs: Long): ShellResult? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeString(script)
+                data.writeLong(timeoutMs)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_EXEC, data, reply, 0)) return@withContext null
+                reply.readException()
+                val code = reply.readInt()
+                val output = reply.readString().orEmpty()
+                ShellResult(code, output)
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            // The binder died or the service went away: forget it and let the caller try the next route.
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /** The bound user service, binding once (up to [BIND_TIMEOUT_MS]) when there is none yet. */
+    private suspend fun bind(): IBinder? {
+        binder?.takeIf { it.isBinderAlive && it.pingBinder() }?.let { return it }
+        return bindLock.withLock {
+            binder?.takeIf { it.isBinderAlive && it.pingBinder() }?.let { return@withLock it }
+            val context = appContext ?: return@withLock null
+            if (!isReady()) return@withLock null
+            val args = userServiceArgs(context)
+            var pending: ServiceConnection? = null
+            val got = withTimeoutOrNull(BIND_TIMEOUT_MS) {
+                suspendCancellableCoroutine<IBinder?> { cont ->
+                    val conn = object : ServiceConnection {
+                        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                            binder = service
+                            if (connection === this) connection = null
+                            if (cont.isActive) cont.resume(service)
+                        }
+
+                        override fun onServiceDisconnected(name: ComponentName) {
+                            binder = null
+                            if (connection === this) connection = null
+                            invalidate()
+                        }
+                    }
+                    pending = conn
+                    connection = conn
+                    val started = runCatching { Shizuku.bindUserService(args, conn) }.isSuccess
+                    if (!started) {
+                        connection = null
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+            if (got == null) {
+                // Timed out: stop waiting on this connection without killing the service for the next attempt.
+                pending?.let { conn -> runCatching { Shizuku.unbindUserService(args, conn, false) } }
+            }
+            got?.takeIf { it.isBinderAlive }
+        }
+    }
+
+    private fun userServiceArgs(context: Context): Shizuku.UserServiceArgs =
+        Shizuku.UserServiceArgs(ComponentName(context.packageName, ShizukuShellService::class.java.name))
+            .daemon(false)
+            .processNameSuffix("shell")
+            .tag("phoneuse-shell")
+            .version(BuildConfig.VERSION_CODE)
+            .debuggable(BuildConfig.DEBUG)
+}

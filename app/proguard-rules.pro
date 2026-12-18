@@ -12,6 +12,12 @@
 -keep class org.osmdroid.** { *; }
 -dontwarn org.osmdroid.**
 
+# Shizuku (v0.0.79): its provider is named in the manifest and the Shizuku server loads it and the user service
+# (ShizukuShellService, kept with com.phoneuse.** above) by class name from the APK.
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+
 -dontwarn org.slf4j.**
 -dontwarn javax.annotation.**
 -dontwarn org.jetbrains.annotations.**
