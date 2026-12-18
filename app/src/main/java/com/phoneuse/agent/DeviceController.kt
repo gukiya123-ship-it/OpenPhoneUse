@@ -171,6 +171,19 @@ interface DeviceController {
     /** The hash of the screen text the model would see now, read without waiting; null when unknown. */
     suspend fun screenHash(): Int? = null
 
+    /**
+     * The live screen's digits-stripped fingerprint (see [ScreenJournal.fingerprint]) for [screenHash]'s caller,
+     * read without waiting; null when this controller cannot read one that way (the caller falls back to
+     * [snapshot]). It must not consume or record the screen read the model is about to get.
+     */
+    suspend fun liveFingerprint(): Int? = null
+
     /** Times the user took the screen over (dock voice input); a change means element indices are stale. */
     fun interruptions(): Int = 0
+
+    /**
+     * Whether the phone-control service (accessibility) is connected right now (v0.0.78). False means every screen
+     * tool would fail: the loop then tells the model the real cause instead of letting it guess one.
+     */
+    fun deviceReady(): Boolean = true
 }

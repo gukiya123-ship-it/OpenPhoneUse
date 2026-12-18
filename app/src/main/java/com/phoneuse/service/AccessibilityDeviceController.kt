@@ -79,6 +79,9 @@ class AccessibilityDeviceController(
     private fun service(): PhoneUseAccessibilityService =
         PhoneUseAccessibilityService.instance ?: throw ServiceUnavailableException()
 
+    /** Whether the accessibility service is connected right now (v0.0.78, see DeviceController.deviceReady). */
+    override fun deviceReady(): Boolean = PhoneUseAccessibilityService.connected.value
+
     private suspend fun <T> passThrough(x: Int, y: Int, block: suspend () -> T): T =
         passThrough(listOf(x to y), block)
 
@@ -1034,6 +1037,19 @@ class AccessibilityDeviceController(
         if (live.snap.truncated) return null
         val last = synchronized(shown) { shown.firstOrNull() }
         return if (last != null && last.stability == live.stability) last.textHash else live.textHash
+    }
+
+    /**
+     * The live screen's digits-stripped fingerprint for the speculative watch (v0.0.78): the same budgeted read as
+     * [screenHash] on the live snapshot, compressed on the IO thread it already runs on, without the `snapshot()`
+     * bookkeeping (no push into the shown screens, no taking of the settled sample). Null when the read did not
+     * finish in time.
+     */
+    override suspend fun liveFingerprint(): Int? {
+        val s = service()
+        val live = read(s, SystemClock.uptimeMillis() + SCREEN_HASH_BUDGET_MS)
+        if (live.snap.truncated) return null
+        return com.phoneuse.agent.ScreenJournal.fingerprint(TreeCompressor.compress(live.snap))
     }
 
     /** A settle sample, read by [deadline]: the structural hash of the app windows and whether it is loading. */

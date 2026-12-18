@@ -250,9 +250,12 @@ object AppGraph {
         scope.launch {
             settings.fastScroll.catch { emit(true) }.collect { FastScroll.on = it }
         }
+        // v0.0.78: a dead server must not hold a request for 1-3 minutes (120 s read / 180 s call were the wall a
+        // stalled model call sat on). Connect 10 s, idle read 45 s; the 180 s total stays for the APK download.
+        // Streaming model calls use their own copy with no total timeout and a first-token watchdog (ModelTimeouts).
         http = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(180, TimeUnit.SECONDS)
             // v0.0.77: a wider, longer-lived pool so the warmed connections to the model server and the live call

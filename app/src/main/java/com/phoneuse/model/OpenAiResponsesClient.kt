@@ -3,6 +3,7 @@ package com.phoneuse.model
 import com.phoneuse.agent.EffortPolicy
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.awaitCancellation
@@ -35,15 +36,21 @@ class OpenAiResponsesClient(
     private val auth: ModelAuth,
     private val options: ModelOptions,
     private val http: OkHttpClient,
+    /** v0.0.78: how long the server may stay silent before its first streamed event; see [ModelTimeouts]. */
+    private val ttftMs: Long = ModelTimeouts.ttftMs(options.effort),
 ) : ModelClient {
 
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
      * The same client (and connection pool) without a total call timeout: a long research turn may stream for
-     * minutes, so only the read timeout (idle time between bytes, reset by every SSE event) limits a call.
+     * minutes, so only the read timeout (idle time between bytes, reset by every SSE event) limits a call — and the
+     * read timeout is the shorter [ModelTimeouts.READ_SECONDS] since v0.0.78 instead of the shared 120 s.
      */
-    private val streamHttp: OkHttpClient = http.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).build()
+    private val streamHttp: OkHttpClient = http.newBuilder()
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(ModelTimeouts.READ_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     override suspend fun next(
         instructions: String,
@@ -227,6 +234,8 @@ class OpenAiResponsesClient(
         val doneItems = ArrayList<JsonElement>()
         val startedNs = System.nanoTime()
         var firstByteNs = 0L
+        /** First SSE event of this call (read by the TTFT watchdog on another coroutine). */
+        @Volatile var firstEventNs = 0L
         var firstOutputNs = 0L
 
         fun output() {
@@ -248,18 +257,34 @@ class OpenAiResponsesClient(
 
     private suspend fun cancellable(request: Request, listener: Listener): ModelTurn = coroutineScope {
         val call = streamHttp.newCall(request)
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { call.cancel() }
         }
+        // v0.0.78: a server that never sends its first event is dropped at [ttftMs] rather than waiting on the
+        // shared client's 120 s read / 180 s call timeout.
+        val ttft = launch {
+            val deadline = System.nanoTime() + ttftMs * 1_000_000L
+            while (listener.firstEventNs == 0L) {
+                val left = (deadline - System.nanoTime()) / 1_000_000L
+                if (left <= 0) break
+                delay(minOf(left, 50L))
+            }
+            if (listener.firstEventNs == 0L) {
+                timedOut.set(true)
+                call.cancel()
+            }
+        }
         try {
-            stream(call, listener)
+            stream(call, listener, timedOut)
         } finally {
             watcher.cancel()
+            ttft.cancel()
         }
     }
 
     /** Blocking; run on an IO dispatcher. Cancelling the coroutine cancels the HTTP call. */
-    private suspend fun stream(call: Call, listener: Listener): ModelTurn {
+    private suspend fun stream(call: Call, listener: Listener, timedOut: java.util.concurrent.atomic.AtomicBoolean): ModelTurn {
         try {
             call.execute().use { response ->
                 listener.firstByteNs = System.nanoTime()
@@ -284,6 +309,7 @@ class OpenAiResponsesClient(
             }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive() // a cancelled call surfaces as IOException
+            if (timedOut.get()) throw ModelException(null, "The model did not start answering in time", failure = ModelFailure.TIMEOUT)
             throw ModelException(null, "Network error: ${e.message}", afterOutput = listener.firstOutputNs != 0L, failure = ModelFailure.NETWORK)
         }
     }
@@ -293,6 +319,7 @@ class OpenAiResponsesClient(
 
     /** Returns the final turn on `response.completed`, throws on failure events, else null. */
     private fun handleEvent(event: SseEvent, listener: Listener): ModelTurn? {
+        if (listener.firstEventNs == 0L) listener.firstEventNs = System.nanoTime()
         val type = event.event ?: runCatching {
             json.parseToJsonElement(event.data).jsonObject["type"]?.jsonPrimitive?.contentOrNull
         }.getOrNull()

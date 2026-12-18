@@ -63,7 +63,8 @@ object Permissions {
         )
     }
 
-    private fun accessibilityOn(context: Context): Boolean {
+    /** Whether the accessibility service is connected or enabled in the system settings (v0.0.78: also used by the card). */
+    fun accessibilityOn(context: Context): Boolean {
         if (PhoneUseAccessibilityService.connected.value) return true
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         val me = ComponentName(context, PhoneUseAccessibilityService::class.java)

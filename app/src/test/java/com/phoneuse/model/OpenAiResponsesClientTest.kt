@@ -338,6 +338,21 @@ class OpenAiResponsesClientTest {
         assertEquals("acc", req.getHeader("x-test-auth"))
     }
 
+    @Test fun aServerThatNeverStartsAnsweringTimesOutAtTheTtftLimit() = runBlocking {
+        // v0.0.78: no first SSE event within the TTFT limit → TIMEOUT instead of the 120 s read-timeout hang.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val c = OpenAiResponsesClient(auth(), ModelOptions("gpt-5-mini", false, "none"), http, ttftMs = 250L)
+        val start = System.nanoTime()
+        try {
+            c.next("i", emptyList(), emptyList())
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(ModelFailure.TIMEOUT, e.failure)
+            assertNull(e.status)
+            assertTrue("should time out quickly", (System.nanoTime() - start) / 1_000_000 < 5000)
+        }
+    }
+
     @Test fun ioErrorHasNullStatus() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
         try {

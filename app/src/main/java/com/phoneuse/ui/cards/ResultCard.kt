@@ -123,11 +123,19 @@ fun rememberCardActionRunner(onPrompt: (String) -> Unit): (CardAction) -> Unit {
         }
     }
     // A special access is granted on a Settings screen; back from it, the agent carries on only if it was.
+    // v0.0.78: the accessibility service has a page too (stored as "PAGE|label"), so the same card flow covers it.
     var pendingAccess by rememberSaveable { mutableStateOf<String?>(null) }
     val settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val label = pendingAccess ?: return@rememberLauncherForActivityResult
+        val saved = pendingAccess ?: return@rememberLauncherForActivityResult
         pendingAccess = null
-        if (PhoneUseNotificationListener.enabled(context)) {
+        val page = PermissionFlow.SettingsPage.valueOf(saved.substringBefore('|'))
+        val label = saved.substringAfter('|')
+        val granted = when (page) {
+            PermissionFlow.SettingsPage.ACCESSIBILITY ->
+                com.phoneuse.ui.settings.Permissions.accessibilityOn(context)
+            else -> PhoneUseNotificationListener.enabled(context)
+        }
+        if (granted) {
             prompt(CardActions.permissionGranted(label).text)
         } else {
             Toast.makeText(context, tr("$label permission wasn't turned on", "$label 권한을 켜지 않았어요"), Toast.LENGTH_SHORT).show()
@@ -136,11 +144,22 @@ fun rememberCardActionRunner(onPrompt: (String) -> Unit): (CardAction) -> Unit {
     return remember(context, launcher, settingsLauncher) {
         { action ->
             runCardAction(context, action, onRequestPermission = { request ->
-                if (PermissionFlow.settingsPage(request) == PermissionFlow.SettingsPage.NOTIFICATION_LISTENER) {
-                    Toast.makeText(context, tr("Turn on Daisy in the list", "목록에서 데이지를 켜 주세요"), Toast.LENGTH_LONG).show()
+                val page = PermissionFlow.settingsPage(request)
+                if (page == PermissionFlow.SettingsPage.NOTIFICATION_LISTENER || page == PermissionFlow.SettingsPage.ACCESSIBILITY) {
+                    val hint = if (page == PermissionFlow.SettingsPage.ACCESSIBILITY) {
+                        tr("Turn Daisy on in Accessibility", "접근성 목록에서 데이지를 켜 주세요")
+                    } else {
+                        tr("Turn on Daisy in the list", "목록에서 데이지를 켜 주세요")
+                    }
+                    Toast.makeText(context, hint, Toast.LENGTH_LONG).show()
                     try {
-                        pendingAccess = request.label
-                        settingsLauncher.launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        pendingAccess = page.name + "|" + request.label
+                        settingsLauncher.launch(
+                            Intent(
+                                if (page == PermissionFlow.SettingsPage.ACCESSIBILITY) Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                else Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                            ),
+                        )
                     } catch (e: ActivityNotFoundException) {
                         pendingAccess = null
                         openPermissionSettings(context, request)
@@ -162,6 +181,7 @@ private fun openPermissionSettings(context: Context, request: CardAction.Request
     val settings = when (PermissionFlow.settingsPage(request)) {
         PermissionFlow.SettingsPage.NOTIFICATIONS ->
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        PermissionFlow.SettingsPage.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
         PermissionFlow.SettingsPage.APP_DETAILS, PermissionFlow.SettingsPage.NOTIFICATION_LISTENER ->
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
     }

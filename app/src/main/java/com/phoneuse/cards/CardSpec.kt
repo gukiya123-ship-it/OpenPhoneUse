@@ -313,6 +313,9 @@ data class PermissionCard(val label: String, val permissions: List<String>, val 
 
         /** Notification access (Settings › 알림 읽기), for the notification digest tools. */
         const val SETTINGS_NOTIFICATION_LISTENER = "notification_listener"
+
+        /** The accessibility service (Settings › 접근성), v0.0.78: without it no screen tool can run. */
+        const val SETTINGS_ACCESSIBILITY = "accessibility"
     }
 }
 

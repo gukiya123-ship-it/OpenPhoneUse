@@ -32,11 +32,16 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 enum class AuthMode { CHATGPT, API_KEY, CLAUDE, GROK, GEMINI, COMPATIBLE }
 
 /**
- * Settings "추론 강도": the five steps, sent to a provider as [wire]. Anthropic takes all five (low, medium, high,
- * xhigh, max); an OpenAI-shaped backend may stop earlier, which its client lowers on the first refusal
- * (see com.phoneuse.agent.EffortPolicy.atMost).
+ * Settings "추론 강도": the six steps, sent to a provider as [wire]. [NONE] leaves the reasoning field out of the
+ * request altogether. Anthropic takes low, medium, high, xhigh, max; an OpenAI-shaped backend may stop earlier,
+ * which its client lowers on the first refusal (see com.phoneuse.agent.EffortPolicy.atMost).
+ *
+ * v0.0.78: measured on CheaperInference `muse-ember-1.1` — no reasoning field **2.46 s**, `low` **5.42 s**,
+ * `minimal` **8.38 s**. Asking for a little reasoning was slower than asking for none, so [NONE] is the default and
+ * the app never sends `minimal` any more.
  */
 enum class ReasoningEffort(val wire: String) {
+    NONE("none"),
     LOW("low"),
     MIDDLE("medium"),
     HIGH("high"),
@@ -52,12 +57,12 @@ enum class ReasoningEffort(val wire: String) {
         }
 
         /**
-         * A fresh install runs at [LOW] (v0.0.77, the owner's "속도 성능 최상급으로 올려놔"): a reasoning model asked
-         * for HIGH or MAX every step took 5-15 seconds a step, which is the delay the owner felt ("어제 보니까
-         * 실망햇다"). LOW is the real fast lane; a simple step drops to MINIMAL/NONE and a run that is truly blocked
-         * goes one level up (see StepEffort), and Settings still lets the user pick a deeper level.
+         * A fresh install runs at [NONE] (v0.0.78, after v0.0.77's LOW): the reasoning field is left out of the
+         * request, which measured 2.46 s a step on the phone's server against 5.42 s for `low` and 8.38 s for
+         * `minimal`. A simple step is NONE too and a truly blocked step goes one level up to LOW (see StepEffort),
+         * and Settings still lets the user pick a deeper level.
          */
-        val DEFAULT = LOW
+        val DEFAULT = NONE
     }
 }
 
@@ -131,7 +136,7 @@ class SettingsStore internal constructor(
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
     val reasoningEffort: Flow<ReasoningEffort> = store.data
-        .onStart { migrateSpeedV77() }
+        .onStart { migrateSpeed() }
         .map { prefs ->
             ReasoningEffort.parse(prefs[REASONING]) ?: ReasoningEffort.DEFAULT
         }
@@ -176,8 +181,8 @@ class SettingsStore internal constructor(
             ReasoningEffort.HIGH -> ReasoningEffort.HIGH
             ReasoningEffort.EXTRA_HIGH -> ReasoningEffort.EXTRA_HIGH
             ReasoningEffort.MAX -> ReasoningEffort.MAX
-            // LOW was never offered for the commander; it plans at the default.
-            ReasoningEffort.LOW, ReasoningEffort.MIDDLE, null -> ReasoningEffort.MIDDLE
+            // NONE and LOW were never offered for the commander; it plans at the default.
+            ReasoningEffort.NONE, ReasoningEffort.LOW, ReasoningEffort.MIDDLE, null -> ReasoningEffort.MIDDLE
         }
     }
 
@@ -838,12 +843,29 @@ class SettingsStore internal constructor(
      * it. Both the provider and the model are read through this, whichever the app reads first.
      */
     private suspend fun migrateSavedModel() {
+        if (!savedModelMigrated.compareAndSet(false, true)) return
         migrateStartingModel()
         migrateBackToStartingModel()
         migrateBackToTheFreeModel()
-        migrateSpeedV77()
+        migrateSpeed()
         migrateGatesV77()
     }
+
+    /**
+     * The reasoning-step move, run at most once per process (v0.0.78): the flows that read the setting are collected
+     * again on every screen that shows it, and each `onStart` would otherwise check the store again. The flags in the
+     * store still make the move happen only once across launches.
+     */
+    private suspend fun migrateSpeed() {
+        if (!speedMigrated.compareAndSet(false, true)) return
+        migrateSpeedV77()
+        migrateSpeedV78()
+    }
+
+    /** Per-process guards so a re-collected settings flow does not repeat the one-time migrations. */
+    private val savedModelMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val speedMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val gatesMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * v0.0.77, the owner's "속도 성능 최상급으로 올려놔": the reasoning step older builds seeded (OpenLux's `high`)
@@ -865,12 +887,30 @@ class SettingsStore internal constructor(
     }
 
     /**
+     * v0.0.78, after v0.0.77 lowered everything to [ReasoningEffort.LOW]: `low` itself measured 5.42 s a call on
+     * muse-ember-1.1 against 2.46 s with no reasoning field at all. Once, on the first start of this build, a step
+     * that is still that default (or empty) goes down to [ReasoningEffort.NONE]. A level the user picked in v0.0.77's
+     * top sheet (medium / high / xhigh / max) is left alone, and [SPEED_V78] records the move so a later choice stands.
+     */
+    private suspend fun migrateSpeedV78() {
+        if (store.data.first()[SPEED_V78] == true) return
+        store.edit { prefs ->
+            val current = ReasoningEffort.parse(prefs[REASONING])
+            if (current == null || current == ReasoningEffort.LOW) {
+                prefs[REASONING] = ReasoningEffort.NONE.name
+            }
+            prefs[SPEED_V78] = true
+        }
+    }
+
+    /**
      * v0.0.77, the owner's "비번 결제 송금 다 풀어놔": every gate that can stop a run for a card or an AI check is
      * switched off once, for an install that stored one on in an older build — the send/payment confirmation, the AI
      * safety check, the Jev assistant and a paused plan. [GATES_V77] records the move, so a switch the user turns on
      * again afterwards is respected.
      */
     private suspend fun migrateGatesV77() {
+        if (!gatesMigrated.compareAndSet(false, true)) return
         if (store.data.first()[GATES_V77] == true) return
         store.edit { prefs ->
             prefs[CONFIRM_SEND] = false
@@ -1014,6 +1054,7 @@ class SettingsStore internal constructor(
 
         /** Set once v0.0.77 has put the old high/max reasoning step down to low (see migrateSpeedV77). */
         private val SPEED_V77 = booleanPreferencesKey("speed_v77")
+        private val SPEED_V78 = booleanPreferencesKey("speed_v78")
 
         /** Set once v0.0.77 has opened every confirm and AI-check gate (see migrateGatesV77). */
         private val GATES_V77 = booleanPreferencesKey("gates_open_v77")

@@ -1,28 +1,24 @@
 package com.phoneuse.agent
 
 /**
- * The reasoning effort of one model call, from the cheapest to the most expensive. The app's own scale has five
- * levels, the same names the provider API takes (`reasoning.effort`): [LOW], [MEDIUM], [HIGH], [XHIGH] and [MAX]
- * (Settings "추론 강도" offers exactly these five, see `ReasoningEffort`).
+ * The reasoning effort of one model call, from the cheapest to the most expensive. The app's own scale has six
+ * levels: [NONE] (the reasoning field is left out of the request), [LOW], [MEDIUM], [HIGH], [XHIGH] and [MAX]
+ * (Settings "추론 강도" offers exactly these, see `ReasoningEffort`).
  *
- * The setting is the user's own budget for a step that has to think. On top of it this object decides, per step, what
- * the task at hand needs:
+ * v0.0.78, measured on the phone's server (CheaperInference `muse-ember-1.1`): a request with no reasoning field
+ * answered in **2.46 s**, `reasoning_effort: "low"` took **5.42 s** and `"minimal"` took **8.38 s** — asking a
+ * model for a little thought was 2-3.5x SLOWER than asking for none. So the app never sends [MINIMAL] again:
  *
- * - an ordinary step (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at
- *   the level the user chose: a user who picked [LOW] — the default since v0.0.77 — gets a real [LOW] for the fastest
- *   run, with no floor raising it back to [MEDIUM], through the whole run as long as nothing is blocked;
- * - a step whose next move is plainly simple ([SimpleStep]: a mechanical step came back OK and the screen it left
- *   has only a handful of controls) runs at [LOW], the fastest level, so the step a user is watching answers sooner;
- *   a user who chose [HIGH] or more never comes down to it, and the step after it goes back up;
- * - at [LOW] nothing raises the step but a real block ([blocked]: two failures or two unchanged screens in a row) or
- *   the check after a risky step: a long message or one unchanged screen never costs the user their fast run;
- * - a step that has to recover (the step before failed, changed nothing, was stopped or came back to a known screen),
- *   the first step of a request worth a plan, and any choice between similar candidates run at [MEDIUM];
- * - the step after a payment, a send, a deletion or a security change runs at [HIGH]: it is the step that checks that
- *   the risky thing did what it should and not more;
- * - a run at [LOW] never jumps past [MEDIUM] for any of those, and a run really stuck ([blocked]) goes one level up
- *   from its own setting rather than to the top: v0.0.57 took the remaining spikes out, because a MAX/HIGH call on
- *   every recovery and after every risky step was the pause the user felt ("속도 개느리네", "뮤즈로 추론 바꿀때 너무 높다").
+ * - the default setting is [NONE]; an ordinary step runs at exactly what the user chose, with no floor raising it;
+ * - a step whose next move is plainly simple ([SimpleStep]) runs at [NONE] as well (never [MINIMAL]), whatever the
+ *   setting;
+ * - a run that is really blocked ([blocked]: two failures or two unchanged screens in a row) goes one level up from
+ *   its setting — [NONE] → [LOW], [LOW] → [MEDIUM], [MEDIUM] → [HIGH] — and drops straight back to its setting on the
+ *   next step that moved on (no raise lasts for the rest of the run);
+ * - the step after a payment, a send or a deletion goes one level up the same way ([NONE] → [LOW], [LOW] → [MEDIUM]);
+ * - a step that has to recover, the first step worth a plan and a long request: at [NONE]/[LOW] they stay at the
+ *   setting, higher settings are raised to [MEDIUM] at least as before;
+ * - a block raises a setting above [LOW] no further than [HIGH] and never lowers it.
  *
  * The commander's levels are [CommanderEffort]'s: a plan or a verification at the user's level ([MEDIUM] unless they
  * chose higher), getting the worker out of a loop at [HIGH] at least.
@@ -35,7 +31,10 @@ object StepEffort {
     /** No thinking at all: the provider is asked with no reasoning setting (a scroll or a tap on a plain list). */
     const val NONE = "none"
 
-    /** The shortest thought a provider takes; below [LOW], for a step whose next move is obvious. */
+    /**
+     * Kept only so old stored values and tests still read it; v0.0.78 never sends it — it measured 8.38 s on
+     * muse-ember-1.1 against 2.46 s with no reasoning field.
+     */
     const val MINIMAL = "minimal"
 
     const val LOW = "low"
@@ -76,13 +75,23 @@ object StepEffort {
         failures >= BLOCKED_FAILURES || unchanged >= BLOCKED_UNCHANGED
 
     /**
-     * The worker's budget for one step. [setting] is the user's choice and is used as given: [LOW] runs ordinary
-     * steps at low, and keeps them there however long the message or however many single unchanged screens, until
-     * [blocked]; the harder levels are raised only where a step needs them and then drop back. [planning] the
-     * first step of a request worth a plan, [recovering] a step after one that failed, changed nothing, was stopped or
-     * came back to a screen already seen, [complex] a request long enough to need thought, [risky] the step right
-     * after a payment, send or deletion, [simple] a step whose next move is obvious (see [SimpleStep]), [blocked]
-     * the run really is stuck (two failures or two unchanged screens in a row).
+     * One level up the ladder as this app sends it: [NONE] → [LOW] → [MEDIUM] → [HIGH] … [MINIMAL] is skipped
+     * (v0.0.78: sending `minimal` was slower than sending no reasoning at all).
+     */
+    fun oneUp(level: String): String {
+        val at = rank(level)
+        var next = minOf(at + 1, ORDER.lastIndex)
+        if (ORDER[next] == MINIMAL) next = minOf(next + 1, ORDER.lastIndex)
+        return ORDER[next]
+    }
+
+    /**
+     * The worker's budget for one step. [setting] is the user's choice and is used as given; a step that needs more
+     * goes one level up ([oneUp]) and the next ordinary step drops straight back. [planning] the first step of a
+     * request worth a plan, [recovering] a step after one that failed, changed nothing, was stopped or came back to
+     * a screen already seen, [complex] a request long enough to need thought, [risky] the step right after a payment,
+     * send or deletion, [simple] a step whose next move is obvious (see [SimpleStep]), [blocked] the run really is
+     * stuck (two failures or two unchanged screens in a row).
      */
     fun of(
         setting: String,
@@ -92,23 +101,25 @@ object StepEffort {
         risky: Boolean = false,
         simple: Boolean = false,
         blocked: Boolean = false,
-        /** A simple step of the plainest kind (a scroll through a list): no thinking at all. */
+        /** Kept for callers and tests; a simple step is [NONE] either way since v0.0.78. */
         trivial: Boolean = false,
     ): String {
         val base = normalize(setting)
+        // Settings below MEDIUM (NONE, MINIMAL, LOW) keep the user's own level for ordinary steps.
         val low = rank(base) <= rank(LOW)
-        // One level up from what was chosen, never below it: a MAX run stays MAX.
+        // One level up from what was chosen, never below it: a MAX run stays MAX. NONE goes to LOW, never MINIMAL.
         fun harder(to: String) = atLeast(base, to)
         return when {
-            // v0.0.57: the check after a payment or a send thinks at HIGH, not at the deepest level — one level up
-            // catches what went wrong, and MAX there was the slowest call of the run.
-            risky -> if (low) MEDIUM else harder(HIGH)
-            // Two failures or two still screens in a row: one level up (MEDIUM on a LOW run, which stays fast).
-            blocked -> if (low) MEDIUM else harder(HIGH)
-            // v0.0.52: a step with nothing to decide keeps the fast lane whatever the setting (a scroll or a tap on
-            // a plain list is not judgement, and slowing it down buys nothing).
-            simple -> if (trivial) NONE else MINIMAL
-            // The user's fastest setting stays fastest, as it has since v0.0.29.
+            // v0.0.78: NONE (the default) goes one level up to LOW for the check after a risky step; LOW still goes
+            // to MEDIUM; higher settings go to HIGH at least (v0.0.57: not MAX).
+            risky -> if (base == NONE || base == MINIMAL) LOW else if (base == LOW) MEDIUM else harder(HIGH)
+            // Really stuck (two failures or two unchanged screens in a row): one level up to break through, and the
+            // next step that moves drops back to the setting — NONE → LOW, LOW → MEDIUM, MEDIUM+ → HIGH at least.
+            blocked -> if (base == NONE || base == MINIMAL) LOW else if (base == LOW) MEDIUM else harder(HIGH)
+            // v0.0.78: a plainly simple step thinks NOT AT ALL — NONE leaves reasoning out of the request. It never
+            // sends MINIMAL, which measured 8.38 s against 2.46 s for no reasoning on muse-ember-1.1.
+            simple -> NONE
+            // The user's fastest settings stay fastest: no recovery/plan floor raises a NONE or LOW run.
             low -> base
             // Recovery, a planned start and a long request: MEDIUM, not HIGH, unless the user already chose higher.
             planning || recovering || complex -> harder(MEDIUM)

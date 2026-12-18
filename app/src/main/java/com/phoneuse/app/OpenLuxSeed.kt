@@ -47,7 +47,7 @@ object OpenLuxSeed {
         return Plan(
             useOpenLux = !CompatibleEndpoints.isOpenLux(baseUrl),
             writeKey = storedKey != openluxKey,
-            effort = ReasoningEffort.LOW,
+            effort = ReasoningEffort.NONE,
             model = CompatibleEndpoints.OPENLUX_MODEL,
         )
     }

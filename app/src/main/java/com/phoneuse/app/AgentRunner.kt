@@ -1187,13 +1187,9 @@ class AgentRunner(
                 finishCheck = jevJudge?.let { judge ->
                     { check: FinishCheck -> judge.finishDoubt(text, check.screen, check.screenshot) }
                 },
-                // Adaptive reasoning: think harder once the run starts going in circles or reaches a riskier step.
-                escalate = {
-                    val raised = EffortPolicy.raise(options.effort)
-                    if (raised == options.effort) null else lane.client(options.copy(effort = raised))
-                },
-                // Every step asks for what it needs (StepEffort): MEDIUM for ordinary work, HIGH to recover, MAX after
-                // a payment or send. One client per level, made once per run.
+                // Every step asks for what it needs (StepEffort.of): the user's setting (NONE by default), one level
+                // up only on a really blocked step or right after a risky act, back to the setting on the next step.
+                // One client per level, made once per run.
                 effort = options.effort,
                 clientForLevel = { level -> lane.client(options.copy(effort = level)) },
                 effortCap = ModelProviders.effortCap(settings.authMode.first()),
@@ -1332,6 +1328,10 @@ class AgentRunner(
             }
         } catch (e: NoServiceException) {
             finishing = true
+            // v0.0.78: the one button that opens Settings › 접근성, beside the accurate line.
+            st.runCards += com.phoneuse.cards.PermissionCard(
+                tr("Accessibility", "접근성"), emptyList(), com.phoneuse.cards.PermissionCard.SETTINGS_ACCESSIBILITY,
+            )
             st.reply = reportReply(st, StopReason.NO_SERVICE, msg.noService)
         } catch (e: CancellationException) {
             st.cancelled = true

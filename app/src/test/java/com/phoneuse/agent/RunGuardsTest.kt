@@ -87,4 +87,16 @@ class RunGuardsTest {
         assertFalse(ModelRetry.shouldRetry(never, ModelRetry.NETWORK_RETRIES))
         assertTrue(ModelRetry.delayMs(never, 0) >= ModelRetry.BASE_MS)
     }
+
+    @Test fun aTtftTimeoutIsNotRetriedInsideModelRetry() {
+        // v0.0.78: the loop resumes a timeout once itself (MAX_TIMEOUT_RESUMES = 1); multiplying it 2 + 10 times
+        // here would hold the screen for minutes on a dead server.
+        val timedOut = ModelException(null, "The model did not start answering in time", failure = ModelFailure.TIMEOUT)
+        assertFalse(ModelRetry.shouldRetry(timedOut, 0))
+        assertTrue(ModelRetry.shouldRetry(ModelException(null, "connect", failure = ModelFailure.NETWORK), 0))
+        assertTrue(
+            ModelRetry.message(timedOut),
+            ModelRetry.message(timedOut).contains("제때 답을 시작하지"),
+        )
+    }
 }

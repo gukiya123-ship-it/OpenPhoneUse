@@ -62,8 +62,9 @@ import com.phoneuse.ui.theme.PuRadio
 import com.phoneuse.ui.theme.PuSwitch
 import com.phoneuse.ui.theme.pu
 
-/** The five steps of Settings "추론 강도", lowest first. */
+/** The six steps of Settings "추론 강도", lowest (no thinking at all) first. */
 val EFFORT_OPTIONS get() = listOf(
+    ReasoningEffort.NONE to tr("Off", "끄기"),
     ReasoningEffort.LOW to tr("Low", "낮음"),
     ReasoningEffort.MIDDLE to tr("Medium", "보통"),
     ReasoningEffort.HIGH to tr("High", "높음"),
@@ -73,7 +74,8 @@ val EFFORT_OPTIONS get() = listOf(
 
 /** What each step is for, under its name in the picker. */
 fun effortHint(effort: ReasoningEffort): String = when (effort) {
-    ReasoningEffort.LOW -> tr("Fastest · short, familiar tasks", "가장 빨라요 · 짧고 익숙한 작업")
+    ReasoningEffort.NONE -> tr("Reasoning off · fastest reply", "추론 끔 · 가장 빠른 응답")
+    ReasoningEffort.LOW -> tr("Little reasoning · short, familiar tasks", "짧게 생각 · 짧고 익숙한 작업")
     ReasoningEffort.MIDDLE -> tr("Balanced speed and care", "속도와 꼼꼼함의 균형")
     ReasoningEffort.HIGH -> tr("Thinks longer on complicated screens", "복잡한 화면에서 더 오래 생각해요")
     ReasoningEffort.EXTRA_HIGH -> tr("Slower · for tasks that keep going astray", "느려요 · 자꾸 헤매는 작업에")
@@ -454,7 +456,7 @@ fun EffortSegmented(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit
             ) {
                 Text(
                     label.replace(" ", ""),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     maxLines = 1,
                     softWrap = false,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,

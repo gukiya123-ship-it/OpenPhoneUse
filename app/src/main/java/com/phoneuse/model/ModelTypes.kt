@@ -55,8 +55,11 @@ data class ModelTurn(
     val reasoning: List<InputItem.Reasoning> = emptyList(),
 )
 
-/** What kind of failure the client itself made (its message is English detail); ModelRetry words it in the app language. */
-enum class ModelFailure { NETWORK, STREAM_ENDED, STOPPED_EARLY, BAD_RESPONSE }
+/**
+ * What kind of failure the client itself made (its message is English detail); ModelRetry words it in the app
+ * language. [TIMEOUT]: the server accepted the call but never started answering within [ModelTimeouts.ttftMs].
+ */
+enum class ModelFailure { NETWORK, TIMEOUT, STREAM_ENDED, STOPPED_EARLY, BAD_RESPONSE }
 
 /**
  * [status] is the HTTP code, or null for an IO error. [retryAfterMs] is the wait the server asked for (Retry-After or

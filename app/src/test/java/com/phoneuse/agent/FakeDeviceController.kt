@@ -14,7 +14,11 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
     var failAll = false
     var throwOnTap: Exception? = null
     var playing = false
+    /** v0.0.78: accessibility service connected (false = off). */
+    var ready = true
     private var snapshotCount = 0
+
+    override fun deviceReady(): Boolean = ready
 
     init {
         require(snapshots.isNotEmpty()) { "FakeDeviceController needs at least one snapshot" }
@@ -131,6 +135,9 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
     /** What [screenHash] returns. */
     var liveHash: () -> Int? = { null }
 
+    /** What [liveFingerprint] returns; null lets ToolExecutor fall back to snapshot() + fingerprint (v0.0.78). */
+    var livePrint: () -> Int? = { null }
+
     override suspend fun settleQuick(baseline: String?, kind: SettleKind): QuickSettle {
         if (quickWindowMs == 0L) return super.settleQuick(baseline, kind)
         record("settleQuick()")
@@ -138,6 +145,8 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
     }
 
     override suspend fun screenHash(): Int? = liveHash()
+
+    override suspend fun liveFingerprint(): Int? = livePrint()
 
     override suspend fun waitForIdle(timeoutMs: Long) {
         record("waitForIdle()")

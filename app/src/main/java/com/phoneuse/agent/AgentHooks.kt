@@ -78,10 +78,15 @@ object EffortPolicy {
         else -> LADDER.indexOf(e).takeIf { it >= 0 }
     }
 
-    /** What a run already uses, raised one level; MAX stays MAX. An unknown value starts from the middle step. */
+    /**
+     * What a run already uses, raised one level; MAX stays MAX. An unknown value starts from the middle step.
+     * v0.0.78: `minimal` is skipped — none → low (it measured 8.38 s on the phone's server against 2.46 s for none).
+     */
     fun raise(effort: String): String {
         val at = step(effort) ?: return "medium"
-        return LADDER[minOf(at + 1, LADDER.lastIndex)]
+        var next = minOf(at + 1, LADDER.lastIndex)
+        if (LADDER[next] == StepEffort.MINIMAL) next = minOf(next + 1, LADDER.lastIndex)
+        return LADDER[next]
     }
 
     /** The levels a provider is asked to step down through: the app's own fast steps below low are not its. */

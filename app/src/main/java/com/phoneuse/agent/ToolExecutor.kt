@@ -317,6 +317,9 @@ class ToolExecutor(
 
     fun playingOrInCall(): Boolean = device.playingOrInCall()
 
+    /** Whether the accessibility service is connected now (see [DeviceController.deviceReady]). */
+    fun deviceReady(): Boolean = device.deviceReady()
+
     /** The live screen's hash (see [DeviceController.screenHash]). */
     suspend fun liveScreenHash(): Int? = device.screenHash()
 
@@ -1474,8 +1477,12 @@ class ToolExecutor(
     /**
      * The live screen's [ScreenJournal.fingerprint] (digits left out), read without waiting and without touching
      * the interruption count; for the speculative watch, which ignores a ticking clock or a progress number.
+     * v0.0.78: the controller reads it directly when it can ([DeviceController.liveFingerprint]) — the old
+     * `device.snapshot()` here also pushed the live read into the screens the model was shown and consumed the
+     * settled sample another read was about to reuse, while the model call's watch was only comparing hashes.
      */
-    suspend fun liveFingerprint(): Int = ScreenJournal.fingerprint(TreeCompressor.compress(device.snapshot()))
+    suspend fun liveFingerprint(): Int =
+        device.liveFingerprint() ?: ScreenJournal.fingerprint(TreeCompressor.compress(device.snapshot()))
 
     private fun sinceMs(startNs: Long) = (System.nanoTime() - startNs) / 1_000_000
 

@@ -5,10 +5,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The per-step reasoning policy: an ordinary step runs at the user's own level (LOW stays LOW through a long message or
- * one still screen), a real block raises it one level, recovery and a planned start at MEDIUM, and the step after a
- * payment at HIGH (v0.0.57: the spikes to HIGH/MAX on every recovery and every risky step were the delay the user felt),
- * all kept inside what the provider takes. */
+/**
+ * The per-step reasoning policy (v0.0.78): the default is NONE (the reasoning field is left out of the request,
+ * 2.46 s a call on the phone's server against 5.42 s for low and 8.38 s for minimal); a plainly simple step is NONE
+ * and never MINIMAL; a really blocked step goes ONE level up (NONE → LOW) and the next ordinary step drops back.
+ */
 class StepEffortTest {
 
     @Test fun anUnknownOrBlankSettingReadsAsMedium() {
@@ -16,11 +17,27 @@ class StepEffortTest {
         assertEquals(StepEffort.MEDIUM, StepEffort.normalize(""))
         assertEquals(StepEffort.MEDIUM, StepEffort.normalize("nonsense"))
         assertEquals(StepEffort.MAX, StepEffort.normalize(" MAX "))
+        assertEquals(StepEffort.NONE, StepEffort.normalize(StepEffort.NONE))
     }
 
     @Test fun anOrdinaryStepUsesWhatTheUserChose() {
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW))
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.MEDIUM))
+    }
+
+    @Test fun theDefaultNoneStaysNoneUntilTheRunIsReallyBlocked() {
+        // A long message, a recovery, a plan and risky steps at NONE stay at the user's fastest level.
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE, complex = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE, recovering = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE, planning = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE, blocked = false))
+        // Really blocked (two failures or two unchanged screens): one level up to LOW, then straight back to NONE.
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.NONE, blocked = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.NONE, blocked = false))
+        // The check after a risky step is one level up too, never MEDIUM straight from NONE.
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.NONE, risky = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.NONE, risky = true, blocked = true))
     }
 
     @Test fun theSpeedSettingStaysFastUntilTheRunIsReallyBlocked() {
@@ -28,15 +45,22 @@ class StepEffortTest {
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, complex = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, recovering = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, planning = true))
-        // A plainly simple step goes below LOW now: the fastest thought, or none at all for a scroll.
-        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.LOW, simple = true))
-        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.LOW, simple = true, trivial = true))
         // Two failures or two unchanged screens in a row: one level up (MEDIUM), then back to LOW.
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, blocked = true))
         assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, blocked = false))
         // The check after a risky step is one level up too, never the top (v0.0.57).
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, risky = true))
         assertEquals(StepEffort.MEDIUM, StepEffort.of(StepEffort.LOW, risky = true, blocked = true))
+    }
+
+    @Test fun aSimpleStepIsNoneNeverMinimal() {
+        // v0.0.78: `minimal` measured 8.38 s against 2.46 s with no reasoning field — it is never sent again.
+        for (setting in listOf(StepEffort.NONE, StepEffort.LOW, StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.MAX)) {
+            assertEquals(setting, StepEffort.NONE, StepEffort.of(setting, simple = true))
+            assertEquals(setting, StepEffort.NONE, StepEffort.of(setting, simple = true, trivial = true))
+        }
+        // MINIMAL is never returned for any combination, even a blocked or risky simple step.
+        assertFalse(StepEffort.of(StepEffort.MAX, simple = true, blocked = true) == StepEffort.MINIMAL)
     }
 
     @Test fun blockedMeansTwoInARowEitherWay() {
@@ -57,10 +81,10 @@ class StepEffortTest {
     }
 
     @Test fun anObviousStepKeepsTheFastLaneAtEverySetting() {
-        // v0.0.52: a step with nothing to decide (a scroll, a tap on a plain list) stays fast even at MAX, so the
-        // deeper thinking is spent where there is a decision to make.
-        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.MEDIUM, simple = true))
-        assertEquals(StepEffort.MINIMAL, StepEffort.of(StepEffort.HIGH, simple = true))
+        // v0.0.52: a step with nothing to decide stays fast even at MAX, so the deeper thinking is spent where
+        // there is a decision to make. Since v0.0.78 it is NONE, not MINIMAL.
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.MEDIUM, simple = true))
+        assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.HIGH, simple = true))
         assertEquals(StepEffort.NONE, StepEffort.of(StepEffort.MAX, simple = true, trivial = true))
         assertEquals(StepEffort.MAX, StepEffort.of(StepEffort.MAX, complex = true))
         // A block raises a lower level to HIGH and never lowers a higher one.
@@ -74,9 +98,18 @@ class StepEffortTest {
     }
 
     @Test fun theStepAfterAPaymentThinksHarderNotHardest() {
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.NONE, risky = true))
         assertEquals(StepEffort.HIGH, StepEffort.of(StepEffort.MEDIUM, risky = true))
         // A level the user chose higher than HIGH keeps it.
         assertEquals(StepEffort.XHIGH, StepEffort.of(StepEffort.XHIGH, risky = true))
+    }
+
+    @Test fun oneLevelUpSkipsMinimal() {
+        assertEquals(StepEffort.LOW, StepEffort.oneUp(StepEffort.NONE))
+        assertEquals(StepEffort.LOW, StepEffort.oneUp(StepEffort.MINIMAL))
+        assertEquals(StepEffort.MEDIUM, StepEffort.oneUp(StepEffort.LOW))
+        assertEquals(StepEffort.HIGH, StepEffort.oneUp(StepEffort.MEDIUM))
+        assertEquals(StepEffort.MAX, StepEffort.oneUp(StepEffort.MAX))
     }
 
     @Test fun aLevelIsKeptInsideWhatTheProviderTakes() {
@@ -84,6 +117,7 @@ class StepEffortTest {
         assertEquals(StepEffort.HIGH, StepEffort.clamp(StepEffort.MAX, "high"))
         assertEquals(StepEffort.HIGH, StepEffort.clamp(StepEffort.XHIGH, "high"))
         assertEquals(StepEffort.LOW, StepEffort.clamp(StepEffort.LOW, "high"))
+        assertEquals(StepEffort.NONE, StepEffort.clamp(StepEffort.NONE, "high"))
     }
 
     @Test fun theHigherOfTwoLevelsWins() {
@@ -97,6 +131,7 @@ class StepEffortTest {
         assertEquals(StepEffort.HIGH, CommanderEffort.plan(StepEffort.HIGH))
         assertEquals(StepEffort.MAX, CommanderEffort.plan(StepEffort.MAX))
         // A level that is not offered reads as the default, MEDIUM.
+        assertEquals(StepEffort.MEDIUM, CommanderEffort.plan(StepEffort.NONE))
         assertEquals(StepEffort.MEDIUM, CommanderEffort.plan(StepEffort.LOW))
         // Unsticking and a re-plan are one level up, HIGH, not the top of the ladder.
         assertEquals(StepEffort.HIGH, CommanderEffort.escalate(StepEffort.MEDIUM))

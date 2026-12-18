@@ -1163,4 +1163,126 @@ class AgentLoopTest {
         assertEquals(2, model.calls)
         assertEquals(AgentEvent.Finished("완료"), events.last())
     }
+
+    // ---- v0.0.78: a phone task is never answered with a tool-less refusal ----
+
+    private val hallucinated = "지금 이 환경에서는 주인님 폰의 카카오톡·카카오페이 화면을 직접 조작해 방문택배를 대신 접수할 수 없어" +
+        "(외부 브리지 도구 실행 불가; 구글 드라이브·시트·워크스페이스 연동 역시 Google 계정에서 Gemini Apps Activity가 꺼져 있어 사용할 수 없음). " +
+        "직접 신청하려면 아래 경로로 진행하면 돼."
+
+    @Test fun aToolLessRefusalOfAPhoneTaskIsSentBackToUseTheTools() = runTest {
+        val dev = FakeDeviceController(listOf(snap))
+        val model = FakeModelClient(listOf(ModelTurn(hallucinated, emptyList(), null), tap(), finish()))
+        val events = rig(model, dev = dev).loop.run(emptyList(), "카카오방문택배신청", observeFirst = true).toList()
+        // The refusal was not taken as the answer: the model was sent back to its tools and carried the task out.
+        assertEquals(3, model.calls)
+        assertTrue(model.inputs[1].any { it is InputItem.UserText && it.text.contains("No tool has been called") })
+        assertTrue("the tap ran after the nudge", dev.calls.any { it.startsWith("tap") })
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+        assertTrue(events.none { it is AgentEvent.Finished && it.summary.contains("외부 브리지") })
+        assertTrue(events.any { it is AgentEvent.TextReset })
+    }
+
+    @Test fun aRefusalStillRepeatedAfterTheNudgesWithAccessibilityOffGivesTheRealCauseAndCard() = runTest {
+        val dev = FakeDeviceController(listOf(snap)).apply { ready = false }
+        val refusal = "이 환경에서는 폰을 조작할 수 없어. 직접 신청해."
+        val model = FakeModelClient(
+            listOf(ModelTurn(refusal, emptyList(), null), ModelTurn(refusal, emptyList(), null), ModelTurn(refusal, emptyList(), null)),
+        )
+        val events = rig(model, dev = dev).loop.run(emptyList(), "카카오방문택배신청", observeFirst = true).toList()
+        // Two nudges, then the true state (never the invented limitation), with the button that opens Settings › 접근성.
+        assertEquals(3, model.calls)
+        assertTrue(model.inputs[1].any { it is InputItem.UserText && it.text.contains("accessibility service") })
+        val cards = events.filterIsInstance<AgentEvent.Card>()
+        assertEquals(1, cards.size)
+        val card = cards.single().card as com.phoneuse.cards.PermissionCard
+        assertEquals(com.phoneuse.cards.PermissionCard.SETTINGS_ACCESSIBILITY, card.settings)
+        assertEquals(AgentEvent.Finished(PhoneTaskGuard.accessibilityOff()), events.last())
+    }
+
+    @Test fun aChatAnswerIsNotTouchedByTheRefusalGuard() = runTest {
+        val model = FakeModelClient(listOf(ModelTurn("카카오톡은 카카오의 메신저야.", emptyList(), null)))
+        val events = rig(model).loop.run(emptyList(), "카카오톡이 뭐야?", observeFirst = true).toList()
+        assertEquals(1, model.calls)
+        assertEquals(AgentEvent.Finished("카카오톡은 카카오의 메신저야."), events.last())
+    }
+
+    // ---- v0.0.78: blocked one step up to LOW and straight back to NONE ----
+
+    private fun badTap() = turn(call("tap", """{"index":999}"""))
+
+    @Test fun aBlockedStepRunsAtLowAndTheNextMovedStepIsBackAtNone() = runTest {
+        val next = ScreenSnapshot("com.app", 1080, 2400, listOf(button("Next page", 100)))
+        var shown: ScreenSnapshot = snap
+        val dev = FakeDeviceController(listOf(snap)).apply { snapshotHook = { shown } }
+        val script = FakeModelClient(listOf(badTap(), badTap(), tap(), finish()), onCall = { n -> if (n == 3) shown = next })
+        val levels = mutableListOf<String>()
+        fun clientAt(level: String): ModelClient = object : ModelClient {
+            override suspend fun next(
+                instructions: String, input: List<InputItem>, tools: List<ToolSpec>, onTextDelta: (String) -> Unit,
+            ): ModelTurn {
+                levels += level
+                return script.next(instructions, input, tools, onTextDelta)
+            }
+        }
+        val loop = AgentLoop(
+            script, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), 20,
+            clientForLevel = { level -> clientAt(level) },
+        )
+        val events = loop.run(emptyList(), "t", observeFirst = true).toList()
+        // Step 3 follows two failures in a row (blocked) → LOW; step 4 moved the run on → back to the default NONE.
+        assertEquals(listOf(StepEffort.NONE, StepEffort.NONE, StepEffort.LOW, StepEffort.NONE), levels)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    // ---- v0.0.78: speculation does not cancel on a single flutter or a streamed answer ----
+
+    @Test fun aSingleFlutteringReadDoesNotRestartTheModelCall() = runTest {
+        val shownHash = snap.let { com.phoneuse.screen.TreeCompressor.compress(it).text.hashCode() }
+        val shownPrint = ScreenJournal.fingerprint(com.phoneuse.screen.TreeCompressor.compress(snap))
+        var polls = 0
+        val dev = FakeDeviceController(listOf(snap)).apply {
+            quickWindowMs = 1000
+            liveHash = { polls++; if (polls == 1) 42 else shownHash }
+            livePrint = { if (polls == 1) 7 else shownPrint }
+        }
+        val model = FakeModelClient(listOf(tap(), finish()), delayMs = 500)
+        rig(model, dev = dev).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(2, model.calls)
+    }
+
+    @Test fun aCallThatStartedStreamingIsNotCancelledByAScreenChange() = runTest {
+        val dev = FakeDeviceController(listOf(snap)).apply {
+            quickWindowMs = 1000
+            liveHash = { 42 }
+            livePrint = { 7 }
+        }
+        val model = FakeModelClient(listOf(tap(), finish()), delayMs = 500, deltas = mapOf(2 to listOf("생각")))
+        val events = rig(model, dev = dev).loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(2, model.calls)
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+    }
+
+    @Test fun speculationPollsGentlyAndConfirmsBeforeRestarting() {
+        assertEquals(120L, Speculation.POLL_MS)
+        assertEquals(50L, Speculation.FIRST_POLL_MS)
+        assertEquals(1, Speculation.MAX_RESTARTS)
+        assertEquals(2, Speculation.CONFIRM_POLLS)
+        assertEquals(50L, Speculation.pollDelay(0))
+        assertEquals(50L, Speculation.pollDelay(1))
+        assertEquals(100L, Speculation.pollDelay(2))
+        assertEquals(120L, Speculation.pollDelay(3))
+    }
+
+    @Test fun aTimedOutModelCallIsResumedOnceThenFailsPlainly() = runTest {
+        val timeout = ModelException(null, "The model did not start answering in time", failure = com.phoneuse.model.ModelFailure.TIMEOUT)
+        val model = FakeModelClient(listOf(timeout, timeout))
+        val events = rig(model).loop.run(emptyList(), "t", observeFirst = true).toList()
+        // ModelRetry does not multiply a TTFT timeout; the loop sends it once more, then the step fails with the
+        // timeout wording instead of holding the screen for minutes.
+        assertEquals(2, model.calls)
+        val last = events.last()
+        assertTrue(last.toString(), last is AgentEvent.Failed)
+        assertTrue((last as AgentEvent.Failed).message.contains("제때 답을 시작하지"))
+    }
 }

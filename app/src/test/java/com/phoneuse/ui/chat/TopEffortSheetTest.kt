@@ -43,10 +43,14 @@ class TopEffortSheetTest {
         assertTrue("the segmented effort row is in the sheet body", selectorAt >= 0)
         assertTrue("the effort row comes before the model list", searchAt > selectorAt)
         assertTrue(content.contains("if (showEffort)"))
-        // The five options keep the owner's names.
-        for (label in listOf("\"낮음\"", "\"보통\"", "\"높음\"", "\"매우 높음\"", "\"최대\"")) {
+        // The options keep the owner's names, with 끄기 (NONE, the v0.0.78 default) first.
+        for (label in listOf("\"끄기\"", "\"낮음\"", "\"보통\"", "\"높음\"", "\"매우 높음\"", "\"최대\"")) {
             assertTrue("missing option $label", sheet.contains(label))
         }
+        val offAt = sheet.indexOf("ReasoningEffort.NONE to tr(\"Off\", \"끄기\")")
+        val lowAt = sheet.indexOf("ReasoningEffort.LOW to tr(\"Low\", \"낮음\")")
+        assertTrue("끄기 sits before 낮음", offAt >= 0 && lowAt > offAt)
+        assertTrue("끄기 has its hint", sheet.contains("ReasoningEffort.NONE -> tr("))
         // And selecting one calls the same onEffort the settings sheet calls (setReasoningEffort).
         assertTrue(sheet.contains("selectable(selected = on, role = Role.RadioButton) { onEffort(step) }"))
     }
@@ -59,6 +63,7 @@ class TopEffortSheetTest {
     @Test fun everyChineseOrEnglishFallbackStillHasAKoreanLabel() {
         val sheet = modelSheet()
         for (pair in listOf(
+            "ReasoningEffort.NONE to tr(\"Off\", \"끄기\")",
             "ReasoningEffort.LOW to tr(\"Low\", \"낮음\")",
             "ReasoningEffort.MIDDLE to tr(\"Medium\", \"보통\")",
             "ReasoningEffort.HIGH to tr(\"High\", \"높음\")",

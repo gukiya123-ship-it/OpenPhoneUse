@@ -140,8 +140,11 @@ object CardActions {
 object PermissionFlow {
     enum class Outcome { GRANTED, DENIED, OPEN_SETTINGS }
 
-    /** [NOTIFICATION_LISTENER] is a special access: back from it, the app checks it and carries on if granted. */
-    enum class SettingsPage { NOTIFICATIONS, APP_DETAILS, NOTIFICATION_LISTENER }
+    /**
+     * [NOTIFICATION_LISTENER] and [ACCESSIBILITY] are special accesses: back from the settings page, the app checks
+     * it and carries on if granted.
+     */
+    enum class SettingsPage { NOTIFICATIONS, APP_DETAILS, NOTIFICATION_LISTENER, ACCESSIBILITY }
 
     /** Nothing Android can ask for (notifications below 13): straight to the settings page. */
     fun settingsOnly(request: CardAction.RequestPermission) = request.permissions.isEmpty()
@@ -159,6 +162,7 @@ object PermissionFlow {
 
     fun settingsPage(request: CardAction.RequestPermission): SettingsPage = when {
         request.settings == PermissionCard.SETTINGS_NOTIFICATION_LISTENER -> SettingsPage.NOTIFICATION_LISTENER
+        request.settings == PermissionCard.SETTINGS_ACCESSIBILITY -> SettingsPage.ACCESSIBILITY
         request.settings == PermissionCard.SETTINGS_NOTIFICATIONS || NOTIFICATIONS in request.permissions -> SettingsPage.NOTIFICATIONS
         else -> SettingsPage.APP_DETAILS
     }

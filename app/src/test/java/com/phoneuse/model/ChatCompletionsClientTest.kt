@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,10 +59,10 @@ class ChatCompletionsClientTest {
         assertEquals("tap", fn["function"]!!.jsonObject["name"]!!.jsonPrimitive.content)
     }
 
-    @Test fun theOpenLuxCallIsAChatCompletionsCallAtLowEffort() = runBlocking {
+    @Test fun theOpenLuxCallIsAChatCompletionsCallWithNoReasoningField() = runBlocking {
         // v0.0.68: the server this build starts on (OpenLux) is reached at `/v1/chat/completions` in the OpenAI shape,
-        // with its own model and the reasoning step the build seeds — `low` since v0.0.77 (was `high`), the very
-        // request a run there makes.
+        // with its own model and the reasoning step the build seeds — `none` since v0.0.78 (the field is left out:
+        // 2.46 s a call on the phone's server against 5.42 s for `low`), the very request a run there makes.
         val openlux = ChatCompletionsClient(
             endpoint(),
             "test-key",
@@ -72,7 +73,8 @@ class ChatCompletionsClientTest {
         val turn = openlux.next("be helpful", listOf(InputItem.UserText("open it")), listOf(tool)) {}
         val body = bodyOf(server.takeRequest())
         assertEquals("gpt-6.1-terra", body["model"]!!.jsonPrimitive.content)
-        assertEquals("low", body["reasoning_effort"]!!.jsonPrimitive.content)
+        // `none` means no reasoning_effort field at all (v0.0.78).
+        assertNull(body["reasoning_effort"])
         // Tools go as OpenAI functions, and the model's tool call comes back as the app's own step.
         assertEquals("function", body["tools"]!!.jsonArray[0].jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals("tap", turn.calls.single().name)
@@ -191,6 +193,28 @@ class ChatCompletionsClientTest {
         server.enqueue(MockResponse().setBody("""{"data":[{"id":"models/gemini-x"},{"id":"grok-y"}]}"""))
         assertEquals(listOf("gemini-x", "grok-y"), ChatCompletionsClient.listModels(endpoint(), "test-key", http))
         assertEquals("/v1/models", server.takeRequest().path)
+    }
+
+    @Test fun aServerThatNeverStartsAnsweringTimesOutAtTheTtftLimit() = runBlocking {
+        // v0.0.78: no first event within the TTFT limit → TIMEOUT (not a 120 s read-timeout hang).
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val c = ChatCompletionsClient(endpoint(), "k", ModelOptions("m", fast = false, effort = "none"), http, ttftMs = 250L)
+        val start = System.nanoTime()
+        try {
+            c.next("i", listOf(InputItem.UserText("hi")), emptyList()) {}
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(ModelFailure.TIMEOUT, e.failure)
+            assertNull(e.status)
+            assertFalse(e.afterOutput)
+            assertTrue("should time out quickly", (System.nanoTime() - start) / 1_000_000 < 5000)
+        }
+    }
+
+    @Test fun aStreamThatStartsWithinTheLimitIsNotCutByTheTtftWatchdog() = runBlocking {
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}"""))
+        val c = ChatCompletionsClient(endpoint(), "k", ModelOptions("m", fast = false, effort = "none"), http, ttftMs = 250L)
+        assertEquals("ok", c.next("i", listOf(InputItem.UserText("hi")), emptyList()) {}.text)
     }
 
     @Test fun otherProvidersReasoningIsNotSent() = runBlocking {

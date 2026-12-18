@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +29,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -41,7 +44,16 @@ class ChatCompletionsClient(
     apiKey: String,
     private val options: ModelOptions,
     private val http: OkHttpClient,
+    /** v0.0.78: how long the server may stay silent before its first streamed event; see [ModelTimeouts]. */
+    private val ttftMs: Long = ModelTimeouts.ttftMs(options.effort),
 ) : ModelClient {
+
+    /**
+     * Streaming itself: no total call timeout (a long tool turn may stream for a while) and the shorter idle read
+     * timeout of [ModelTimeouts.READ_SECONDS]. The first-token wait is the TTFT watchdog in [cancellable].
+     */
+    private val streamHttp: OkHttpClient =
+        http.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).readTimeout(ModelTimeouts.READ_SECONDS, TimeUnit.SECONDS).build()
 
     /**
      * The key has no line break or space by the time it is a header (v0.0.56, see [com.phoneuse.app.KeyText]): a value
@@ -219,19 +231,36 @@ class ChatCompletionsClient(
     }
 
     private suspend fun cancellable(request: Request, tools: List<String>, onTextDelta: (String) -> Unit): ModelTurn = coroutineScope {
-        val call = http.newCall(request)
+        val call = streamHttp.newCall(request)
+        val acc = Accumulator(tools, onTextDelta)
+        val timedOut = AtomicBoolean(false)
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { call.cancel() }
         }
+        // v0.0.78: a server that accepted the call and never sent a first event is dropped at [ttftMs] instead of
+        // sitting on OkHttp's 120 s read timeout / 180 s call timeout (the "screen keeps freezing" wait).
+        val ttft = launch {
+            val deadline = System.nanoTime() + ttftMs * 1_000_000L
+            while (acc.firstEventNs == 0L) {
+                val left = (deadline - System.nanoTime()) / 1_000_000L
+                if (left <= 0) break
+                delay(minOf(left, 50L))
+            }
+            if (acc.firstEventNs == 0L) {
+                timedOut.set(true)
+                call.cancel()
+            }
+        }
         try {
-            stream(call, Accumulator(tools, onTextDelta))
+            stream(call, acc, timedOut)
         } finally {
             watcher.cancel()
+            ttft.cancel()
         }
     }
 
     /** Blocking; run on an IO dispatcher. Cancelling the coroutine cancels the HTTP call. */
-    private suspend fun stream(call: Call, acc: Accumulator): ModelTurn {
+    private suspend fun stream(call: Call, acc: Accumulator, timedOut: AtomicBoolean): ModelTurn {
         try {
             call.execute().use { response ->
                 acc.firstByteNs = System.nanoTime()
@@ -256,6 +285,7 @@ class ChatCompletionsClient(
             }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive() // a cancelled call surfaces as IOException
+            if (timedOut.get()) throw ModelException(null, "The model did not start answering in time", failure = ModelFailure.TIMEOUT)
             throw ModelException(null, "Network error: ${e.message}", failure = ModelFailure.NETWORK)
         }
     }
@@ -279,12 +309,15 @@ class ChatCompletionsClient(
         private var usage: Usage? = null
         val startedNs = System.nanoTime()
         var firstByteNs = 0L
+        /** First SSE data of this call (read by the TTFT watchdog on another coroutine). */
+        @Volatile var firstEventNs = 0L
         private var firstOutputNs = 0L
         var finished = false
             private set
 
         /** Returns true on `[DONE]`. */
         fun chunk(data: String): Boolean {
+            if (data.isNotBlank() && firstEventNs == 0L) firstEventNs = System.nanoTime()
             if (data.trim() == "[DONE]") {
                 finished = true
                 return true

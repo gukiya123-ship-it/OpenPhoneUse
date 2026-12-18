@@ -196,11 +196,6 @@ class AgentLoop(
      */
     private val finishCheck: (suspend (FinishCheck) -> Boolean)? = null,
     /**
-     * Builds the model to go on with at a higher reasoning effort (see [EffortPolicy]); null = the effort stays
-     * what the settings chose.
-     */
-    private val escalate: (suspend () -> ModelClient?)? = null,
-    /**
      * The supervisor model at a reasoning level (Settings "지휘 하네스"): it plans a complex task once, is called back
      * when the worker is stuck and checks its finish (see [HarnessSession]). Null = no harness; the worker recovers by
      * itself with the effort raise of [StepEffort].
@@ -215,8 +210,12 @@ class AgentLoop(
      * the app): part of the dynamic tail, so the cached prefix in front of them never moves (see [PromptCacheLayout]).
      */
     private val startNote: String? = null,
-    /** The user's reasoning setting (Settings "추론 강도"); each step is raised from it by [StepEffort.of]. */
-    private val effort: String = StepEffort.LOW,
+    /**
+     * The user's reasoning setting (Settings "추론 강도"); each step is raised from it by [StepEffort.of]. The
+     * default is [StepEffort.NONE] (v0.0.78): reasoning left out of the request answered 2-3.5x faster than `minimal`
+     * or `low` on the phone's server.
+     */
+    private val effort: String = StepEffort.NONE,
     /**
      * The client for one reasoning level, so an ordinary step can run cheaper than a recovering one; null = the single
      * [model] the run started with (tests and providers that take one effort only).
@@ -289,6 +288,8 @@ class AgentLoop(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ServiceUnavailableException) {
+            // v0.0.78: the real cause, with the one button that opens Settings › 접근성.
+            emit(AgentEvent.Card(accessibilityCard()))
             AgentEvent.Failed(tr("Accessibility service was turned off", "접근성 서비스가 꺼졌어요"))
         } catch (e: Fail) {
             AgentEvent.Failed(e.message, e.code, e.reason)
@@ -307,6 +308,8 @@ class AgentLoop(
         val code: String? = null,
         val transient: Boolean = false,
         val reason: StopReason? = null,
+        /** The model never started answering (TTFT timeout): allowed one resume, not [MAX_MODEL_RESUMES]. */
+        val timeout: Boolean = false,
     ) : Exception(message)
 
     private suspend fun FlowCollector<AgentEvent>.loop(
@@ -345,6 +348,9 @@ class AgentLoop(
         var deviceUsed = false
         // The run changed something on the phone (not only read a screen): then a reply without finish is unfinished.
         var acted = false
+        // v0.0.78: how many tool-less refusals were already sent back, and whether the accessibility card was shown.
+        var unactedRefusals = 0
+        var accessibilityCardShown = false
         // Replies that could not be read and text-only replies after acting: answered by continuing, not by stopping.
         var emptyReplies = 0
         var continues = 0
@@ -355,13 +361,11 @@ class AgentLoop(
         // Apps whose built-in guide was already added this run (one note per app, never repeated).
         val guided = HashSet<String>()
         val actions = LinkedHashMap<String, MutableList<String>>()
-        // Adaptive reasoning and pitfalls: failures in a row, steps that changed nothing, apps already given a note,
-        // and whether the effort was already raised (once per run).
+        // Failures in a row, steps that changed nothing and apps already given a note. The reasoning raise is per
+        // step only (see StepEffort.of): a blocked step goes one level up and the next ordinary step is back at the
+        // user's setting — nothing is pinned for the rest of the run.
         var consecutiveFailures = 0
         var unchanged = 0
-        var escalated = false
-        // The level a one-time escalation raised the run to (Settings "추론 강도" + one); null = not raised.
-        var effortFloor: String? = null
         // How many unfinished finishes were sent back: a wrong "done" goes back to work, up to [MAX_FINISH_CHECKS].
         var finishChecks = 0
         val stuckNoted = HashSet<String>()
@@ -501,11 +505,12 @@ class AgentLoop(
             val started = System.nanoTime()
             var restarts = 0
             var resumes = 0
-            // What this step needs (see StepEffort): ordinary work at MEDIUM, recovery and a planned start at HIGH,
-            // the step after a payment or send at MAX; all inside what the provider takes ([StepEffort.clamp]).
-            // A LOW run keeps its speed until it is really blocked (two failures or two still screens in a row).
-            // A mechanical step that came back OK onto a short screen needs no thought to act on (v0.0.54): this is
-            // the one kind of step that never pays for deep reasoning, whatever the setting or an earlier raise.
+            var timeoutResumes = 0
+            // What this step needs (see StepEffort.of): the user's setting (NONE by default), one level up only when
+            // the run is really blocked or just did something risky, back to the setting on the next step; all inside
+            // what the provider takes ([StepEffort.clamp]). Nothing is raised for the rest of the run.
+            // A mechanical step that came back OK onto a short screen is plainly simple: no reasoning at all
+            // (StepEffort.NONE, never MINIMAL — v0.0.78) whatever the setting.
             val simpleStep = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
                 SimpleStep.of(lastTool, lastOutput, current)
             // A scroll through a plain list, a wait or a key press is the plainest step there is: no thinking at all.
@@ -518,12 +523,7 @@ class AgentLoop(
                 simple = simpleStep,
                 trivial = trivialStep,
             )
-            // A run that already raised its effort once (see EffortPolicy) keeps at least that level for the rest —
-            // except on an obvious step, which stays fast so the deep level is spent where a decision is.
-            val stepEffort = StepEffort.clamp(
-                if (simpleStep) wanted else effortFloor?.let { StepEffort.atLeast(wanted, it) } ?: wanted,
-                effortCap,
-            )
+            val stepEffort = StepEffort.clamp(wanted, effortCap)
             stepModel = clientForLevel?.let { factory ->
                 clients.getOrPut(stepEffort) {
                     try {
@@ -545,9 +545,12 @@ class AgentLoop(
                     overflowRetried = true
                     continue
                 } catch (e: Fail) {
-                    // A call that broke off (network, a stream cut) is sent again instead of ending the task.
-                    if (e.transient && resumes < MAX_MODEL_RESUMES) {
-                        resumes++
+                    // A call that broke off (network, a stream cut) is sent again instead of ending the task. A server
+                    // that never started answering (TTFT timeout, v0.0.78) gets one quick re-send, not ten: a dead
+                    // lane must not hold the screen for minutes.
+                    val canResume = if (e.timeout) timeoutResumes < MAX_TIMEOUT_RESUMES else resumes < MAX_MODEL_RESUMES
+                    if (e.transient && canResume) {
+                        if (e.timeout) timeoutResumes++ else resumes++
                         emit(AgentEvent.TextReset)
                         delay(RESUME_DELAY_MS)
                         continue
@@ -627,9 +630,42 @@ class AgentLoop(
                     input += InputItem.UserText(KEEP_GOING)
                     continue
                 }
+                // v0.0.78: a phone task answered with words alone before any device action — "이 환경에서는 조작할
+                // 수 없어", "직접 신청하세요" — is not an answer (the model hallucinated exactly that on
+                // 카카오방문택배신청 while every phone tool was in its list). Send it back to use the tools; when
+                // the accessibility service really is off, tell it the real cause and show the one button that
+                // opens Settings › 접근성.
+                val ready = executor.deviceReady()
+                if (!acted && unactedRefusals < MAX_UNACTED_NUDGES && PhoneTaskGuard.needsToolNudge(message, text)) {
+                    unactedRefusals++
+                    if (!ready && !accessibilityCardShown) {
+                        accessibilityCardShown = true
+                        emit(AgentEvent.Card(accessibilityCard()))
+                    }
+                    input += turn.reasoning
+                    emit(AgentEvent.Log(text))
+                    // The refusal that streamed must not stay on screen as if it were the answer.
+                    if (turn.text != null) emit(AgentEvent.TextReset)
+                    input += InputItem.AssistantText(text)
+                    input += InputItem.UserText(PhoneTaskGuard.nudge(ready))
+                    continue
+                }
+                // Still a guessed phone limitation after the nudges while the service really is off: show the
+                // true state (and the button), never the invented reason.
+                val replyText = if (!ready && PhoneTaskGuard.needsToolNudge(message, text)) {
+                    if (!accessibilityCardShown) {
+                        accessibilityCardShown = true
+                        emit(AgentEvent.Card(accessibilityCard()))
+                    }
+                    PhoneTaskGuard.accessibilityOff()
+                } else if (text.isBlank()) {
+                    progress?.summary() ?: text
+                } else {
+                    text
+                }
                 emit(
                     AgentEvent.Finished(
-                        if (text.isBlank()) progress?.summary() ?: text else text,
+                        replyText,
                         loginWall = LoginWall.detect(current) != null,
                     ),
                 )
@@ -797,24 +833,6 @@ class AgentLoop(
                 }
                 // The supervisor is told what the steps did, so its correction fits the worker's actual trouble.
                 if (call.name in ToolExecutor.DEVICE_TOOLS && !guideStep) harness?.observe(description, result.output, sameScreen)
-                val riskyStep = call.name in RiskJudge.JUDGED_TOOLS && call.argumentsJson.contains("\"risk\"")
-                if (!escalated && escalate != null && EffortPolicy.escalate(consecutiveFailures, unchanged, riskyStep)) {
-                    escalated = true
-                    val raised = try {
-                        escalate()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        null
-                    }
-                    if (raised != null) {
-                        activeModel = raised
-                        // The raised level is the floor from here on, so a per-step client never drops below it. It is
-                        // one step above what this step used, not above the run's setting: a MAX setting with a single
-                        // risky step would otherwise pin every later step at MAX.
-                        effortFloor = EffortPolicy.raise(stepEffort)
-                    }
-                }
                 if (failedStep && consecutiveFailures >= EffortPolicy.FAILURES && onStuck != null && stepPackage != null &&
                     stuckNoted.add(stepPackage)
                 ) {
@@ -1087,16 +1105,26 @@ class AgentLoop(
         val watcher = watch?.let { w ->
             launch {
                 withTimeoutOrNull(w.windowMs) {
-                    // Check at once (a tap's new page is often already there), then at growing intervals.
+                    // Check at growing intervals (v0.0.78: 50 ms → 120 ms, not 15 → 45: a tree read every 15 ms
+                    // hammered the operated app's accessibility binder and made it stutter). A change must be seen
+                    // on [Speculation.CONFIRM_POLLS] consecutive checks, so a single transient frame cannot cancel
+                    // the call; and once the model has started streaming its answer it is never cancelled.
                     var iteration = 0
+                    var streak = 0
                     while (true) {
                         val wait = Speculation.pollDelay(iteration++)
                         if (wait > 0) delay(wait)
+                        if (streamed.get()) break
                         val d = differs(w) ?: break
                         if (d) {
-                            changed.set(true)
-                            turn.cancel()
-                            break
+                            streak++
+                            if (streak >= Speculation.CONFIRM_POLLS) {
+                                changed.set(true)
+                                turn.cancel()
+                                break
+                            }
+                        } else {
+                            streak = 0
                         }
                     }
                 }
@@ -1138,13 +1166,23 @@ class AgentLoop(
         when {
             status == 401 || status == 403 -> throw Fail(e.message ?: tr("Authentication failed", "인증에 실패했어요"), e.code, reason = StopReason.MODEL_ERROR)
             ModelRetry.contextOverflow(e) -> throw Overflow(e)
-            // The connection or the stream broke: the same request can be sent again.
+            // The connection or the stream broke: the same request can be sent again. A model that never started
+            // answering (TTFT timeout, v0.0.78) is transient too, with its own smaller resume budget.
             !ModelRetry.usageLimit(e) && (e.failure == com.phoneuse.model.ModelFailure.NETWORK ||
-                e.failure == com.phoneuse.model.ModelFailure.STREAM_ENDED) ->
-                throw Fail(ModelRetry.message(e), e.code, transient = true)
+                e.failure == com.phoneuse.model.ModelFailure.STREAM_ENDED ||
+                e.failure == com.phoneuse.model.ModelFailure.TIMEOUT) ->
+                throw Fail(
+                    ModelRetry.message(e), e.code, transient = true,
+                    timeout = e.failure == com.phoneuse.model.ModelFailure.TIMEOUT,
+                )
             else -> throw Fail(ModelRetry.message(e), e.code, reason = StopReason.MODEL_ERROR)
         }
     }
+
+    /** v0.0.78: the permission card whose button opens Settings › 접근성 for the off accessibility service. */
+    private fun accessibilityCard() = com.phoneuse.cards.PermissionCard(
+        tr("Accessibility", "접근성"), emptyList(), com.phoneuse.cards.PermissionCard.SETTINGS_ACCESSIBILITY,
+    )
 
     /** The input no longer fits the model's window; the loop compacts it and tries once more. */
     private class Overflow(val error: ModelException) : Exception(error.message)
@@ -1326,6 +1364,12 @@ class AgentLoop(
 
         /** A model call that broke off is sent again this many times before the step fails. */
         private const val MAX_MODEL_RESUMES = 10
+
+        /** Tool-less refusals of a phone task sent back to the model before its text is taken as the reply. */
+        private const val MAX_UNACTED_NUDGES = 2
+
+        /** A model that did not start answering (TTFT timeout) is sent once more, then the step fails plainly. */
+        private const val MAX_TIMEOUT_RESUMES = 1
 
         /** The pause before that resend: a stream that was cut is ready to be asked again at once; a second is dead air. */
         private const val RESUME_DELAY_MS = 400L

@@ -23,6 +23,9 @@ class EffortPolicyTest {
     }
 
     @Test fun theLadderIsRaisedOneStepAndStopsAtMax() {
+        // v0.0.78: raising none goes to low, never to minimal (8.38 s against 2.46 s for none on muse-ember-1.1).
+        assertEquals("low", EffortPolicy.raise("none"))
+        assertEquals("low", EffortPolicy.raise("minimal"))
         assertEquals("medium", EffortPolicy.raise("low"))
         assertEquals("high", EffortPolicy.raise("medium"))
         assertEquals("xhigh", EffortPolicy.raise("high"))
