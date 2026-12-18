@@ -40,11 +40,13 @@ class CallVad(
     private val speechRms: Double = 180.0,
     /** Amplitude that has to be beaten while the assistant speaks (the echo of its own voice is below this). */
     private val bargeRms: Double = 550.0,
-    private val startMs: Long = 160,
-    private val bargeMs: Long = 300,
+    /** v0.0.77: the talker is heard sooner (120 ms, was 160), barge-in after 200 ms (was 300), and the sentence ends
+     *  250 ms after the last word (was 350) — a call answers as soon as the user stops. */
+    private val startMs: Long = 120,
+    private val bargeMs: Long = 200,
     /** Quiet after the last word that ends the sentence; a call's reply starts as soon as the user stops. */
-    private val endSilenceMs: Long = 350,
-    private val minSpeechMs: Long = 260,
+    private val endSilenceMs: Long = 250,
+    private val minSpeechMs: Long = 200,
     /**
      * The longest a take may run. A sentence of an instruction is over in a few seconds, and a take that goes on
      * longer is a room that was taken for a voice: cutting it here (instead of the half minute a dictation allows) is

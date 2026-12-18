@@ -74,7 +74,7 @@ class ToolSpecsPinTest {
         messaging = MessagingAccess(NotificationTool(stub<NotificationSource>()), SmsTool(stub<SmsSource>())),
         routines = RoutineAccess(null, null),
         // Settings › PC 원격제어: the three pc_aside tools join the list only when a PC is set up.
-        pc = stub<PcRemote>(),
+        pc = stub<PcRemote>(), confirmSend = true
     )
 
     private fun hash(specs: List<ToolSpec>): String {
@@ -93,7 +93,7 @@ class ToolSpecsPinTest {
     }
 
     @Test fun bareToolListIsPinned() {
-        val specs = ToolExecutor(device(), FakeUserGate()).specs
+        val specs = ToolExecutor(device(), FakeUserGate(), confirmSend = true).specs
         assertEquals(BARE_NAMES, specs.map { it.name })
         assertEquals("bare list hash", BARE_HASH, hash(specs))
     }

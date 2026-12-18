@@ -129,7 +129,7 @@ class PersonalToolsTest {
             calls = CallTool(phoneCalls, RecipientResolver(contacts), {}),
             trigger = trigger,
         ),
-        historyTainted = historyTainted,
+        historyTainted = historyTainted, confirmSend = true
     )
 
     private var ex = executor()
@@ -143,7 +143,7 @@ class PersonalToolsTest {
     fun toolsOnlyWithTheirAccess() {
         val mine = setOf("find_contact", "call", "calendar_list", "calendar_add", "next_alarm", "set_alarm", "set_timer", "photos_find", "photos_look", "photos_album", "set_wallpaper")
         assertTrue(ex.specs.map { it.name }.containsAll(mine))
-        val bare = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate()).specs.map { it.name }
+        val bare = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate(), confirmSend = true).specs.map { it.name }
         assertFalse(bare.any { it in mine })
     }
 

@@ -20,8 +20,10 @@ class ReasoningEffortTest {
         assertEquals(ReasoningEffort.MAX, ReasoningEffort.parse("MAX"))
         assertNull(ReasoningEffort.parse("NONSENSE"))
         assertNull(ReasoningEffort.parse(null))
-        // v0.0.52: a fresh install runs the deepest level ("두뇌 최고수준"); StepEffort keeps only a step with nothing
-        // to decide (a scroll, a tap on a plain list) on the fast lane.
-        assertEquals(ReasoningEffort.MAX, ReasoningEffort.DEFAULT)
+        // v0.0.77, the owner's "속도 성능 최상급으로 올려놔": a fresh install starts on low, not max — the deepest
+        // step made every step wait 5-15 seconds on a reasoning model.
+        assertEquals(ReasoningEffort.LOW, ReasoningEffort.DEFAULT)
+        // And every step keeps its name: the user can still pick the deeper ones.
+        assertEquals(5, ReasoningEffort.entries.size)
     }
 }

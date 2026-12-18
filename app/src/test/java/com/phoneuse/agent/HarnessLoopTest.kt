@@ -89,7 +89,7 @@ class HarnessLoopTest {
         maxSteps: Int = 40,
     ) = AgentLoop(
         worker,
-        ToolExecutor(dev, gate),
+        ToolExecutor(dev, gate, confirmSend = true),
         SteeringQueue(),
         maxSteps = maxSteps,
         supervisorFor = commander?.factory(),
@@ -149,7 +149,7 @@ class HarnessLoopTest {
         val worker = LoopWorker(tap(), finish())
         val loop = AgentLoop(
             worker,
-            ToolExecutor(FakeDeviceController(listOf(pay)), gate),
+            ToolExecutor(FakeDeviceController(listOf(pay)), gate, confirmSend = true),
             SteeringQueue(),
             supervisorFor = null,
         )

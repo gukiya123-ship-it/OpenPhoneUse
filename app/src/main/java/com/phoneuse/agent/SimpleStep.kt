@@ -24,12 +24,22 @@ object SimpleStep {
      * screen (20-80 controls), so the fast lane almost never ran; 60 covers a busy chat or shop screen while a long,
      * paging list still keeps the normal effort.
      */
-    const val MAX_ACTIONS = 60
+    const val MAX_ACTIONS = 120
 
     /** Steps that only move the screen along; anything else (a batch, a card, a question) keeps the normal effort. */
     private val MECHANICAL = setOf(
-        "tap", "long_press", "type_text", "scroll", "press_key", "wait", "open_app", "open_uri", "swipe",
+        "tap", "long_press", "type_text", "scroll", "scroll_until", "press_key", "wait", "open_app", "open_uri", "swipe",
+        "drag", "pinch", "pinch_in", "pinch_out",
     )
+
+    /**
+     * A simple step that needs no thinking at all ([StepEffort.NONE]): moving the screen (a scroll, a scroll_until), a
+     * wait, or a key press. v0.0.77: a scroll_until and a key press joined the scroll — the next move is the same
+     * mechanical one whichever of them just ran.
+     */
+    private val TRIVIAL = setOf("scroll", "scroll_until", "wait", "press_key")
+
+    fun trivial(lastTool: String?): Boolean = lastTool in TRIVIAL
 
     /**
      * [lastTool] is the tool of the last step that ran, [lastOutput] its result and [screen] the screen it left
@@ -42,7 +52,9 @@ object SimpleStep {
         // A step that left a warning in its result (a STOPPED or an unchanged screen) is not a clean, simple step.
         if (output.startsWith("ERROR") || output.contains("STOPPED")) return false
         val s = screen ?: return false
-        if (s.captureBlocked || s.listContinues) return false
+        if (s.captureBlocked) return false
+        // v0.0.77: a list that goes on past the screen (a shop, a chat) is still an ordinary screen: the next move is
+        // nearly always the scroll or one of its listed controls, so it keeps the fast lane too.
         val actions = s.elements.values.count { it.isActionable }
         return actions in 1..MAX_ACTIONS
     }

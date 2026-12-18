@@ -5,8 +5,8 @@ package com.phoneuse.app
  *
  * A personal build carries the owner's OpenLux key — the lowest-price router at [CompatibleEndpoints.OPENLUX_BASE_URL],
  * whose `gpt-6.1-terra` calls tools, reads pictures and thinks over `/v1/chat/completions`. The first start on such a
- * build puts the app on it: the server, that model and the `high` reasoning step, so the build the owner installs is
- * already running on it. The move happens once ([SettingsStore.openluxSeeded]): a server, model or key the user later
+ * build puts the app on it: the server, that model and the `low` reasoning step (v0.0.77: `high` was the 5-15 second
+ * wait the owner felt), so the build the owner installs is already running on it, fast. The move happens once ([SettingsStore.openluxSeeded]): a server, model or key the user later
  * chooses is theirs and is never overridden again.
  *
  * It moves nothing when the app is somewhere the user deliberately put it — another compatible server, or a key the
@@ -47,7 +47,7 @@ object OpenLuxSeed {
         return Plan(
             useOpenLux = !CompatibleEndpoints.isOpenLux(baseUrl),
             writeKey = storedKey != openluxKey,
-            effort = ReasoningEffort.HIGH,
+            effort = ReasoningEffort.LOW,
             model = CompatibleEndpoints.OPENLUX_MODEL,
         )
     }

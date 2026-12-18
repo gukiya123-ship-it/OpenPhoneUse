@@ -91,7 +91,7 @@ class AgentLoopTest {
         val steering = SteeringQueue()
         return Rig(
             dev, steering,
-            AgentLoop(model, ToolExecutor(dev, gate), steering, maxSteps, helperModel = helper, finishCheck = finishCheck),
+            AgentLoop(model, ToolExecutor(dev, gate, confirmSend = true), steering, maxSteps, helperModel = helper, finishCheck = finishCheck),
         )
     }
 
@@ -326,7 +326,7 @@ class AgentLoopTest {
     @Test fun attachmentsMakeRememberSaveOnlyAGuess() = runTest {
         suspend fun saved(images: List<InputItem.UserImage>, attached: Boolean): com.phoneuse.memory.Confidence {
             val store = com.phoneuse.memory.InMemoryMemoryStore()
-            val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), memory = MemoryAccess(store, null))
+            val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), memory = MemoryAccess(store, null), confirmSend = true)
             val model = FakeModelClient(listOf(turn(call("remember", """{"text":"회사는 강남역","kind":"place","confidence":"sure"}""")), finish()))
             AgentLoop(model, executor, SteeringQueue()).run(emptyList(), "이거 기억해", observeFirst = false, images = images, attached = attached).toList()
             return store.observe().first().single().confidence
@@ -707,7 +707,7 @@ class AgentLoopTest {
         val dev = FakeDeviceController(listOf(snap))
         val asked = mutableListOf<String>()
         val loop = AgentLoop(
-            model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(),
+            model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(),
             instructions = "custom prompt",
             appTips = { pkg ->
                 asked += pkg
@@ -747,7 +747,7 @@ class AgentLoopTest {
             ),
         )
         val dev = FakeDeviceController(listOf(form))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), appTips = { null })
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), appTips = { null })
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()
         val done = events.filterIsInstance<AgentEvent.DeviceTaskDone>().single()
         assertEquals(listOf("입력: 받는 사람"), done.actions)
@@ -813,7 +813,7 @@ class AgentLoopTest {
         val model = FakeModelClient(listOf(tap(), finish()))
         val timings = mutableListOf<StepTimings>()
         val dev = FakeDeviceController(listOf(snap))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), onTimings = { timings += it })
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), onTimings = { timings += it })
         loop.run(emptyList(), "t", observeFirst = false).toList()
         assertEquals(listOf(1, 2), timings.map { it.step })
         assertEquals(listOf("tap"), timings[0].tools)
@@ -992,7 +992,7 @@ class AgentLoopTest {
         script += finish()
         val model = FakeModelClient(script)
         val steering = SteeringQueue()
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), steering, 60, inputBudgetChars = 60_000)
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), steering, 60, inputBudgetChars = 60_000)
         val events = loop.run(emptyList(), "t", observeFirst = false).toList()
         assertEquals(AgentEvent.Finished("완료"), events.last())
         fun size(input: List<InputItem>) = input.sumOf {

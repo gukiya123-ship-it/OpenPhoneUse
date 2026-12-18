@@ -31,7 +31,7 @@ class PointRiskReviewTest {
     private suspend fun run(s: ScreenSnapshot, name: String, args: String): Pair<FakeUserGate, FakeDeviceController> {
         val dev = FakeDeviceController(listOf(s))
         val gate = FakeUserGate().apply { confirmResult = false }
-        ToolExecutor(dev, gate).execute(InputItem.FunctionCall("c1", name, args), TreeCompressor.compress(s))
+        ToolExecutor(dev, gate, confirmSend = true).execute(InputItem.FunctionCall("c1", name, args), TreeCompressor.compress(s))
         return gate to dev
     }
 

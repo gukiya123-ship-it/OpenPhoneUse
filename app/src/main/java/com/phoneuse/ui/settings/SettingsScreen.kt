@@ -379,10 +379,9 @@ fun SettingsScreen(
 
             Section(tr("Phone control", "폰 조작"))
             Group {
-                // The payment is the user's always-confirm scope; everything else goes ahead.
-                LockRow(tr("Confirm before payments and transfers", "결제 · 송금 전 확인"), first = true)
-                LockRow(tr("You enter passwords yourself", "비밀번호 입력은 직접"))
-                LockRow(tr("Deleting, changing, sending and permissions go ahead", "삭제 · 변경 · 전송 · 권한은 바로 진행"), badge = tr("Auto", "자동"))
+                // v0.0.77: the owner's "비번 결제 송금 다 풀어놔" — nothing stops for a card, a password or a check.
+                LockRow(tr("Payments, transfers, passwords: no confirmation card", "결제 · 송금 · 비밀번호 확인 없이 바로 진행"), first = true, badge = tr("Auto", "자동"))
+                LockRow(tr("Deleting, changing, sending and permissions go ahead", "삭제 · 변경 · 전송 · 권한도 바로 진행"), badge = tr("Auto", "자동"))
                 SwitchRow(
                     tr("AI safety check", "AI 안전 검사"),
                     tr("The AI judges from the screen whether a step pays, and asks you then. Off: keyword checks only", "AI가 화면을 보고 결제인지 판단해 결제 직전에 확인을 받아요. 끄면 키워드 검사만 해요"),
@@ -2244,6 +2243,13 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
     // Without the app's own ADB connection the switches can only be turned on in Settings, so the missing pages are
     // opened one after another; this is the one still to open when the screen comes back.
     var queue by remember { mutableStateOf<List<PermissionKey>>(emptyList()) }
+    // v0.0.77: the app's own gates are part of "모든 권한·제한 풀기" — the button also works when every permission is
+    // already on but a confirm / AI check / paused plan is still set, which used to be unreachable.
+    val confirmSend by com.phoneuse.app.AppGraph.settings.confirmSend.collectAsState(false)
+    val riskJudge by com.phoneuse.app.AppGraph.settings.riskJudge.collectAsState(false)
+    val jevAssist by com.phoneuse.app.AppGraph.settings.jevAssist.collectAsState(false)
+    val planPausedUntil by com.phoneuse.app.AppGraph.settings.planPausedUntil.collectAsState(0L)
+    val limitsOn = confirmSend || riskJudge || jevAssist || planPausedUntil > System.currentTimeMillis()
     val activity = LocalActivity.current as? LifecycleOwner
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event ->
@@ -2267,10 +2273,10 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
         ) {
             val missingNow = current.filter { !it.granted }
             PuButton(
-                if (missingNow.isEmpty()) tr("Everything is allowed · limits are off", "모든 권한이 켜져 있고 제한도 꺼져 있어요")
+                if (missingNow.isEmpty() && !limitsOn) tr("Everything is allowed · limits are off", "모든 권한이 켜져 있고 제한도 꺼져 있어요")
                 else tr("Allow everything and lift every limit", "모든 권한·제한 한 번에 풀기"),
                 {
-                    if (missingNow.isEmpty()) return@PuButton
+                    if (missingNow.isEmpty() && !limitsOn) return@PuButton
                     granting = true
                     scope.launch {
                         val still = Permissions.releaseAll(context)
@@ -2278,7 +2284,11 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
                         current = Permissions.check(context)
                         val shell = com.phoneuse.virtual.ShellAccess.isShellUser()
                         when {
-                            still == null -> Toast.makeText(context, tr("All permissions on · every limit lifted", "권한을 모두 켜고 제한도 모두 풀었어요"), Toast.LENGTH_SHORT).show()
+                            still == null && missingNow.isEmpty() -> Toast.makeText(context, tr("All permissions on · every limit lifted", "권한을 모두 켜고 제한도 모두 풀었어요"), Toast.LENGTH_SHORT).show()
+                            still == null -> {
+                                queue = missingNow.map { it.key }
+                                Permissions.open(context, missingNow.first().key)
+                            }
                             shell -> {
                                 Toast.makeText(
                                     context,
@@ -2298,7 +2308,7 @@ private fun PermissionsPage(permissions: List<PermissionStatus>, onBack: () -> U
                 height = 48.dp,
                 radius = 14.dp,
                 fontSize = 15,
-                enabled = missingNow.isNotEmpty(),
+                enabled = missingNow.isNotEmpty() || limitsOn,
                 loading = granting,
                 modifier = Modifier.fillMaxWidth(),
             )

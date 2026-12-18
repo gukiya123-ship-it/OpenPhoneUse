@@ -85,4 +85,31 @@ class VerifyGateTest {
         g.observe("scroll", "아래로", "화면", failed = false)
         assertNull(g.waiting)
     }
+
+    @Test fun lookingAtAHistoryListIsNotTheAct() {
+        // v0.0.77: tapping 결제내역 / 예약 내역 / 보낸편지함 starts no wait and costs no extra turn for a proof.
+        val g = VerifyGate()
+        g.observe("tap", "결제내역", "화면", failed = false)
+        g.observe("tap", "예약 내역", "화면", failed = false)
+        g.observe("tap", "보낸편지함", "화면", failed = false)
+        g.observe("tap", "결제수단", "화면", failed = false)
+        g.observe("tap", "예약 취소", "화면", failed = false)
+        assertNull(g.waiting)
+        assertNull(g.refusal(ok = true))
+    }
+
+    @Test fun anSmsSentToolIsItsOwnProof() {
+        // send_sms answers from the radio's sent result: OK is the confirmation, no extra read-back turn.
+        val g = VerifyGate()
+        g.observe("send_sms", "문자 보내기", "OK: 엄마에 문자를 보냈어요.", failed = false)
+        assertNull(g.waiting)
+        assertNull(g.refusal(ok = true))
+    }
+
+    @Test fun aBookingTapStillStartsTheWaitAndTheLookupWordsDoNotHideIt() {
+        val g = VerifyGate()
+        g.observe("tap", "예약하기", "화면", failed = false)
+        assertEquals(VerifyGate.Kind.BOOKING, g.waiting)
+        assertNotNull(g.refusal(ok = true))
+    }
 }

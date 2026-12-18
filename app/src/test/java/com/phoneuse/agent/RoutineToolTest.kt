@@ -31,7 +31,7 @@ class RoutineToolTest {
     private val memories = InMemoryMemoryStore()
     private val dev = FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList())))
 
-    private fun executor(access: RoutineAccess? = RoutineAccess(search, memories)) = ToolExecutor(dev, FakeUserGate(), routines = access)
+    private fun executor(access: RoutineAccess? = RoutineAccess(search, memories)) = ToolExecutor(dev, FakeUserGate(), routines = access, confirmSend = true)
 
     private fun run(args: String, ex: ToolExecutor = executor()) = runBlocking { ex.execute(InputItem.FunctionCall("c", "make_routine", args), null) }
 

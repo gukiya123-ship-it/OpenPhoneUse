@@ -914,8 +914,10 @@ private fun AppRoot(
                 attach = attach,
                 model = model,
                 fast = fast && authMode?.let { ModelProviders.supportsFast(it) } == true,
+                effort = effort,
                 showMenuButton = showMenu,
                 onMenu = { scope.launch { drawerState.open() } },
+                // v0.0.77: one tap on the top "데이지" pill opens the model sheet with the reasoning level at the top.
                 onModelChip = { sheetShowEffort = true; sheetOpen = true },
                 input = ownerDraft.value,
                 onInput = { ownerDraft.value = it },

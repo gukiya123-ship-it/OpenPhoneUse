@@ -253,47 +253,54 @@ class AccessibilityDeviceController(
 
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? {
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
-        val longest = maxOf(bitmap.width, bitmap.height)
-        val scaled = if (longest > MAX_EDGE) {
-            val f = MAX_EDGE.toFloat() / longest
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * f).toInt().coerceAtLeast(1),
-                (bitmap.height * f).toInt().coerceAtLeast(1),
-                true,
-            )
-        } else {
-            bitmap
+        // v0.0.77: the scale, the marking and the JPEG encode are CPU work — off the caller's thread (Dispatchers.Default)
+        // so a step's tree read and the next action never wait behind them, and a smaller encode (1152 px, quality 62)
+        // that still keeps Korean labels readable while sending fewer kilobytes up the wire on every step.
+        return withContext(Dispatchers.Default) {
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val scaled = if (longest > MAX_EDGE) {
+                val f = MAX_EDGE.toFloat() / longest
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * f).toInt().coerceAtLeast(1),
+                    (bitmap.height * f).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            if (marks.isNotEmpty()) MarkPainter.paint(scaled, marks, scaled.width.toFloat() / bitmap.width)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            if (scaled !== bitmap) scaled.recycle()
+            bitmap.recycle()
+            out.toByteArray()
         }
-        if (marks.isNotEmpty()) MarkPainter.paint(scaled, marks, scaled.width.toFloat() / bitmap.width)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-        if (scaled !== bitmap) scaled.recycle()
-        bitmap.recycle()
-        return out.toByteArray()
     }
 
     /** The same shot with the pixel grid drawn on it (see [GridPainter]). */
     private suspend fun shot(grid: Boolean): ByteArray? {
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
-        val longest = maxOf(bitmap.width, bitmap.height)
-        val scaled = if (longest > MAX_EDGE) {
-            val f = MAX_EDGE.toFloat() / longest
-            Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * f).toInt().coerceAtLeast(1),
-                (bitmap.height * f).toInt().coerceAtLeast(1),
-                true,
-            )
-        } else {
-            bitmap
+        return withContext(Dispatchers.Default) {
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val scaled = if (longest > MAX_EDGE) {
+                val f = MAX_EDGE.toFloat() / longest
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * f).toInt().coerceAtLeast(1),
+                    (bitmap.height * f).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            if (grid) GridPainter.paint(scaled, scaled.width.toFloat() / bitmap.width)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            if (scaled !== bitmap) scaled.recycle()
+            bitmap.recycle()
+            out.toByteArray()
         }
-        if (grid) GridPainter.paint(scaled, scaled.width.toFloat() / bitmap.width)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
-        if (scaled !== bitmap) scaled.recycle()
-        bitmap.recycle()
-        return out.toByteArray()
     }
 
     private sealed interface ShotResult {
@@ -1041,14 +1048,16 @@ class AccessibilityDeviceController(
         /** How far up from the named element a clickable parent is looked for (a label inside a list row). */
         const val CLICK_PARENT_DEPTH = 3
         const val TAP_MS = 50L
-        const val APP_WINDOW_WAIT_MS = 2000L
+        const val APP_WINDOW_WAIT_MS = 1400L
         /** Polled often: this wait runs only while no app window is up, and it comes before every read. */
-        const val APP_WINDOW_POLL_MS = 35L
+        const val APP_WINDOW_POLL_MS = 22L
 
         /** How long a window with nothing in it is waited for (a page not laid out yet). */
-        const val BLANK_WAIT_MS = 1000L
+        const val BLANK_WAIT_MS = 700L
         const val LONG_PRESS_MS = 600L
-        const val MAX_EDGE = 1280
+        /** v0.0.77: 1152 px and quality 62 — a Korean label is still readable, the upload is smaller. */
+        const val MAX_EDGE = 1152
+        const val JPEG_QUALITY = 62
         const val MIN_GESTURE_MS = 1L
         const val MAX_GESTURE_MS = 10_000L
 
@@ -1060,24 +1069,25 @@ class AccessibilityDeviceController(
         const val EDGE_BOTTOM_DP = 56
         val DIRECTIONS = setOf("up", "down", "left", "right")
         val SETTINGS_ACTION = Regex("""^android\.settings\.[A-Z_]+$""")
-        val SETTLE = SettlePolicy()
+        /** v0.0.77: the tap settle tightened (was 430/150/1300/85/580): every step answered one beat sooner. */
+        val SETTLE = SettlePolicy(firstEventMs = 300, quietMs = 110, capMs = 950, stableGapMs = 60, animatedCapMs = 420)
 
         /**
          * Opening an app: a cold start can sit on a quiet splash screen, so a stable screen counts only after
          * [SettlePolicy.firstEventMs]; before that only quiet ends the wait.
          */
-        val APP_SETTLE = SettlePolicy(firstEventMs = 1500, quietMs = 300, capMs = 3000, animatedCapMs = 2000, sampleFromMs = 1500)
+        val APP_SETTLE = SettlePolicy(firstEventMs = 1050, quietMs = 200, capMs = 2100, stableGapMs = 70, animatedCapMs = 1400, sampleFromMs = 1050)
 
-        /** Opening a link or intent: like an app, but a link that changes nothing gives up after 800 ms. */
-        val LINK_SETTLE = SettlePolicy(firstEventMs = 800, quietMs = 300, capMs = 3000, animatedCapMs = 1500, sampleFromMs = 800)
+        /** Opening a link or intent: like an app, but a link that changes nothing gives up after 550 ms. */
+        val LINK_SETTLE = SettlePolicy(firstEventMs = 550, quietMs = 200, capMs = 2100, stableGapMs = 70, animatedCapMs = 1000, sampleFromMs = 550)
 
         /**
          * Quick settles for speculative steps (see [Speculation]): they end at the first quiet point or a short
          * cap, and the agent loop watches the screen for the rest of the full settle while the model thinks.
          */
-        val QUICK_SETTLE = SettlePolicy(firstEventMs = 220, quietMs = 150, capMs = 500, animatedCapMs = 350)
-        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 500, quietMs = 300, capMs = 1000, animatedCapMs = 800, sampleFromMs = 500)
-        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 350, quietMs = 300, capMs = 1000, animatedCapMs = 700, sampleFromMs = 350)
+        val QUICK_SETTLE = SettlePolicy(firstEventMs = 150, quietMs = 110, capMs = 360, stableGapMs = 60, animatedCapMs = 250)
+        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 350, quietMs = 200, capMs = 700, stableGapMs = 70, animatedCapMs = 550, sampleFromMs = 350)
+        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 250, quietMs = 200, capMs = 700, stableGapMs = 70, animatedCapMs = 480, sampleFromMs = 250)
 
         /** After a scroll (v0.0.70): the action moved a whole screen at once, so only its own shorter wait applies. */
         val SCROLL_SETTLE = ScrollSettle.FULL

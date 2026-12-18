@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlanModuleTest {
-    private val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate())
+    private val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate(), confirmSend = true)
     private val steps = """{"steps":[{"text":"Open Settings","status":"done"},{"text":"Turn on DND","status":"in_progress"},{"text":"Check the tile","status":"pending"}]}"""
 
     @Test fun offeredAndEchoesThePlanAsAChecklist() = runTest {

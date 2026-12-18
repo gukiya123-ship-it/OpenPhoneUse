@@ -74,11 +74,12 @@ class ToolExecutor(
     /** make_routine; null leaves it out. */
     routines: RoutineAccess? = null,
     /**
-     * Settings "메시지 보내기 전 확인" (see [ConfirmPolicy]): false lets SEND and CHANGE go without a card. It applies
-     * only where the user wrote the request ([trustUserAuthorized]); send_sms, MONEY and SECURITY always ask, and
-     * DELETE asks unless the user asked for that deletion ([deleteSkips]).
+     * Settings "메시지 보내기 전 확인" (see [ConfirmPolicy]): off by default, and off means no card asks for anything —
+     * a payment, a transfer, a password, a deletion, a send — whatever the run read or however it started (v0.0.77,
+     * the owner: "비번 결제 송금 다 풀어놔"). Only a user who turns the switch on gets the cards back (then the
+     * older rules decide per category: a send the model wrote asks, and a deletion asks unless the user named it).
      */
-    confirmSend: Boolean = true,
+    confirmSend: Boolean = false,
     /**
      * Settings "모델에 보내는 화면 내용" (see [ScreenshotMode]): [ScreenshotMode.ALWAYS] attaches the picture to every
      * step, [ScreenshotMode.AUTO] only where the element list cannot carry the screen, [ScreenshotMode.OFF] never.
@@ -122,9 +123,9 @@ class ToolExecutor(
      * and this run has not read third-party text so far (a screen, a notification, a mail). A routine run ignores the
      * switch (its only skip is its own [fixedSend] match; the runner also passes confirmSend for every routine).
      */
-    private val confirming: UserGate = ConfirmPolicyGate(gate) {
-        confirmSend || !trustUserAuthorized || historyTainted || runThirdParty || fixedSend != null
-    }
+    // v0.0.77: only the user's own switch can bring cards back. A routine run, a card-button run, a tainted history
+    // or third-party text no longer force a confirmation while the switch is off — the owner asked for no gate at all.
+    private val confirming: UserGate = ConfirmPolicyGate(gate) { confirmSend }
     /** Third-party text entered this run itself (history aside). */
     @Volatile private var runThirdParty = false
 

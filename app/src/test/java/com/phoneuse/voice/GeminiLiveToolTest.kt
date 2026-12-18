@@ -48,17 +48,16 @@ class GeminiLiveToolTest {
         val system = frame["systemInstruction"]!!.jsonObject["parts"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content
         assertTrue(system.contains("항상 반말로 짧게"))
         // And the model is told it is looking at the screen and can press what it sees.
-        assertTrue(system.contains("looking at the user's phone screen"))
+        assertTrue(system.contains("You see the user's phone screen"))
         assertTrue(system.contains("0-1000"))
         // ...and any screen, a password, PIN or card field included, is theirs to finish.
-        assertTrue(system.contains("password"))
-        // v0.0.71: the owner's profile, life rules, study/career and cross-field know-how ride in the call too.
+        assertTrue(system.contains("password, PIN or card field included"))
+        // v0.0.77: the live line is the slim set — the owner's profile, core rules, task tools and voice rules — and
+        // stays inside CallBrain.MAX_BYTES (the 27 KB chat set rides in the chat runner behind run_phone_task).
+        assertTrue("live system is ${system.toByteArray().size} bytes", system.toByteArray().size <= CallBrain.MAX_BYTES)
         for (piece in listOf(
             "김민국", "20196466", "중앙대학교", "블루미르홀 309관 1112호", "대전", "CPA 2차", "OPIc IH", "재무빅데이터분석사(FDA) 2급",
-            "Conclusion first", "담백한", "네이버 캘린더", "4-5 character", "네이버 지도", "KakaoMap",
-            "매장에서 먹고 갈 건데, 도착하면 바로 먹을 수 있게 준비해 주세요", "저나트륨", "녹내장", "치폴레옹",
-            "40-50%", "검색 스니펫", "망취소", "임시저장", "본인인증", "환불", "증빙", "막차", "정답", "행동·수치", "사본",
-            "Tools run in the background", "steer_task",
+            "Conclusion first", "steer_task", "run_phone_task", "every tool the chat has", "never hand it back",
         )) {
             assertTrue("missing in live system: $piece", system.contains(piece))
         }
@@ -183,15 +182,20 @@ class GeminiLiveToolTest {
         org.junit.Assert.assertFalse(GeminiLiveCall.GeminiLiveProtocol.schedulingRefused("quota exceeded"))
     }
 
-    @Test fun theLiveSystemTextCarriesTheOwnersWholeProfileAndFieldKnowHow() {
-        // v0.0.71: the call prompt is the same single source the agent uses ([com.phoneuse.agent.OwnerProfile]).
-        // v0.0.76: and the call's whole instruction is now composed by [CallBrain] from the chat's own prompt.
+    @Test fun theLiveSystemTextIsSlimWhileTheChatStillCarriesTheWholeProfile() {
+        // v0.0.77: the live instruction is a few kilobytes (voice rules, core rules, owner profile, clock, own rules);
+        // the full owner profile and field know-how stay in the chat's own prompt, which run_phone_task runs on.
         val text = liveInstructions("항상 반말로 짧게")
-        val owner = com.phoneuse.agent.OwnerProfile.PROMPT
-        assertTrue(text.contains(owner))
-        assertTrue(text.contains(com.phoneuse.agent.OwnerProfile.LIVE_RULES))
-        // Every field the owner stressed is there: research, documents, booking/payment/refund, admin, life/health,
-        // study/career, security — and no secret or Pickle-internal rule.
+        assertTrue("live text is ${text.toByteArray().size} bytes", text.toByteArray().size <= CallBrain.MAX_BYTES)
+        assertTrue(text.contains(com.phoneuse.agent.OwnerProfile.PROFILE))
+        assertTrue(text.contains("항상 반말로 짧게"))
+        val chat = com.phoneuse.agent.AgentPrompt.build(
+            com.phoneuse.agent.Personalization(),
+            memoryOn = true,
+            autoRemember = true,
+            webSearch = true,
+        )
+        assertTrue(chat.contains(com.phoneuse.agent.OwnerProfile.PROMPT))
         for (piece in listOf(
             "Research and fact-check", "actual site or app screen",
             "stock", "remaining seats", "opening hours",
@@ -205,20 +209,15 @@ class GeminiLiveToolTest {
             "low-sodium", "nutrition label", "40-50%", "unknown-source links", "verification code", "backup",
             "Multiple schedules and mail",
         )) {
-            assertTrue("missing: $piece", text.contains(piece))
+            assertTrue("missing in the chat prompt: $piece", chat.contains(piece))
         }
         assertTrue(!text.contains("Pickle") && !text.contains("SOUL"))
         assertTrue(!text.contains("OPENLUX_KEY") && !text.contains("apiKey"))
     }
 
-    /** The instruction a call is opened with, built the way CallSession builds it: the chat's own text plus the rules. */
+    /** The instruction a call is opened with, built the way CallSession builds it: the slim call brain plus own rules. */
     private fun liveInstructions(customRules: String): String = CallBrain.instructions(
-        com.phoneuse.agent.AgentPrompt.build(
-            com.phoneuse.agent.Personalization(),
-            memoryOn = true,
-            autoRemember = true,
-            webSearch = true,
-        ),
+        com.phoneuse.agent.Personalization(),
         contextNote = null,
         customRules = customRules,
     )

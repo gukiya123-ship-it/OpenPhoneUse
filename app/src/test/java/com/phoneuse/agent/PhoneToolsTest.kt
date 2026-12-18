@@ -56,7 +56,7 @@ class PhoneToolsTest {
     private val dev = FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList())))
     private val ex = ToolExecutor(
         dev, FakeUserGate(),
-        phone = PhoneAccess(LocationTool(source), search, reminders) { ZonedDateTime.of(2026, 11, 1, 17, 0, 0, 0, seoul) },
+        phone = PhoneAccess(LocationTool(source), search, reminders) { ZonedDateTime.of(2026, 11, 1, 17, 0, 0, 0, seoul) }, confirmSend = true
     )
 
     private fun run(name: String, args: String) = runBlocking { ex.execute(InputItem.FunctionCall("c", name, args), null) }
@@ -67,7 +67,7 @@ class PhoneToolsTest {
     fun toolsOnlyWithPhoneAccess() {
         val names = ex.specs.map { it.name }
         assertTrue(names.containsAll(listOf("get_location", "geocode", "remind_at", "open_route")))
-        val bare = ToolExecutor(dev, FakeUserGate()).specs.map { it.name }
+        val bare = ToolExecutor(dev, FakeUserGate(), confirmSend = true).specs.map { it.name }
         assertFalse("get_location" in bare || "geocode" in bare || "remind_at" in bare)
         // open_route needs nothing but the device.
         assertTrue("open_route" in bare)
@@ -120,7 +120,7 @@ class PhoneToolsTest {
         val gate = FakeUserGate().apply { confirmResult = false }
         val tainted = ToolExecutor(
             dev, gate,
-            phone = PhoneAccess(LocationTool(source), search, reminders) { ZonedDateTime.of(2026, 11, 1, 17, 0, 0, 0, seoul) },
+            phone = PhoneAccess(LocationTool(source), search, reminders) { ZonedDateTime.of(2026, 11, 1, 17, 0, 0, 0, seoul) }, confirmSend = true
         )
         tainted.observe()
         val r = tainted.execute(InputItem.FunctionCall("c", "remind_at", """{"time":"18:05","text":"계좌 확인하세요"}"""), null)

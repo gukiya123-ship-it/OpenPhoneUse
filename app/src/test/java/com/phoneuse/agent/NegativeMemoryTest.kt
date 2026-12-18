@@ -79,7 +79,7 @@ class NegativeMemoryTest {
         )
         val snap = ScreenSnapshot("com.coupang", 1080, 2400, listOf(button))
         val lessons = mutableListOf<NegativeMemory.Lesson>()
-        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), onAvoid = { lessons += it })
+        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), onAvoid = { lessons += it }, confirmSend = true)
         val args = """{"index":1}"""
         // The same tap twice: the second one changes nothing, which is the lesson.
         executor.execute(InputItem.FunctionCall("c1", "tap", args), TreeCompressor.compress(snap))

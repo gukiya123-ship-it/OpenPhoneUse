@@ -198,8 +198,12 @@ internal class LiveAudioOut(
         const val OUT_RATE = 24_000
         const val FALLBACK_MIN_BYTES = 3840
 
-        /** At least six times the platform minimum buffer, so a short stall in the writer thread is absorbed. */
-        const val BUFFER_FACTOR = 8
-        const val MIN_BUFFER_FACTOR = 6
+        /**
+         * Four times the platform minimum buffer (v0.0.77: 8 was several hundred ms of audio waiting ahead of the
+         * speaker, which is latency the user hears as a slow answer and as echo after the last chunk). Four still
+         * absorbs a short stall in the writer thread.
+         */
+        const val BUFFER_FACTOR = 4
+        const val MIN_BUFFER_FACTOR = 4
     }
 }

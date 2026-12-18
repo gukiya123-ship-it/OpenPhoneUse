@@ -75,7 +75,7 @@ class ProgressReportLoopTest {
         val steering = SteeringQueue()
         val progress = RunProgress()
         val dev = ScrollDevice(screen(node("A", 200)), screen(node("A", 200)))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), steering, maxSteps = 2, progress = progress)
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), steering, maxSteps = 2, progress = progress)
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()
         val failed = events.last() as AgentEvent.Failed
         assertEquals(StopReason.STEP_LIMIT, failed.reason)
@@ -91,7 +91,7 @@ class ProgressReportLoopTest {
         val dev = ScrollDevice(signIn, signIn)
         val progress = RunProgress()
         val model = ScriptedModel(listOf(turn(call("tap", """{"index":2}""")), finish()))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), progress = progress)
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), progress = progress)
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()
 
         val note = events.filterIsInstance<AgentEvent.Note>().first()
@@ -112,7 +112,7 @@ class ProgressReportLoopTest {
         val dev = ScrollDevice(screen(node("A", 200)), screen(node("A", 200)))
         val progress = RunProgress()
         val loop = AgentLoop(
-            model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), maxSteps = 30, progress = progress,
+            model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), maxSteps = 30, progress = progress,
         )
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()
         val milestones = events.filterIsInstance<AgentEvent.Note>().map { it.text }
@@ -126,7 +126,7 @@ class ProgressReportLoopTest {
         val dev = ScrollDevice(before, after)
         val progress = RunProgress()
         val model = ScriptedModel(listOf(turn(call("tap", """{"index":1}""")), turn(call("scroll", """{"direction":"down"}""")), finish()))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), progress = progress)
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), progress = progress)
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()
         assertTrue(events.filterIsInstance<AgentEvent.Note>().any { it.text.contains("크게 넘어갔어요") })
         assertTrue(model.inputs.any { input -> input.any { it is InputItem.UserText && it.text.startsWith("The screen moved far more") } })
@@ -138,7 +138,7 @@ class ProgressReportLoopTest {
         val dev = ScrollDevice(list, screen(node("검색", 300), node("결과 1", 600)))
         val model = ScriptedModel(listOf(turn(call("scroll", """{"direction":"down"}""")), finish()))
         val loop = AgentLoop(
-            model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(),
+            model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(),
             appTips = { null },
         )
         val events = loop.run(emptyList(), "t", observeFirst = true).toList()

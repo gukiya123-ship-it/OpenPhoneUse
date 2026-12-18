@@ -11,8 +11,8 @@ package com.phoneuse.service
  */
 object ScrollSettle {
     /** The full settle after a scroll (used directly when speculation is off). */
-    val FULL = SettlePolicy(firstEventMs = 130, quietMs = 65, capMs = 700, stableGapMs = 40, animatedCapMs = 320)
+    val FULL = SettlePolicy(firstEventMs = 100, quietMs = 55, capMs = 520, stableGapMs = 36, animatedCapMs = 240)
 
     /** The short settle after a scroll while the model thinks (speculation on); the rest is watched, not waited. */
-    val QUICK = SettlePolicy(firstEventMs = 100, quietMs = 60, capMs = 320, stableGapMs = 40, animatedCapMs = 220)
+    val QUICK = SettlePolicy(firstEventMs = 80, quietMs = 50, capMs = 260, stableGapMs = 32, animatedCapMs = 170)
 }

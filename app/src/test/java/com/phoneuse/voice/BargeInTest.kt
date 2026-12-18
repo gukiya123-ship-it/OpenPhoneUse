@@ -48,6 +48,7 @@ class BargeInTest {
         assertTrue(BargeIn.LEVEL in 0.36f..0.60f)
         assertTrue(BargeIn.FRAMES in 4..10)
         assertTrue(LiveAudioOut.BUFFER_FACTOR >= LiveAudioOut.MIN_BUFFER_FACTOR)
-        assertTrue(LiveAudioOut.MIN_BUFFER_FACTOR >= 6)
+        // v0.0.77: four times the platform minimum buffer (was 8 / 6): less audio waiting ahead of the speaker.
+        assertTrue(LiveAudioOut.MIN_BUFFER_FACTOR in 2..4)
     }
 }

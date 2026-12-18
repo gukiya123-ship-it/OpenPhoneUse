@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -39,6 +40,8 @@ class KeepAliveService : Service() {
     private var track: AudioTrack? = null
     private var writer: Thread? = null
     private var wake: PowerManager.WakeLock? = null
+    /** v0.0.77: a Wi-Fi lock beside the CPU lock, so Wi-Fi power save / Doze does not park the radio mid-task. */
+    private var wifi: WifiManager.WifiLock? = null
     private val renew = Handler(Looper.getMainLooper())
     private val renewLock = Runnable { holdWakeLock() }
 
@@ -50,6 +53,7 @@ class KeepAliveService : Service() {
         startSession()
         startSilence()
         holdWakeLock()
+        holdWifiLock()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -73,6 +77,9 @@ class KeepAliveService : Service() {
             ID, notification,
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
+        // Re-asserted on every start: the system may have dropped a lock while the service sat idle between tasks.
+        holdWakeLock()
+        holdWifiLock()
         if (!KeepAlive.needed()) stopSelf()
         return START_NOT_STICKY
     }
@@ -90,6 +97,8 @@ class KeepAliveService : Service() {
         session = null
         runCatching { wake?.takeIf { it.isHeld }?.release() }
         wake = null
+        WifiLocks.release(wifi)
+        wifi = null
         KeepAlive.playing = false
         super.onDestroy()
     }
@@ -177,6 +186,12 @@ class KeepAliveService : Service() {
         renew.postDelayed(renewLock, WAKE_LOCK_MS - RENEW_MARGIN_MS)
     }
 
+    /** The Wi-Fi lock beside the wake lock (v0.0.77): the radio stays fully on, and the network stays awake. */
+    private fun holdWifiLock() {
+        if (wifi == null) wifi = WifiLocks.acquire(this, "PhoneUse:task")
+        else wifi?.let { runCatching { if (!it.isHeld) it.acquire() } }
+    }
+
     companion object {
         private const val TAG = "PhoneUse"
         private const val ID = 4312
@@ -200,6 +215,9 @@ class KeepAliveService : Service() {
 object KeepAlive {
     /** The reason the user's own "백그라운드 실행" switch holds: it does not go with any task. */
     const val SETTING_REASON = "setting"
+
+    /** A live call (voice/CallService) holds the process too: a call working a task must not be frozen mid-call. */
+    const val CALL_REASON = "call"
 
     /** Who is asking for it right now, apart from Android, so the rule can be checked without a device. */
     private val held = KeepAliveReasons()
@@ -240,6 +258,28 @@ object KeepAlive {
         if (held.remove(reason)) return
         val app = context.applicationContext ?: context
         runCatching { app.stopService(Intent(app, KeepAliveService::class.java)) }
+    }
+}
+
+/**
+ * A Wi-Fi lock for background work (v0.0.77): Android's Wi-Fi power save and Doze leave the radio parked
+ * between packets while the screen is off, which is the latency spike a task or a call feels as a hang. Held
+ * with the CPU lock and released with it. `WIFI_MODE_FULL_LOW_LATENCY` (API 29+) keeps the radio in its
+ * lowest-latency state without the old high-performance scan implications.
+ */
+object WifiLocks {
+    fun acquire(context: Context, tag: String): WifiManager.WifiLock? {
+        val wm = runCatching { context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager }.getOrNull() ?: return null
+        val lock = runCatching {
+            wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, tag).apply { setReferenceCounted(false) }
+        }.getOrNull() ?: return null
+        runCatching { if (!lock.isHeld) lock.acquire() }.onFailure { Log.w("PhoneUse", "wifi lock refused", it) }
+        return lock
+    }
+
+    fun release(lock: WifiManager.WifiLock?) {
+        if (lock == null) return
+        runCatching { if (lock.isHeld) lock.release() }
     }
 }
 

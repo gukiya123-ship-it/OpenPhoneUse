@@ -107,6 +107,8 @@ fun ChatScreen(
     onMenu: () -> Unit,
     onModelChip: () -> Unit,
     input: TextFieldValue,
+    /** The reasoning step now set (v0.0.77): shown on the top pill so the level is visible before tapping it. */
+    effort: com.phoneuse.app.ReasoningEffort = com.phoneuse.app.ReasoningEffort.DEFAULT,
     onInput: (TextFieldValue) -> Unit,
     onAppendSpeech: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -152,6 +154,9 @@ fun ChatScreen(
     val store = remember { AttachmentStore(context) }
     var attachOpen by paneState::attachOpen
     val focus = remember { FocusRequester() }
+    // v0.0.77: restarts the IME connection when a send empties the field — a Korean keyboard's composing syllable
+    // must not be pushed back into the rebuilt field.
+    val imeReset = rememberImeReset()
     var focusRequest by remember { mutableStateOf(0) }
     // v0.0.63: bumped every time a send emptied the field, so the text field itself is new. The keyboard can still
     // hold half a Korean syllable when 보내기/추가/우선 is pressed; a rebuilt field has nothing to put the sent words
@@ -194,6 +199,7 @@ fun ChatScreen(
     fun clearSent() {
         onInput(FieldSend.CLEARED_FIELD)
         fieldEpoch++
+        imeReset()
         attachOpen = false
         focusRequest++
     }
@@ -244,7 +250,7 @@ fun ChatScreen(
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
-            TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive)
+            TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive, effort = effort)
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -398,15 +404,17 @@ private fun TopBar(
     onNewChat: () -> Unit,
     onCall: () -> Unit = {},
     callActive: Boolean = false,
+    effort: com.phoneuse.app.ReasoningEffort = com.phoneuse.app.ReasoningEffort.DEFAULT,
 ) {
     val c = pu
     DaisyTopBar(
         onLeft = onMenu,
         leftLabel = tr("Conversations", "대화 목록"),
         leftIcon = PuIcons.Menu,
-        // The pill is the app's identity and, on the chat, the way to the model sheet.
+        // The pill is the app's identity and, on the chat, the way to the model and reasoning-level sheet
+        // (v0.0.77): it shows the step now set, and one tap opens the sheet with the five steps at the top.
         onCenter = onModelChip,
-        centerLabel = null,
+        centerLabel = tr("Daisy", "데이지") + " · " + com.phoneuse.ui.chat.effortLabel(effort),
         right = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A call is one tap from the conversation itself: the same agent, spoken instead of typed.

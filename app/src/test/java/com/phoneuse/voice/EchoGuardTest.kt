@@ -23,23 +23,25 @@ class EchoGuardTest {
         val g = EchoGuard()
         // Even a loud frame is muted while the reply plays: that is the point — Daisy's own echo is loud.
         assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.9f, bar = bar))
-        // The tail covers the speaker's own buffer (LiveAudioOut keeps eight times the platform minimum) and the room.
-        assertEquals(17, g.tailFrames)
-        assertEquals(340L, g.tailMs)
+        // The tail covers the speaker's own buffer (LiveAudioOut keeps four times the platform minimum) and the room.
+        // v0.0.77: 220 ms (was 340) — the user is heard again 120 ms sooner after Daisy finishes.
+        assertEquals(11, g.tailFrames)
+        assertEquals(220L, g.tailMs)
     }
 
     @Test fun theTailAfterTheReplyIsStillShut() {
         val g = EchoGuard()
         assertEquals(EchoGuard.Route.MUTE, g.route(playing = false, sinceSpeechMs = 0L, level = 0.5f, bar = bar))
         assertEquals(EchoGuard.Route.MUTE, g.route(playing = false, sinceSpeechMs = 199L, level = 0.0f, bar = bar))
-        // v0.0.73 opened the guard here, while the track was still playing its buffer: 340 ms keeps it shut past that.
-        assertEquals(EchoGuard.Route.MUTE, g.route(playing = false, sinceSpeechMs = 339L, level = 0.0f, bar = bar))
-        assertEquals(EchoGuard.Route.SEND, g.route(playing = false, sinceSpeechMs = 340L, level = 0.0f, bar = bar))
+        // v0.0.73 opened the guard here, while the track was still playing its buffer: 220 ms keeps it shut past that.
+        assertEquals(EchoGuard.Route.MUTE, g.route(playing = false, sinceSpeechMs = 219L, level = 0.0f, bar = bar))
+        assertEquals(EchoGuard.Route.SEND, g.route(playing = false, sinceSpeechMs = 220L, level = 0.0f, bar = bar))
     }
 
     @Test fun aSteadyVoiceOverTheReplyTakesTheTurn() {
         val g = EchoGuard()
-        repeat(5) {
+        // v0.0.77: four loud frames (80 ms) take the turn — was six.
+        repeat(3) {
             assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar))
         }
         assertEquals(EchoGuard.Route.INTERRUPT, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar))
@@ -49,10 +51,10 @@ class EchoGuardTest {
 
     @Test fun aSingleLoudFrameDoesNotCutTheReply() {
         val g = EchoGuard()
-        repeat(5) { g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar) }
+        repeat(3) { g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar) }
         // A click or a door: loud for one frame, then quiet again.
         assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.1f, bar = bar))
-        repeat(5) { assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar)) }
+        repeat(3) { assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar)) }
         assertEquals(EchoGuard.Route.INTERRUPT, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar))
     }
 
@@ -65,22 +67,22 @@ class EchoGuardTest {
         assertEquals(4.toByte(), held.last().first())
     }
 
-    /** v0.0.75: a barge-in sends the last 200 ms it held back, not half a second of the reply's own echo. */
-    @Test fun aBargeInSendsAtMostTwoHundredMillisecondsOfWhatWasHeld() {
+    /** v0.0.75: a barge-in sends only what it held back, not half a second of the reply's own echo; v0.0.77: 120 ms. */
+    @Test fun aBargeInSendsAtMostWhatWasHeld() {
         val g = EchoGuard()
         val held = ArrayDeque<ByteArray>()
-        // A three-second reply at fifty frames a second: everything was held back, and the queue keeps the last 10.
+        // A three-second reply at fifty frames a second: everything was held back, and the queue keeps the last 6.
         repeat(150) { g.keep(held, byteArrayOf((it % 128).toByte())) }
-        assertEquals(10, held.size)
-        assertEquals(200L, held.size * EchoGuard.FRAME_MS)
+        assertEquals(6, held.size)
+        assertEquals(120L, held.size * EchoGuard.FRAME_MS)
         assertTrue(held.size < 25)
-        assertEquals((140 % 128).toByte(), held.first().first())
+        assertEquals((144 % 128).toByte(), held.first().first())
         assertEquals((149 % 128).toByte(), held.last().first())
     }
 
     @Test fun aReopenedMicrophoneStartsClean() {
         val g = EchoGuard()
-        repeat(5) { g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar) }
+        repeat(3) { g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar) }
         g.reset()
         assertEquals(EchoGuard.Route.MUTE, g.route(playing = true, sinceSpeechMs = 0L, level = 0.8f, bar = bar))
     }

@@ -32,7 +32,7 @@ class ScrollUntilToolTest {
         val first = snap("갤럭시 S26", "픽셀 11")
         val found = snap("갤럭시 S26", "아이폰 15 프로 256GB")
         val device = FakeDeviceController(listOf(first, found))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(call("scroll_until", """{"keywords":["아이폰 15"]}"""), screenOf(first))
         assertTrue(r.output, r.output.startsWith("FOUND: [2]"))
         assertTrue(r.output, r.output.contains("아이폰 15 프로"))
@@ -43,7 +43,7 @@ class ScrollUntilToolTest {
 
     @Test fun aScrollSettlesWithTheShorterScrollWait() {
         // v0.0.70: scroll and scroll_until move the list themselves, so their settle uses SettleKind.SCROLL.
-        val ex = ToolExecutor(FakeDeviceController(listOf(snap("갤럭시 S26"))), FakeUserGate())
+        val ex = ToolExecutor(FakeDeviceController(listOf(snap("갤럭시 S26"))), FakeUserGate(), confirmSend = true)
         assertEquals(SettleKind.SCROLL, ex.settleKind("scroll", null))
         assertEquals(SettleKind.SCROLL, ex.settleKind("scroll_until", null))
         assertEquals(SettleKind.ACTION, ex.settleKind("tap", null))
@@ -52,7 +52,7 @@ class ScrollUntilToolTest {
     @Test fun reportsWhatItPassedWhenTheListEnds() = runTest {
         val same = snap("갤럭시 S26", "픽셀 11")
         val device = FakeDeviceController(listOf(same, same, same))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(call("scroll_until", """{"keywords":["아이폰"],"max_swipes":6}"""), screenOf(same))
         assertTrue(r.output, r.output.startsWith("NOT FOUND"))
         assertTrue(r.output, r.output.contains("갤럭시 S26"))
@@ -63,7 +63,7 @@ class ScrollUntilToolTest {
         val first = snap("갤럭시 S26")
         val found = snap("아이폰 15")
         val device = FakeDeviceController(listOf(first, found))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         ex.execute(call("scroll_until", """{"keywords":["아이폰 15"],"direction":"up"}"""), screenOf(first))
         assertTrue(device.calls.toString(), device.calls.contains("scroll(screen,up)"))
     }
@@ -72,7 +72,7 @@ class ScrollUntilToolTest {
         val first = snap("아이폰 15 · 판매완료", "갤럭시 S26")
         val found = snap("아이폰 15 케이스", "아이폰 15")
         val device = FakeDeviceController(listOf(first, found))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(
             call("scroll_until", """{"keywords":["아이폰 15"],"exclude_keywords":["판매완료","케이스"]}"""),
             screenOf(first),
@@ -83,7 +83,7 @@ class ScrollUntilToolTest {
     @Test fun aQueryWithoutWordsIsRefusedWithoutScrolling() = runTest {
         val base = snap("갤럭시 S26")
         val device = FakeDeviceController(listOf(base))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(call("scroll_until", """{"max_swipes":3}"""), screenOf(base))
         assertTrue(r.output, r.output.startsWith("ERROR: invalid arguments"))
         assertTrue(r.output, r.output.contains("keywords"))
@@ -93,7 +93,7 @@ class ScrollUntilToolTest {
     @Test fun aBadDirectionIsRefused() = runTest {
         val base = snap("갤럭시 S26")
         val device = FakeDeviceController(listOf(base))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(call("scroll_until", """{"keywords":["x"],"direction":"sideways"}"""), screenOf(base))
         assertTrue(r.output, r.output.contains("direction must be one of"))
     }
@@ -102,7 +102,7 @@ class ScrollUntilToolTest {
         val first = snap("갤럭시 S26")
         val found = snap("맥북 프로 14 M5")
         val device = FakeDeviceController(listOf(first, found))
-        val ex = ToolExecutor(device, FakeUserGate())
+        val ex = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val r = ex.execute(call("scroll_until", """{"regex":"맥북.*M5"}"""), screenOf(first))
         assertTrue(r.output, r.output.startsWith("FOUND"))
         assertTrue(r.output, r.output.contains("맥북 프로"))

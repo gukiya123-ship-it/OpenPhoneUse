@@ -44,7 +44,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.app.MODEL_PRESETS
@@ -244,6 +246,27 @@ fun ModelSettingsContent(
                 textDecoration = TextDecoration.Underline,
             )
         }
+        // v0.0.77, the owner: "위에 데이지 누르면 추론수준도 설정가능하게 만들어줘". The five steps sit at the very top of
+        // this sheet, one tap each, so the reasoning level is changed from the top pill without scrolling past the
+        // model list. The detailed explanations stay below the list (EffortRows).
+        if (showEffort) {
+            Text(
+                REASONING_EFFORT_LABEL,
+                Modifier.padding(start = 4.dp, top = 6.dp),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = c.textSub,
+            )
+            EffortSegmented(effort, onEffort, Modifier.padding(top = 6.dp, bottom = 2.dp))
+            Text(
+                effortLabel(effort) + " · " + effortHint(effort),
+                Modifier.padding(start = 4.dp, bottom = 4.dp),
+                fontSize = 12.5.sp,
+                color = c.textSub,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         ModelSearch(query, onChange = { query = it })
         if (query.isNotBlank() && known.isEmpty()) {
             Text(
@@ -394,7 +417,51 @@ fun ModelSettingsContent(
             PuSwitch(fast, onFast, FAST_MODE_LABEL, width = 52.dp, height = 32.dp)
         }
 
-        if (showEffort) EffortRows(effort, onEffort, Modifier.padding(top = 14.dp))
+        if (showEffort) {
+            Text(REASONING_EFFORT_LABEL, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text)
+            EffortRows(effort, onEffort, title = false)
+        }
+    }
+}
+
+/**
+ * The five reasoning steps as one row of equal segments (v0.0.77): short Korean labels sized to fit a phone width
+ * without wrapping ("매우 높음" is four syllables against five segments). One tap selects, the same [onEffort] as the
+ * detailed rows and Settings' 추론 강도.
+ */
+@Composable
+fun EffortSegmented(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, modifier: Modifier = Modifier) {
+    val c = pu
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.segmentBg)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for ((step, label) in EFFORT_OPTIONS) {
+            val on = step == effort
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .then(if (on) Modifier.shadow(2.dp, RoundedCornerShape(10.dp)).border(1.dp, c.accentBorder, RoundedCornerShape(10.dp)) else Modifier)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (on) c.segmentOn else Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onEffort(step) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label.replace(" ", ""),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (on) c.text else c.text2,
+                )
+            }
+        }
     }
 }
 

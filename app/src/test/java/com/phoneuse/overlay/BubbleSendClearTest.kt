@@ -26,8 +26,10 @@ class BubbleSendClearTest {
 
     @Test fun theOrderSheetRebuildsItsFieldAfterEverySend() {
         val went = sheet().substringAfter("fun went() {").substringBefore("fun startVoice()")
-        assertTrue(went, went.contains("draft = TextFieldValue(\"\")"))
+        // v0.0.77: the cleared value is FieldSend.CLEARED_FIELD (empty, caret 0) and the IME connection is restarted.
+        assertTrue(went, went.contains("draft = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD"))
         assertTrue("a sent order leaves a new field behind", went.contains("fieldEpoch++"))
+        assertTrue("the IME's half-composed syllable is dropped", went.contains("imeReset()"))
         assertEquals(1, Regex("key\\(fieldEpoch\\)").findAll(sheet()).count())
     }
 
@@ -43,8 +45,9 @@ class BubbleSendClearTest {
         assertTrue(assist().contains("var fieldEpoch by remember"))
         assertEquals(1, Regex("key\\(fieldEpoch\\)").findAll(assist()).count())
         val submit = assist().substringAfter("val submit = {").substringBefore("// \"이 화면에서\"")
-        assertTrue(submit, submit.contains("text = \"\""))
+        assertTrue(submit, submit.contains("FieldSend.CLEARED_FIELD"))
         assertTrue(submit, submit.contains("fieldEpoch++"))
+        assertTrue(submit, submit.contains("imeReset()"))
     }
 
     @Test fun nothingIsDrawnAboveTheCommandFieldAnyMore() {

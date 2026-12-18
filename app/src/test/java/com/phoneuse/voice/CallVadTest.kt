@@ -21,8 +21,8 @@ class CallVadTest {
     @Test
     fun `speech starts after a short steady stretch`() {
         val vad = CallVad()
-        // 140 ms of a voice is not yet a sentence; the frame that crosses 160 ms opens it.
-        assertTrue(feed(vad, 7, 600.0).all { it == CallVad.Event.NONE })
+        // v0.0.77: 100 ms of a voice is not yet a sentence; the frame that crosses 120 ms (was 160) opens it.
+        assertTrue(feed(vad, 5, 600.0).all { it == CallVad.Event.NONE })
         assertEquals(listOf(CallVad.Event.SPEECH_START), feed(vad, 1, 600.0))
     }
 
@@ -47,18 +47,18 @@ class CallVadTest {
         assertFalse(vad.heard)
         assertTrue(vad.gate > 260.0)
 
-        // The user talks over the fan: heard, and ended 350 ms after the words stop.
+        // The user talks over the fan: heard, and ended 250 ms after the words stop.
         assertEquals(listOf(CallVad.Event.SPEECH_START), feed(vad, 20, 900.0).filter { it != CallVad.Event.NONE })
-        assertEquals(17, feed(vad, 40, 260.0).indexOf(CallVad.Event.UTTERANCE_END))
+        assertEquals(12, feed(vad, 40, 260.0).indexOf(CallVad.Event.UTTERANCE_END))
         assertTrue(vad.heard)
     }
 
     @Test
-    fun `a voice over the room's noise is heard, and ends 350 ms after it stops`() {
+    fun `a voice over the room's noise is heard, and ends 250 ms after it stops`() {
         val vad = CallVad()
         feed(vad, 50, 120.0)
         assertEquals(listOf(CallVad.Event.SPEECH_START), feed(vad, 20, 900.0).filter { it != CallVad.Event.NONE })
-        assertEquals(17, feed(vad, 40, 120.0).indexOf(CallVad.Event.UTTERANCE_END))
+        assertEquals(12, feed(vad, 40, 120.0).indexOf(CallVad.Event.UTTERANCE_END))
         assertTrue(vad.heard)
     }
 
@@ -67,7 +67,7 @@ class CallVadTest {
         val vad = CallVad()
         feed(vad, 30, 700.0) // 600 ms of speech
         val events = feed(vad, 60, 120.0) // 1.2 s of quiet
-        assertEquals(17, events.indexOf(CallVad.Event.UTTERANCE_END)) // 350 ms after the last word
+        assertEquals(12, events.indexOf(CallVad.Event.UTTERANCE_END)) // 250 ms after the last word
         assertTrue(vad.heard)
     }
 
@@ -86,7 +86,7 @@ class CallVadTest {
         // Ordinary speech loudness does not interrupt the assistant's own voice coming back through the mic.
         assertTrue(feed(vad, 40, 500.0, playing = true).none { it == CallVad.Event.BARGE_IN })
         val over = feed(vad, 40, 1200.0, playing = true)
-        assertEquals(14, over.indexOf(CallVad.Event.BARGE_IN)) // 300 ms of a voice louder than the echo
+        assertEquals(9, over.indexOf(CallVad.Event.BARGE_IN)) // 200 ms of a voice louder than the echo
         assertTrue(vad.heard)
     }
 
@@ -95,7 +95,7 @@ class CallVadTest {
         val vad = CallVad()
         // The echo canceller leaves part of the assistant's voice in the signal: a normal voice over it still counts.
         val over = feed(vad, 40, 600.0, playing = true)
-        assertEquals(14, over.indexOf(CallVad.Event.BARGE_IN))
+        assertEquals(9, over.indexOf(CallVad.Event.BARGE_IN))
     }
 
     @Test

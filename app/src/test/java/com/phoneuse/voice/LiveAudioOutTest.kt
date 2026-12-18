@@ -115,9 +115,11 @@ class LiveAudioOutTest {
         assertEquals(listOf("first"), sink.written)
     }
 
-    @Test fun theBufferIsAtLeastSixTimesThePlatformMinimum() {
-        assertTrue(LiveAudioOut.BUFFER_FACTOR >= 6)
-        assertTrue(LiveAudioOut.MIN_BUFFER_FACTOR >= 6)
+    @Test fun theBufferIsFourTimesThePlatformMinimum() {
+        // v0.0.77: four times the platform minimum (was 8 / 6) — less audio queued ahead of the speaker.
+        assertTrue(LiveAudioOut.BUFFER_FACTOR >= 4)
+        assertTrue(LiveAudioOut.MIN_BUFFER_FACTOR >= 4)
+        assertTrue(LiveAudioOut.BUFFER_FACTOR <= 6)
         assertTrue(LiveAudioOut.OUT_RATE == 24_000)
     }
 }

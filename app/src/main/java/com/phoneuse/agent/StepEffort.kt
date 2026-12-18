@@ -9,8 +9,8 @@ package com.phoneuse.agent
  * the task at hand needs:
  *
  * - an ordinary step (moving through a screen, typing, tapping an obvious button, a batch of sure steps) runs at
- *   the level the user chose: a user who picked [LOW] gets a real [LOW] for the fastest run, with no floor raising
- *   it back to [MEDIUM], through the whole run as long as nothing is blocked;
+ *   the level the user chose: a user who picked [LOW] — the default since v0.0.77 — gets a real [LOW] for the fastest
+ *   run, with no floor raising it back to [MEDIUM], through the whole run as long as nothing is blocked;
  * - a step whose next move is plainly simple ([SimpleStep]: a mechanical step came back OK and the screen it left
  *   has only a handful of controls) runs at [LOW], the fastest level, so the step a user is watching answers sooner;
  *   a user who chose [HIGH] or more never comes down to it, and the step after it goes back up;

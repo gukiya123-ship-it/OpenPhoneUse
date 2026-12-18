@@ -134,6 +134,9 @@ class HotwordService : Service() {
     /** Held while listening with the screen off: without it the CPU sleeps and the loop stalls. */
     private var wakeLock: PowerManager.WakeLock? = null
 
+    /** v0.0.77: a Wi-Fi lock beside it, so a network recognizer's audio is not parked by Wi-Fi power save. */
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
@@ -231,6 +234,8 @@ class HotwordService : Service() {
         runCatching { audio?.unregisterAudioRecordingCallback(recordings) }
         wakeLock?.let { lock -> if (lock.isHeld) runCatching { lock.release() } }
         wakeLock = null
+        com.phoneuse.service.WifiLocks.release(wifiLock)
+        wifiLock = null
         foreground = false
         status.value = HotwordStatus(HotwordStatus.Kind.OFF)
         Notifier.cancel(this, null, WAKE_NOTIFICATION_ID)
@@ -305,8 +310,15 @@ class HotwordService : Service() {
             ?.also { wakeLock = it } ?: return)
         if (wanted) {
             if (!lock.isHeld) runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
-        } else if (lock.isHeld) {
-            runCatching { lock.release() }
+            if (wifiLock == null) {
+                wifiLock = com.phoneuse.service.WifiLocks.acquire(this, WAKE_LOCK_TAG)
+            } else {
+                wifiLock?.let { runCatching { if (!it.isHeld) it.acquire() } }
+            }
+        } else {
+            if (lock.isHeld) runCatching { lock.release() }
+            com.phoneuse.service.WifiLocks.release(wifiLock)
+            wifiLock = null
         }
     }
 

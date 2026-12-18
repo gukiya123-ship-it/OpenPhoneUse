@@ -3,10 +3,14 @@ package com.phoneuse.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.os.Build
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -20,7 +24,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -149,20 +155,90 @@ class GeminiLiveCall(
     private val input = StringBuilder()
     private val output = StringBuilder()
 
+    /**
+     * The latest turns of this call (seeded chat history plus what was said during the call), kept so a reconnect
+     * hands the model the context it lost (v0.0.77). At most [RECENT_KEEP] turns.
+     */
+    private val recentTurns = ArrayDeque<Pair<Boolean, String>>()
+
+    /** The WebSocket client of the live line, kept for reconnects. */
+    @Volatile
+    private var wsClient: OkHttpClient? = null
+
+    /** Reconnect state: the guard serialises attempts, [reconnectAttempt] resets once a socket comes up. */
+    private val reconnectGuard = Any()
+    private var reconnectAttempt = 0
+    private var reconnectScheduled = false
+
+    /** Audio focus and the call audio route (v0.0.77): the call keeps its sound while another app is opened. */
+    private var audioManager: AudioManager? = null
+    private var previousMode = AudioManager.MODE_NORMAL
+    private var focusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var hasFocus = false
+
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
+    }
+
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
     fun start() {
         audioOut = LiveAudioOut(
             onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
         ).also { it.start() }
+        takeAudioRoute()
+        connectSocket()
+        scope.launch { openMicrophone() }
+    }
+
+    /**
+     * Opens the live WebSocket (v0.0.77).
+     *
+     * The shared HTTP client carries a 180-second call timeout, and OkHttp applies a call timeout to the whole
+     * lifetime of a WebSocket: a call that ran while a phone task worked was cut off three minutes in. Here the call
+     * timeout is off, and a ping every [PING_MS] keeps the NAT mapping alive and notices a dead network at once.
+     */
+    private fun connectSocket() {
+        if (closed.get()) return
+        val client = wsClient ?: AppGraph.http.newBuilder()
+            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .pingInterval(PING_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+            .also { wsClient = it }
         val request = Request.Builder()
             // A key copied with a line break would make an invalid URL (v0.0.56, see com.phoneuse.app.KeyText).
             .url("$ENDPOINT?key=" + com.phoneuse.app.KeyText.key(apiKey))
             .build()
-        socket = AppGraph.http.newBuilder()
-            .readTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .build()
-            .newWebSocket(request, listener)
-        scope.launch { openMicrophone() }
+        socket = client.newWebSocket(request, listener)
+    }
+
+    /** The call's own audio route and focus: a call keeps its sound when the user opens another app mid-call. */
+    private fun takeAudioRoute() {
+        val am = runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull() ?: return
+        if (audioManager == null) {
+            audioManager = am
+            previousMode = am.mode
+            runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
+        }
+        requestFocus()
+    }
+
+    private fun requestFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val req = (focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener(focusListener)
+                .build()).also { focusRequest = it }
+            hasFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
     }
 
     fun setMuted(value: Boolean) {
@@ -191,6 +267,12 @@ class GeminiLiveCall(
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
+        audioManager?.let { am ->
+            runCatching { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
+            runCatching { am.mode = previousMode }
+        }
+        audioManager = null
+        hasFocus = false
         screenJob?.cancel()
         micJob?.cancel()
         runCatching { mic?.stop() }
@@ -208,27 +290,75 @@ class GeminiLiveCall(
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (webSocket !== socket) return
             webSocket.send(setup().toString())
         }
 
-        override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (webSocket !== socket) return
+            handle(text)
+        }
 
-        override fun onMessage(webSocket: WebSocket, bytes: ByteString) = handle(bytes.utf8())
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (webSocket !== socket) return
+            handle(bytes.utf8())
+        }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            if (closed.get()) return
+            if (closed.get() || webSocket !== socket) return
             Log.w(TAG, "live call failed", t)
-            onError(
-                if (response?.code == 401 || response?.code == 403) {
-                    tr("The Gemini Live key was refused. Check it in Settings.", "Gemini Live 키가 거절됐어요. 설정에서 확인해 주세요.")
-                } else {
-                    tr("The live call dropped. Say it again, or use the app's own voice.", "실시간 통화가 끊겼어요. 다시 말하거나 앱 음성으로 통화해 주세요.")
-                },
-            )
+            // A refused key is not a dropped line: the call ends and says so.
+            if (response?.code == 401 || response?.code == 403) {
+                onError(tr("The Gemini Live key was refused. Check it in Settings.", "Gemini Live 키가 거절됐어요. 설정에서 확인해 주세요."))
+                return
+            }
+            scheduleReconnect("failure: ${t.message ?: t.javaClass.simpleName}")
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket !== socket) return
             ready = false
+            if (!closed.get()) scheduleReconnect("closed $code")
+        }
+    }
+
+    /**
+     * Reconnects the live line after a drop (v0.0.77): a call working a phone task used to end on the first socket
+     * error. The new socket sends the same setup, then replays the latest turns so the model carries on with the
+     * conversation it was in. Attempts back off ([RECONNECT_DELAYS]); only the last one gives up and calls [onError].
+     */
+    private fun scheduleReconnect(reason: String) {
+        if (closed.get()) return
+        val attempt: Int
+        synchronized(reconnectGuard) {
+            if (reconnectScheduled) return
+            reconnectAttempt++
+            attempt = reconnectAttempt
+            if (attempt > RECONNECT_DELAYS.size) {
+                reconnectAttempt = 0
+                onError(tr("The live call dropped. Say it again, or use the app's own voice.", "실시간 통화가 끊겼어요. 다시 말하거나 앱 음성으로 통화해 주세요."))
+                return
+            }
+            reconnectScheduled = true
+        }
+        ready = false
+        Log.w(TAG, "live call reconnecting after $reason (attempt $attempt)")
+        onPhase(CallPhase.STARTING)
+        scope.launch {
+            delay(RECONNECT_DELAYS[attempt - 1])
+            if (closed.get()) return@launch
+            synchronized(reconnectGuard) { reconnectScheduled = false }
+            runCatching { connectSocket() }
+        }
+    }
+
+    /** Keeps one turn for the reconnect context. */
+    private fun rememberTurn(user: Boolean, text: String) {
+        val said = text.trim()
+        if (said.isEmpty()) return
+        synchronized(recentTurns) {
+            recentTurns.addLast(user to said.take(GeminiLiveProtocol.HISTORY_TURN_MAX))
+            while (recentTurns.size > RECENT_KEEP) recentTurns.removeFirst()
         }
     }
 
@@ -245,16 +375,33 @@ class GeminiLiveCall(
      */
     fun seed(turns: List<Pair<Boolean, String>>) {
         if (turns.isEmpty() || closed.get()) return
-        val frame = GeminiLiveProtocol.historyFrame(turns)
+        val kept = turns.takeLast(RECENT_KEEP)
+        synchronized(recentTurns) {
+            recentTurns.clear()
+            for ((user, text) in kept) if (text.isNotBlank()) recentTurns.addLast(user to text.trim().take(GeminiLiveProtocol.HISTORY_TURN_MAX))
+        }
+        val frame = GeminiLiveProtocol.historyFrame(kept)
         runCatching { socket?.send(frame.toString()) }
     }
 
     private fun handle(raw: String) {
         val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        if (root.containsKey("goAway")) {
+            // The server is about to end this session: move to a new one now, before it closes (v0.0.77).
+            scheduleReconnect("goAway")
+            return
+        }
         if (root.containsKey("setupComplete")) {
             ready = true
+            synchronized(reconnectGuard) { reconnectAttempt = 0 }
             onPhase(CallPhase.LISTENING)
             startScreen()
+            // After a reconnect the latest turns are replayed as open context, so the model carries on with the
+            // conversation it was in (on the first connection nothing has been said yet: empty, nothing sent).
+            val turns = synchronized(recentTurns) { recentTurns.toList() }
+            if (turns.isNotEmpty()) runCatching { socket?.send(GeminiLiveProtocol.historyFrame(turns).toString()) }
+            input.clear()
+            output.clear()
             return
         }
         if (root.containsKey("error")) {
@@ -334,6 +481,8 @@ class GeminiLiveCall(
             val reply = output.toString().trim()
             input.clear()
             output.clear()
+            if (said.isNotEmpty()) rememberTurn(true, said)
+            if (reply.isNotEmpty()) rememberTurn(false, reply)
             // The model's own tool call already ran the task: the transcription router would run it a second time.
             val usedTool = toolChoseTurn
             toolChoseTurn = false
@@ -392,10 +541,17 @@ class GeminiLiveCall(
                 val gap = if (AppGraph.runner.running.value) LiveFrame.BUSY_GAP_MS else LiveFrame.MIN_GAP_MS
                 if (!soon && !LiveFrame.due(now, lastAt, changed, gap)) continue
                 if (soon) frameSoon = false
-                val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull() ?: continue
+                // v0.0.77: the element tree read and the screen capture run at the same time — two binder/GPU round
+                // trips in parallel instead of one after the other on every frame.
+                val (snap, jpeg) = coroutineScope {
+                    val tree = async { runCatching { LiveDeviceController.snapshot() }.getOrNull() }
+                    val shot = async {
+                        runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }.getOrNull()
+                    }
+                    tree.await() to shot.await()
+                }
+                if (snap == null || jpeg == null) continue
                 if (!LiveScreenGuard.sends(snap.ownAppInFront)) continue
-                val jpeg = runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }
-                    .getOrNull() ?: continue
                 LiveDeviceController.displaySize()?.let { size ->
                     val w = minOf(size.first, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
                     frameWidth = w
@@ -550,6 +706,7 @@ class GeminiLiveCall(
     /** Queues a chunk for the dedicated playback thread: the socket reader never waits on the audio device. */
     private fun speak(pcm: ByteArray) {
         if (closed.get()) return
+        if (!hasFocus) requestFocus()
         speaking = true
         onPhase(CallPhase.SPEAKING)
         audioOut?.enqueue(pcm)
@@ -923,7 +1080,7 @@ class GeminiLiveCall(
                                 kotlinx.serialization.json.buildJsonArray {
                                     add(
                                         kotlinx.serialization.json.buildJsonObject {
-                                            put("text", instructions.ifBlank { CallBrain.instructions("") })
+                                            put("text", instructions.ifBlank { CallBrain.instructions() })
                                         },
                                     )
                                 },
@@ -1176,6 +1333,15 @@ class GeminiLiveCall(
 
         /** How often the screen loop looks at the phone: fine enough to notice a change, coarse enough to cost nothing. */
         private const val SCREEN_TICK_MS = 250L
+
+        /** WebSocket keepalive ping: keeps NAT open and notices a dead line long before a user gives up. */
+        private const val PING_MS = 10_000L
+
+        /** Reconnect waits after a dropped socket: first try at once, then backing off; the last gives up. */
+        private val RECONNECT_DELAYS = longArrayOf(0L, 300L, 800L, 1_500L, 2_500L)
+
+        /** How many recent turns are replayed as context after a reconnect. */
+        private const val RECENT_KEEP = 10
     }
 }
 

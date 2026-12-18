@@ -231,6 +231,8 @@ fun DockContent(
     val inputFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    // v0.0.77: drops the Korean IME's composing syllable when a send empties the dock's field.
+    val imeReset = com.phoneuse.ui.chat.rememberImeReset()
 
     LaunchedEffect(wantKeyboard) {
         if (wantKeyboard) {
@@ -274,6 +276,7 @@ fun DockContent(
         sendRefused = false
         onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
         fieldEpoch++
+        imeReset()
         focusManager.clearFocus()
         keyboard?.hide()
         // v0.0.68: the words went to the run, so the panel folds back to its bar — also while a task is running, which
@@ -294,6 +297,7 @@ fun DockContent(
         sendRefused = false
         onDraftChange(com.phoneuse.ui.chat.FieldSend.valueAfter(outcome, draft))
         fieldEpoch++
+        imeReset()
         focusManager.clearFocus()
         keyboard?.hide()
         // The same fold as 보내기: the panel goes back to the working bar once its words are in.
@@ -942,7 +946,7 @@ private fun PausedBar(
                 ClearInputButton(
                     enabled = draft.text.isNotEmpty(),
                     onClick = {
-                        onDraftChange(TextFieldValue(""))
+                        onDraftChange(com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD)
                         runCatching { fieldFocus.requestFocus() }
                         onFocus(true)
                     },
@@ -1100,7 +1104,7 @@ private fun InputPill(
             ClearInputButton(
                 enabled = text.isNotEmpty(),
                 onClick = {
-                    onText(TextFieldValue(""))
+                    onText(com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD)
                     runCatching { fieldFocus.requestFocus() }
                     onFocus(true)
                 },

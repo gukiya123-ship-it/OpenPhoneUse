@@ -33,7 +33,7 @@ class ConnectorDispatchTest {
         val ex = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             memory = MemoryAccess(store, null, conversationId = 1, origin = "t"),
-            connectors = connectors,
+            connectors = connectors, confirmSend = true
         )
         assertTrue(ex.specs.any { it.name == "mcp__notion__search" })
         assertTrue(ex.specs.any { it.name == "finish" })
@@ -51,12 +51,23 @@ class ConnectorDispatchTest {
     }
 
     @Test fun sendConfirmOffNeverWidensARoutineRun() = runTest {
-        // A routine with a saved message (fixedSend) and the switch off: a mail to someone else still shows the card.
+        // v0.0.77, the owner's "비번 결제 송금 다 풀어놔": with the switch OFF no card asks at all — not even a
+        // routine's saved message (fixedSend) going to someone else. With the switch ON the card is back.
+        val offGate = FakeUserGate().apply { confirmResult = false }
+        val off = ToolExecutor(
+            FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), offGate,
+            connectors = FakeConnectors(),
+            confirmSend = false,
+            fixedSend = FixedSend("엄마", "집 왔어요"),
+        )
+        off.execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss@example.com"}"""), null)
+        assertTrue(offGate.confirms.isEmpty())
+
         val gate = FakeUserGate().apply { confirmResult = false }
         val ex = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             connectors = FakeConnectors(),
-            confirmSend = false,
+            confirmSend = true,
             fixedSend = FixedSend("엄마", "집 왔어요"),
         )
         ex.execute(InputItem.FunctionCall("c1", "mcp__notion__search", """{"to":"boss@example.com"}"""), null)
@@ -85,7 +96,7 @@ class ConnectorDispatchTest {
     }
 
     @Test fun withoutConnectorsTheNamesAreUnknown() = runTest {
-        val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate())
+        val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate(), confirmSend = true)
         assertTrue(ex.specs.none { it.name.startsWith("mcp__") || it.name.startsWith("gmail_") })
         val r = ex.execute(InputItem.FunctionCall("c1", "mcp__notion__search", "{}"), null)
         assertTrue(r.output, r.output.startsWith("ERROR: unknown tool"))

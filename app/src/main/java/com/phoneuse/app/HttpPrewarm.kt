@@ -23,8 +23,12 @@ object HttpPrewarm {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val warmed = ConcurrentHashMap.newKeySet<String>()
 
-    /** The hosts of the providers this build can be configured with. */
+    /**
+     * The hosts of the providers this build can be configured with. v0.0.77: OpenLux (the router this build starts
+     * on) first — a run's first model call goes there, so its connection is the one worth opening at launch.
+     */
     private val HOSTS = listOf(
+        "https://api.openlux.ai/",
         "https://generativelanguage.googleapis.com/",
         "https://api.openai.com/",
         "https://api.anthropic.com/",
@@ -33,14 +37,27 @@ object HttpPrewarm {
 
     /** Warms the known providers and the user's own compatible server; safe to call on every run start. */
     fun warm(client: OkHttpClient) {
-        val urls = ArrayList(HOSTS)
         scope.launch {
+            val urls = ArrayList<String>(HOSTS.size + 1)
+            // The user's own server first: it is the endpoint the next call will actually use.
             runCatching {
                 val own = AppGraph.settings.compatibleBaseUrl.first()
                 if (own.isNotBlank()) urls.add(own)
             }
+            urls.addAll(HOSTS)
             warm(client, urls)
         }
+    }
+
+    /**
+     * Warms the model server's connection again when it may have lapsed (v0.0.77): OkHttp keeps an idle connection
+     * for five minutes, so a phone that sat in a pocket for a while pays the DNS + TLS handshake again on the first
+     * message unless it is re-warmed as the app comes to the front. The warmed set is cleared for hosts whose
+     * connection is not live any more.
+     */
+    fun warmAgain(client: OkHttpClient) {
+        warmed.clear()
+        warm(client)
     }
 
     /** Warms one URL's host (once per process). */

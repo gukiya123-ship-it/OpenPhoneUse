@@ -24,7 +24,7 @@ class RepeatStepTest {
 
     @Test fun theThirdIdenticalStepOnAnUnchangedScreenIsNotRun() = runTest {
         val dev = FakeDeviceController(listOf(stuck))
-        val ex = ToolExecutor(dev, FakeUserGate())
+        val ex = ToolExecutor(dev, FakeUserGate(), confirmSend = true)
         val screen = TreeCompressor.compress(stuck)
         repeat(2) { ex.execute(call("tap", """{"index":2}"""), screen) }
         val third = ex.execute(call("tap", """{"index":2}"""), screen)
@@ -35,7 +35,7 @@ class RepeatStepTest {
 
     @Test fun aDifferentStepRunsButADeadPlaceStaysBlocked() = runTest {
         val dev = FakeDeviceController(listOf(stuck))
-        val ex = ToolExecutor(dev, FakeUserGate())
+        val ex = ToolExecutor(dev, FakeUserGate(), confirmSend = true)
         val screen = TreeCompressor.compress(stuck)
         repeat(2) { ex.execute(call("tap", "{\"index\":1}"), screen) }
         // Two tries are allowed; a different step is a new attempt, not a repetition.
@@ -51,7 +51,7 @@ class RepeatStepTest {
     @Test fun theCounterResetsWhenTheScreenChanges() = runTest {
         val after = ScreenSnapshot("com.app", 1080, 2400, listOf(button("다음", 300)))
         val dev = FakeDeviceController(listOf(stuck, after, stuck, after))
-        val ex = ToolExecutor(dev, FakeUserGate())
+        val ex = ToolExecutor(dev, FakeUserGate(), confirmSend = true)
         ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(stuck))
         ex.execute(call("tap", """{"index":1}"""), TreeCompressor.compress(stuck))
         // The screen is a different one now, so the same step is a new step and runs.

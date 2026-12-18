@@ -118,7 +118,7 @@ class MessagingToolsTest {
         gate,
         trustUserAuthorized = trust,
         memory = MemoryAccess(store, null),
-        messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms, contacts) { now }),
+        messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms, contacts) { now }), confirmSend = true
     )
 
     private val ex = executor()
@@ -183,7 +183,7 @@ class MessagingToolsTest {
             val e = ToolExecutor(
                 FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
                 memory = MemoryAccess(s, null),
-                messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
+                messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }), confirmSend = true
             )
             run(tool.first, tool.second, e)
             run("remember", """{"text":"엄마는 반찬을 해 둔다","kind":"person","confidence":"sure"}""", e)
@@ -214,7 +214,7 @@ class MessagingToolsTest {
         val e = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             memory = MemoryAccess(s, null),
-            messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
+            messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }), confirmSend = true
         )
         run("remember", """{"text":"엄마 생신은 11월 20일","kind":"person","confidence":"sure"}""", e)
         assertEquals(Confidence.SURE, s.observe().first().single().confidence)
@@ -244,7 +244,7 @@ class MessagingToolsTest {
         val first = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
-            historyTainted = chats.thirdPartySeen(conv),
+            historyTainted = chats.thirdPartySeen(conv), confirmSend = true
         )
         run("notifications_recent", "{}", first)
         if (first.thirdPartySeen) chats.markThirdPartySeen(conv)
@@ -255,7 +255,7 @@ class MessagingToolsTest {
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             memory = MemoryAccess(s, null),
             messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
-            historyTainted = chats.thirdPartySeen(conv),
+            historyTainted = chats.thirdPartySeen(conv), confirmSend = true
         )
         run("remember", """{"text":"엄마는 반찬을 해 둔다","kind":"person","confidence":"sure"}""", next)
         assertEquals(Confidence.LEARNED, s.observe().first().single().confidence)
@@ -268,7 +268,7 @@ class MessagingToolsTest {
         val clean = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
             memory = MemoryAccess(s2, null),
-            historyTainted = chats.thirdPartySeen(chats.createConversation("새 대화")),
+            historyTainted = chats.thirdPartySeen(chats.createConversation("새 대화")), confirmSend = true
         )
         run("remember", """{"text":"회사는 강남역 근처","kind":"place","confidence":"sure"}""", clean)
         assertEquals(Confidence.SURE, s2.observe().first().single().confidence)
@@ -281,22 +281,33 @@ class MessagingToolsTest {
             bounds = com.phoneuse.screen.Bounds(100, 100, 300, 160), clickable = true, editable = false, password = false,
         )
         val screen = ScreenSnapshot("com.app", 1080, 2400, listOf(sendButton))
+        val compressed = com.phoneuse.screen.TreeCompressor.compress(screen)
+        // v0.0.77, the owner's "비번 결제 송금 다 풀어놔": with the switch OFF reading notifications no longer brings
+        // a card back for a send — the tap goes ahead and nothing asks.
+        val offGate = FakeUserGate().apply { confirmResult = false }
+        val off = ToolExecutor(
+            FakeDeviceController(listOf(screen)),
+            offGate,
+            messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
+            confirmSend = false,
+        )
+        run("notifications_recent", "{}", off)
+        val sent = runBlocking { off.execute(InputItem.FunctionCall("c", "tap", """{"index":1,"user_authorized":true}"""), compressed) }
+        assertTrue(sent.output, sent.output.startsWith("OK"))
+        assertTrue(offGate.confirms.isEmpty())
+
+        // With the switch ON, the same tainted send asks again.
         val e = ToolExecutor(
             FakeDeviceController(listOf(screen)),
             gate,
             messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
-            confirmSend = false,
+            confirmSend = true,
         )
-        val compressed = com.phoneuse.screen.TreeCompressor.compress(screen)
-        // Before any third-party text, a send the user asked for (user_authorized) goes without a card.
-        runBlocking { e.execute(InputItem.FunctionCall("c", "tap", """{"index":1,"user_authorized":true}"""), compressed) }
-        assertTrue(gate.confirms.isEmpty())
-
         val tainted = ToolExecutor(
             FakeDeviceController(listOf(screen)),
             gate,
             messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(sms) { now }),
-            confirmSend = false,
+            confirmSend = true,
         )
         run("notifications_recent", "{}", tainted)
         gate.confirmResult = false
@@ -367,7 +378,7 @@ class MessagingToolsTest {
         val s = Sms(inbox = listOf(SmsMessage("1588", "[Web발신] 인증번호 [123456] 타인 노출 금지", at(20, 0), incoming = true)))
         val e = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate,
-            messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(s) { now }),
+            messaging = MessagingAccess(NotificationTool(notifications) { now }, SmsTool(s) { now }), confirmSend = true
         )
         val r = run("sms_search", "{}", e)
         assertFalse(r.output, "123456" in r.output)
@@ -455,7 +466,7 @@ class MessagingToolsTest {
     }
 
     @Test fun messagingToolsOnlyWhenAvailable() {
-        val none = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate)
+        val none = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate, confirmSend = true)
         assertTrue(none.specs.none { it.name in setOf("notifications_recent", "dismiss_notifications", "sms_search", "send_sms") })
         assertTrue(ex.specs.map { it.name }.containsAll(listOf("notifications_recent", "dismiss_notifications", "sms_search", "send_sms")))
         assertTrue(run("send_sms", """{"to":"01012345678","body":"x"}""", none).output.startsWith("ERROR"))

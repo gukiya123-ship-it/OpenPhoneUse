@@ -13,7 +13,7 @@ import org.junit.Test
 class AskAndFinishToolTest {
     private fun call(name: String, args: String) = InputItem.FunctionCall("c1", name, args)
     private val gate = FakeUserGate()
-    private val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate)
+    private val ex = ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), gate, confirmSend = true)
 
     @Test fun finishCarriesStayInApp() = runTest {
         assertTrue(ex.execute(call("finish", """{"summary":"재생 중","stay_in_app":true}"""), null).stayInApp)

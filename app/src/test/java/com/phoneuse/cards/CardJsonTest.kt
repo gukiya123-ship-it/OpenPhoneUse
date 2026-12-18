@@ -101,7 +101,7 @@ class CardJsonTest {
 
     @Test fun invalidCardReturnsErrorAndKeepsText() = runTest {
         val snap = ScreenSnapshot("com.app", 1080, 2400, emptyList())
-        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate())
+        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), confirmSend = true)
 
         // Directly: an invalid card is reported to the model and carries no card.
         val bad = """{"card":{"kind":"places","title":"약국","items":[]}}"""
@@ -138,7 +138,7 @@ class CardJsonTest {
 
     @Test fun validCardIsEmittedAsCardEvent() = runTest {
         val snap = ScreenSnapshot("com.app", 1080, 2400, emptyList())
-        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate())
+        val executor = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), confirmSend = true)
         val result = executor.execute(InputItem.FunctionCall("c0", "show_card", """{"card":$places}"""), null)
         assertNotNull(result.card)
         assertTrue(result.output, !result.output.startsWith(CardJson.ERROR_PREFIX))

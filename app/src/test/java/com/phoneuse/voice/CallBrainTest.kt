@@ -15,42 +15,45 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 /**
- * v0.0.76, the owner: "왜 채팅이랑 통화랑 다른애같지? 지능이 아예 다른데?". The call is no longer a second assistant with
- * a short persona line of its own: its system instruction is the chat's own instruction set, the same memory and
- * open-thread blocks a chat message carries, and a short block about speaking out loud.
+ * v0.0.77, the owner: "통화할때도 아직도 실시간 급아니고". v0.0.76 put the chat's whole 27 KB instruction set into the
+ * live session, and that prefix was paid for before the first spoken token of every call. Now the live session gets
+ * the slim set (a few KB): how a spoken answer sounds, the core rules, the owner's profile, the clock, and whatever
+ * memory note and own rules fit inside [CallBrain.MAX_BYTES]. The full tools and the 27 KB set ride in the chat
+ * runner behind `run_phone_task`, which is still the chat's own prompt ([AgentPrompt.build]).
  */
 class CallBrainTest {
 
-    private val chat = AgentPrompt.build(
-        Personalization(callName = "민국", polite = false, about = "중앙대 경영학부 4학년"),
-        memoryOn = true,
-        autoRemember = true,
-        webSearch = true,
-        pc = true,
-    )
+    private val personal = Personalization(callName = "민국", polite = false, about = "중앙대 경영학부 4학년")
 
     private fun instructions(note: String? = null, rules: String = "") = CallBrain.instructions(
-        chat,
+        personal,
         contextNote = note,
         customRules = rules,
         now = ZonedDateTime.of(2026, 12, 17, 18, 30, 0, 0, ZoneId.of("Asia/Seoul")),
     )
 
-    @Test fun theCallCarriesTheChatsOwnInstructionSetWordForWord() {
+    private fun bytes(text: String) = text.toByteArray(Charsets.UTF_8).size
+
+    @Test fun theLiveInstructionIsSlimAndTheChatKeepsTheFullSet() {
         val text = instructions()
-        // The whole chat prompt, unchanged: a rule added to the chat reaches a call with no second copy to edit.
-        assertTrue("the chat prompt is missing from the call", text.contains(chat))
-        // And the pieces the owner cares about are in it, so the two really are one assistant.
-        for (piece in listOf("김민국", "네이버 지도", "검색 스니펫", "담백한", "Conclusion first")) {
-            assertTrue("missing: $piece", text.contains(piece))
-        }
-        assertTrue(text.contains(OwnerProfile.LIVE_RULES))
+        // The whole system instruction, rule field set: well under the 4 KB ceiling, ~3 KB in practice.
+        assertTrue("live instruction is ${bytes(text)} bytes", bytes(text) <= CallBrain.MAX_BYTES)
+        assertTrue("static part is ${bytes(text)} bytes", bytes(text) <= 3072)
+        // The 27 KB chat set is NOT in it: that is the whole point of the slim live session.
+        val chat = AgentPrompt.build(personal, memoryOn = true, autoRemember = true, webSearch = true, pc = true)
+        assertTrue(bytes(chat) > 4 * CallBrain.MAX_BYTES)
+        assertFalse("the live text still carries the chat prompt", text.contains(chat))
+        assertFalse(text.contains("OwnerProfile field know-how"))
+        // The owner's profile still rides in the call, and the full profile is still the chat's own block.
+        assertTrue(text.contains(OwnerProfile.PROFILE))
+        assertTrue(text.contains("김민국"))
+        assertTrue(chat.contains(OwnerProfile.PROMPT))
     }
 
     @Test fun theCallSpeaksAloudAndKnowsIt() {
         val text = instructions()
         assertTrue(text.startsWith("You are 데이지"))
-        assertTrue(text.contains("spoken Korean"))
+        assertTrue(text.contains("Spoken Korean"))
         assertTrue(text.contains("no lists, no markdown, no emoji"))
         // The same brain, said to it plainly: not a different assistant on a call.
         assertTrue(text.contains("You are not a different assistant on a call"))
@@ -61,6 +64,9 @@ class CallBrainTest {
         assertTrue(text.contains("the user's PC"))
         assertTrue(text.contains("pc_click"))
         assertTrue(text.contains("every tool the chat has"))
+        // No gate: any screen, a password, PIN or card field included, is the call's to finish.
+        assertTrue(text.contains("password, PIN or card field included"))
+        assertTrue(text.contains("never hand it back"))
     }
 
     @Test fun theMemoriesAndTheOpenJobsRideInFrontOfTheCall() {
@@ -68,6 +74,7 @@ class CallBrainTest {
         val text = instructions(note)
         assertTrue(text.contains("[3] 답변 대기 · PwC 지원서"))
         assertTrue(text.contains("[7] 취향 · 저나트륨"))
+        assertTrue("with the note: ${bytes(text)}", bytes(text) <= CallBrain.MAX_BYTES)
         // A call with nothing to carry says nothing about it.
         assertFalse(instructions().contains("[기억]"))
     }
@@ -75,17 +82,30 @@ class CallBrainTest {
     @Test fun theOwnersRulesComeAfterEverythingElse() {
         val text = instructions(rules = "항상 반말로 짧게")
         val rulesAt = text.indexOf("항상 반말로 짧게")
-        assertTrue(rulesAt > text.indexOf(chat))
         assertTrue(rulesAt > text.indexOf("You are not a different assistant on a call"))
-        // A long field is cut to what one call reads, not sent whole.
+        assertTrue(rulesAt > text.indexOf(OwnerProfile.PROFILE))
+        // A long field is cut to what one call reads, not sent whole, and the ceiling holds.
         val long = instructions(rules = "가".repeat(5_000))
-        assertTrue(long.length < chat.length + 5_000)
+        assertTrue(bytes(long) <= CallBrain.MAX_BYTES)
+        assertTrue(long.length < 5_000)
+    }
+
+    @Test fun aHugeNoteAndHugeRulesStillFitUnderTheCeiling() {
+        val text = instructions(note = "기억 ".repeat(2_000), rules = "규칙 ".repeat(2_000))
+        assertTrue("bytes ${bytes(text)}", bytes(text) <= CallBrain.MAX_BYTES)
     }
 
     @Test fun theClockIsInTheCallSoItIsAnsweredFromThePhone() {
         val text = instructions()
         assertTrue(text.contains("2026-12-17"))
         assertTrue(text.contains("18:30"))
+    }
+
+    @Test fun thePersonalizationAloudIsKeptInThreeTones() {
+        assertTrue(instructions(), instructions().contains("Call the user '민국'."))
+        assertTrue(instructions().contains("반말"))
+        val polite = CallBrain.instructions(Personalization(polite = true))
+        assertTrue(polite.contains("존댓말"))
     }
 
     @Test fun theSetupSendsExactlyTheComposedInstruction() {
@@ -122,17 +142,40 @@ class CallBrainTest {
         assertEquals(GeminiLiveCall.GeminiLiveProtocol.HISTORY_TURN_MAX, text.length)
     }
 
-    @Test fun theCallSessionBuildsTheInstructionFromTheChatsOwnBuilder() {
-        // The wiring itself: a call must not go back to a prompt of its own.
+    @Test fun theCallSessionBuildsTheSlimInstructionAndNeverTheChatPrompt() {
+        // The wiring itself: the live call passes the slim set, and the chat prompt is not built in the call path.
         val source = File("src/main/java/com/phoneuse/voice/CallSession.kt")
             .takeIf { it.isFile } ?: File("app/src/main/java/com/phoneuse/voice/CallSession.kt")
         val text = source.readText()
-        assertTrue(text.contains("AgentPrompt.build("))
+        assertFalse("CallSession still builds the 27 KB chat prompt for the live call", text.contains("AgentPrompt.build("))
         assertTrue(text.contains("CallBrain.instructions("))
         assertTrue(text.contains("AgentPrompt.threadNote("))
         assertTrue(text.contains("AgentPrompt.memoryNote("))
         // The call's own turns are kept in the chat, and the chat's turns are given to the call.
         assertTrue(text.contains("onTurn = { heard, spoken -> rememberTurn(heard, spoken) }"))
         assertTrue(text.contains("seedHistory(call)"))
+    }
+
+    @Test fun theLiveCallNeverUsesTheSharedHttpCallTimeoutAndKeepsTheSocketAlive() {
+        // v0.0.77: the shared HTTP client's 180 s call timeout cut a live call off mid-task; the live socket turns
+        // it off and pings so a dead line is noticed at once.
+        val source = File("src/main/java/com/phoneuse/voice/GeminiLiveCall.kt")
+            .takeIf { it.isFile } ?: File("app/src/main/java/com/phoneuse/voice/GeminiLiveCall.kt")
+        val text = source.readText()
+        assertTrue(text.contains("callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)"))
+        assertTrue(text.contains("pingInterval(PING_MS, java.util.concurrent.TimeUnit.MILLISECONDS)"))
+        assertTrue(text.contains("scheduleReconnect("))
+        assertTrue(text.contains("historyFrame(turns)"))
+    }
+
+    @Test fun aPhoneTaskIsAnsweredAtOnceAndItsResultIsFollowedInTheBackground() {
+        // v0.0.77: the tool response is no longer held for up to 20 seconds while the task works.
+        val source = File("src/main/java/com/phoneuse/voice/CallSession.kt")
+            .takeIf { it.isFile } ?: File("app/src/main/java/com/phoneuse/voice/CallSession.kt")
+        val text = source.readText()
+        assertFalse(text.contains("TOOL_WAIT_MS"))
+        assertTrue(text.contains("followTask(conversation)"))
+        assertTrue(text.contains("Started in the background."))
+        assertTrue(text.contains("liveCall?.tell(line)"))
     }
 }

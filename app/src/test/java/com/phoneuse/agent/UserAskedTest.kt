@@ -11,7 +11,7 @@ class UserAskedTest {
         val ex = ToolExecutor(
             FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))),
             FakeUserGate(),
-            trustUserAuthorized = trust,
+            trustUserAuthorized = trust, confirmSend = true
         )
         words.forEach(ex::userSaid)
         return ex

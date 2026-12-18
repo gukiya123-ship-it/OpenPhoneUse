@@ -53,8 +53,8 @@ object CompatibleEndpoints {
      */
     const val OPENLUX_MODEL = "gpt-6.1-terra"
 
-    /** The reasoning step a fresh OpenLux install starts at: `high`, which the server takes on every request. */
-    const val OPENLUX_EFFORT = "high"
+    /** The reasoning step a fresh OpenLux install starts at (v0.0.77): `low`, the fast lane; `high` was 5-15 s a step. */
+    const val OPENLUX_EFFORT = "low"
 
     /** Whether [baseUrl] is OpenLux's own server. */
     fun isOpenLux(baseUrl: String): Boolean =

@@ -50,6 +50,9 @@ class CallService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // v0.0.77: a live call keeps the process awake (partial wake lock + Wi-Fi lock) for as long as it runs, so a
+        // call that is working a phone task in the background is not frozen when the screen goes off.
+        com.phoneuse.service.KeepAlive.acquire(this, com.phoneuse.service.KeepAlive.CALL_REASON)
         CallSession.begin(this)
         watch?.cancel()
         watch = scope.launch {
@@ -72,6 +75,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        com.phoneuse.service.KeepAlive.release(this, com.phoneuse.service.KeepAlive.CALL_REASON)
         watch?.cancel()
         scope.cancel()
         // A service that goes away takes its call with it: nothing should be left listening in the background. An

@@ -46,8 +46,8 @@ class JevSettingsTest {
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
         assertEquals("muse-ember-1.1", settings.model.first())
-        // v0.0.52: a fresh install thinks at MAX.
-        assertEquals(ReasoningEffort.MAX, settings.reasoningEffort.first())
+        // v0.0.77: a fresh install starts on LOW (was MAX since v0.0.52) so every step answers in a beat.
+        assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
         assertEquals(CompatibleEndpoints.DEFAULT_MODEL, settings.model.first())
     }

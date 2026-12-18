@@ -66,7 +66,7 @@ class PauseResumeTest {
         val gate = PauseGate()
         val model = CapturingModel(listOf(ModelTurn(null, listOf(call("finish", """{"summary":"완료"}""")), null)))
         val queue = SteeringQueue()
-        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()), queue, 20, pause = gate)
+        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), confirmSend = true), queue, 20, pause = gate)
         val events = mutableListOf<AgentEvent>()
         gate.pause()
         val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(events) }
@@ -89,7 +89,7 @@ class PauseResumeTest {
         // Paused and resumed while a model call was in flight: the step it chose must not run unseen.
         val gate = PauseGate().also { it.pause(); it.resume() }
         val model = CapturingModel(listOf(ModelTurn(null, listOf(call("finish", """{"summary":"완료"}""")), null)))
-        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()), SteeringQueue(), 20, pause = gate)
+        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), confirmSend = true), SteeringQueue(), 20, pause = gate)
         val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(mutableListOf()) }
         runCurrent()
         job.join()
@@ -127,7 +127,7 @@ class PauseResumeTest {
             ),
         )
         val dev = FakeDeviceController(listOf(snap))
-        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate()), SteeringQueue(), 20, pause = gate)
+        val loop = AgentLoop(model, ToolExecutor(dev, FakeUserGate(), confirmSend = true), SteeringQueue(), 20, pause = gate)
         val events = mutableListOf<AgentEvent>()
         val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(events) }
         runCurrent()
@@ -142,7 +142,7 @@ class PauseResumeTest {
     @Test fun theModelIsShownTheScreenTheUserLeftBehind() = runTest {
         val gate = PauseGate()
         val model = FakeModel(listOf(ModelTurn(null, listOf(call("finish", """{"summary":"완료"}""")), null)))
-        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()), SteeringQueue(), 20, pause = gate)
+        val loop = AgentLoop(model, ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), confirmSend = true), SteeringQueue(), 20, pause = gate)
         val events = mutableListOf<AgentEvent>()
         gate.pause()
         val job = launch { loop.run(emptyList(), "t", observeFirst = true).toList(events) }

@@ -38,7 +38,7 @@ class ScreenSafetyTest {
     private fun setup(s: ScreenSnapshot): Triple<VoiceDevice, FakeUserGate, ToolExecutor> {
         val dev = VoiceDevice(FakeDeviceController(listOf(s)))
         val gate = FakeUserGate()
-        return Triple(dev, gate, ToolExecutor(dev, gate))
+        return Triple(dev, gate, ToolExecutor(dev, gate, confirmSend = true))
     }
 
     @Test fun searchWordInDialogTextDoesNotExemptADelete() = runTest {
@@ -119,7 +119,7 @@ class ScreenSafetyTest {
                 return true
             }
         }
-        val executor = ToolExecutor(device, FakeUserGate())
+        val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val seen = executor.observe().screen
         val result = executor.execute(call("tap", """{"index":1}"""), seen)
         assertTrue(result.output, result.output.startsWith("STOPPED: the user used voice input"))

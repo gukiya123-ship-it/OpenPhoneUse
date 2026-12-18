@@ -28,16 +28,20 @@ package com.phoneuse.voice
  * frame, so every rule here is checked in a unit test without a phone.
  */
 class EchoGuard(
-    /** How long the guard stays shut after the last played frame: the speaker's own buffer plus the room's reverb. */
-    val tailMs: Long = 340,
-    /** Consecutive loud frames that count as the user taking the turn over the reply. */
-    val bargeFrames: Int = 6,
+    /**
+     * How long the guard stays shut after the last played frame (v0.0.77: 220 ms, was 340). The speaker buffer is four
+     * times the platform minimum now (see [LiveAudioOut.BUFFER_FACTOR]), so the shorter tail still covers it and the
+     * room, and the user is heard again 120 ms sooner after Daisy finishes.
+     */
+    val tailMs: Long = 220,
+    /** Consecutive loud frames that count as the user taking the turn over the reply (v0.0.77: 4 frames = 80 ms). */
+    val bargeFrames: Int = 4,
     /**
      * How many of the frames held back during a reply are kept to send after a barge-in: the last 200 ms (v0.0.75).
      * It was half a second, which after a barge-in pushed ten frames too many of the *reply's own echo* up to the
      * server at once — a spike the model read as noise, on top of a tail that had already kept that echo out.
      */
-    val heldFrames: Int = 10,
+    val heldFrames: Int = 6,
 ) {
     /** What the call does with one microphone frame. */
     enum class Route {

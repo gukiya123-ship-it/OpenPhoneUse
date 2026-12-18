@@ -8,8 +8,9 @@ import kotlin.math.roundToInt
  * [JPEG_QUALITY]%. Pure, so the Android decoding around it stays thin.
  */
 object ImageDownscaler {
-    const val MAX_EDGE = 1280
-    const val JPEG_QUALITY = 80
+    // v0.0.77: 1024 px at quality 70 (was 1280 / 80) — a photographed page is still readable and the upload smaller.
+    const val MAX_EDGE = 1024
+    const val JPEG_QUALITY = 70
 
     /**
      * The size that fits [width]×[height] into a [maxEdge] square, keeping the aspect ratio. Smaller images keep

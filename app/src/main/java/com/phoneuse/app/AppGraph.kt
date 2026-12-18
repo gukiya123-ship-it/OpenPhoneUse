@@ -139,7 +139,11 @@ object AppGraph {
 
     /** An app screen came to the front (called from its onStart). */
     fun screenStarted() {
-        if (frontScreens.incrementAndGet() == 1) _appInFront.value = true
+        if (frontScreens.incrementAndGet() == 1) {
+            _appInFront.value = true
+            // v0.0.77: the connection is opened again as the app comes to the front (idle ones lapse after 5 minutes).
+            runCatching { HttpPrewarm.warmAgain(http) }
+        }
     }
 
     /** An app screen left the front (called from its onStop); paired with [screenStarted]. */
@@ -251,6 +255,10 @@ object AppGraph {
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .callTimeout(180, TimeUnit.SECONDS)
+            // v0.0.77: a wider, longer-lived pool so the warmed connections to the model server and the live call
+            // endpoint are still there between turns of a task.
+            .connectionPool(okhttp3.ConnectionPool(8, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
             .build()
         val sqliteChats = SqliteChatRepository(app)
         chats = sqliteChats
@@ -274,8 +282,9 @@ object AppGraph {
         tokens = TokenStore(app)
         vault = com.phoneuse.vault.VaultStore(app)
         memories = SqliteMemoryStore(app)
-        threads = com.phoneuse.memory.ThreadStore(java.io.File(app.filesDir, com.phoneuse.memory.ThreadStore.FILE_NAME)).also {
-            it.prune()
+        // v0.0.77: the old-thread prune writes the file — done off the main thread at startup, not in onCreate.
+        threads = com.phoneuse.memory.ThreadStore(java.io.File(app.filesDir, com.phoneuse.memory.ThreadStore.FILE_NAME)).also { store ->
+            scope.launch { runCatching { store.prune() } }
         }
         connectors = Connectors(
             http,

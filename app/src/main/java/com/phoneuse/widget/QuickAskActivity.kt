@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,6 +51,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -180,10 +182,22 @@ private fun Sheet(
     onDismiss: () -> Unit,
 ) {
     val c = pu
-    var text by remember { mutableStateOf("") }
+    // v0.0.77: the widget's quick ask empties at once on send and its field is rebuilt with a fresh IME connection,
+    // exactly like the chat and the dock (the owner: "아직도 입력창 보내고 안사라져").
+    var text by remember { mutableStateOf(TextFieldValue("")) }
+    var fieldEpoch by remember { mutableStateOf(0) }
+    val imeReset = com.phoneuse.ui.chat.rememberImeReset()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var chips by remember { mutableStateOf<List<AskChip>>(emptyList()) }
+    fun commitSend() {
+        val words = text.text
+        if (words.isBlank()) return
+        text = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD
+        fieldEpoch++
+        imeReset()
+        onSubmit(words)
+    }
     val memoryOn by remember { AppGraph.settings.memoryEnabled }.collectAsState(true)
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
@@ -230,27 +244,29 @@ private fun Sheet(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (text.isEmpty()) Text(hint, color = c.textSub, fontSize = 15.sp, maxLines = 1)
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                        textStyle = TextStyle(color = c.text, fontSize = 15.sp),
-                        cursorBrush = SolidColor(c.accent),
-                        maxLines = 5,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onSubmit(text) }),
-                    )
+                    if (text.text.isEmpty()) Text(hint, color = c.textSub, fontSize = 15.sp, maxLines = 1)
+                    key(fieldEpoch) {
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                            textStyle = TextStyle(color = c.text, fontSize = 15.sp),
+                            cursorBrush = SolidColor(c.accent),
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { commitSend() }),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(6.dp))
                 // One tap wipes the whole line, typed or recognized, without closing the keyboard.
-                if (text.isNotEmpty()) {
-                    IconBtn(PuIcons.Close, tr("Clear input", "입력한 내용 지우기"), onClick = { text = "" }, tint = c.textSub, iconSize = 18.dp)
+                if (text.text.isNotEmpty()) {
+                    IconBtn(PuIcons.Close, tr("Clear input", "입력한 내용 지우기"), onClick = { text = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD }, tint = c.textSub, iconSize = 18.dp)
                 }
-                if (text.isBlank() && mode != QuickAskMode.REMEMBER) {
+                if (text.text.isBlank() && mode != QuickAskMode.REMEMBER) {
                     IconBtn(PuIcons.Mic, tr("Voice", "음성"), onMic)
                 } else {
-                    SendCircle(onClick = { onSubmit(text) }, enabled = text.isNotBlank())
+                    SendCircle(onClick = { commitSend() }, enabled = text.text.isNotBlank())
                 }
             }
             if (chips.isNotEmpty()) {

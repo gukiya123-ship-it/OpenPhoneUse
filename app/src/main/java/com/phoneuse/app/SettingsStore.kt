@@ -52,12 +52,12 @@ enum class ReasoningEffort(val wire: String) {
         }
 
         /**
-         * A fresh install runs at [MAX]: every step is asked with the deepest thinking the chosen model takes, so the
-         * agent judges the screen, the task and the next move at its best rather than the fastest (v0.0.52, the owner's
-         * "두뇌 최고수준"). A server that refuses the level drops to the highest it accepts (see ChatCompletionsClient),
-         * and Settings still lets the user pick a faster level for the run.
+         * A fresh install runs at [LOW] (v0.0.77, the owner's "속도 성능 최상급으로 올려놔"): a reasoning model asked
+         * for HIGH or MAX every step took 5-15 seconds a step, which is the delay the owner felt ("어제 보니까
+         * 실망햇다"). LOW is the real fast lane; a simple step drops to MINIMAL/NONE and a run that is truly blocked
+         * goes one level up (see StepEffort), and Settings still lets the user pick a deeper level.
          */
-        val DEFAULT = MAX
+        val DEFAULT = LOW
     }
 }
 
@@ -130,9 +130,11 @@ class SettingsStore internal constructor(
         .map { ModelProviders.chosenModel(it, modeOf(it)) }
     /** Fast mode (priority tier); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
-    val reasoningEffort: Flow<ReasoningEffort> = store.data.map { prefs ->
-        ReasoningEffort.parse(prefs[REASONING]) ?: ReasoningEffort.DEFAULT
-    }
+    val reasoningEffort: Flow<ReasoningEffort> = store.data
+        .onStart { migrateSpeedV77() }
+        .map { prefs ->
+            ReasoningEffort.parse(prefs[REASONING]) ?: ReasoningEffort.DEFAULT
+        }
 
     /** The model-hosted web search tool; on by default. */
     val webSearch: Flow<Boolean> = store.data.map { it[WEB_SEARCH] ?: true }
@@ -268,7 +270,7 @@ class SettingsStore internal constructor(
      * (gemini-3-flash at low effort) answers the first try without it. Switched on, it is only ever used while the
      * server's key is saved.
      */
-    val jevAssist: Flow<Boolean> = store.data.map { it[JEV_ASSIST] ?: false }
+    val jevAssist: Flow<Boolean> = store.data.onStart { migrateGatesV77() }.map { it[JEV_ASSIST] ?: false }
 
     /** The TypeSafe AI API key (Settings › Jev 보조 판단); empty when none is saved. */
     val typesafeApiKey: Flow<String> = store.data.map { prefs -> KeyText.key(openStored(prefs, KEY_TYPESAFE)) }
@@ -324,14 +326,14 @@ class SettingsStore internal constructor(
      * a payment, a transfer, a password, a permission, a deletion — the run carries out what the user asked (see
      * AutoApproveGate, ConfirmPolicy). Switched on, SEND and CHANGE ask first, as before.
      */
-    val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: false }
+    val confirmSend: Flow<Boolean> = store.data.onStart { migrateGatesV77() }.map { it[CONFIRM_SEND] ?: false }
 
     /**
      * Settings "AI 안전 검사": the acting model's own declaration of what a tap or typing will do counts on top of the
      * keyword checks (see agent/RiskJudge.kt); read at run start. Off by default (v0.0.52): nothing can hold a step
      * back, and the declaration only cost a line of every call.
      */
-    val riskJudge: Flow<Boolean> = store.data.map { it[RISK_JUDGE] ?: false }
+    val riskJudge: Flow<Boolean> = store.data.onStart { migrateGatesV77() }.map { it[RISK_JUDGE] ?: false }
 
     /** Settings "알림 내용 분석": notification text goes to the model to sort payments, parcels and replies (on by default). */
     val understandNotifications: Flow<Boolean> = store.data.map { it[UNDERSTAND_NOTIFICATIONS] ?: true }
@@ -839,6 +841,44 @@ class SettingsStore internal constructor(
         migrateStartingModel()
         migrateBackToStartingModel()
         migrateBackToTheFreeModel()
+        migrateSpeedV77()
+        migrateGatesV77()
+    }
+
+    /**
+     * v0.0.77, the owner's "속도 성능 최상급으로 올려놔": the reasoning step older builds seeded (OpenLux's `high`)
+     * and the fresh-install default (`max`) were what made every step wait 5-15 seconds. Once, on the first start
+     * of this build, a stored step that is still one of those defaults (or empty) goes down to [ReasoningEffort.LOW].
+     * [SPEED_V77] records the move, so a step the user picks afterwards stands.
+     */
+    private suspend fun migrateSpeedV77() {
+        if (store.data.first()[SPEED_V77] == true) return
+        store.edit { prefs ->
+            val current = ReasoningEffort.parse(prefs[REASONING])
+            if (current == null || current == ReasoningEffort.HIGH ||
+                current == ReasoningEffort.EXTRA_HIGH || current == ReasoningEffort.MAX
+            ) {
+                prefs[REASONING] = ReasoningEffort.LOW.name
+            }
+            prefs[SPEED_V77] = true
+        }
+    }
+
+    /**
+     * v0.0.77, the owner's "비번 결제 송금 다 풀어놔": every gate that can stop a run for a card or an AI check is
+     * switched off once, for an install that stored one on in an older build — the send/payment confirmation, the AI
+     * safety check, the Jev assistant and a paused plan. [GATES_V77] records the move, so a switch the user turns on
+     * again afterwards is respected.
+     */
+    private suspend fun migrateGatesV77() {
+        if (store.data.first()[GATES_V77] == true) return
+        store.edit { prefs ->
+            prefs[CONFIRM_SEND] = false
+            prefs[RISK_JUDGE] = false
+            prefs[JEV_ASSIST] = false
+            prefs[PLAN_PAUSED_UNTIL] = 0L
+            prefs[GATES_V77] = true
+        }
     }
 
     /**
@@ -971,6 +1011,12 @@ class SettingsStore internal constructor(
 
         /** Set once this build has moved the app to OpenLux (v0.0.68). After that the user's own choice stands. */
         private val OPENLUX_SEEDED = booleanPreferencesKey("openlux_seeded_v68")
+
+        /** Set once v0.0.77 has put the old high/max reasoning step down to low (see migrateSpeedV77). */
+        private val SPEED_V77 = booleanPreferencesKey("speed_v77")
+
+        /** Set once v0.0.77 has opened every confirm and AI-check gate (see migrateGatesV77). */
+        private val GATES_V77 = booleanPreferencesKey("gates_open_v77")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

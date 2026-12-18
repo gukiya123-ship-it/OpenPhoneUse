@@ -125,6 +125,8 @@ internal fun BubbleSheet(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
+    // v0.0.77: the IME's composing syllable is dropped with restartInput as well as by the rebuilt field.
+    val imeReset = com.phoneuse.ui.chat.rememberImeReset()
     // The second screen: the floating button is where the owner turns it on and looks at it, without opening the app.
     val bgOn by com.phoneuse.virtual.BackgroundDisplay.active.collectAsState()
     val bgPrefer by com.phoneuse.virtual.BackgroundDisplay.preferBackgroundFlow.collectAsState()
@@ -156,9 +158,11 @@ internal fun BubbleSheet(
      * while a task was already running used to leave the sheet, the typed words and the keyboard on top of the app.
      */
     fun went() {
-        draft = TextFieldValue("")
-        // The field is rebuilt rather than cleared in place: the IME's half-typed syllable has nothing left to land on.
+        draft = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD
+        // The field is rebuilt rather than cleared in place, and the IME connection restarted: the keyboard's
+        // half-typed syllable has nothing left to land on (v0.0.77).
         fieldEpoch++
+        imeReset()
         focusManager.clearFocus()
         keyboard?.hide()
         onClose()
@@ -400,7 +404,7 @@ internal fun BubbleSheet(
                         ClearInputButton(
                             enabled = text.isNotEmpty(),
                             onClick = {
-                                draft = TextFieldValue("")
+                                draft = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD
                                 runCatching { focus.requestFocus() }
                                 keyboard?.show()
                             },

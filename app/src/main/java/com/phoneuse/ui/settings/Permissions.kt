@@ -131,7 +131,16 @@ object Permissions {
             append("appops set ").append(pkg).append(" SYSTEM_ALERT_WINDOW allow; ")
             append("appops set ").append(pkg).append(" MANAGE_EXTERNAL_STORAGE allow; ")
             append("appops set ").append(pkg).append(" SCHEDULE_EXACT_ALARM allow; ")
+            // v0.0.77 "모든 권한 다 풀어놔": every remaining special access a tool can use — usage stats, full-screen
+            // intents (the wake word's sheet), Do Not Disturb access and installing the app's own updates.
+            append("appops set ").append(pkg).append(" GET_USAGE_STATS allow; ")
+            append("appops set ").append(pkg).append(" USE_FULL_SCREEN_INTENT allow; ")
+            append("appops set ").append(pkg).append(" ACCESS_NOTIFICATION_POLICY allow; ")
+            append("appops set ").append(pkg).append(" REQUEST_INSTALL_PACKAGES allow; ")
+            append("cmd notification allow_listener ").append(listener).append(" 2>/dev/null; ")
             append("dumpsys deviceidle whitelist +").append(pkg).append("; ")
+            // The app's own ADB client keeps wireless debugging connected across reboots and sleeps too.
+            append("settings put global adb_wifi_enabled 1 2>/dev/null; ")
             // The default digital assistant, where the phone has the role (Android 10+): the same one-tap result the
             // role dialog gives, without the dialog.
             append("cmd role add-role-holder android.app.role.ASSISTANT ").append(pkg).append(" 2>/dev/null; ")
@@ -152,6 +161,7 @@ object Permissions {
         val settings = com.phoneuse.app.AppGraph.settings
         runCatching { settings.setConfirmSend(false) }
         runCatching { settings.setRiskJudge(false) }
+        runCatching { settings.setJevAssist(false) }
         runCatching { settings.setPlanPausedUntil(0L) }
         return grantAll(context)
     }

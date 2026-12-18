@@ -20,13 +20,13 @@ class ToolModuleTest {
     private fun executor(withDeviceInfo: Boolean) = ToolExecutor(
         FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate(),
         memory = MemoryAccess(store, null),
-        registry = { d -> ToolRegistry.modules(d) + listOfNotNull(DeviceInfoModule { status }.takeIf { withDeviceInfo }) },
+        registry = { d -> ToolRegistry.modules(d) + listOfNotNull(DeviceInfoModule { status }.takeIf { withDeviceInfo }) }, confirmSend = true
     )
 
     private fun call(name: String, args: String = "{}") = InputItem.FunctionCall("c", name, args)
 
     @Test fun notOfferedUnlessRegistered() {
-        assertFalse(ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate()).specs.any { it.name == "battery_status" })
+        assertFalse(ToolExecutor(FakeDeviceController(listOf(ScreenSnapshot("com.app", 1080, 2400, emptyList()))), FakeUserGate(), confirmSend = true).specs.any { it.name == "battery_status" })
         assertEquals("ERROR: unknown tool battery_status", runTestResult(executor(false)).output)
     }
 

@@ -212,7 +212,7 @@ fun Composer(
                             IconBtn(
                                 PuIcons.Close,
                                 tr("Clear input", "입력한 내용 지우기"),
-                                onClick = { onValueChange(TextFieldValue("")) },
+                                onClick = { onValueChange(FieldSend.CLEARED_FIELD) },
                                 tint = c.textSub,
                                 iconSize = 16.dp,
                                 size = ComposerMetrics.IconButton,

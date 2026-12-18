@@ -49,7 +49,7 @@ class ToolExecutorTest {
     ): Triple<FakeDeviceController, FakeUserGate, ToolExecutor> {
         val dev = FakeDeviceController(snaps.toList())
         val gate = FakeUserGate()
-        return Triple(dev, gate, ToolExecutor(dev, gate))
+        return Triple(dev, gate, ToolExecutor(dev, gate, confirmSend = true))
     }
 
     @Test fun tapByIndexTapsCenterAndReturnsNewScreen() = runTest {
@@ -121,7 +121,7 @@ class ToolExecutorTest {
 
     @Test fun textOnlySettingKeepsScreenshotsOut() = runTest {
         val sparse = snap("A")
-        val ex = ToolExecutor(FakeDeviceController(listOf(sparse, sparse)), FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
+        val ex = ToolExecutor(FakeDeviceController(listOf(sparse, sparse)), FakeUserGate(), screenshotMode = ScreenshotMode.OFF, confirmSend = true)
         assertNull(ex.observe().screenshot)
         assertTrue(ex.execute(call("screenshot", "{}"), null).output.startsWith("ERROR: screenshots are off"))
     }
@@ -130,7 +130,7 @@ class ToolExecutorTest {
         // Four named controls: v0.0.58 sends the picture anyway — the model judges from the screen and the list, so an
         // element list that "looks complete" is not a reason to hide the screen it describes.
         val device = FakeDeviceController(listOf(base, base))
-        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO, confirmSend = true)
         val first = ex.observe()
         assertNotNull(first.screenshot)
         val tap = ex.observe()
@@ -142,7 +142,7 @@ class ToolExecutorTest {
         // Buttons with no name at all (a canvas, a photo, a web view): the picture is what there is to act by.
         val nameless = snap("", "", "", "", "", "", "", "")
         val device = FakeDeviceController(listOf(nameless))
-        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO, confirmSend = true)
         val result = ex.observe()
         assertNotNull(result.screenshot)
         assertTrue(result.output, result.output.contains(com.phoneuse.screen.CandidateBoxes.MARK))
@@ -150,7 +150,7 @@ class ToolExecutorTest {
 
     @Test fun autoModeAddsTheNumberedBoxesAfterTwoStepsThatChangedNothing() = runTest {
         val device = FakeDeviceController(listOf(base))
-        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO, confirmSend = true)
         // Every read carries the picture (v0.0.58); the numbered boxes are what two still steps add.
         assertNotNull(ex.observe().screenshot)
         val second = ex.observe()
@@ -164,7 +164,7 @@ class ToolExecutorTest {
 
     @Test fun autoModeHonoursTheModelsOwnRequestForAPicture() = runTest {
         val device = FakeDeviceController(listOf(base, base))
-        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO)
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.AUTO, confirmSend = true)
         // get_screen with screenshot=true, on a screen the list already carries.
         val asked = ex.execute(call("get_screen", """{"screenshot":true}"""), null)
         assertNotNull(asked.screenshot)
@@ -176,7 +176,7 @@ class ToolExecutorTest {
 
     @Test fun offModeSendsNoPictureEvenWhenAskedFor() = runTest {
         val device = FakeDeviceController(listOf(base))
-        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
+        val ex = ToolExecutor(device, FakeUserGate(), screenshotMode = ScreenshotMode.OFF, confirmSend = true)
         assertNull(ex.execute(call("get_screen", """{"screenshot":true}"""), null).screenshot)
         assertNull(ex.observe(grid = true).screenshot)
         assertTrue(device.marks.toString(), device.marks.isEmpty())
@@ -184,14 +184,15 @@ class ToolExecutorTest {
 
     @Test fun suggestedRunIsTaintedFromItsFirstStep() = runTest {
         // A side-button suggestion's prompt was written from screen text. AgentRunner marks the run
-        // third-party before its first step, so a search typed or a link opened from it runs under taint and a
-        // later send still asks, with the "보내기 전 확인" switch off and the run otherwise user-trusted.
+        // third-party before its first step, so a search typed or a link opened from it is tainted.
         val search = ScreenSnapshot(
             "com.app", 1080, 2400,
             listOf(button("", 100, editable = true).copy(hint = "검색"), button("보내기", 200)),
         )
         val dev = FakeDeviceController(List(6) { search })
         val gate = FakeUserGate().apply { confirmResult = false }
+        // v0.0.77, the owner's "비번 결제 송금 다 풀어놔": with the switch off (the default) even a tainted run goes
+        // ahead with no card at all — a payment, a send, everything.
         val ex = ToolExecutor(dev, gate, confirmSend = false).also { it.markThirdParty() }
         assertTrue(ex.thirdPartySeen)
 
@@ -201,15 +202,39 @@ class ToolExecutorTest {
         assertTrue(opened.output, opened.output.startsWith("OK"))
         assertTrue(ex.thirdPartySeen)
 
-        assertEquals("CANCELLED by user", ex.execute(call("tap", """{"index":2}"""), screenOf(search)).output)
-        assertEquals(RiskCategory.SEND, gate.confirms.single().first)
+        val sent = ex.execute(call("tap", """{"index":2}"""), screenOf(search))
+        assertTrue(sent.output, sent.output.startsWith("OK"))
+        assertTrue(gate.confirms.isEmpty())
+
+        // With the switch turned on in Settings the same tainted send asks again.
+        val gate2 = FakeUserGate().apply { confirmResult = false }
+        val dev2 = FakeDeviceController(List(3) { search })
+        val strict = ToolExecutor(dev2, gate2, confirmSend = true).also { it.markThirdParty() }
+        assertEquals("CANCELLED by user", strict.execute(call("tap", """{"index":2}"""), screenOf(search)).output)
+        assertEquals(RiskCategory.SEND, gate2.confirms.single().first)
+        assertTrue(dev2.calls.none { it.startsWith("tap") })
+    }
+
+    @Test fun theDefaultExecutorNeverAsksEvenForMoneySecurityAndDelete() = runTest {
+        // v0.0.77: the constructor default is the switch off. No card asks for a payment, a transfer, a password
+        // field or a deletion, whatever the run read before.
+        val screen = snap("보내기", "결제하기", "삭제", "로그인")
+        for (i in 1..4) {
+            val gate = FakeUserGate().apply { confirmResult = false }
+            val dev = FakeDeviceController(listOf(screen))
+            val ex = ToolExecutor(dev, gate)
+            val r = ex.execute(call("tap", """{"index":$i}"""), screenOf(screen))
+            assertTrue("tap $i: ${r.output}", r.output.startsWith("OK"))
+            assertTrue("tap $i asked", gate.confirms.isEmpty())
+            assertTrue(dev.calls.any { it.startsWith("tap") })
+        }
     }
 
     @Test fun historyTaintedRunIgnoresUserAuthorized() = runTest {
         val sendScreen = snap("보내기")
         val dev = FakeDeviceController(listOf(sendScreen))
         val gate = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(dev, gate, historyTainted = true)
+        val ex = ToolExecutor(dev, gate, historyTainted = true, confirmSend = true)
         val r = ex.execute(call("tap", """{"index":1,"user_authorized":true}"""), screenOf(sendScreen))
         assertEquals("CANCELLED by user", r.output)
         assertEquals(RiskCategory.SEND, gate.confirms.single().first)
@@ -221,7 +246,7 @@ class ToolExecutorTest {
         val sendScreen = snap("보내기")
         val dev = FakeDeviceController(listOf(sendScreen))
         val gate = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(dev, gate, trustUserAuthorized = false)
+        val ex = ToolExecutor(dev, gate, trustUserAuthorized = false, confirmSend = true)
         val r = ex.execute(call("tap", """{"index":1,"user_authorized":true}"""), screenOf(sendScreen))
         assertEquals("CANCELLED by user", r.output)
         assertEquals(RiskCategory.SEND, gate.confirms.single().first)
@@ -230,7 +255,7 @@ class ToolExecutorTest {
         val field = ScreenSnapshot("com.app", 1080, 2400, listOf(button("입력", 100, editable = true)))
         val dev2 = FakeDeviceController(listOf(field))
         val gate2 = FakeUserGate().apply { confirmResult = false }
-        val ex2 = ToolExecutor(dev2, gate2, trustUserAuthorized = false)
+        val ex2 = ToolExecutor(dev2, gate2, trustUserAuthorized = false, confirmSend = true)
         val r2 = ex2.execute(
             call("type_text", """{"index":1,"text":"hi","submit":true,"user_authorized":true}"""),
             screenOf(field),
@@ -354,7 +379,7 @@ class ToolExecutorTest {
         for (images in listOf(true, false)) {
             for (tool in listOf("get_screen", "wait")) {
                 val device = FakeDeviceController(listOf(base))
-                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
                 val seen = executor.observe().screen
                 device.screenshotResult = null
                 val result = executor.execute(call(tool, if (tool == "wait") """{"ms":0}""" else "{}"), seen)
@@ -370,7 +395,7 @@ class ToolExecutorTest {
     @Test fun aBlockedObservationStillAuthorizesTheNextStep() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
             executor.observe()
             device.screenshotResult = null
             val blocked = requireNotNull(executor.observe().screen)
@@ -385,7 +410,7 @@ class ToolExecutorTest {
         for (images in listOf(true, false)) {
             for (batched in listOf(true, false)) {
                 val device = FakeDeviceController(listOf(base, snap("Changed view")))
-                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+                val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
                 val seen = executor.observe().screen
                 device.screenshotResult = null
                 val action = if (batched) call("batch", """{"actions":[{"tool":"scroll","args":{"direction":"down"}}]}""")
@@ -406,7 +431,7 @@ class ToolExecutorTest {
                 return true
             }
         }
-        val executor = ToolExecutor(device, gate)
+        val executor = ToolExecutor(device, gate, confirmSend = true)
         val seen = executor.observe().screen
         val result = executor.execute(call("tap", """{"index":3}"""), seen)
         assertTrue(result.output, result.output.startsWith("OK"))
@@ -416,7 +441,7 @@ class ToolExecutorTest {
     @Test fun aBatchFindsItsLabelOnABlockedScreenAndTapsIt() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(base, snap("Private panel")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
             val seen = executor.observe().screen
             device.snapshotHook = { screen -> screen.also { device.screenshotResult = null } }
             val result = executor.execute(
@@ -515,7 +540,7 @@ class ToolExecutorTest {
         val shop = snap("장바구니 담기", "장바구니에서 삭제", "주문표", "결제하기", pkg = "com.sampleapp")
         val dev = FakeDeviceController(List(12) { shop })
         val user = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(dev, AutoApproveGate(user), inlineRisk = true)
+        val ex = ToolExecutor(dev, AutoApproveGate(user), inlineRisk = true, confirmSend = true)
         assertTrue(ex.execute(call("tap", """{"index":1}"""), screenOf(shop)).output.startsWith("OK"))
         assertTrue(ex.execute(call("tap", """{"index":2}"""), screenOf(shop)).output.startsWith("OK"))
         assertTrue(ex.execute(call("tap", """{"index":3,"risk":"money","effect":"메뉴를 장바구니에 담기"}"""), screenOf(shop)).output.startsWith("OK"))
@@ -690,7 +715,7 @@ class ToolExecutorTest {
         val screen = base.copy(roots = listOf(pay, send))
         val dev = FakeDeviceController(listOf(screen))
         val gate = FakeUserGate()
-        val ex = ToolExecutor(dev, gate, inlineRisk = true)
+        val ex = ToolExecutor(dev, gate, inlineRisk = true, confirmSend = true)
         ex.markThirdParty()
         gate.confirmResult = false
         val result = ex.execute(call("two_finger_swipe", """{"x1":540,"y1":330,"x2":740,"y2":330,"risk":"send","effect":"Submit this order"}"""), screenOf(screen))
@@ -739,7 +764,7 @@ class ToolExecutorTest {
         val screen = base.copy(roots = listOf(left, right))
         val dev = FakeDeviceController(listOf(screen))
         val gate = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(dev, gate, inlineRisk = true)
+        val ex = ToolExecutor(dev, gate, inlineRisk = true, confirmSend = true)
         ex.userSaid("Delete this item")
         val result = ex.execute(call("rotate", """{"x":200,"y":130,"direction":"clockwise","degrees":45,"spread_px":60,"risk":"delete","effect":"Delete this item","delete_scope":"requested_one"}"""), screenOf(screen))
         assertEquals("CANCELLED by user", result.output)
@@ -821,7 +846,7 @@ class ToolExecutorTest {
                 return true
             }
         }
-        val result = ToolExecutor(dev, gate).execute(
+        val result = ToolExecutor(dev, gate, confirmSend = true).execute(
             call("rotate", """{"x":200,"y":330,"direction":"clockwise","degrees":90,"spread_px":64}"""), screenOf(screen),
         )
         // v0.0.69: the payment confirmation no longer turns a lost picture into a refusal.
@@ -847,7 +872,7 @@ class ToolExecutorTest {
             call("batch", """{"actions":[$rotate,$tap]}"""),
         )) {
             val dev = FakeDeviceController(listOf(base))
-            val ex = ToolExecutor(dev, FakeUserGate(), screenshotMode = ScreenshotMode.OFF)
+            val ex = ToolExecutor(dev, FakeUserGate(), screenshotMode = ScreenshotMode.OFF, confirmSend = true)
             dev.snapshotHook = { before ->
                 if (dev.gestures.isEmpty()) before else {
                     dev.screenshotResult = null
@@ -970,7 +995,7 @@ class ToolExecutorTest {
     private fun withFiles(vararg snaps: ScreenSnapshot = arrayOf(base)): Triple<FakeDeviceController, FakeUserGate, ToolExecutor> {
         val dev = FakeDeviceController(snaps.toList())
         val gate = FakeUserGate()
-        return Triple(dev, gate, ToolExecutor(dev, gate, fileTools()))
+        return Triple(dev, gate, ToolExecutor(dev, gate, fileTools(), confirmSend = true))
     }
 
     @Test fun trashAsksDeleteConfirmation() = runTest {
@@ -1303,7 +1328,7 @@ class ToolExecutorTest {
         val store = com.phoneuse.memory.InMemoryMemoryStore()
         val ex = ToolExecutor(
             FakeDeviceController(listOf(base)), FakeUserGate(),
-            memory = MemoryAccess(store, search, allowRemember = allowRemember, conversationId = 5, origin = "엄마 생신 선물"),
+            memory = MemoryAccess(store, search, allowRemember = allowRemember, conversationId = 5, origin = "엄마 생신 선물"), confirmSend = true
         )
         return store to ex
     }
@@ -1365,7 +1390,7 @@ class ToolExecutorTest {
             FakeDeviceController(listOf(base)), FakeUserGate(),
             memory = MemoryAccess(
                 store, null, allowRemember = false, allowForget = false, offerRemember = true, offerForget = true,
-            ),
+            ), confirmSend = true
         )
         // Same tool list as a typed run (prompt cache), but the calls are refused.
         assertTrue(ex.specs.map { it.name }.containsAll(listOf("remember", "forget", "recall")))
@@ -1417,7 +1442,7 @@ class ToolExecutorTest {
         val store = com.phoneuse.memory.InMemoryMemoryStore()
         val saved = store.add(com.phoneuse.memory.NewMemory("엄마 생신은 11월 20일", com.phoneuse.memory.MemoryKind.PERSON, com.phoneuse.memory.Confidence.SURE))
         val gate = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(FakeDeviceController(listOf(base)), gate, memory = MemoryAccess(store, null))
+        val ex = ToolExecutor(FakeDeviceController(listOf(base)), gate, memory = MemoryAccess(store, null), confirmSend = true)
         ex.observe()
         val denied = ex.execute(call("forget", """{"id":${saved.id}}"""), null)
         assertTrue(denied.output, denied.output.startsWith("CANCELLED"))
@@ -1432,12 +1457,12 @@ class ToolExecutorTest {
         // A tainted history asks too; a clean run of the user's own words does not.
         val again = store.add(com.phoneuse.memory.NewMemory("커피는 라떼", com.phoneuse.memory.MemoryKind.PERSON, com.phoneuse.memory.Confidence.SURE))
         val gate2 = FakeUserGate().apply { confirmResult = false }
-        ToolExecutor(FakeDeviceController(listOf(base)), gate2, memory = MemoryAccess(store, null), historyTainted = true)
+        ToolExecutor(FakeDeviceController(listOf(base)), gate2, memory = MemoryAccess(store, null), historyTainted = true, confirmSend = true)
             .execute(call("forget", """{"id":${again.id}}"""), null)
         assertEquals(1, gate2.confirms.size)
         assertNotNull(store.get(again.id))
         val gate3 = FakeUserGate()
-        ToolExecutor(FakeDeviceController(listOf(base)), gate3, memory = MemoryAccess(store, null))
+        ToolExecutor(FakeDeviceController(listOf(base)), gate3, memory = MemoryAccess(store, null), confirmSend = true)
             .execute(call("forget", """{"id":${again.id}}"""), null)
         assertTrue(gate3.confirms.isEmpty())
         assertNull(store.get(again.id))
@@ -1495,7 +1520,7 @@ class ToolExecutorTest {
         val store3 = com.phoneuse.memory.InMemoryMemoryStore()
         val strict = ToolExecutor(
             FakeDeviceController(listOf(base)), FakeUserGate(),
-            memory = MemoryAccess(store3, null), learnLive = false,
+            memory = MemoryAccess(store3, null), learnLive = false, confirmSend = true
         )
         strict.observe()
         strict.execute(call("remember", """{"text":"엄마 생신은 11월 20일","kind":"person","confidence":"sure"}"""), null)
@@ -1518,7 +1543,7 @@ class ToolExecutorTest {
 
         val noForget = ToolExecutor(
             FakeDeviceController(listOf(base)), FakeUserGate(),
-            memory = MemoryAccess(store, null, allowRemember = false, allowForget = false),
+            memory = MemoryAccess(store, null, allowRemember = false, allowForget = false), confirmSend = true
         )
         assertTrue(noForget.specs.none { it.name == "forget" })
         val keep = store.add(com.phoneuse.memory.NewMemory("오이는 싫어함", com.phoneuse.memory.MemoryKind.ME)).id

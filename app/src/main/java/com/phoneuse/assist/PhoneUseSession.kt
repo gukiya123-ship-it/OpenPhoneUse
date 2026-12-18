@@ -72,6 +72,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -234,23 +235,26 @@ private fun AssistSheet(
     val serviceOn by PhoneUseAccessibilityService.connected.collectAsState()
     val recent = recentConversation(conversations)
     var chipSelected by remember { mutableStateOf(false) }
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(TextFieldValue("")) }
     // v0.0.76: the field is rebuilt whenever a send empties it, so the keyboard's open Korean syllable has nothing
     // to put the sent words back into (the chat and the dock work this way; this sheet is the third input).
+    // v0.0.77: the IME connection is restarted as well (restartInput), which is what actually drops the syllable.
     var fieldEpoch by remember { mutableStateOf(0) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val imeReset = com.phoneuse.ui.chat.rememberImeReset()
     val target = targetConversation(chipSelected, recent)
     // Why the last send or 🎤 could not start; the text stays so it can be sent again.
     var notice by remember { mutableStateOf<String?>(null) }
     val submit = {
-        val result = onSend(text, target, false)
+        val result = onSend(text.text, target, false)
         if (result is SubmitResult.Blocked) {
             notice = result.reason
         } else {
-            // The words went: the field is emptied and rebuilt, so nothing of them can come back.
-            text = ""
+            // The words went: the field is emptied at once, rebuilt, and the IME's composing state is dropped.
+            text = com.phoneuse.ui.chat.FieldSend.CLEARED_FIELD
             fieldEpoch++
+            imeReset()
         }
     }
     // "이 화면에서" (null while they load); none = the plain input with the keyboard up.
@@ -362,7 +366,7 @@ private fun AssistSheet(
                             .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (text.isEmpty()) Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
+                        if (text.text.isEmpty()) Text(placeholder, fontSize = 16.sp, lineHeight = 22.sp, color = c.textSub, maxLines = 1)
                         key(fieldEpoch) {
                             BasicTextField(
                                 value = text,
@@ -381,12 +385,12 @@ private fun AssistSheet(
                                     capitalization = KeyboardCapitalization.Sentences,
                                     imeAction = ImeAction.Send,
                                 ),
-                                keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank()) submit() }),
+                                keyboardActions = KeyboardActions(onSend = { if (text.text.isNotBlank()) submit() }),
                             )
                         }
                     }
                     MicOrSend(
-                        send = text.isNotBlank(),
+                        send = text.text.isNotBlank(),
                         onSend = { submit() },
                         onVoice = { onVoice(target)?.let { notice = it } },
                     )

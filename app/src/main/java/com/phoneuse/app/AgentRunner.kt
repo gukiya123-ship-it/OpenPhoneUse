@@ -1142,8 +1142,9 @@ class AgentRunner(
                     connectors = connectorTools,
                     routines = routineAccess(),
                     historyTainted = historyTainted,
-                    // The switch never widens a routine run: nobody wrote this request just now.
-                    confirmSend = settings.confirmSend.first() || source.automatic,
+                    // v0.0.77: the owner's one switch decides everything. Off (the default and the migrated value),
+                    // a routine run goes ahead without a card like any other run; on, every run asks as before.
+                    confirmSend = settings.confirmSend.first(),
                     screenshotMode = screenshotMode,
                     fixedSend = routine?.fixedSend,
                     appContext = context,

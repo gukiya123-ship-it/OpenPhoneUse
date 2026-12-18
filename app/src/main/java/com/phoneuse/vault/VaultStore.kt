@@ -74,7 +74,9 @@ class VaultStore(
     context: Context,
     private val box: SecretBox = KeystoreSecretBox(KEYSTORE_ALIAS),
 ) {
-    private val prefs = context.applicationContext.getSharedPreferences("vault", Context.MODE_PRIVATE)
+    // v0.0.77: read on first use, not in the constructor: AppGraph creates this store on the main thread at startup.
+    private val appContext = context.applicationContext
+    private val prefs by lazy { appContext.getSharedPreferences("vault", Context.MODE_PRIVATE) }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private var data: VaultData? = null
 

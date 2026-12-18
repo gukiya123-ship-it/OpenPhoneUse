@@ -216,7 +216,7 @@ class AgentLoop(
      */
     private val startNote: String? = null,
     /** The user's reasoning setting (Settings "추론 강도"); each step is raised from it by [StepEffort.of]. */
-    private val effort: String = StepEffort.HIGH,
+    private val effort: String = StepEffort.LOW,
     /**
      * The client for one reasoning level, so an ordinary step can run cheaper than a recovering one; null = the single
      * [model] the run started with (tests and providers that take one effort only).
@@ -508,8 +508,8 @@ class AgentLoop(
             // the one kind of step that never pays for deep reasoning, whatever the setting or an earlier raise.
             val simpleStep = consecutiveFailures == 0 && unchanged == 0 && restarts == 0 && resumes == 0 &&
                 SimpleStep.of(lastTool, lastOutput, current)
-            // A scroll through a plain list is the plainest step there is: no thinking at all.
-            val trivialStep = lastTool == "scroll" && simpleStep
+            // A scroll through a plain list, a wait or a key press is the plainest step there is: no thinking at all.
+            val trivialStep = SimpleStep.trivial(lastTool) && simpleStep
             val wanted = StepEffort.of(
                 effort, planning = step == 1 && harness?.plan != null,
                 recovering = consecutiveFailures > 0 || unchanged > 0 || restarts > 0 || resumes > 0,

@@ -26,13 +26,16 @@ class VerifyGate(private val maxPushes: Int = MAX_PUSHES) {
      * A read never starts one.
      */
     fun act(tool: String, description: String): Kind? = when {
-        tool == "gmail_send" -> Kind.SEND
+        tool == "gmail_send" || tool == "send_sms" -> Kind.SEND
         tool == "gcal_create" || tool == "gcal_update" -> Kind.CALENDAR
         tool in READ_ONLY -> null
+        // v0.0.77: a screen that only *looks* at a list is not the act. Tapping 결제내역, 예약 내역 or 보낸편지함 in a
+        // menu used to start a payment/booking wait and cost an extra turn for a proof of something never done.
+        description.containsAny(*LOOKUP) -> null
         else -> when {
             // Only the commit itself: 바로구매 or 장바구니 opens the checkout, the payment is the 결제 button after it.
-            description.containsAny("결제", "송금", "이체", "주문하기", "주문 완료", "구매하기", "place order", "checkout", "pay ") -> Kind.PAYMENT
-            description.containsAny("예약", "book", "reserve") -> Kind.BOOKING
+            description.containsAny("결제하기", "결제 완료", "결제완료", "송금", "이체", "주문하기", "주문 완료", "구매하기", "place order", "checkout", "pay now", "pay ") -> Kind.PAYMENT
+            description.containsAny("예약하기", "예약 완료", "예약 확정", "예약 신청", "book now", "reserve") -> Kind.BOOKING
             description.containsAny("제출", "submit", "응시", "신청 완료") -> Kind.SUBMIT
             description.containsAny("보내기", "전송", "발송", "send", "답장") -> Kind.SEND
             else -> null
@@ -107,8 +110,11 @@ class VerifyGate(private val maxPushes: Int = MAX_PUSHES) {
             "notifications_recent", "recall", "list_schedules", "web_search", "web_read",
         )
 
-        /** Tools whose OK result is the service's own confirmation (an id came back from the API). */
-        private val API_CONFIRMED = setOf("gmail_send", "gcal_create", "gcal_update")
+        /** Tools whose OK result is the service's own confirmation (an id came back from the API, or the SMS radio). */
+        private val API_CONFIRMED = setOf("gmail_send", "gcal_create", "gcal_update", "send_sms")
+
+        /** Words that make a label a list or a lookup, never the act itself (v0.0.77). */
+        private val LOOKUP = arrayOf("내역", "조회", "기록", "보낸편지함", "수단", "방법", "정보", "취소", "약관", "안내", "고객센터", "history")
 
         /** What a history or receipt screen says; a screen with one of these is the evidence. */
         private val VERIFIABLE = listOf(

@@ -260,7 +260,8 @@ class IdleWaiter(private val clock: () -> Long) {
     private fun animatingSince(t: Long): Boolean = lastAnimated.let { it != Long.MIN_VALUE && it >= t }
 
     companion object {
-        private const val POLL_MS = 30L
+        /** v0.0.77: the wait wakes every 20 ms (was 30), so a settled screen is noticed a beat sooner. */
+        private const val POLL_MS = 20L
         private val OWN_PACKAGE: String get() = com.phoneuse.AppId.PACKAGE
 
         /** Our overlay's own window changes arrive this soon after it made them. */

@@ -442,10 +442,11 @@ object CallSession {
         val ended = CompletableDeferred<Unit>()
         // The server's own words for the failure, so a quota error can be told from a refused key.
         val lastError = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        // v0.0.76: the call is the chat's own brain. Its instruction set is the one a typed message is sent with
-        // ([AgentPrompt.build]) plus this conversation's memories and open jobs, so the same owner, the same rules,
-        // the same tools and the same memory answer either way ([CallBrain]).
+        // v0.0.77: the live session gets the slim call instruction (owner, core rules, matching memories, own
+        // rules — a few KB instead of the chat's 27 KB prompt), so the first spoken token comes back at once. The
+        // full tools and detailed rules are the chat's own run behind run_phone_task (AgentRunner), unchanged.
         val instructions = callInstructions()
+        com.phoneuse.app.HttpPrewarm.warm(com.phoneuse.app.AppGraph.http, "https://generativelanguage.googleapis.com/")
         val call = GeminiLiveCall(
             context = context,
             apiKey = key,
@@ -497,42 +498,21 @@ object CallSession {
     }
 
     /**
-     * What the live call is told for the whole call (v0.0.76): the chat's own instruction set, from the same settings
-     * a typed message is built from, with this conversation's matching memories and open jobs in front of it — the
-     * same blocks a chat message carries — and how a spoken answer sounds ([CallBrain]).
+     * What the live call is told for the whole call (v0.0.77, slim): the core conversation rules, the owner's
+     * profile and style, the clock, and this conversation's matching memories and open jobs ([CallBrain]).
      *
-     * Nothing here is a second copy of the assistant's rules: a change made to the chat prompt reaches the call as
-     * it is, and a fact the chat remembers is a fact the call knows.
+     * A few kilobytes, not the chat's ~27 KB instruction set: the heavy prefix was paid before the first spoken
+     * token of every call. Everything that needs the chat's full tools and rules runs behind run_phone_task on the
+     * chat's own AgentRunner, which still builds the complete prompt.
      */
     private suspend fun callInstructions(): String {
         val settings = AppGraph.settings
         return try {
             val personalization = settings.personalization.first()
             val memoryOn = settings.memoryEnabled.first()
-            val autoRemember = settings.autoRemember.first()
             val customRules = settings.customRules.first()
-            // Settings › PC 원격제어: the PC guidance and the PC tools it describes are part of the same instruction
-            // set, so a call can drive that PC exactly as a chat can.
-            val pc = runCatching {
-                com.phoneuse.pc.PcRemoteConfig(
-                    url = settings.pcRemoteUrl.first(),
-                    token = settings.pcRemoteToken.first(),
-                    autoDiscover = settings.pcAutoDiscover.first(),
-                    topic = settings.pcRemoteTopic.first(),
-                ).usable
-            }.getOrDefault(false)
-            val chat = com.phoneuse.agent.AgentPrompt.build(
-                personalization,
-                memoryOn,
-                autoRemember,
-                settings.webSearch.first(),
-                harness = settings.harnessOn.first(),
-                screenshots = settings.screenshotMode.first(),
-                customRules = customRules,
-                pc = pc,
-            )
-            // The memories that match the last thing said in this conversation, and the jobs still open: exactly what
-            // the next chat message would be given.
+            // The memories that match the last thing said in this conversation, and the jobs still open: the same
+            // blocks a chat message is given (they are trimmed to fit CallBrain.MAX_BYTES).
             val last = conversationNow()?.let { id ->
                 runCatching {
                     AppGraph.chats.messages(id).first().lastOrNull { it.role == MessageRole.USER }?.text
@@ -549,13 +529,13 @@ object CallSession {
                 com.phoneuse.agent.AgentPrompt.threadNote(threads, memoryOn),
                 com.phoneuse.agent.AgentPrompt.memoryNote(chosen, memoryOn),
             ).joinToString("\n\n").ifBlank { null }
-            CallBrain.instructions(chat, note, customRules)
+            CallBrain.instructions(personalization, note, customRules)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // A call must still open when a setting or the memory store cannot be read: the chat's plain rules.
+            // A call must still open when a setting or the memory store cannot be read: the plain slim rules.
             Log.w(TAG, "call instructions fell back to the plain set", e)
-            CallBrain.instructions("")
+            CallBrain.instructions()
         }
     }
 
@@ -599,11 +579,12 @@ object CallSession {
 
     /**
      * A task the live model asked the phone to do (`run_phone_task`): it goes to the same agent the chat uses, in the
-     * conversation the call is in, and the model hears back one line about what happened. The call stays open, so the
-     * model can say it is doing it and then say how it went.
+     * conversation the call is in, and the call's tool call is answered at once (v0.0.77).
      *
-     * Long tasks do not hold the socket: the wait for the run is capped, and a run still going after that answers
-     * "still working" so the voice keeps talking instead of going silent for a minute.
+     * The live tool is NON_BLOCKING, and its response used to be held back for up to twenty seconds while the task
+     * worked — a function response the session sat waiting on, which is where a call that was working a task was cut
+     * off. Now the model hears "started in the background" straight away, says one short line to the user, and goes
+     * on listening; the real result is handed back into the same call when the run lands ([followTask]).
      */
     private suspend fun runPhoneTask(instruction: String): String {
         val text = instruction.trim()
@@ -612,37 +593,29 @@ object CallSession {
         _state.update { it.copy(heard = text) }
         val sent = runCatching { AppGraph.runner.sendOrSteer(conversation, text, Source.APP) }.getOrDefault(false)
         if (!sent) return tr("The phone is busy with another task.", "폰이 다른 작업 중이라 지금은 할 수 없어요.")
-        val deadline = System.currentTimeMillis() + TOOL_WAIT_MS
-        while (System.currentTimeMillis() < deadline && currentCoroutineContext().isActive) {
-            if (!AppGraph.runner.running.value) break
-            delay(CONVERSATION_POLL_MS)
-        }
-        if (AppGraph.runner.running.value) {
-            // The model hears "still working" now so it can keep talking, and the real answer when the run lands: a
-            // task that finished minutes into the call used to finish into nothing (the tool answer was already
-            // sent), so the last word the user had was "아직 하고 있어요" (v0.0.58).
-            reportLateResult(conversation)
-            return tr("It is still working on that.", "아직 하고 있어요.")
-        }
-        // The reply is stored a moment after the run ends; read the newest one for the model to summarise.
-        delay(250)
-        val id = conversation ?: AppGraph.runner.activeConversation.value
-        val answer = id?.let { cid ->
-            runCatching {
-                AppGraph.chats.messages(cid).first().lastOrNull { it.role == MessageRole.ASSISTANT }?.text
-            }.getOrNull()
-        }.orEmpty().trim()
-        return answer.take(400).ifEmpty { tr("Done.", "했어요.") }
+        followTask(conversation)
+        return tr(
+            "Started in the background. Tell the user in one short spoken line what you are doing now, then keep " +
+                "listening; the result will arrive as the next message.",
+            "백그라운드에서 시작했어요. 지금 하겠다고 한 문장으로 짧게 말하고 계속 들어 주세요. 결과는 이어서 알려 줄게요.",
+        )
     }
 
     /**
-     * The phone task the live model asked for outlived [TOOL_WAIT_MS]: this waits for the run to land and hands its
-     * reply back into the same call as a user turn, so the model can say in its own voice how it went (v0.0.58).
-     * Watches for at most [LATE_RESULT_WAIT_MS]; a call that ended, or a run with nothing to say, drops it.
+     * Follows a phone task the live model started, without holding the call: when the run lands, its reply goes back
+     * into the same call as one message, so the model says in its own voice how it went (v0.0.58, never-blocking
+     * since v0.0.77). Watches for at most [LATE_RESULT_WAIT_MS]; a call that ended, or a run with nothing to say,
+     * drops it.
      */
-    private fun reportLateResult(conversation: Long?) {
+    private fun followTask(conversation: Long?) {
         val s = scope ?: return
         s.launch {
+            // The run may not have flipped `running` yet at this instant; give it a moment to appear.
+            var waited = 0L
+            while (waited < START_GRACE_MS && isActive && !AppGraph.runner.running.value) {
+                delay(LATE_RESULT_POLL_MS / 4)
+                waited += LATE_RESULT_POLL_MS / 4
+            }
             val deadline = System.currentTimeMillis() + LATE_RESULT_WAIT_MS
             while (System.currentTimeMillis() < deadline && isActive) {
                 if (!active || liveCall == null) return@launch
@@ -961,11 +934,11 @@ object CallSession {
     /** A reply longer than this is read to its first sentence end; a call is not an audiobook. */
     private const val SPOKEN_MAX = 700
 
-    /** How long the live model's phone task may run before the answer back is "still working". */
-    private const val TOOL_WAIT_MS = 20_000L
-
-    /** How long a task that outlived [TOOL_WAIT_MS] is still followed, so its result reaches the call (v0.0.58). */
+    /** How long a started phone task is still followed, so its result reaches the call (v0.0.58). */
     private const val LATE_RESULT_WAIT_MS = 5 * 60_000L
+
+    /** How long the run is given to show as running before it is taken to have ended already. */
+    private const val START_GRACE_MS = 1_500L
 
     /** How often that late result looks for the run to land: a fifth of a second is not worth more. */
     private const val LATE_RESULT_POLL_MS = 200L

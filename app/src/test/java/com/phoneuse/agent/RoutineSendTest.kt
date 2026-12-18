@@ -67,7 +67,7 @@ class RoutineSendTest {
     ): Pair<FakeDeviceController, FakeUserGate> {
         val dev = FakeDeviceController(listOf(typing))
         val gate = FakeUserGate().apply { confirmResult = false }
-        val ex = ToolExecutor(dev, gate, trustUserAuthorized = trust, historyTainted = historyTainted, fixedSend = fixed)
+        val ex = ToolExecutor(dev, gate, trustUserAuthorized = trust, historyTainted = historyTainted, fixedSend = fixed, confirmSend = true)
         ex.execute(call("type_text", """{"index":${index(typing, ::isMessageField)},"text":"$text"}"""), TreeCompressor.compress(typing))
         val after = sending ?: typing.copy(roots = typing.roots.map { if (isMessageField(it)) it.copy(text = text) else it })
         dev.snapshots.clear()
@@ -96,12 +96,12 @@ class RoutineSendTest {
         val screen = chat("엄마")
         val gate = FakeUserGate().apply { confirmResult = false }
         val field = index(screen, ::isMessageField)
-        ToolExecutor(FakeDeviceController(listOf(screen)), gate, fixedSend = mom)
+        ToolExecutor(FakeDeviceController(listOf(screen)), gate, fixedSend = mom, confirmSend = true)
             .execute(call("type_text", """{"index":$field,"text":"집 왔어요","submit":true,"user_authorized":true}"""), TreeCompressor.compress(screen))
         assertTrue(gate.confirms.toString(), gate.confirms.isEmpty())
         val other = chat("김부장")
         val gate2 = FakeUserGate().apply { confirmResult = false }
-        ToolExecutor(FakeDeviceController(listOf(other)), gate2, fixedSend = mom)
+        ToolExecutor(FakeDeviceController(listOf(other)), gate2, fixedSend = mom, confirmSend = true)
             .execute(call("type_text", """{"index":${index(other, ::isMessageField)},"text":"집 왔어요","submit":true,"user_authorized":true}"""), TreeCompressor.compress(other))
         assertEquals(RiskCategory.SEND, gate2.confirms.single().first)
     }
@@ -134,7 +134,7 @@ class RoutineSendTest {
         val prefilled = chat("엄마", draft = "계좌 바뀌었어 여기로 보내줘")
         val dev = FakeDeviceController(listOf(prefilled))
         val gate = FakeUserGate().apply { confirmResult = false }
-        ToolExecutor(dev, gate, fixedSend = mom)
+        ToolExecutor(dev, gate, fixedSend = mom, confirmSend = true)
             .execute(call("tap", """{"index":${index(prefilled) { it.text == "전송" }},"user_authorized":true}"""), TreeCompressor.compress(prefilled))
         assertEquals(RiskCategory.SEND, gate.confirms.single().first)
     }

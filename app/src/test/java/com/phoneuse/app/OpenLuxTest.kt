@@ -42,7 +42,8 @@ class OpenLuxTest {
     @Test fun openLuxIsTheServersOwnOpenAiShape() {
         assertEquals("https://api.openlux.ai/v1/", CompatibleEndpoints.OPENLUX_BASE_URL)
         assertEquals("gpt-6.1-terra", CompatibleEndpoints.OPENLUX_MODEL)
-        assertEquals("high", CompatibleEndpoints.OPENLUX_EFFORT)
+        // v0.0.77: OpenLux runs on the low reasoning step (was high) so a step answers in a beat.
+        assertEquals("low", CompatibleEndpoints.OPENLUX_EFFORT)
         // The endpoint a call goes to is the OpenAI one the server documents.
         assertEquals(
             "https://api.openlux.ai/v1/chat/completions",
@@ -64,7 +65,7 @@ class OpenLuxTest {
         )
         assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(openlux, AuthMode.COMPATIBLE))
         assertEquals("high", ReasoningEffort.HIGH.wire)
-        assertEquals(CompatibleEndpoints.OPENLUX_EFFORT, ReasoningEffort.HIGH.wire)
+        assertEquals(CompatibleEndpoints.OPENLUX_EFFORT, ReasoningEffort.LOW.wire)
     }
 
     // ---- The one-time move ----
@@ -80,14 +81,14 @@ class OpenLuxTest {
         )!!
         assertEquals(true, plan.useOpenLux)
         assertEquals(true, plan.writeKey)
-        assertEquals(ReasoningEffort.HIGH, plan.effort)
+        assertEquals(ReasoningEffort.LOW, plan.effort)
         assertEquals("gpt-6.1-terra", plan.model)
 
         settings.applyOpenLux(plan, "openlux-key")
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals(CompatibleEndpoints.OPENLUX_BASE_URL, settings.compatibleBaseUrl.first())
         assertEquals("gpt-6.1-terra", settings.model.first())
-        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
         assertEquals("openlux-key", settings.providerKey(AuthMode.COMPATIBLE).first())
         assertTrue(settings.openluxSeeded.first())
         // And a run on it resolves a backend rather than nothing: a compatible server needs a base URL, a model and
@@ -172,7 +173,7 @@ class OpenLuxTest {
         settings.applyOpenLux(plan, "openlux-key")
         assertEquals("openlux-key", settings.providerKey(AuthMode.COMPATIBLE).first())
         assertEquals("gpt-6.1-terra", settings.model.first())
-        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
     }
 
     @Test fun theOpenLuxAccountAlsoGetsTheGeminiFailsafe() {

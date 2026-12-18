@@ -35,7 +35,7 @@ class ScreenCaptureReuseTest {
     @Test fun unchangedTreeReusesItsCheckButAnotherWindowWithTheSameLabelGetsChecked() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Panel")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -55,7 +55,7 @@ class ScreenCaptureReuseTest {
         val panel = screen("Panel")
         for (tree in listOf(panel.copy(truncated = true), panel.copy(roots = emptyList()), panel.copy(packageName = null))) {
             val device = FakeDeviceController(listOf(tree))
-            val executor = ToolExecutor(device, FakeUserGate())
+            val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -70,7 +70,7 @@ class ScreenCaptureReuseTest {
         val delayed = listOf(screen("Home"), screen("Loading"), screen("Almost done"), ready)
         for (frames in listOf(delayed, listOf(ready))) {
             val device = FakeDeviceController(frames)
-            val executor = ToolExecutor(device, FakeUserGate())
+            val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -83,7 +83,7 @@ class ScreenCaptureReuseTest {
     @Test fun aMissingLabelOnlyCapturesTheScreenReturnedAtTimeout() = runTest {
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Loading")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
             val seen = executor.observe().screen
             device.calls.clear()
 
@@ -98,7 +98,7 @@ class ScreenCaptureReuseTest {
     @Test fun aTimeoutOnAScreenThatCannotBePhotographedSaysSoAndDoesNotTap() = runTest {
         val home = screen("Home").copy(packageName = "com.example.home")
         val device = FakeDeviceController(listOf(home, screen("Loading")))
-        val executor = ToolExecutor(device, FakeUserGate())
+        val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val seen = executor.observe().screen
         device.calls.clear()
         device.screenshotResult = null
@@ -117,7 +117,7 @@ class ScreenCaptureReuseTest {
         ]}""")
         for (images in listOf(true, false)) {
             val device = FakeDeviceController(listOf(screen("Home"), screen("Loading")))
-            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF)
+            val executor = ToolExecutor(device, FakeUserGate(), screenshotMode = if (images) ScreenshotMode.ALWAYS else ScreenshotMode.OFF, confirmSend = true)
             val seen = executor.observe().screen
             device.calls.clear()
             device.screenshotResult = null
@@ -143,7 +143,7 @@ class ScreenCaptureReuseTest {
             device.screenshotResult = if (frame === firstMatch) null else byteArrayOf(1)
             frame
         }
-        val executor = ToolExecutor(device, FakeUserGate())
+        val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val seen = executor.observe().screen
         val result = executor.execute(tapWhenReady, seen)
         assertTrue(result.output, result.output.startsWith("1. tap: OK"))
@@ -158,7 +158,7 @@ class ScreenCaptureReuseTest {
         val device = object : DeviceController by inner {
             override fun interruptions() = sessions
         }
-        val executor = ToolExecutor(device, FakeUserGate())
+        val executor = ToolExecutor(device, FakeUserGate(), confirmSend = true)
         val seen = executor.observe().screen
         inner.snapshotHook = { frame ->
             if (frame === ready) sessions = 1

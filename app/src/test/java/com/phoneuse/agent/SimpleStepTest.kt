@@ -32,6 +32,15 @@ class SimpleStepTest {
         assertTrue(SimpleStep.of("tap", "OK\n\n# Screen\n…", screen(6)))
         assertTrue(SimpleStep.of("press_key", "OK", screen(1)))
         assertTrue(SimpleStep.of("scroll", "OK", screen(SimpleStep.MAX_ACTIONS)))
+        // v0.0.77: the rest of the mechanical set — a drag, a pinch (in/out) and a scroll-until.
+        for (tool in listOf("drag", "pinch", "pinch_in", "pinch_out", "scroll_until", "wait")) {
+            assertTrue(tool, SimpleStep.of(tool, "OK", screen(6)))
+        }
+    }
+
+    @Test fun theTrivialToolsAreTheOnesWithNothingToDecide() {
+        for (tool in listOf("scroll", "scroll_until", "wait", "press_key")) assertTrue(tool, SimpleStep.trivial(tool))
+        for (tool in listOf("tap", "type_text", "open_app", null)) assertFalse("$tool", SimpleStep.trivial(tool))
     }
 
     @Test fun aLongScreenIsNot() {
@@ -51,7 +60,8 @@ class SimpleStepTest {
         assertFalse(SimpleStep.of("tap", "STOPPED: the screen changed", screen(3)))
         assertFalse(SimpleStep.of("tap", "ERROR: nothing", screen(3)))
         assertFalse(SimpleStep.of("tap", "OK", screen(3, captureBlocked = true)))
-        assertFalse(SimpleStep.of("tap", "OK", screen(3, listContinues = true)))
+        // v0.0.77: a screen whose list continues is still simple — the scroll tools joined the mechanical set.
+        assertTrue(SimpleStep.of("scroll", "OK", screen(3, listContinues = true)))
         assertFalse(SimpleStep.of("tap", "OK", null))
     }
 
