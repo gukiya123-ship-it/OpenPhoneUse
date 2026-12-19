@@ -48,6 +48,15 @@ class DeviceVoiceTest {
         // Android 14+ window capture works: flicker-free pictures without any dialog.
         assertFalse(CallProjection.shouldPrompt(projectionActive = false, windowCaptureReady = true))
         assertFalse(CallProjection.shouldPrompt(projectionActive = true, windowCaptureReady = true))
+        // v0.0.82: a plain task session asks the same way, once, when neither route is up.
+        val stream = file("src/main/java/com/phoneuse/service/TaskScreenStream.kt")
+        val start = stream.substringAfter("fun start(scope: CoroutineScope)").substringBefore("fun stop()")
+        assertTrue(start.contains("CallProjection.reset()"))
+        assertTrue(start.contains("CallProjection.maybeStart(ctx)"))
+        assertTrue(start.contains("CallSession.state.value.active"))
+        assertTrue(start.contains("if (ctx != null && !inCall)"))
+        val stop = stream.substringAfter("fun stop()").substringBefore("suspend fun awaitFresh")
+        assertTrue(stop.contains("CallProjection.reset()"))
         val projection = file("src/main/java/com/phoneuse/service/CallProjection.kt")
         assertTrue(projection.contains("ProjectionPermissionActivity.start(context.applicationContext)"))
         assertTrue(projection.contains("fun reset()"))

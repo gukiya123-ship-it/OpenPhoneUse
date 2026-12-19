@@ -2,6 +2,11 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.82] - 2026-12-19
+
+- **일반 텍스트 작업·온디바이스 음성 모드도 화면 공유 동의창 자동 연동.** 통화 시작 때만 자동으로 뜨던 MediaProjection 연동을 모든 작업 세션으로 넓혔어요(`TaskScreenStream`). 작업이 시작될 때 미러가 꺼져 있고 Android 14+ 창 캡처도 쓸 수 없으면 **작업 세션당 한 번** 시스템 화면 공유 동의창을 자동으로 띄워 1fps 실시간 미러가 바로 붙어요. 창 캡처가 가능하거나 미러가 이미 켜져 있으면 팝업 없이 그대로 지나가고, 사용자가 거절하면 기존 접근성 스크린샷 스트림으로 폴백해요. 통화가 이미 진행 중이면 통화 쪽에서 한 번만 묻고, 작업이 끝나면 다음 작업이 다시 한 번 물을 수 있게 초기화해요. (HUD 마이크로 시작하는 온디바이스 음성 모드는 `CallSession` 경로로 같은 자동 연동을 써요.)
+- 단위 테스트: `DeviceVoiceTest`에 작업 세션의 자동 동의 연동(시작 시 1회·통화 중 중복 방지·종료 시 초기화) 고정 추가, 버전 핀 `0.0.82` 갱신.
+
 ## [0.0.81] - 2026-12-19
 
 **스카이다이브와 같아지도록 한 번 더 — 드래그 알약 HUD, 통화 하나로 끝내는 폰 조작, 일반 작업의 실시간 화면 스트림, 말하면 알아서 듣는 온디바이스 음성.**

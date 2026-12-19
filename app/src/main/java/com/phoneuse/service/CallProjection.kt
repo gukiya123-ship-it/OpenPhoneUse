@@ -1,9 +1,10 @@
 package com.phoneuse.service
 
 /**
- * Screen capture for a live view (v0.0.81): when a call (or the on-device voice line) starts and no real-time
- * picture route is up yet, the system's screen-share consent dialog is put up once so the continuous MediaProjection
- * mirror starts at once and screen frames arrive at 1 fps without any further setup.
+ * Screen capture for a live view (v0.0.81; v0.0.82 for plain tasks too): when a call, the on-device voice line or a
+ * plain task ([TaskScreenStream]) starts and no real-time picture route is up yet, the system's screen-share consent
+ * dialog is put up once per session so the continuous MediaProjection mirror starts at once and screen frames
+ * arrive at 1 fps without any further setup. A refusal leaves the existing accessibility-screenshot fallback.
  *
  * Skipped when the mirror is already attached, and on Android 14+ when the accessibility window capture is ready:
  * that route photographs the app's own window with nothing to consent to and nothing to flicker. Pure decision
@@ -13,10 +14,13 @@ object CallProjection {
     @Volatile
     private var asked = false
 
-    /** A new call starts: allow one consent prompt again. */
+    /** A new session (a call or a plain task) starts: allow one consent prompt again (v0.0.82). */
     fun reset() {
         asked = false
     }
+
+    /** Whether this session already put the consent dialog up (for tests and debugging). */
+    val askedThisSession: Boolean get() = asked
 
     /** True when the consent dialog should be put up: no mirror yet and no flicker-free window capture. */
     fun shouldPrompt(projectionActive: Boolean, windowCaptureReady: Boolean): Boolean =

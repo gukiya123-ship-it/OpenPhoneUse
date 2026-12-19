@@ -95,6 +95,16 @@ object TaskScreenStream {
         frame = null
         blocked = false
         running = true
+        // v0.0.82: a plain task is its own screen session too. When the mirror is off and Android 14+ window capture
+        // cannot run, the system's screen-share consent goes up once so the 1 fps mirror attaches at once; with the
+        // window capture ready or the mirror already attached nothing pops up, and a refusal falls back to the
+        // accessibility screenshot that is already running. A call in progress has asked for itself already.
+        val ctx = appContext
+        val inCall = runCatching { com.phoneuse.voice.CallSession.state.value.active }.getOrDefault(false)
+        if (ctx != null && !inCall) {
+            CallProjection.reset()
+            runCatching { CallProjection.maybeStart(ctx) }
+        }
         job = scope.launch(Dispatchers.Default) { loop() }
     }
 
@@ -104,6 +114,9 @@ object TaskScreenStream {
         running = false
         frame = null
         blocked = false
+        // The task session is over: the next task may ask once again (unless a call still owns the session).
+        val inCall = runCatching { com.phoneuse.voice.CallSession.state.value.active }.getOrDefault(false)
+        if (!inCall) CallProjection.reset()
     }
 
     /** Waits up to [timeoutMs] for a frame newer than [sinceMs] (a capture that started after the caller asked). */
