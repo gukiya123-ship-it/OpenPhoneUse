@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Camera shots land here (TakePicture needs a content URI) before they are downscaled into files/attachments;
-     documents the app makes for the user live in files/documents and are handed to other apps from there. -->
+     documents the app makes for the user live in files/documents and are handed to other apps from there; v0.0.80:
+     a local file opened from another app (open_uri file://) is copied into cache/shared and shared from there as a
+     content URI, so a file:// URI is never handed to another app (FileUriExposedException). -->
 <paths>
     <cache-path name="camera" path="camera/" />
+    <cache-path name="shared" path="shared/" />
     <files-path name="documents" path="documents/" />
 </paths>

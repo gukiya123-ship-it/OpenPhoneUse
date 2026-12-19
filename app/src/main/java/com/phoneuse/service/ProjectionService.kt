@@ -8,13 +8,19 @@ import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.phoneuse.i18n.tr
 import com.phoneuse.notify.Notifier
 
 /**
- * Keeps a MediaProjection (and so the mirrored VirtualDisplay of [VirtualDisplaySupport]) alive while the phone is
- * used: Android 14+ only lets a foreground service with the mediaProjection type hold one, and the capture ends
- * when that service ends.
+ * Keeps a MediaProjection (and so the continuous mirrored VirtualDisplay of [VirtualDisplaySupport]) alive while
+ * the phone is used: Android 14+ only lets a foreground service with the mediaProjection type hold one, and the
+ * capture ends when that service ends.
+ *
+ * v0.0.80 lifecycle hardening: an empty restart (the system bringing a non-sticky service back after it was killed
+ * a moment ago) stops itself instead of showing a notification that does nothing, and a projection the system ends
+ * ([VirtualDisplaySupport.onStopped], e.g. the user revokes the capture from the status bar or another app takes the
+ * single capture slot) stops this service at once so the notice matches reality and the next request starts fresh.
  *
  * The service holds no data. Its notification says the screen is being read and offers to stop it.
  */
@@ -40,23 +46,28 @@ class ProjectionService : Service() {
             val projection = try {
                 manager?.getMediaProjection(resultCode, data)
             } catch (e: Exception) {
+                Log.w(TAG, "media projection could not be created", e)
                 null
             }
-            VirtualDisplaySupport.attach(projection)
+            VirtualDisplaySupport.attach(projection, this)
+            if (projection == null) stopSelf()
+            else VirtualDisplaySupport.onStopped = { stopSelf() }
         } else if (VirtualDisplaySupport.projection == null) {
-            // Nothing to mirror: stop instead of showing a notification that does nothing.
+            // Nothing to mirror (or a restart with no consent): stop instead of showing a notification that does nothing.
             stopSelf()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        VirtualDisplaySupport.onStopped = null
         VirtualDisplaySupport.release()
         VirtualDisplaySupport.attach(null)
         super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "PhoneUse"
         private const val ID = 4211
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"

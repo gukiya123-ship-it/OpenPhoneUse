@@ -26,6 +26,25 @@ object OpenUriPolicy {
     }
 
     /**
+     * The local file path a `file://` URI (or a bare absolute path) names, or null for anything else (v0.0.80). Such a
+     * URI is never handed to another app as it is: `file://` throws `FileUriExposedException` out of `startActivity`,
+     * so the caller opens the file through the app's FileProvider ([FileOpen]). `file://host/path` with a host is not
+     * a local file and reads as null.
+     */
+    fun filePathOf(uri: String): String? {
+        val raw = uri.trim()
+        val path = when {
+            raw.startsWith("file://", ignoreCase = true) -> {
+                val rest = raw.substring("file://".length)
+                if (rest.startsWith("/")) rest else null
+            }
+            raw.startsWith("/") && raw.length > 1 && !raw.contains("://") -> raw
+            else -> null
+        } ?: return null
+        return runCatching { java.net.URLDecoder.decode(path, "UTF-8") }.getOrDefault(path)
+    }
+
+    /**
      * The launch flags for an intent with [action]. A Settings page also clears the Settings task: with NEW_TASK
      * alone, Android only brings an already open Settings back to whatever page it was on, and the page asked for
      * never shows. Other apps keep their task (a map or a browser takes the new link itself).

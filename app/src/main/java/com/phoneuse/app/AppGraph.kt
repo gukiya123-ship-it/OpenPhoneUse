@@ -36,6 +36,9 @@ import java.util.concurrent.TimeUnit
 
 /** Process-wide singletons, initialised once from PhoneUseApp.onCreate. */
 object AppGraph {
+    /** The application context, for code outside a screen that still needs one (v0.0.80). */
+    lateinit var appContext: Context
+        private set
     lateinit var settings: SettingsStore
         private set
     lateinit var http: OkHttpClient
@@ -156,6 +159,7 @@ object AppGraph {
 
     fun init(context: Context) {
         val app = context.applicationContext
+        appContext = app
         settings = SettingsStore(app)
         // A run that loses its connection waits for the phone rather than failing the step (see NetworkGate).
         NetworkGate.setSource {

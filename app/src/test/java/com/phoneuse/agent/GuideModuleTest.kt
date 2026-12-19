@@ -9,8 +9,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -112,11 +112,113 @@ class GuideModuleTest {
 
     @Test fun anUnknownKindIsRefused() {
         try {
-            GuidePlan.items(screen(), args("""{"marks":[{"kind":"arrow","x":1,"y":1}]}"""))
+            GuidePlan.items(screen(), args("""{"marks":[{"kind":"hexagon","x":1,"y":1}]}"""))
             fail("expected a refusal")
         } catch (e: ArgException) {
             assertTrue(e.message!!.contains("kind"))
         }
+    }
+
+    // ---- v0.0.80: the ink shapes Skydive draws ----
+
+    @Test fun aCircleAroundAnElementOrAPointWithRadius() {
+        val around = GuidePlan.items(screen(), args("""{"marks":[{"kind":"circle","index":1,"label":"여기"}]}""")).single()
+        assertEquals(GuideKind.CIRCLE, around.kind)
+        assertEquals(Bounds(120, 1400, 960, 1520), around.bounds)
+        // x=500,y=500 with radius 100 on a 1080x2400 screen: centre (539,1199), radius 107 px.
+        val at = GuidePlan.items(screen(), args("""{"marks":[{"kind":"circle","x":500,"y":500,"radius":100}]}""")).single()
+        assertEquals(GuideKind.CIRCLE, at.kind)
+        assertEquals(539 - 107, at.bounds.left)
+        assertEquals(539 + 107, at.bounds.right)
+        assertEquals(1199 - 107, at.bounds.top)
+        assertEquals(1199 + 107, at.bounds.bottom)
+    }
+
+    @Test fun anArrowKeepsItsTailAndTipDirection() {
+        val up = GuidePlan.items(screen(), args("""{"marks":[{"kind":"arrow","x":500,"y":800,"to_x":500,"to_y":200,"label":"누르세요"}]}""")).single()
+        assertEquals(GuideKind.ARROW, up.kind)
+        // Tail at the bottom, tip above it: the direction is kept, not sorted into a box.
+        assertEquals(539, up.bounds.left)
+        assertEquals(1919, up.bounds.top)
+        assertEquals(539, up.bounds.right)
+        assertEquals(479, up.bounds.bottom)
+        assertEquals("누르세요", up.text)
+        // An index as the tip points at that element's centre.
+        val atButton = GuidePlan.items(screen(), args("""{"marks":[{"kind":"arrow","x":100,"y":200,"index":1}]}""")).single()
+        assertEquals(540, atButton.bounds.right)
+        assertEquals(1460, atButton.bounds.bottom)
+        // No tip at all is refused.
+        try {
+            GuidePlan.items(screen(), args("""{"marks":[{"kind":"arrow","x":1,"y":1}]}"""))
+            fail("expected a refusal")
+        } catch (e: ArgException) {
+            assertTrue(e.message!!.contains("tip"))
+        }
+    }
+
+    @Test fun aTextBubbleNeedsWordsAndAPlace() {
+        val bubble = GuidePlan.items(screen(), args("""{"marks":[{"kind":"text","x":200,"y":300,"text":"여기를 누르면 돼요"}]}""")).single()
+        assertEquals(GuideKind.TEXT, bubble.kind)
+        assertEquals("여기를 누르면 돼요", bubble.text)
+        assertEquals(215, bubble.bounds.left)
+        assertEquals(719, bubble.bounds.top)
+        // "label" is accepted as the words too, and missing words are refused.
+        assertEquals("메모", GuidePlan.items(screen(), args("""{"marks":[{"kind":"label","x":10,"y":10,"label":"메모"}]}""")).single().text)
+        try {
+            GuidePlan.items(screen(), args("""{"marks":[{"kind":"text","x":10,"y":10}]}"""))
+            fail("expected a refusal")
+        } catch (e: ArgException) {
+            assertTrue(e.message!!.contains("text"))
+        }
+    }
+
+    @Test fun aFreehandLineIsAPolylineOnThePixelScreen() {
+        val pairs = GuidePlan.items(screen(), args("""{"marks":[{"kind":"line","points":[[100,100],[500,100],[500,300]]}]}""")).single()
+        assertEquals(GuideKind.LINE, pairs.kind)
+        assertEquals(listOf(107, 239, 539, 239, 539, 719), pairs.points)
+        // A flat list of numbers and the "freehand" alias are read the same way.
+        val flat = GuidePlan.items(screen(), args("""{"marks":[{"kind":"freehand","points":[100,100,500,100]}]}""")).single()
+        assertEquals(listOf(107, 239, 539, 239), flat.points)
+        // One point is not a line.
+        try {
+            GuidePlan.items(screen(), args("""{"marks":[{"kind":"line","points":[[100,100]]}]}"""))
+            fail("expected a refusal")
+        } catch (e: ArgException) {
+            assertTrue(e.message!!.contains("points"))
+        }
+    }
+
+    @Test fun theLongestGuideMayStaySixtySeconds() {
+        assertEquals(60_000L, GuidePlan.MAX_SECONDS * 1000L)
+        val items = GuidePlan.items(screen(), args("""{"marks":[{"x":10,"y":10}]}"""), seconds = 999)
+        assertEquals(60_000L, items.single().ttlMs)
+    }
+
+    @Test fun theLiveDrawConvertsTheThousandScaleAndRefusesAnIndex() {
+        val live = GuidePlan.live(
+            1080, 2400,
+            args("""{"marks":[{"kind":"circle","x":500,"y":500,"to_x":900,"to_y":700},{"kind":"arrow","x":500,"y":800,"to_x":200,"to_y":100,"label":"여기"}]}"""),
+            seconds = 8,
+        )
+        assertEquals(2, live.size)
+        assertEquals(GuideKind.CIRCLE, live[0].kind)
+        assertEquals(8_000L, live[0].ttlMs)
+        assertEquals(GuideKind.ARROW, live[1].kind)
+        // 200/1000 * 1079 = 215 on the x axis and 239 on y.
+        assertEquals(215, live[1].bounds.right)
+        assertEquals(239, live[1].bounds.bottom)
+        try {
+            GuidePlan.live(1080, 2400, args("""{"marks":[{"index":1}]}"""))
+            fail("expected a refusal")
+        } catch (e: ArgException) {
+            assertTrue(e.message!!.contains("index"))
+        }
+    }
+
+    @Test fun clearGuideIsOneOfTheTools() {
+        assertTrue("clear_guide" in GuideModule.NAMES)
+        assertTrue(GuideSpecs.any { it.name == "clear_guide" })
+        assertTrue(GuideSpecs.first { it.name == "guide_screen" }.description.contains("circle"))
     }
 
     @Test fun theSecondsAreTheMarksLifetime() {

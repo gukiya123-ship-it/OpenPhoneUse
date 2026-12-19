@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.phoneuse.service.PhoneUseAccessibilityService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,10 +59,15 @@ import kotlin.coroutines.resume
  *
  * [GuideSheet] keeps the marks and their clock; this class only puts them in a window and takes them down again.
  */
-class GuideOverlay(private val service: PhoneUseAccessibilityService) {
+class GuideOverlay(
+    private val context: Context,
+    /** `TYPE_ACCESSIBILITY_OVERLAY` when the accessibility service hosts this layer, or
+     *  `TYPE_APPLICATION_OVERLAY` (SYSTEM_ALERT_WINDOW) for the fallback layer of [OverlayInk] (v0.0.80). */
+    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+) {
 
     private val main = Handler(Looper.getMainLooper())
-    private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val owner = OverlayLifecycleOwner()
     private val sheet = GuideSheet { SystemClock.elapsedRealtime() }
 
@@ -207,7 +211,7 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             // Paint only: the touch and the focus stay with the app in front, which is the point of the layer.
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -224,7 +228,7 @@ class GuideOverlay(private val service: PhoneUseAccessibilityService) {
             fitInsetsTypes = 0
             title = "PhoneUse guide"
         }
-        val v = ComposeView(service).apply {
+        val v = ComposeView(context).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
@@ -304,7 +308,77 @@ private fun DrawScope.drawMark(item: GuideItem, age: Float) {
         GuideKind.POINT -> drawPointMark(item, alpha, age)
         GuideKind.UNDERLINE -> drawUnderline(item, alpha)
         GuideKind.RIPPLE -> drawRipple(item, age)
+        GuideKind.CIRCLE -> drawCircleMark(item, alpha)
+        GuideKind.ARROW -> drawArrowMark(item, alpha)
+        GuideKind.TEXT -> drawTextBox(item, alpha)
+        GuideKind.LINE -> drawLineMark(item, alpha)
     }
+}
+
+/** A highlighted oval/circle around [item.bounds] (v0.0.80, Skydive's ink circle). */
+private fun DrawScope.drawCircleMark(item: GuideItem, alpha: Float) {
+    val b = item.bounds
+    val w = (b.right - b.left).toFloat()
+    val h = (b.bottom - b.top).toFloat()
+    if (w <= 0f || h <= 0f) return
+    val pad = 2.dp.toPx()
+    val tl = Offset(b.left - pad, b.top - pad)
+    val size = Size(w + pad * 2, h + pad * 2)
+    drawOval(color = GuideAccentSoft.copy(alpha = 0.45f * alpha), topLeft = tl, size = size)
+    drawOval(color = GuideAccent.copy(alpha = 0.96f * alpha), topLeft = tl, size = size, style = Stroke(3.dp.toPx()))
+    item.text?.let { drawLabel(it, b.left - pad, b.top - pad - labelHeightPx(), alpha, strong = true) }
+}
+
+/** A long arrow from the tail (left, top) to the tip (right, bottom), with its head at the tip (v0.0.80). */
+private fun DrawScope.drawArrowMark(item: GuideItem, alpha: Float) {
+    val b = item.bounds
+    val sx = b.left.toFloat()
+    val sy = b.top.toFloat()
+    val tx = b.right.toFloat()
+    val ty = b.bottom.toFloat()
+    val dx = tx - sx
+    val dy = ty - sy
+    val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (len < 1f) return
+    val ux = dx / len
+    val uy = dy / len
+    val head = (28.dp.toPx()).coerceAtMost(len * 0.6f)
+    val half = head * 0.55f
+    val baseX = tx - ux * head
+    val baseY = ty - uy * head
+    val px = -uy
+    val py = ux
+    val headPath = Path().apply {
+        moveTo(tx, ty)
+        lineTo(baseX + px * half, baseY + py * half)
+        lineTo(baseX - px * half, baseY - py * half)
+        close()
+    }
+    // A dark casing keeps the arrow readable on a bright screen; the accent shaft and head are on top.
+    drawLine(GuideInk.copy(alpha = 0.7f * alpha), Offset(sx, sy), Offset(baseX, baseY), strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
+    drawPath(headPath, GuideInk.copy(alpha = 0.7f * alpha), style = Stroke(5.dp.toPx(), join = StrokeJoin.Round))
+    drawLine(GuideAccent.copy(alpha = 0.98f * alpha), Offset(sx, sy), Offset(baseX, baseY), strokeWidth = 4.5.dp.toPx(), cap = StrokeCap.Round)
+    drawPath(headPath, GuideAccent.copy(alpha = 0.98f * alpha))
+    item.text?.let { drawLabel(it, (sx + tx) / 2f + 8.dp.toPx(), (sy + ty) / 2f - labelHeightPx(), alpha, strong = true) }
+}
+
+/** A floating text bubble at a point, with no pointer (v0.0.80): a note the model wants the user to read. */
+private fun DrawScope.drawTextBox(item: GuideItem, alpha: Float) {
+    val text = item.text ?: return
+    drawLabel(text, item.bounds.left.toFloat(), item.bounds.top.toFloat(), alpha, strong = true)
+}
+
+/** A simple freehand drawing: the polyline through [GuideItem.points] (v0.0.80). */
+private fun DrawScope.drawLineMark(item: GuideItem, alpha: Float) {
+    val pts = item.pairs
+    if (pts.size < 2) return
+    val path = Path().apply {
+        moveTo(pts[0].first.toFloat(), pts[0].second.toFloat())
+        for (i in 1 until pts.size) lineTo(pts[i].first.toFloat(), pts[i].second.toFloat())
+    }
+    drawPath(path, GuideInk.copy(alpha = 0.65f * alpha), style = Stroke(7.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(path, GuideAccent.copy(alpha = 0.98f * alpha), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    item.text?.let { drawLabel(it, pts.last().first.toFloat() + 8.dp.toPx(), pts.last().second.toFloat() + 6.dp.toPx(), alpha, strong = false) }
 }
 
 private fun DrawScope.drawBox(item: GuideItem, alpha: Float) {

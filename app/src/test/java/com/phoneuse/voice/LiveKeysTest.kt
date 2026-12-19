@@ -52,6 +52,24 @@ class LiveKeysTest {
         assertEquals("", LiveKeys.merge("", ""))
     }
 
+    @Test fun classicAndNewAqKeysAreBothAccepted() {
+        val classic = "AIza" + "Sy".repeat(18)
+        val aq = "AQ." + "Ab8".repeat(15)
+        assertTrue(LiveKeys.valid(classic))
+        assertTrue(LiveKeys.valid(aq))
+        assertTrue(LiveKeys.valid("  $aq\n"))
+        // Newer Google keys use the AQ. prefix (dot included); the old check must not refuse them.
+        assertEquals(emptyList<String>(), LiveKeys.invalid("$classic,$aq"))
+        assertTrue(LiveKeys.allValid("$aq\n$classic"))
+        // Blank is the optional field, so accepted. A wrong prefix, a short key or a space inside is not.
+        assertTrue(LiveKeys.allValid("   "))
+        assertFalse(LiveKeys.valid("sk-" + "x".repeat(40)))
+        assertFalse(LiveKeys.valid("AQ.short"))
+        assertFalse(LiveKeys.valid("AQ." + "x".repeat(40) + " y"))
+        assertEquals(1, LiveKeys.invalid("$classic,sk-bad${"x".repeat(40)}").size)
+        assertTrue(LiveKeys.PLACEHOLDER.contains("AQ."))
+    }
+
     @Test fun rotationWalksTheListAndWraps() {
         assertEquals(1, LiveKeys.next(0, 3))
         assertEquals(2, LiveKeys.next(1, 3))

@@ -22,15 +22,27 @@ class GeminiLiveToolTest {
         val speech = frame["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject
         val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
         assertEquals("Kore", voiceConfig["voiceName"]!!.jsonPrimitive.content)
-        // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), and v0.0.73's
-        // point_screen that shows the user where to press instead of pressing.
+        // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), v0.0.73's
+        // point_screen that shows the user where to press instead of pressing, and v0.0.80's draw_screen/clear_screen
+        // that draw click-through ink over the live screen.
         val tools = frame["tools"]!!.jsonArray
         val declarations = tools[0].jsonObject["functionDeclarations"]!!.jsonArray
-        assertEquals(8, declarations.size)
+        assertEquals(10, declarations.size)
         assertEquals(
-            listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "point_screen", "steer_task", "stop_task"),
+            listOf(
+                "run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "point_screen",
+                "draw_screen", "clear_screen", "steer_task", "stop_task",
+            ),
             declarations.map { it.jsonObject["name"]!!.jsonPrimitive.content },
         )
+        // The draw tool speaks the live 0-1000 screen scale, takes a marks array and an optional lifetime.
+        val draw = declarations.first { it.jsonObject["name"]!!.jsonPrimitive.content == "draw_screen" }.jsonObject
+        val drawParams = draw["parameters"]!!.jsonObject
+        assertEquals("ARRAY", drawParams["properties"]!!.jsonObject["marks"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("marks", drawParams["required"]!!.jsonArray[0].jsonPrimitive.content)
+        assertEquals("NON_BLOCKING", draw["behavior"]!!.jsonPrimitive.content)
+        val clear = declarations.first { it.jsonObject["name"]!!.jsonPrimitive.content == "clear_screen" }.jsonObject
+        assertEquals("NON_BLOCKING", clear["behavior"]!!.jsonPrimitive.content)
         // v0.0.71: every tool runs NON_BLOCKING, so the call keeps listening and talking while a task works.
         declarations.forEach { d ->
             assertEquals("NON_BLOCKING", d.jsonObject["behavior"]!!.jsonPrimitive.content)

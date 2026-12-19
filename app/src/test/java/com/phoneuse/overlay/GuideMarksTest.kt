@@ -3,6 +3,7 @@ package com.phoneuse.overlay
 import com.phoneuse.screen.Bounds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,6 +89,50 @@ class GuideMarksTest {
         assertEquals(GuideItem.DEFAULT_TTL, s.nextExpiry(clock))
         clock += 1_000
         assertEquals(GuideItem.DEFAULT_TTL - 1_000, s.nextExpiry(clock))
+    }
+
+    // ---- v0.0.80: the ink shapes ----
+
+    @Test fun theNewShapesKeepTheirKindTextAndPlace() {
+        val circle = GuideItem.circle(Bounds(10, 20, 110, 120), "원")
+        assertEquals(GuideKind.CIRCLE, circle.kind)
+        assertEquals("원", circle.text)
+        val arrow = GuideItem.arrow(100, 900, 500, 200, "누르세요")
+        assertEquals(GuideKind.ARROW, arrow.kind)
+        // An arrow keeps its tail (left, top) and tip (right, bottom) even when the tip is above the tail.
+        assertEquals(100, arrow.bounds.left)
+        assertEquals(900, arrow.bounds.top)
+        assertEquals(500, arrow.bounds.right)
+        assertEquals(200, arrow.bounds.bottom)
+        val text = GuideItem.text(30, 40, "여기를 누르면 돼요")
+        assertEquals(GuideKind.TEXT, text.kind)
+        assertEquals(30, text.x)
+        assertEquals(40, text.y)
+        val line = GuideItem.line(listOf(0, 0, 10, 10, 20, 5))!!
+        assertEquals(GuideKind.LINE, line.kind)
+        assertEquals(listOf(0 to 0, 10 to 10, 20 to 5), line.pairs)
+        // A drawing with fewer than two points is not a mark; a long scribble is cut.
+        assertNull(GuideItem.line(listOf(1, 2)))
+        val long = GuideItem.line((0 until 200).toList())!!
+        assertEquals(GuideItem.MAX_LINE_POINTS * 2, long.points.size)
+    }
+
+    @Test fun theInkShapesExpireAndAreCappedLikeTheRest() {
+        val s = sheet()
+        val up = s.show(
+            listOf(
+                GuideItem.circle(Bounds(0, 0, 50, 50), "a"),
+                GuideItem.arrow(0, 0, 10, 10, "b"),
+                GuideItem.text(5, 5, "c"),
+                GuideItem.line(listOf(0, 0, 5, 5))!!,
+            ),
+            at = clock,
+        )
+        assertEquals(4, up.size)
+        clock += GuideItem.DEFAULT_TTL + 1
+        assertTrue(s.live().isEmpty())
+        val many = (1..GuideItem.MAX_MARKS + 5).map { GuideItem.circle(Bounds(it, it, it + 5, it + 5), "n$it") }
+        assertEquals(GuideItem.MAX_MARKS, s.show(many, at = clock).size)
     }
 
     @Test fun aMarkFadesOverItsOwnLife() {

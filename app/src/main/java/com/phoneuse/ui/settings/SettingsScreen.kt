@@ -255,6 +255,7 @@ fun SettingsScreen(
     val sttModel by settings.sttModel.collectAsState(com.phoneuse.voice.SttModels.DEFAULT)
     val voicePolish by settings.voicePolish.collectAsState(SettingsStore.DEFAULT_VOICE_POLISH)
     val liveKey by settings.liveApiKey.collectAsState("")
+    val liveBackend by settings.liveBackend.collectAsState(com.phoneuse.voice.LiveBackend.AUTO)
     val liveVoice by settings.liveVoice.collectAsState(com.phoneuse.voice.LiveVoices.DEFAULT)
     var liveDialog by remember { mutableStateOf(false) }
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
@@ -621,6 +622,15 @@ fun SettingsScreen(
                 ) { v -> scope.launch { settings.setVoicePolish(v) } }
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
                 ValueRow(
+                    tr("Real-time call engine", "실시간 통화 엔진"),
+                    label(LIVE_BACKEND_LABELS, liveBackend),
+                    onClick = { choice = Choice.LIVE_BACKEND },
+                    sub = tr(
+                        "Gemini Live or OpenAI Realtime · a missing key falls back to the other one",
+                        "Gemini Live 또는 OpenAI 리얼타임 · 고른 쪽 키가 없으면 다른 키로 이어서 통화해요",
+                    ),
+                )
+                ValueRow(
                     tr("Real-time call voice", "실시간 통화 목소리"),
                     com.phoneuse.voice.LiveVoices.label(liveVoice),
                     onClick = { choice = Choice.LIVE_VOICE },
@@ -893,6 +903,16 @@ fun SettingsScreen(
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
             Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
+            Choice.LIVE_BACKEND -> ChoiceDialog(
+                tr("Real-time call engine", "실시간 통화 엔진"),
+                LIVE_BACKEND_LABELS,
+                liveBackend,
+                close,
+                note = tr(
+                    "Gemini Live uses the Gemini Live API key below; OpenAI Realtime uses the OpenAI API key from Settings › Model. Either way the call answers aloud over one WebSocket, sees the screen at up to 1 fps and can tap, scroll and draw on it.",
+                    "Gemini Live는 아래 Gemini Live API 키를 쓰고, OpenAI 리얼타임은 설정 › 모델의 OpenAI API 키를 써요. 어느 쪽이든 한 연결로 목소리로 답하고, 화면을 초당 한 장까지 보며 누르고 스크롤하고 그려요.",
+                ),
+            ) { v -> scope.launch { settings.setLiveBackend(v) } }
             Choice.LIVE_VOICE -> ChoiceDialog(
                 tr("Real-time call voice", "실시간 통화 목소리"),
                 LIVE_VOICE_LABELS,
@@ -1160,14 +1180,20 @@ private fun ShizukuRow(first: Boolean = false) {
                 }
                 com.phoneuse.virtual.ShizukuState.PERMISSION_DENIED -> {
                     com.phoneuse.virtual.ShizukuLink.invalidate()
-                    if (com.phoneuse.virtual.ShizukuLink.requestPermission()) {
+                    // v0.0.80: ask in Shizuku's dialog while it can still be shown; after a permanent denial the
+                    // Shizuku app's own permission switch is the only way, so it opens there instead.
+                    if (com.phoneuse.virtual.ShizukuLink.requestOrOpen(context) == com.phoneuse.virtual.ShizukuStep.REQUEST_PERMISSION) {
                         Toast.makeText(
                             context,
                             tr("Allow Daisy in the Shizuku dialog", "시주쿠 창에서 데이지를 허용해 주세요"),
                             Toast.LENGTH_SHORT,
                         ).show()
                     } else {
-                        com.phoneuse.virtual.ShizukuLink.openApp(context)
+                        Toast.makeText(
+                            context,
+                            tr("Turn on Daisy's permission in the Shizuku app", "시주쿠 앱에서 데이지 권한을 허용해 주세요"),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
                 com.phoneuse.virtual.ShizukuState.NOT_INSTALLED -> com.phoneuse.virtual.ShizukuLink.openDownloadPage(context)
@@ -1276,18 +1302,29 @@ private fun LiveKeyDialog(initial: String, onSave: (String) -> Unit, onDismiss: 
                 Text(
                     tr(
                         "Optional. A free key from Google AI Studio (aistudio.google.com) makes a call real-time: the model's own voice over one connection, answering in about half a second. Without it the call keeps the app's own voice and recognizer. The key is stored encrypted on this device. Several keys may be pasted here, separated by a comma or a new line: a call moves to the next one when a key runs out of quota.",
-                        "선택이에요. 구글 AI 스튜디오(aistudio.google.com)에서 무료 키를 만들면 통화가 실시간이 돼요. 한 연결로 모델 목소리가 바로 오고 0.5초대에 답해요. 키가 없으면 지금처럼 앱 자체 음성·인식으로 통화해요. 키는 기기 안에 암호화해서 저장해요. 여러 개는 쉼표나 줄바꿈으로 구분해 넣으면, 한 키의 한도가 차면 다음 키로 이어서 통화해요.",
+                        "선택이에요. 구글 AI 스튜디오(aistudio.google.com)에서 무료 키를 만들면 통화가 실시간이 돼요. 한 연결로 모델 목소리가 바로 오고 0.5초대에 답해요. 키가 없으면 지금처럼 앱 자체 음성·인식으로 통화해요. 키는 기기 안에 암호화해서 저장해요. AIza로 시작하는 키와 새 AQ. 키 둘 다 돼요. 여러 개는 쉼표나 줄바꿈으로 구분해 넣으면, 한 키의 한도가 차면 다음 키로 이어서 통화해요.",
                     ),
                     fontSize = 12.5.sp, lineHeight = 18.sp, color = c.textSub,
                 )
                 DialogField(
                     if (shown) text else text.map { if (it == ' ' || it == '\n') it else '•' }.joinToString(""),
                     { text = it },
-                    tr("AIza… or one per line", "AIza… 또는 한 줄에 하나씩"),
+                    tr("AIza… or AQ.… (one per line)", "AIza… 또는 AQ.… (한 줄에 하나씩)"),
                     96.dp,
                     singleLine = false,
                     label = tr("Gemini Live API key", "Gemini Live API 키"),
                 )
+                if (com.phoneuse.voice.LiveKeys.invalid(text).isNotEmpty()) {
+                    Text(
+                        tr(
+                            "That doesn't look like a Gemini API key: it should start with AIza or AQ. and be 20-200 characters with no spaces.",
+                            "키 형식이 조금 달라요. AIza 또는 AQ.로 시작하는 20~200자 키여야 해요(공백 없음).",
+                        ),
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = c.accentText,
+                    )
+                }
                 Text(
                     if (com.phoneuse.voice.LiveKeys.count(text) > 1) {
                         tr(

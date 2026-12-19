@@ -41,6 +41,16 @@ internal fun shizukuState(installed: Boolean, running: Boolean, permitted: Boole
     else -> ShizukuState.READY
 }
 
+/** What the one-tap Shizuku row should do for a state (v0.0.80): the permission request flow in one pure place. */
+enum class ShizukuStep { INSTALL, OPEN_APP, REQUEST_PERMISSION, READY }
+
+internal fun shizukuStep(state: ShizukuState): ShizukuStep = when (state) {
+    ShizukuState.NOT_INSTALLED -> ShizukuStep.INSTALL
+    ShizukuState.NOT_RUNNING -> ShizukuStep.OPEN_APP
+    ShizukuState.PERMISSION_DENIED -> ShizukuStep.REQUEST_PERMISSION
+    ShizukuState.READY -> ShizukuStep.READY
+}
+
 /**
  * Shizuku, the other way to be the shell user (v0.0.79). When Shizuku is running on the phone and this app has its
  * permission, shell commands run in a Shizuku user service — a process Shizuku starts from this app's APK as the
@@ -72,6 +82,15 @@ object ShizukuLink {
     /** The bound Shizuku user service, when one is connected. */
     @Volatile private var binder: IBinder? = null
     @Volatile private var connection: ServiceConnection? = null
+
+    /** True once this install has asked Shizuku for permission at least once (the "don't ask again" guard). */
+    @Volatile private var askedPermission = false
+
+    /** Whether the permission dialog can still be shown; after a permanent denial the Shizuku app must be opened. */
+    fun canAskAgain(): Boolean {
+        if (!askedPermission) return true
+        return runCatching { Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(true)
+    }
 
     /** Once at app start: the context (for the package and the service component) and the Shizuku listeners. */
     fun init(context: Context) {
@@ -130,10 +149,23 @@ object ShizukuLink {
     fun requestPermission(): Boolean {
         invalidate()
         if (!isRunning()) return false
+        askedPermission = true
         return runCatching {
             Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
             true
         }.getOrDefault(false)
+    }
+
+    /** The step this state should take now (v0.0.80): install, open Shizuku, ask for permission, or nothing. */
+    fun step(context: Context? = appContext): ShizukuStep = shizukuStep(state(context))
+
+    /** What the permission-denied tap should do: ask again while allowed, else open Shizuku's own app settings. */
+    fun requestOrOpen(context: Context): ShizukuStep = when {
+        canAskAgain() && requestPermission() -> ShizukuStep.REQUEST_PERMISSION
+        else -> {
+            openApp(context)
+            ShizukuStep.OPEN_APP
+        }
     }
 
     /** Opens the Shizuku app itself (to start the server or manage this app's permission). */

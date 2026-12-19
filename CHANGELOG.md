@@ -2,6 +2,20 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.80] - 2026-12-19
+
+- **실시간 통화가 Skydive/DroidDive 수준의 화면·음성 구조로.** 매 초 화면 전체 스크린샷을 새로 찍고 접근성 트리를 통째로 다시 읽던 라이브 화면 루프를 바꿨어요. 이제 ① **Android 14+ 창 캡처**([WindowCapture] — `AccessibilityService.takeScreenshotOfWindow`로 앱 창만 찍어 합성, 우리 잉크·독은 사진에 들어가지 않아 **가리지도 번쩍이지도 않아요**, Skydive와 같은 경로) → ② **MediaProjection 연속 미러**(`VirtualDisplaySupport.latestJpeg` — VirtualDisplay가 백그라운드에서 최신 프레임을 들고 있고 요청 때 그 프레임만 인코딩) → ③ 기존 접근성 전체 스크린샷 순으로 자동 폴백해요. 통화 중 접근성 서비스가 꺼져도 프로젝션이 붙어 있으면 화면은 계속 올라가요.
+- **화면이 바뀐 즉시 한 장.** 라이브 화면 루프(`LiveScreenPump`)는 250→**120ms**마다 깨어나 접근성 이벤트(`lastScreenEventAt`)로 바뀜을 느끼고, 바뀐 화면은 1초 간격 안에서 바로, 가만한 화면은 4초마다 새로 보내요. 앱 앞 확인도 전체 트리 대신 활성 창 패키지 한 번으로 줄였고, 창 캡처가 되는 폰에서는 작업 중에도 1fps를 유지해요(예전에는 작업 중 3초에 한 장).
+- **오버레이가 잉크 도구가 됐어요(클릭 투과 그대로).** `guide_screen`이 박스·포인터·밑줄·탭 링에 더해 **하이라이트 원(`circle`), 긴 화살표(`arrow`), 떠 있는 글자 말풍선(`text`), 간단한 자유 곡선(`line`/`freehand`)**을 그려요. 좌표는 0~1000 스케일이고 `seconds`는 최대 60초, 새 도구 **`clear_guide`**로 즉시 지워요. 창은 `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE` 그대로라 아래 앱의 터치는 하나도 막지 않아요.
+- **통화 중에도 화면에 직접 그려요.** 라이브 세션에 새 도구 **`draw_screen`**(박스·원·화살표·포인터·말풍선·곡선·링, 기본 8초)과 **`clear_screen`**을 넣어, 사용자가 말하는 동안 모델이 화면을 보며 바로 짚고 그려요. Gemini Live와 OpenAI Realtime 양쪽의 도구 선언에 들어가요.
+- **`SYSTEM_ALERT_WINDOW` 오버레이 폴백.** 접근성 서비스가 꺼졌거나 다시 붙는 중이어도 `OverlayInk`가 같은 렌더러(`ScreenGuide`)를 `TYPE_APPLICATION_OVERLAY` 창으로 띄워 짚어 줘요(`Settings.canDrawOverlays`, "다른 앱 위에 표시"). 창이 추가되지 않거나 서비스가 없을 때 자동으로 이쪽으로 넘어가고, 캡처에는 두 레이어 모두 숨김 처리돼요.
+- **OpenAI Realtime 호환 실시간 통화.** 설정 › 화면과 음성 › **실시간 통화 엔진**(자동 / Gemini Live / OpenAI Realtime)을 추가했어요. `OpenAiRealtimeCall`이 `wss://api.openai.com/v1/realtime?model=gpt-realtime` 한 연결로 마이크(16kHz PCM)를 올리고 모델 목소리(24kHz PCM)를 내려주며, 같은 빠른 도구(`tap_screen`·`swipe_screen`·`type_text`·`press_back`·`point_screen`·`draw_screen`·`clear_screen`·`steer_task`·`stop_task`·`run_phone_task`)와 화면 프레임을 써요. 키 순환, 재연결 백오프, 에코 가드, 통화-채팅 기록 연동은 Gemini Live와 같고, 엔진을 고르지 않은 경우(자동)는 Gemini 키가 있으면 Gemini, 없고 OpenAI API 키만 있으면 OpenAI로 통화해요. 고른 쪽 키가 빠져 있으면 다른 쪽 키로 이어서 통화해요. (OpenAI 키는 설정 › 모델의 OpenAI API 키만 쓰며 ChatGPT 구독 로그인은 쓰지 않아요.)
+- **`AQ.` 접두사 새 Gemini API 키 허용.** Google이 새로 발급하는 `AQ.` 키와 기존 `AIza` 키를 둘 다 받아요(`LiveKeys.valid`). 설정 키 입력창 안내·형식 경고·자리표시자도 두 형식을 안내해요.
+- **파일 열기에서 `FileUriExposedException` 제거.** `zafiro-release.apk` 같은 파일을 열다 10단계에서 멈추던 문제를 고쳤어요. `open_uri`에 `file://` URI나 절대 경로가 오면 이제 그대로 다른 앱에 넘기지 않고 `FileOpen`이 **APK는 `cache/updates`로 복사해 시스템 설치 관리자**(PackageInstaller 세션 또는 updates FileProvider)로, **다른 파일은 `cache/shared`로 복사해 FileProvider content URI**(`<package>.attachments`, 한 파일만 읽기 권한)로 열어요. 뷰어가 없으면 공유 시트를 띄워요. `startActivity`의 모든 `RuntimeException`을 잡아 실패한 단계로 돌려줘요.
+- **Shizuku 권한 흐름 정리.** 상태별 동작을 `shizukuStep`(설치→실행→허용→준비)으로 모으고, 한 번 요청한 뒤에는 `shouldShowRequestPermissionRationale`으로 "다시 묻지 않음"을 감지해 시주쿠 앱 권한 화면으로 안내해요(`requestOrOpen`). `ShellAccess.ensureShellUser`는 캐시 대신 시주쿠 상태를 새로 읽어요.
+- **MediaProjection 생명주기 안정화.** `MediaProjection.Callback`을 첫 `createVirtualDisplay` 전에 등록하고(Android 14+ 필수), 시스템이 캡처를 끝내면(`onStop`) 미러·캐시를 즉시 버리고 `ProjectionService`를 스스로 종료해요. 빈 재시작은 알림 없이 바로 끝내요.
+- 단위 테스트: `GuideModuleTest`(원·화살표·말풍선·곡선·라이브 좌표 변환·`clear_guide`), `GuideMarksTest`(새 잉크 종류·만료·상한), `LiveScreenTest`(draw/clear 도구·틱 120ms·setup 선언), `LiveKeysTest`(`AQ.` 키 허용), `OpenAiRealtimeTest`(프레임·이벤트·엔진 선택·설정 연결), `WindowCaptureTest`(창 선택·스케일·폴백 순서·프로젝션 콜백·라이브 루프), `OpenUriPolicyTest`(file:// 변환·FileProvider 경유·RuntimeException 방어), `ShizukuShellTest`(권한 단계·v0.0.80), `ToolSpecsPinTest`(clear_guide·open_uri 설명) 추가·갱신.
+
 ## [0.0.79] - 2026-12-18
 
 - **백그라운드 화면이 Shizuku로도 바로 떠요.** 지금까지 백그라운드 화면(`BackgroundDisplay`)은 앱 자체 무선 디버깅 연결(`AdbLink`)만 썼어요 — Wi‑Fi가 바뀌거나 Shizuku와 무선 디버깅 페어링이 겹치면 셸 권한을 잡지 못해 화면이 아예 안 떴죠. 이제 `ShellAccess`가 **① 실행 중이고 이 앱이 허용된 Shizuku** → **② 연결된 앱 자체 ADB** → **③ 앱 자체 권한** 순으로 자동 선택·폴백해요(`ShellBackend.SHIZUKU` 추가, `ShellAccess.backend()`로 현재 경로 확인).

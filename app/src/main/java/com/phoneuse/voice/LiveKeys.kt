@@ -47,4 +47,28 @@ object LiveKeys {
 
     /** The key after [index], wrapping to the first: a call that has tried them all starts over only when told to. */
     fun next(index: Int, size: Int): Int = if (size <= 0) 0 else (index + 1) % size
+
+    /**
+     * The two shapes Google's Gemini API keys come in (v0.0.80): classic AI Studio keys start with `AIza`, and the
+     * newer keys Google began issuing for the Live API start with `AQ.` (a dot inside the prefix). Both are allowed
+     * by the settings field and by the key check; nothing in this app refuses a key for the old prefix alone.
+     */
+    val PREFIXES: List<String> = listOf("AIza", "AQ.")
+
+    /** Whether [key] looks like a Gemini API key: a known prefix, 20-200 characters, no whitespace. */
+    fun valid(key: String): Boolean {
+        val k = key.trim()
+        if (k.length !in 20..200) return false
+        if (k.any { it.isWhitespace() }) return false
+        return PREFIXES.any { k.startsWith(it) }
+    }
+
+    /** The keys in [raw] that do not look like a Gemini API key (empty when every one is fine or the field is blank). */
+    fun invalid(raw: String): List<String> = parse(raw).filterNot { valid(it) }
+
+    /** Whether every key in [raw] is accepted (blank counts as accepted: the field is optional). */
+    fun allValid(raw: String): Boolean = invalid(raw).isEmpty()
+
+    /** The settings field's placeholder: both key shapes are accepted. */
+    const val PLACEHOLDER = "AIza… 또는 AQ.… (한 줄에 하나씩)"
 }

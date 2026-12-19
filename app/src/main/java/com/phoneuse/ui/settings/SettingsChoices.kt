@@ -13,7 +13,7 @@ import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
 /** The settings that open a choice dialog. */
-enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE }
+enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND }
 
 val RETENTION_LABELS get() = listOf(30 to tr("30 days", "30일"), 90 to tr("90 days", "90일"), 365 to tr("1 year", "1년"), 0 to tr("Forever", "무기한"))
 val ASSIST_LABELS get() = listOf(AssistAction.SUGGEST to tr("Ideas for this screen", "이 화면으로 할 일"), AssistAction.TYPE to tr("Talk right away", "바로 말하기"))
@@ -26,6 +26,13 @@ val SPEED_LABELS get() = listOf(
 val FONT_LABELS get() = listOf(FontSize.DEFAULT to tr("Default", "기본"), FontSize.LARGE to tr("Large", "크게"), FontSize.LARGEST to tr("Largest", "아주 크게"))
 val UNFOLDED_LABELS get() = listOf(UnfoldedLayout.SIDE_BY_SIDE to tr("Chat + result side by side", "대화 + 결과 나란히"), UnfoldedLayout.CHAT_ONLY to tr("Chat only", "대화만"))
 val VOICE_LABELS get() = listOf(VoiceLanguage.KOREAN to "한국어", VoiceLanguage.ENGLISH to "English", VoiceLanguage.SYSTEM to tr("Device language", "기기 언어"))
+
+/** "실시간 통화 엔진" (v0.0.80): which real-time protocol a call tries first. */
+val LIVE_BACKEND_LABELS get() = listOf(
+    com.phoneuse.voice.LiveBackend.AUTO to tr("Auto · Gemini Live first, then OpenAI", "자동 · Gemini Live 먼저, 없으면 OpenAI"),
+    com.phoneuse.voice.LiveBackend.GEMINI to "Gemini Live",
+    com.phoneuse.voice.LiveBackend.OPENAI to tr("OpenAI Realtime", "OpenAI 리얼타임"),
+)
 
 /** "실시간 통화 목소리": the Gemini Live voices, each with a word about how it sounds. */
 val LIVE_VOICE_LABELS get() = com.phoneuse.voice.LiveVoices.all.map { it.name to com.phoneuse.voice.LiveVoices.label(it.name) }

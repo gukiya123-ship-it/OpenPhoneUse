@@ -165,7 +165,7 @@ object ModelProviders {
     fun keyHint(mode: AuthMode): String = when (mode) {
         AuthMode.CLAUDE -> "sk-ant-…"
         AuthMode.GROK -> "xai-…"
-        AuthMode.GEMINI -> "AIza…"
+        AuthMode.GEMINI -> "AIza… 또는 AQ.…"
         else -> "sk-…"
     }
 

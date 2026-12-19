@@ -125,9 +125,9 @@ object CallSession {
     @Volatile
     private var voice: CallVoice? = null
 
-    /** The Live API call, when a Gemini Live key is saved; null in the app's own voice mode. */
+    /** The live call on whichever real-time engine was chosen (Gemini Live or OpenAI Realtime, v0.0.80). */
     @Volatile
-    private var liveCall: GeminiLiveCall? = null
+    private var liveCall: LiveVoiceCall? = null
 
     /** True while the wake word service was put down for this call, so it is picked up again when the call ends. */
     @Volatile
@@ -266,16 +266,28 @@ object CallSession {
         // A saved Gemini Live key takes the call over the Live API: the model's own voice over one WebSocket, with a
         // half-second turn instead of a recognise-then-synthesise round. No key: the app's own voice, exactly as before.
         val liveKey = runCatching { com.phoneuse.app.AppGraph.settings.liveApiKey.first() }.getOrDefault("")
-        if (liveKey.isNotBlank()) {
+        val backend = runCatching { com.phoneuse.app.AppGraph.settings.liveBackend.first() }.getOrDefault(LiveBackend.AUTO)
+        val openAiKey = openAiKeyNow()
+        // v0.0.80: the real-time line goes over Gemini Live or OpenAI Realtime, whichever key the chosen engine has
+        // (AUTO: Gemini first, OpenAI when only that key is saved).
+        val engine = chooseLiveEngine(backend, liveKey, openAiKey)
+        if (engine != null) {
             if (!hasMic(context)) {
                 fail(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
                 return
             }
-            if (runLive(liveKey)) return
-            // The Live socket never came up on any key. The call carries on in the app's own voice — a call that dies
-            // because the real-time route failed is worse than one that says so — but the switch is no longer silent:
-            // the bar shows why (v0.0.58). Until now the user heard the slow turn-based voice and took it for the
-            // real-time call not working at all.
+            val ran = when (engine) {
+                // AUTO: if the first engine's keys all failed (quota, refused key), the other key gets one chance
+                // before the call falls back to the app's own voice.
+                LiveEngine.GEMINI -> runLive(liveKey) ||
+                    (backend == LiveBackend.AUTO && openAiKey.isNotBlank() && runOpenAiLive(openAiKey))
+                LiveEngine.OPENAI -> runOpenAiLive(openAiKey) ||
+                    (backend == LiveBackend.AUTO && liveKey.isNotBlank() && runLive(liveKey))
+            }
+            if (ran) return
+            // The real-time socket never came up on any key. The call carries on in the app's own voice — a call that
+            // dies because the real-time route failed is worse than one that says so — but the switch is no longer
+            // silent: the bar shows why (v0.0.58).
             _state.update { it.copy(live = false, phase = CallPhase.STARTING, note = liveFallbackNote()) }
         }
         val stt = runCatching { AppGraph.sttConfigNow() }.getOrNull()
@@ -391,6 +403,87 @@ object CallSession {
             mic.stop()
             if (ear === mic) ear = null
         }
+    }
+
+    /** The OpenAI API key a live call can use (the chat's own OpenAI API key, empty when none is saved). */
+    private suspend fun openAiKeyNow(): String =
+        runCatching {
+            AppGraph.settings.providerKey(com.phoneuse.app.AuthMode.API_KEY).first()
+        }.getOrDefault("").trim()
+
+    /**
+     * A call over OpenAI Realtime (v0.0.80): the same call shape as [runLive], with the key list rotated the same way
+     * (an account limit moves to the next key; only every key failing falls back to the app's own voice).
+     */
+    private suspend fun runOpenAiLive(rawKeys: String): Boolean {
+        val keys = LiveKeys.parse(rawKeys)
+        if (keys.isEmpty()) return false
+        liveFailure = null
+        for ((index, key) in keys.withIndex()) {
+            if (!currentCoroutineContext().isActive) return false
+            when (runOpenAiOnce(key)) {
+                LiveAttempt.ENDED -> return true
+                LiveAttempt.QUOTA -> {
+                    if (index == keys.lastIndex) return false
+                    _state.update { it.copy(live = true, phase = CallPhase.STARTING, error = null) }
+                }
+                LiveAttempt.FAILED -> {
+                    if (index == keys.lastIndex) return false
+                }
+            }
+            delay(300)
+        }
+        return false
+    }
+
+    /** One OpenAI Realtime key, start to end: whether the socket came up, why it failed, and how the call ended. */
+    private suspend fun runOpenAiOnce(key: String): LiveAttempt {
+        val context = appContext ?: return LiveAttempt.FAILED
+        _state.value = CallState(phase = CallPhase.STARTING, live = true)
+        val up = CompletableDeferred<Boolean>()
+        val ended = CompletableDeferred<Unit>()
+        val lastError = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val instructions = callInstructions()
+        com.phoneuse.app.HttpPrewarm.warm(com.phoneuse.app.AppGraph.http, "https://api.openai.com/")
+        val call = OpenAiRealtimeCall(
+            context = context,
+            apiKey = key,
+            voice = runCatching { AppGraph.settings.liveVoice.first() }.getOrDefault(LiveVoices.DEFAULT),
+            instructions = instructions,
+            onPhase = { phase ->
+                _state.update { it.copy(phase = phase) }
+                if (phase == CallPhase.LISTENING) up.complete(true)
+            },
+            onHeard = { words -> _state.update { it.copy(heard = words) } },
+            onSpoken = { words -> _state.update { it.copy(reply = words) } },
+            onLevel = { level -> _state.update { it.copy(level = level) } },
+            onError = { message ->
+                lastError.set(message)
+                if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
+            },
+            onToolTask = { instruction -> runPhoneTask(instruction) },
+            onTurn = { heard, spoken -> rememberTurn(heard, spoken) },
+        )
+        liveCall = call
+        call.start()
+        val ready = withTimeoutOrNull(LIVE_READY_MS) { up.await() } ?: false
+        if (!ready) {
+            liveFailure = lastError.get()
+                ?: tr("No answer from the real-time line in ${LIVE_READY_MS / 1000}s", "${LIVE_READY_MS / 1000}초 안에 실시간 연결이 열리지 않았어요")
+            call.close()
+            if (liveCall === call) liveCall = null
+            _state.update { it.copy(live = false, phase = CallPhase.STARTING, error = null) }
+            return if (LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.FAILED
+        }
+        liveFailure = null
+        seedHistory(call)
+        try {
+            ended.await()
+        } finally {
+            call.close()
+            if (liveCall === call) liveCall = null
+        }
+        return if (lastError.get() != null && LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.ENDED
     }
 
     /**
@@ -540,7 +633,7 @@ object CallSession {
     }
 
     /** The turns this conversation already had, sent up the call's socket once it is open. */
-    private suspend fun seedHistory(call: GeminiLiveCall) {
+    private suspend fun seedHistory(call: LiveVoiceCall) {
         val id = conversationNow() ?: return
         val turns = runCatching {
             AppGraph.chats.messages(id).first()

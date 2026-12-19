@@ -4,6 +4,7 @@ import com.phoneuse.agent.bool
 import com.phoneuse.agent.int
 import com.phoneuse.agent.str
 import com.phoneuse.screen.UiNode
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -21,6 +22,9 @@ import kotlinx.serialization.json.JsonObject
  * a picture from a minute ago after the app quietly redrew itself.
  */
 internal object LiveFrame {
+    /** How often the live screen loop looks at the phone (v0.0.80: 250→120 ms, so a changed screen goes at once). */
+    const val TICK_MS = 120L
+
     /** At most one frame a second: 1 fps is what a person watching over a shoulder needs, and it keeps the socket light. */
     const val MIN_GAP_MS = 1_000L
 
@@ -147,6 +151,12 @@ internal sealed interface LiveCommand {
     /** An arrow at (x, y) on the 0..1000 scale, with an optional label: pointing, not pressing (v0.0.73). */
     data class Point(val x: Int, val y: Int, val label: String?) : LiveCommand
 
+    /** Click-through ink drawn while the call is live (v0.0.80): box, circle, arrow, point, text bubble or line. */
+    data class Draw(val marks: JsonArray, val seconds: Int) : LiveCommand
+
+    /** Take every mark off the screen now (v0.0.80). */
+    data object ClearMarks : LiveCommand
+
     /** A new instruction for the task that is already running. */
     data class Steer(val instruction: String) : LiveCommand
 
@@ -170,7 +180,13 @@ internal object LiveTools {
     /** Pointing at the screen instead of pressing it (v0.0.73). */
     const val POINT_SCREEN = "point_screen"
 
-    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK, POINT_SCREEN)
+    /** Drawing click-through ink (box, circle, arrow, text, line) over the live screen (v0.0.80). */
+    const val DRAW_SCREEN = "draw_screen"
+
+    /** Clearing every ink mark on the screen now (v0.0.80). */
+    const val CLEAR_SCREEN = "clear_screen"
+
+    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK, POINT_SCREEN, DRAW_SCREEN, CLEAR_SCREEN)
 
     /** Swipe lengths, in milliseconds: a flick that still moves a list rather than being read as a tap. */
     const val DEFAULT_SWIPE_MS = 260
@@ -224,6 +240,13 @@ internal object LiveTools {
                         args.str("label")?.trim()?.takeIf { it.isNotEmpty() }?.take(60),
                     )
                 }
+                DRAW_SCREEN -> {
+                    val marks = args["marks"] as? JsonArray
+                    val seconds = (args.int("seconds") ?: com.phoneuse.agent.GuidePlan.LIVE_DEFAULT_SECONDS)
+                        .coerceIn(1, com.phoneuse.agent.GuidePlan.MAX_SECONDS)
+                    if (marks == null || marks.isEmpty()) null else LiveCommand.Draw(marks, seconds)
+                }
+                CLEAR_SCREEN -> LiveCommand.ClearMarks
                 else -> null
             }
         } catch (_: IllegalArgumentException) {

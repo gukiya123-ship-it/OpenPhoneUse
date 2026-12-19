@@ -230,6 +230,31 @@ class AccessibilityDeviceController(
      * is for a step's picture, so the dock never appears inside what the model is looking at.
      */
     override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? {
+        val s = service()
+        // v0.0.80, Skydive's flicker-free route: on Android 14+ the app's own window is photographed, so our
+        // click-through ink and the dock are not in the picture and nothing has to be hidden for it.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            WindowCapture.captureJpeg(s, maxWidth, quality)?.let { return it }
+        }
+        // v0.0.80: the continuous MediaProjection mirror, when the background screen projection is attached. The
+        // newest mirrored frame is already in memory, so a live picture costs an encode instead of a full screenshot.
+        if (VirtualDisplaySupport.isActive()) {
+            val jpeg = VirtualDisplaySupport.latestJpeg(
+                maxEdge = maxOf(maxWidth, 160),
+                quality = quality,
+                context = s,
+            )
+            if (jpeg != null) {
+                val o = overlay
+                // The projection photographs the whole display: the ink layer is hidden only when something is drawn
+                // (an idle layer has no window and nothing blinks).
+                return s.withoutGuideMarks {
+                    com.phoneuse.overlay.OverlayInk.hiddenForCapture {
+                        if (o != null) o.hiddenForCapture { jpeg } else jpeg
+                    }
+                }
+            }
+        }
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
         val width = maxWidth.coerceIn(160, 1080)
         val scaled = if (bitmap.width > width) {
@@ -244,6 +269,16 @@ class AccessibilityDeviceController(
         bitmap.recycle()
         return out.toByteArray()
     }
+
+    override fun windowCaptureReady(): Boolean = runCatching {
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE && service().isConnectionLive()
+    }.getOrDefault(false)
+
+    override fun lastScreenEventAt(): Long = runCatching { service().idleWaiter.lastEventAt }.getOrDefault(0L)
+
+    override fun activePackageName(): String? = runCatching {
+        service().rootInActiveWindow?.packageName?.toString()
+    }.getOrNull()
 
     override fun displaySize(): Pair<Int, Int>? = runCatching {
         val r = displayBounds(service())
@@ -328,7 +363,11 @@ class AccessibilityDeviceController(
         val o = overlay
         // The guide marks are this same app's own drawing over the screen (v0.0.75): a box or a label from the step
         // before must not come back inside the picture the model reads, or it looks like part of the app.
-        return s.withoutGuideMarks { if (o != null) o.hiddenForCapture(run) else run() }
+        return s.withoutGuideMarks {
+            com.phoneuse.overlay.OverlayInk.hiddenForCapture {
+                if (o != null) o.hiddenForCapture(run) else run()
+            }
+        }
     }
 
     /** The GPU readback and copy run off the main thread, so the overlay and event delivery do not stall. */
@@ -476,11 +515,20 @@ class AccessibilityDeviceController(
      * Guide marks on the screen without a touch (v0.0.73). The window belongs to the accessibility service, not to a
      * run, so it can be used from a call or a chat answer too; the marks take themselves down.
      */
-    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean =
-        service().showGuide(items, replace)
+    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean {
+        // v0.0.80: the accessibility layer first (no extra grant); while the service is off or its window is refused,
+        // the SYSTEM_ALERT_WINDOW layer of OverlayInk draws the same marks, still taking no touch.
+        val s = PhoneUseAccessibilityService.instance
+        if (s != null) {
+            val ok = runCatching { withContext(Dispatchers.Main.immediate) { s.showGuide(items, replace) } }.getOrDefault(false)
+            if (ok) return true
+        }
+        return com.phoneuse.overlay.OverlayInk.show(items, replace)
+    }
 
     override fun clearGuide() {
         runCatching { PhoneUseAccessibilityService.instance?.clearGuide() }
+        com.phoneuse.overlay.OverlayInk.clear()
     }
 
     override fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int?) = edges(service()).rotate(x, y, degrees, spreadPx)
@@ -896,6 +944,13 @@ class AccessibilityDeviceController(
     override suspend fun openUri(uri: String): Boolean {
         val s = service()
         if (OpenUriPolicy.refusal(uri, s.packageName) != null) return false
+        // v0.0.80: a local file (file:///…/zafiro-release.apk) goes through the app's FileProvider — the installer
+        // for an APK, a content URI with a one-file read grant for anything else. Never as a file:// URI.
+        OpenUriPolicy.filePathOf(uri)?.let { path ->
+            return withContext(Dispatchers.IO) {
+                runCatching { FileOpen.open(s, java.io.File(path)) }.getOrDefault(false)
+            }
+        }
         val intent = try {
             when {
                 uri.startsWith("intent:") -> Intent.parseUri(uri, Intent.URI_INTENT_SCHEME).apply {
@@ -924,6 +979,11 @@ class AccessibilityDeviceController(
         } catch (_: SecurityException) {
             false
         } catch (_: IllegalArgumentException) {
+            false
+        } catch (e: RuntimeException) {
+            // v0.0.80: FileUriExposedException and any other launch-time runtime failure is a step that could not
+            // open, never an exception that stops the accessibility service mid-task. Only the class name is logged.
+            android.util.Log.w("PhoneUse", "open refused (${e.javaClass.simpleName})")
             false
         }
 

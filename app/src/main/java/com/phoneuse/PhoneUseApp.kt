@@ -25,6 +25,9 @@ class PhoneUseApp : Application() {
             osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
         }
         AppGraph.init(this)
+        // The SYSTEM_ALERT_WINDOW fallback of the click-through guide layer (v0.0.80): works even while the
+        // accessibility service is off or reconnecting.
+        com.phoneuse.overlay.OverlayInk.init(this)
         // The one-tap routes: the store under the app's own files, read by the buttons and written by a run's finish.
         com.phoneuse.macro.MacroStore.install(filesDir)
         // The model server's TLS + HTTP/2 connection is opened at launch, not while the user waits for a first word.

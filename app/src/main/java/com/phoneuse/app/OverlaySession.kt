@@ -217,7 +217,20 @@ internal object LiveDeviceController : DeviceController {
     override fun interruptions(): Int = VoiceBridge.sessions
     override suspend fun snapshot(): ScreenSnapshot = ready().snapshot()
     override suspend fun screenshot(): ByteArray? = ready().screenshot()
-    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? = ready().liveFrame(maxWidth, quality)
+    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? {
+        // v0.0.80: with the accessibility service off, the continuous MediaProjection mirror still gives a live
+        // picture (when the background screen projection was allowed).
+        val s = PhoneUseAccessibilityService.instance
+        if (s == null || !s.isConnectionLive()) {
+            val ctx = com.phoneuse.app.AppGraph.appContext
+            return com.phoneuse.service.VirtualDisplaySupport.latestJpeg(maxWidth.coerceAtLeast(160), quality, context = ctx)
+        }
+        return ready().liveFrame(maxWidth, quality)
+    }
+
+    override fun windowCaptureReady(): Boolean = PhoneUseAccessibilityService.instance?.controller?.windowCaptureReady() == true
+    override fun lastScreenEventAt(): Long = PhoneUseAccessibilityService.instance?.controller?.lastScreenEventAt() ?: 0L
+    override fun activePackageName(): String? = PhoneUseAccessibilityService.instance?.controller?.activePackageName()
     override fun displaySize(): Pair<Int, Int>? = PhoneUseAccessibilityService.instance?.controller?.displaySize()
     override suspend fun canCaptureScreen(): Boolean = ready().canCaptureScreen()
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? = ready().markedScreenshot(marks)
@@ -232,11 +245,19 @@ internal object LiveDeviceController : DeviceController {
         readyToAct().pinch(x, y, zoomIn, durationMs)
 
     /** Guide marks need no permission to act: they take no touch, so they are drawn even mid-sentence. */
-    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean =
-        device().guide(items, replace)
+    override suspend fun guide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean): Boolean {
+        val s = PhoneUseAccessibilityService.instance
+        if (s != null && s.isConnectionLive()) {
+            val ok = runCatching { s.controller.guide(items, replace) }.getOrDefault(false)
+            if (ok) return true
+        }
+        // No accessibility service to draw in: the SYSTEM_ALERT_WINDOW layer points at the screen instead (v0.0.80).
+        return com.phoneuse.overlay.OverlayInk.show(items, replace)
+    }
 
     override fun clearGuide() {
         PhoneUseAccessibilityService.instance?.clearGuide()
+        com.phoneuse.overlay.OverlayInk.clear()
     }
     override fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int?) = device().planRotate(x, y, degrees, spreadPx)
     override fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int) = device().planTwoFingerSwipe(x1, y1, x2, y2)

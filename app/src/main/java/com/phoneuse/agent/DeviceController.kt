@@ -97,6 +97,19 @@ interface DeviceController {
 
     /** Takes the guide marks down. */
     fun clearGuide() = Unit
+
+    /**
+     * Whether the flicker-free live capture is available right now (v0.0.80): Android 14+ with the accessibility
+     * service connected can photograph the app's own window, so the click-through ink and dock stay out of the
+     * picture without being hidden. When true the live call does not slow down while a task runs.
+     */
+    fun windowCaptureReady(): Boolean = false
+
+    /** When the screen last changed (accessibility event time, uptime ms), for the live call's frame timer. 0 = unknown. */
+    fun lastScreenEventAt(): Long = 0L
+
+    /** The package of the app in front, read cheaply from the window list; null when unknown. */
+    fun activePackageName(): String? = null
     /** Fit both contacts on the live display before their actual starting points are checked. */
     fun planRotate(x: Int, y: Int, degrees: Int, spreadPx: Int? = null): TwoFingerGesture? = null
     fun planTwoFingerSwipe(x1: Int, y1: Int, x2: Int, y2: Int): TwoFingerGesture? = null

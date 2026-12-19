@@ -109,16 +109,36 @@ class ShizukuShellTest {
         assertTrue(settings.contains("ShizukuRow()"))
         assertTrue(settings.contains("ShizukuRow(first = true)"))
         assertTrue(settings.contains("\"시주쿠(Shizuku) 셸\""))
-        assertTrue(settings.contains("ShizukuLink.requestPermission()"))
+        assertTrue(settings.contains("ShizukuLink.requestOrOpen(context)"))
         assertTrue(settings.contains("ShizukuLink.state(context)"))
         assertTrue(settings.contains("Section(tr(\"Shell access\", \"셸 권한\"))"))
     }
 
+    @Test fun thePermissionFlowHasAStepForEveryState() {
+        assertEquals(ShizukuStep.INSTALL, shizukuStep(ShizukuState.NOT_INSTALLED))
+        assertEquals(ShizukuStep.OPEN_APP, shizukuStep(ShizukuState.NOT_RUNNING))
+        assertEquals(ShizukuStep.REQUEST_PERMISSION, shizukuStep(ShizukuState.PERMISSION_DENIED))
+        assertEquals(ShizukuStep.READY, shizukuStep(ShizukuState.READY))
+        val link = file("src/main/java/com/phoneuse/virtual/ShizukuLink.kt")
+        assertTrue(link.contains("fun canAskAgain()"))
+        assertTrue(link.contains("fun requestOrOpen(context: Context): ShizukuStep"))
+        assertTrue(link.contains("Shizuku.shouldShowRequestPermissionRationale()"))
+        assertTrue(link.contains("askedPermission = true"))
+        val settings = file("src/main/java/com/phoneuse/ui/settings/SettingsScreen.kt")
+        assertTrue(settings.contains("ShizukuLink.requestOrOpen(context)"))
+        assertTrue(settings.contains("시주쿠 앱에서 데이지 권한을 허용해 주세요"))
+        // ensureShellUser re-reads Shizuku instead of trusting a stale cache.
+        val access = file("src/main/java/com/phoneuse/virtual/ShellAccess.kt")
+        val ensure = access.substringAfter("suspend fun ensureShellUser()").substringBefore("suspend fun keepConnected()")
+        assertTrue(ensure.trimStart().startsWith("= withContext(Dispatchers.IO) {\n        // Read Shizuku afresh") || ensure.contains("ShizukuLink.invalidate()"))
+    }
+
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 79"))
-        assertTrue(build.contains("versionName = \"0.0.79\""))
+        assertTrue(build.contains("versionCode = 80"))
+        assertTrue(build.contains("versionName = \"0.0.80\""))
         val changelog = file("CHANGELOG.md")
+        assertTrue(changelog.contains("## [0.0.80] - 2026-12-19"))
         assertTrue(changelog.contains("## [0.0.79] - 2026-12-18"))
         assertTrue(changelog.contains("Shizuku"))
     }

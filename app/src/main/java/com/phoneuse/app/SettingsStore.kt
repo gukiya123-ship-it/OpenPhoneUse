@@ -295,6 +295,18 @@ class SettingsStore internal constructor(
         com.phoneuse.voice.LiveKeys.parse(openStored(prefs, KEY_LIVE) ?: "")
     }
 
+    /**
+     * Settings › 화면과 음성 › 실시간 통화 엔진 (v0.0.80): which real-time protocol a call tries first — Gemini Live,
+     * OpenAI Realtime, or automatic (a saved Gemini key first, then OpenAI).
+     */
+    val liveBackend: Flow<com.phoneuse.voice.LiveBackend> = store.data.map { prefs ->
+        com.phoneuse.voice.LiveBackend.parse(prefs[LIVE_BACKEND])
+    }
+
+    suspend fun setLiveBackend(v: com.phoneuse.voice.LiveBackend) {
+        store.edit { it[LIVE_BACKEND] = v.name }
+    }
+
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
     /**
      * Settings "데이지에게 할 말": the owner's own standing rules for how Daisy behaves, in his words, put into every
@@ -1038,6 +1050,8 @@ class SettingsStore internal constructor(
         private val PLAN_WELCOME = booleanPreferencesKey("plan_welcome_shown")
         private val PLAN_PAUSED_UNTIL = longPreferencesKey("plan_paused_until")
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
+        /** v0.0.80: the real-time call engine (AUTO / GEMINI / OPENAI). */
+        private val LIVE_BACKEND = stringPreferencesKey("live_backend")
         private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
 
         /** Set once the move of a starting model has been made (see migrateStartingModel, migrateBackToStartingModel). */

@@ -88,7 +88,7 @@ class GeminiLiveCall(
      * said, so the conversation in the chat keeps the call (v0.0.76).
      */
     private val onTurn: ((heard: String, spoken: String) -> Unit)? = null,
-) {
+) : LiveVoiceCall {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val closed = AtomicBoolean(false)
@@ -106,7 +106,7 @@ class GeminiLiveCall(
     // at what the user is looking at and can press what it sees. ----
 
     /** The loop that sends those pictures; one per call, started when the socket says setup complete. */
-    private var screenJob: Job? = null
+    private var screenPump: LiveScreenPump? = null
 
     /** The size of the picture the model is looking at, so a point given in its pixels can be read as one. */
     @Volatile
@@ -183,7 +183,7 @@ class GeminiLiveCall(
     }
 
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
-    fun start() {
+    override fun start() {
         audioOut = LiveAudioOut(
             onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
         ).also { it.start() }
@@ -241,7 +241,7 @@ class GeminiLiveCall(
         }
     }
 
-    fun setMuted(value: Boolean) {
+    override fun setMuted(value: Boolean) {
         muted = value
     }
 
@@ -250,7 +250,7 @@ class GeminiLiveCall(
      * user turn, so it says the result in its own voice (v0.0.58). A socket that is not up drops it: the call is on
      * the app's own voice then, and that voice reads the reply itself.
      */
-    fun tell(text: String) {
+    override fun tell(text: String) {
         val said = text.trim()
         if (said.isEmpty() || closed.get() || !ready) return
         val frame = GeminiLiveProtocol.clientContent(said)
@@ -258,13 +258,13 @@ class GeminiLiveCall(
     }
 
     /** Cuts the reply being spoken; the next turn is heard from the first word. */
-    fun stopSpeaking() {
+    override fun stopSpeaking() {
         speaking = false
         loud = 0
         audioOut?.clear()
     }
 
-    fun close() {
+    override fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
         audioManager?.let { am ->
@@ -273,7 +273,8 @@ class GeminiLiveCall(
         }
         audioManager = null
         hasFocus = false
-        screenJob?.cancel()
+        screenPump?.cancel()
+        screenPump = null
         micJob?.cancel()
         runCatching { mic?.stop() }
         runCatching { mic?.release() }
@@ -373,7 +374,7 @@ class GeminiLiveCall(
      * socket before the first sentence, so "그거 어떻게 됐어" on a call knows what "그거" is. A turn with text but no
      * model turn is sent as a user turn; the model's own answers are sent as its turns.
      */
-    fun seed(turns: List<Pair<Boolean, String>>) {
+    override fun seed(turns: List<Pair<Boolean, String>>) {
         if (turns.isEmpty() || closed.get()) return
         val kept = turns.takeLast(RECENT_KEEP)
         synchronized(recentTurns) {
@@ -522,47 +523,42 @@ class GeminiLiveCall(
      * phone for. v0.0.69 sends a password, PIN or card screen too — the call may work on it like on any other.
      */
     private fun startScreen() {
-        if (screenJob != null || screenOff) return
-        screenJob = scope.launch {
-            val sends = runCatching { AppGraph.settings.screenshotMode.first() }.getOrNull()?.sendsScreenshots ?: true
-            if (!sends) return@launch
-            var lastAt = 0L
-            var lastHash: Int? = null
-            while (isActive && !closed.get()) {
-                delay(SCREEN_TICK_MS)
-                if (!ready || screenOff || closed.get()) continue
-                val now = android.os.SystemClock.elapsedRealtime()
-                // The screen's text is the cheap way to know it differs from the one already sent; a picture that
-                // changed without its words (a video, a spinner) still goes on the refresh timer.
-                val hash = runCatching { LiveDeviceController.screenHash() }.getOrNull()
-                val changed = hash != null && hash != lastHash
-                val soon = frameSoon
-                // A running task's dock would blink under a picture every second; the live view slows down for it.
-                val gap = if (AppGraph.runner.running.value) LiveFrame.BUSY_GAP_MS else LiveFrame.MIN_GAP_MS
-                if (!soon && !LiveFrame.due(now, lastAt, changed, gap)) continue
-                if (soon) frameSoon = false
-                // v0.0.77: the element tree read and the screen capture run at the same time — two binder/GPU round
-                // trips in parallel instead of one after the other on every frame.
-                val (snap, jpeg) = coroutineScope {
-                    val tree = async { runCatching { LiveDeviceController.snapshot() }.getOrNull() }
-                    val shot = async {
-                        runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }.getOrNull()
-                    }
-                    tree.await() to shot.await()
+        if (screenPump != null || screenOff) return
+        val pump = LiveScreenPump(
+            scope = scope,
+            active = { ready && !screenOff && !closed.get() },
+            busy = { AppGraph.runner.running.value },
+            flickerFree = { runCatching { LiveDeviceController.windowCaptureReady() }.getOrDefault(false) },
+            consumeSoon = {
+                val s = frameSoon
+                frameSoon = false
+                s
+            },
+            maySend = {
+                // The package in front is read from the active window (cheap); a null falls back to a snapshot.
+                val pkg = runCatching { LiveDeviceController.activePackageName() }.getOrNull()
+                val own = if (pkg != null) {
+                    pkg == context.packageName
+                } else {
+                    runCatching { LiveDeviceController.snapshot() }.getOrNull()?.ownAppInFront ?: false
                 }
-                if (snap == null || jpeg == null) continue
-                if (!LiveScreenGuard.sends(snap.ownAppInFront)) continue
-                LiveDeviceController.displaySize()?.let { size ->
-                    val w = minOf(size.first, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
-                    frameWidth = w
-                    frameHeight = (size.second.toLong() * w / size.first).toInt().coerceAtLeast(1)
-                }
+                // v0.0.69 sends a password, PIN or card screen too; v0.0.68 never sends our own app (it shows the keys).
+                LiveScreenGuard.sends(own)
+            },
+            onSize = { w0, h0 ->
+                val w = minOf(w0, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
+                frameWidth = w
+                frameHeight = (h0.toLong() * w / w0.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+            },
+            capture = { runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }.getOrNull() },
+            send = { jpeg ->
                 val frame = GeminiLiveProtocol.imageFrame(jpeg, legacy = legacyFrames)
                 runCatching { socket?.send(frame.toString()) }
-                lastAt = now
-                lastHash = hash ?: lastHash
-            }
-        }
+                frameSoon = false
+            },
+        )
+        screenPump = pump
+        pump.start()
     }
 
     /** What one function call of the model's turn came to, as the one line it hears back. */
@@ -609,6 +605,37 @@ class GeminiLiveCall(
                 tr("Stopped the task.", "작업을 멈췄어요.")
             }
             is LiveCommand.Point -> pointAt(command)
+            is LiveCommand.Draw -> drawMarks(command)
+            LiveCommand.ClearMarks -> {
+                LiveDeviceController.clearGuide()
+                tr("Cleared the marks on the screen.", "화면 표시를 지웠어요.")
+            }
+        }
+    }
+
+    /**
+     * Click-through ink the live model asked for (v0.0.80): the same marks guide_screen draws, placed from the 0-1000
+     * coordinates of the screen it sees. The layer takes no touch, so the user's finger — and the model's own taps —
+     * still reach the app underneath.
+     */
+    private suspend fun drawMarks(command: LiveCommand.Draw): String {
+        val size = LiveDeviceController.displaySize()
+            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
+        val items = try {
+            com.phoneuse.agent.GuidePlan.live(
+                size.first,
+                size.second,
+                buildJsonObject { put("marks", command.marks) },
+                command.seconds,
+            )
+        } catch (e: IllegalArgumentException) {
+            return tr("I did not catch that drawing (${e.message}).", "그리기를 못 알아들었어요 (${e.message}).")
+        }
+        return if (act { LiveDeviceController.guide(items, replace = true) }) {
+            val what = com.phoneuse.agent.GuidePlan.describe(items)
+            tr("Drew $what on the screen.", "화면에 $what 표시했어요.")
+        } else {
+            tr("I could not draw on the screen.", "화면에 그리지 못했어요.")
         }
     }
 
@@ -1047,6 +1074,31 @@ class GeminiLiveCall(
                                             add(
                                                 liveTool(
                                                     behavior = behavior,
+                                                    name = LiveTools.DRAW_SCREEN,
+                                                    description = "Draw click-through ink on the user's screen while you talk, pressing " +
+                                                        "nothing: a box, a highlighted circle, an arrow, a pointer, a floating text " +
+                                                        "bubble, a freehand line or a tap ripple. x/y and to_x/to_y are on the 0-1000 " +
+                                                        "scale of the screen you see. Give one or more marks; they fade after " +
+                                                        "seconds (default 8). The user's own finger still reaches the app underneath.",
+                                                    properties = mapOf(
+                                                        "marks" to liveMarksArray(),
+                                                        "seconds" to integer("How long the marks stay, 1-60 (default 8)."),
+                                                    ),
+                                                    required = listOf("marks"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.CLEAR_SCREEN,
+                                                    description = "Take every ink mark off the user's screen right now.",
+                                                    properties = emptyMap(),
+                                                    required = emptyList(),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
                                                     name = LiveTools.STEER_TASK,
                                                     description = "Change what the phone task that is already running should do, in the " +
                                                         "middle of it: \"no, the other one\", \"stop scrolling, tap the first one\". The task " +
@@ -1095,6 +1147,45 @@ class GeminiLiveCall(
          * One declaration of the fast tools (v0.0.68): the name, what it is for, and its arguments. All of them are
          * answered on the same socket as `run_phone_task`, so the model has one place to look.
          */
+        /** The marks array of draw_screen: the same shapes as guide_screen, on the live 0-1000 screen scale. */
+        private fun liveMarksArray(): JsonObject = buildJsonObject {
+            put("type", "ARRAY")
+            put("description", "1 to ${com.phoneuse.agent.GuidePlan.MAX_MARKS} marks.")
+            put(
+                "items",
+                buildJsonObject {
+                    put("type", "OBJECT")
+                    put(
+                        "properties",
+                        buildJsonObject {
+                            put("kind", string("box (default), circle, arrow, point, underline, text, line or ripple."))
+                            put("x", integer("Left to right, 0-1000."))
+                            put("y", integer("Top to bottom, 0-1000."))
+                            put("to_x", integer("End x (box/circle edge, arrow tip), 0-1000."))
+                            put("to_y", integer("End y (box/circle edge, arrow tip), 0-1000."))
+                            put("radius", integer("Radius for a circle given with x and y, 0-1000."))
+                            put("text", string("Words for a text mark."))
+                            put("label", string("Short words shown with the mark."))
+                            put(
+                                "points",
+                                buildJsonObject {
+                                    put("type", "ARRAY")
+                                    put("description", "For a line: [x, y] pairs on the 0-1000 scale.")
+                                    put(
+                                        "items",
+                                        buildJsonObject {
+                                            put("type", "ARRAY")
+                                            put("items", buildJsonObject { put("type", "INTEGER") })
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
         private fun liveTool(
             behavior: Boolean,
             name: String,

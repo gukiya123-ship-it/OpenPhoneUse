@@ -223,10 +223,12 @@ internal object ScreenToolSpecs {
         ToolSpec(
             "open_uri",
             "Open a URI: a web or app link (https:, tel:, geo:, ...), an intent: deep link " +
-                "(intent://...#Intent;...;end), or a bare Settings action such as android.settings.DISPLAY_SETTINGS.",
+                "(intent://...#Intent;...;end), a bare Settings action such as android.settings.DISPLAY_SETTINGS, or a " +
+                "local file as file:///storage/... or an absolute path (an APK opens the system installer, other files " +
+                "open in a viewer through the app's FileProvider; never hand another app a raw file:// URI).",
             schema(
                 required = listOf("uri"),
-                props = mapOf("uri" to prop("string", "URI, intent: URI, or android.settings.* action name.")),
+                props = mapOf("uri" to prop("string", "URI, intent: URI, file:// URI or absolute path, or android.settings.* action name.")),
             ),
 
         ),

@@ -184,6 +184,40 @@ class LiveScreenTest {
         assertEquals("image/jpeg", legacy["mediaChunks"]!!.jsonArray[0].jsonObject["mimeType"]!!.jsonPrimitive.content)
     }
 
+    // ---- v0.0.80: live ink and the faster frame loop ----
+
+    @Test fun theLiveModelCanDrawAndClearInk() {
+        val draw = LiveTools.command(
+            LiveTools.DRAW_SCREEN,
+            args("""{"marks":[{"kind":"circle","x":500,"y":500,"radius":80,"label":"여기"}],"seconds":10}"""),
+        ) as LiveCommand.Draw
+        assertEquals(10, draw.seconds)
+        assertEquals(1, draw.marks.size)
+        assertEquals(8, (LiveTools.command(LiveTools.DRAW_SCREEN, args("""{"marks":[{"kind":"box","x":1,"y":1}]}""")) as LiveCommand.Draw).seconds)
+        assertEquals(60, (LiveTools.command(LiveTools.DRAW_SCREEN, args("""{"marks":[{"x":1,"y":1}],"seconds":999}""")) as LiveCommand.Draw).seconds)
+        assertEquals(LiveCommand.ClearMarks, LiveTools.command(LiveTools.CLEAR_SCREEN, args("{}")))
+        // No marks is not a drawing; an unknown name is not an action.
+        assertNull(LiveTools.command(LiveTools.DRAW_SCREEN, args("{}")))
+        assertNull(LiveTools.command(LiveTools.DRAW_SCREEN, args("""{"marks":[]}""")))
+        assertTrue(LiveTools.DRAW_SCREEN in LiveTools.DIRECT)
+        assertTrue(LiveTools.CLEAR_SCREEN in LiveTools.DIRECT)
+    }
+
+    @Test fun theScreenLoopLooksMoreOftenForAChange() {
+        assertEquals(120L, LiveFrame.TICK_MS)
+        // The per-frame gap is still one second: 1 fps is the live picture.
+        assertEquals(1_000L, LiveFrame.MIN_GAP_MS)
+        assertTrue(LiveFrame.TICK_MS < 250L)
+    }
+
+    @Test fun theSetupDeclaresTheDrawAndClearTools() {
+        val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live").toString()
+        assertTrue(setup.contains("\"draw_screen\""))
+        assertTrue(setup.contains("\"clear_screen\""))
+        assertTrue(setup.contains("\"radius\""))
+        assertTrue(setup.contains("\"points\""))
+    }
+
     private fun args(json: String) = Json.parseToJsonElement(json).jsonObject
 
     private fun field(text: String?, focused: Boolean) = node(text = text, editable = true, focused = focused)

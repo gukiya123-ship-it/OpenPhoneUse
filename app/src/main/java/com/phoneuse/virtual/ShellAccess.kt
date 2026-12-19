@@ -66,6 +66,8 @@ object ShellAccess {
      * ADB connection (connecting when it was paired before). Returns false when neither is available.
      */
     suspend fun ensureShellUser(): Boolean = withContext(Dispatchers.IO) {
+        // Read Shizuku afresh: it may have been started or allowed since the last check.
+        ShizukuLink.invalidate()
         if (ShizukuLink.isReady()) return@withContext true
         if (AdbLink.isConnected()) return@withContext true
         if (!AdbLink.isPaired()) return@withContext false
