@@ -38,9 +38,13 @@ internal object LiveFrame {
      */
     const val BUSY_GAP_MS = 3_000L
 
-    /** The frame's width, and the compression: about 20-40 KB for a phone screen, small enough to upload once a second. */
-    const val MAX_WIDTH = 540
-    const val QUALITY = 55
+    /**
+     * The frame's resolution and compression (v0.0.81, Skydive's default): 1280 px on the long side, JPEG quality 70.
+     * The picture is scaled so its longest side is at most [MAX_EDGE] — a 1080×2400 phone sends 576×1280, about
+     * 100-200 KB, which still uploads once a second on mobile data while keeping small labels readable.
+     */
+    const val MAX_EDGE = 1280
+    const val QUALITY = 70
 
     /**
      * Whether a frame is sent now. [lastAt] is when the last one went up (0 for none), [changed] whether the screen
@@ -136,6 +140,9 @@ internal sealed interface LiveCommand {
     /** A tap at (x, y) on the 0..1000 scale. */
     data class Tap(val x: Int, val y: Int) : LiveCommand
 
+    /** A long press at (x, y) on the 0..1000 scale (v0.0.81). */
+    data class LongPress(val x: Int, val y: Int) : LiveCommand
+
     /** A swipe from (x1, y1) to (x2, y2) on the same scale. */
     data class Swipe(val x1: Int, val y1: Int, val x2: Int, val y2: Int, val durationMs: Int) : LiveCommand
 
@@ -147,6 +154,18 @@ internal sealed interface LiveCommand {
 
     /** The system back gesture. */
     data object Back : LiveCommand
+
+    /** A system key other than back: home, recents, notifications, quick_settings (v0.0.81). */
+    data class PressKey(val key: String) : LiveCommand
+
+    /** Open an installed app by its name or package (v0.0.81). */
+    data class OpenApp(val query: String) : LiveCommand
+
+    /** Open a link or deep link (v0.0.81). */
+    data class OpenUrl(val url: String) : LiveCommand
+
+    /** Find a visible control by its words and tap (or long-press) its centre (v0.0.81). */
+    data class TapText(val text: String, val long: Boolean) : LiveCommand
 
     /** An arrow at (x, y) on the 0..1000 scale, with an optional label: pointing, not pressing (v0.0.73). */
     data class Point(val x: Int, val y: Int, val label: String?) : LiveCommand
@@ -186,7 +205,22 @@ internal object LiveTools {
     /** Clearing every ink mark on the screen now (v0.0.80). */
     const val CLEAR_SCREEN = "clear_screen"
 
-    val DIRECT = setOf(TAP_SCREEN, SWIPE_SCREEN, TYPE_TEXT, PRESS_BACK, STEER_TASK, STOP_TASK, POINT_SCREEN, DRAW_SCREEN, CLEAR_SCREEN)
+    // ---- v0.0.81: the rest of the phone's hands, so a multi-step job stays in the live session ----
+
+    const val LONG_PRESS_SCREEN = "long_press_screen"
+    const val TAP_TEXT = "tap_text"
+    const val SCROLL_SCREEN = "scroll_screen"
+    const val PRESS_KEY = "press_key"
+    const val OPEN_APP = "open_app"
+    const val OPEN_URL = "open_url"
+
+    val DIRECT = setOf(
+        TAP_SCREEN, LONG_PRESS_SCREEN, TAP_TEXT, SWIPE_SCREEN, SCROLL_SCREEN, TYPE_TEXT, PRESS_BACK, PRESS_KEY,
+        OPEN_APP, OPEN_URL, STEER_TASK, STOP_TASK, POINT_SCREEN, DRAW_SCREEN, CLEAR_SCREEN,
+    )
+
+    /** The system keys `press_key` accepts besides back. */
+    val KEYS = setOf("back", "home", "recents", "notifications", "quick_settings")
 
     /** Swipe lengths, in milliseconds: a flick that still moves a list rather than being read as a tap. */
     const val DEFAULT_SWIPE_MS = 260
@@ -222,11 +256,38 @@ internal object LiveTools {
                         else -> null
                     }
                 }
+                LONG_PRESS_SCREEN -> {
+                    val x = args.int("x")
+                    val y = args.int("y")
+                    if (x == null || y == null) null
+                    else LiveCommand.LongPress(LivePoint.of(x, frameWidth), LivePoint.of(y, frameHeight))
+                }
+                TAP_TEXT -> {
+                    val text = (args.str("text") ?: args.str("label"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    LiveCommand.TapText(text.take(160), args.bool("long") == true)
+                }
                 TYPE_TEXT -> {
                     val text = args.str("text")?.takeIf { it.isNotEmpty() } ?: return null
                     LiveCommand.Type(text.take(MAX_TEXT), args.bool("enter") == true)
                 }
                 PRESS_BACK -> LiveCommand.Back
+                SCROLL_SCREEN -> {
+                    val direction = args.str("direction")?.lowercase()?.takeIf { it in DIRECTIONS } ?: return null
+                    LiveCommand.Scroll(direction)
+                }
+                PRESS_KEY -> {
+                    val key = args.str("key")?.trim()?.lowercase()?.takeIf { it in KEYS } ?: return null
+                    if (key == "back") LiveCommand.Back else LiveCommand.PressKey(key)
+                }
+                OPEN_APP -> {
+                    val query = (args.str("name") ?: args.str("app") ?: args.str("package"))?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return null
+                    LiveCommand.OpenApp(query.take(80))
+                }
+                OPEN_URL -> {
+                    val url = (args.str("url") ?: args.str("uri"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    LiveCommand.OpenUrl(url.take(2_000))
+                }
                 STEER_TASK -> args.str("instruction")?.trim()?.takeIf { it.isNotEmpty() }
                     ?.let { LiveCommand.Steer(it) }
                 STOP_TASK -> LiveCommand.StopTask

@@ -35,7 +35,7 @@ interface DeviceController {
      * null on a screen Android will not let us photograph (FLAG_SECURE), which is also how a withheld screen is
      * kept out of a call.
      */
-    suspend fun liveFrame(maxWidth: Int = 540, quality: Int = 55): ByteArray? = screenshot()
+    suspend fun liveFrame(maxWidth: Int = 1280, quality: Int = 70): ByteArray? = screenshot()
 
     /** The display size in pixels, read without walking the element tree; null when unknown. */
     fun displaySize(): Pair<Int, Int>? = null

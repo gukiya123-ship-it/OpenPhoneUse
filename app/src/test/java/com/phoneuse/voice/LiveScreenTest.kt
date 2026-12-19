@@ -43,10 +43,11 @@ class LiveScreenTest {
         assertTrue(LiveFrame.due(now = 8_000, lastAt = 5_000, changed = true, minGap = LiveFrame.BUSY_GAP_MS))
     }
 
-    @Test fun theFrameIsLightEnoughForOnceASecond() {
-        assertEquals(540, LiveFrame.MAX_WIDTH)
-        assertEquals(55, LiveFrame.QUALITY)
-        assertTrue(LiveFrame.MAX_WIDTH <= 540)
+    @Test fun theFrameMatchesSkydivesDefault1280AtQuality70() {
+        // v0.0.81: the owner asked for Skydive's own default: 1280 px on the long side, JPEG quality 70.
+        assertEquals(1280, LiveFrame.MAX_EDGE)
+        assertEquals(70, LiveFrame.QUALITY)
+        assertTrue(LiveFrame.MAX_EDGE >= 1280)
     }
 
     // ---- What is never sent ----
@@ -167,7 +168,7 @@ class LiveScreenTest {
         assertNull(LiveTools.command(LiveTools.STEER_TASK, args("""{"instruction":"   "}""")))
         assertEquals(LiveCommand.StopTask, LiveTools.command(LiveTools.STOP_TASK, args("{}")))
         // A name this build does not have is not turned into an action.
-        assertNull(LiveTools.command("open_app", args("""{"name":"coupang"}""")))
+        assertNull(LiveTools.command("no_such_tool", args("""{"name":"coupang"}""")))
     }
 
     // ---- The picture frame ----
@@ -210,12 +211,44 @@ class LiveScreenTest {
         assertTrue(LiveFrame.TICK_MS < 250L)
     }
 
+    @Test fun theRestOfThePhonesHandsAreReadInThisSessionToo() {
+        // v0.0.81: long press, press by words, scroll, system keys, open app and open link — all direct commands.
+        assertEquals(LiveCommand.LongPress(500, 600), LiveTools.command(LiveTools.LONG_PRESS_SCREEN, args("""{"x":500,"y":600}""")))
+        assertNull(LiveTools.command(LiveTools.LONG_PRESS_SCREEN, args("""{"x":500}""")))
+        assertEquals(LiveCommand.TapText("로그인", false), LiveTools.command(LiveTools.TAP_TEXT, args("""{"text":"  로그인  "}""")))
+        assertEquals(LiveCommand.TapText("카카오톡", true), LiveTools.command(LiveTools.TAP_TEXT, args("""{"label":"카카오톡","long":true}""")))
+        assertNull(LiveTools.command(LiveTools.TAP_TEXT, args("""{"text":"   "}""")))
+        assertEquals(LiveCommand.Scroll("down"), LiveTools.command(LiveTools.SCROLL_SCREEN, args("""{"direction":"DOWN"}""")))
+        assertNull(LiveTools.command(LiveTools.SCROLL_SCREEN, args("""{"direction":"sideways"}""")))
+        for (key in listOf("home", "recents", "notifications", "quick_settings")) {
+            assertEquals(LiveCommand.PressKey(key), LiveTools.command(LiveTools.PRESS_KEY, args("""{"key":"$key"}""")))
+        }
+        // Back through press_key is the same back the older tool sends.
+        assertEquals(LiveCommand.Back, LiveTools.command(LiveTools.PRESS_KEY, args("""{"key":"back"}""")))
+        assertNull(LiveTools.command(LiveTools.PRESS_KEY, args("""{"key":"power"}""")))
+        assertEquals(LiveCommand.OpenApp("카카오톡"), LiveTools.command(LiveTools.OPEN_APP, args("""{"name":" 카카오톡 "}""")))
+        assertEquals(LiveCommand.OpenApp("com.kakao.talk"), LiveTools.command(LiveTools.OPEN_APP, args("""{"package":"com.kakao.talk"}""")))
+        assertNull(LiveTools.command(LiveTools.OPEN_APP, args("""{"name":"  "}""")))
+        assertEquals(LiveCommand.OpenUrl("https://map.naver.com"), LiveTools.command(LiveTools.OPEN_URL, args("""{"url":"https://map.naver.com"}""")))
+        assertNull(LiveTools.command(LiveTools.OPEN_URL, args("""{"url":"  "}""")))
+        for (name in listOf(
+            LiveTools.LONG_PRESS_SCREEN, LiveTools.TAP_TEXT, LiveTools.SCROLL_SCREEN, LiveTools.PRESS_KEY,
+            LiveTools.OPEN_APP, LiveTools.OPEN_URL,
+        )) {
+            assertTrue("$name is not direct", name in LiveTools.DIRECT)
+        }
+    }
+
     @Test fun theSetupDeclaresTheDrawAndClearTools() {
         val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live").toString()
         assertTrue(setup.contains("\"draw_screen\""))
         assertTrue(setup.contains("\"clear_screen\""))
         assertTrue(setup.contains("\"radius\""))
         assertTrue(setup.contains("\"points\""))
+        // v0.0.81: the single-session tools are declared in the same setup.
+        for (name in listOf("long_press_screen", "tap_text", "scroll_screen", "press_key", "open_app", "open_url")) {
+            assertTrue("missing $name", setup.contains("\"$name\""))
+        }
     }
 
     private fun args(json: String) = Json.parseToJsonElement(json).jsonObject

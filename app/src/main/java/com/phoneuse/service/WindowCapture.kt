@@ -71,12 +71,17 @@ object WindowCapturePolicy {
     /** The title of [com.phoneuse.overlay.OverlayInk]'s window (the same title [com.phoneuse.overlay.GuideOverlay] uses). */
     const val OWN_INK_TITLE = "PhoneUse guide"
 
-    /** The output frame size for a display of [width]×[height]: at most [maxWidth] wide, keeping the aspect ratio. */
-    fun scaledSize(width: Int, height: Int, maxWidth: Int): Pair<Int, Int> {
+    /**
+     * The output frame size for a display of [width]×[height]: at most [maxLongSide] on its longest side (v0.0.81,
+     * Skydive's 1280 px), keeping the aspect ratio. A 1080×2400 portrait phone becomes 576×1280.
+     */
+    fun scaledSize(width: Int, height: Int, maxLongSide: Int): Pair<Int, Int> {
         if (width <= 0 || height <= 0) return 1 to 1
-        val targetW = if (maxWidth in 1 until width) maxWidth else width
-        val targetH = (height.toLong() * targetW / width).toInt().coerceAtLeast(1)
-        return targetW to targetH
+        val long = maxOf(width, height)
+        if (maxLongSide <= 0 || long <= maxLongSide) return width to height
+        val outW = (width.toLong() * maxLongSide / long).toInt().coerceAtLeast(1)
+        val outH = (height.toLong() * maxLongSide / long).toInt().coerceAtLeast(1)
+        return outW to outH
     }
 
     /** A window's bounds on the scaled output frame: left, top, right, bottom. */
@@ -102,10 +107,10 @@ object WindowCapture {
 
     fun available(service: AccessibilityService): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
-    suspend fun captureJpeg(service: AccessibilityService, maxWidth: Int, quality: Int): ByteArray? {
+    suspend fun captureJpeg(service: AccessibilityService, maxLongSide: Int, quality: Int): ByteArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
         return try {
-            captureLocked(service, maxWidth, quality)
+            captureLocked(service, maxLongSide, quality)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -115,7 +120,7 @@ object WindowCapture {
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private suspend fun captureLocked(service: AccessibilityService, maxWidth: Int, quality: Int): ByteArray? {
+    private suspend fun captureLocked(service: AccessibilityService, maxLongSide: Int, quality: Int): ByteArray? {
         val raw = runCatching { service.windows }.getOrNull() ?: return null
         val own = service.packageName
         val listed = ArrayList<WindowCapturePolicy.Window>(raw.size)
@@ -137,7 +142,7 @@ object WindowCapture {
         val selected = WindowCapturePolicy.select(listed, own)
         if (selected.isEmpty()) return null
         val (fullW, fullH) = fullDisplay(service)
-        val (outW, outH) = WindowCapturePolicy.scaledSize(fullW, fullH, maxWidth)
+        val (outW, outH) = WindowCapturePolicy.scaledSize(fullW, fullH, maxLongSide)
         return withContext(Dispatchers.Default) {
             val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             try {

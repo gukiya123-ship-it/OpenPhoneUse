@@ -56,11 +56,13 @@ class WindowCaptureTest {
         )
     }
 
-    @Test fun theFrameIsScaledToOneWidthAndWindowsLandWhereTheyWere() {
-        assertEquals(540 to 1200, WindowCapturePolicy.scaledSize(1080, 2400, 540))
-        // A screen narrower than the cap is not enlarged.
-        assertEquals(400 to 800, WindowCapturePolicy.scaledSize(400, 800, 540))
-        assertEquals(1 to 1, WindowCapturePolicy.scaledSize(0, 0, 540))
+    @Test fun theFrameIsScaledToTheLongSideAndWindowsLandWhereTheyWere() {
+        // v0.0.81: the long side caps at 1280 px (Skydive's default) — a 1080x2400 phone becomes 576x1280.
+        assertEquals(576 to 1280, WindowCapturePolicy.scaledSize(1080, 2400, 1280))
+        assertEquals(540 to 1200, WindowCapturePolicy.scaledSize(1080, 2400, 1200))
+        // A screen shorter than the cap is not enlarged.
+        assertEquals(400 to 800, WindowCapturePolicy.scaledSize(400, 800, 1280))
+        assertEquals(1 to 1, WindowCapturePolicy.scaledSize(0, 0, 1280))
         // A keyboard at the bottom third of a 1080x2400 screen stays at the bottom third of the 540x1200 frame.
         val ime = WindowCapturePolicy.destRect(intArrayOf(0, 1700, 1080, 2400), 1080, 2400, 540, 1200)
         assertTrue(ime.contentEquals(intArrayOf(0, 850, 540, 1200)))

@@ -64,9 +64,14 @@ class OpenAiRealtimeTest {
         assertEquals("server_vad", session["turn_detection"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertTrue(session.containsKey("input_audio_transcription"))
         val names = session["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
-        for (name in listOf("run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "point_screen", "draw_screen", "clear_screen", "steer_task", "stop_task")) {
+        for (name in listOf(
+            "run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "long_press_screen", "tap_text",
+            "scroll_screen", "press_key", "open_app", "open_url", "point_screen", "draw_screen", "clear_screen",
+            "steer_task", "stop_task",
+        )) {
             assertTrue("missing tool $name", name in names)
         }
+        assertEquals(16, names.size)
         val draw = session["tools"]!!.jsonArray.first { it.jsonObject["name"]!!.jsonPrimitive.content == "draw_screen" }.jsonObject
         assertEquals("object", draw["parameters"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         // The legacy retry swaps output_modalities for modalities (an API that refuses the newer field).
@@ -95,6 +100,8 @@ class OpenAiRealtimeTest {
         assertEquals("function_call_output", item["type"]!!.jsonPrimitive.content)
         assertEquals("call_1", item["call_id"]!!.jsonPrimitive.content)
         assertEquals("response.create", OpenAiRealtimeProtocol.responseCreate()["type"]!!.jsonPrimitive.content)
+        // v0.0.81: the interrupt button cancels the reply on the server as well as locally.
+        assertEquals("response.cancel", OpenAiRealtimeProtocol.cancelResponse()["type"]!!.jsonPrimitive.content)
     }
 
     // ---- Events the call reads ----

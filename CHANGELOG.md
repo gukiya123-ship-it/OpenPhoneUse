@@ -2,6 +2,20 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.81] - 2026-12-19
+
+**스카이다이브와 같아지도록 한 번 더 — 드래그 알약 HUD, 통화 하나로 끝내는 폰 조작, 일반 작업의 실시간 화면 스트림, 말하면 알아서 듣는 온디바이스 음성.**
+
+- **드래그 가능한 알약형 플로팅 HUD (`PillHud`).** 통화 중이거나 일반 작업(치퍼·OpenLux·GPT Plus 등 어떤 모델이든)이 폰을 조작하는 동안 화면 위에 떠요. 왼쪽 상태 영역(파형/점 + 상태 줄 + 들은 말·답변·지금 하는 동작)을 끌어 화면 어디로든 옮기고, 위치는 다음에 그대로 기억해요. 버튼은 한 탭 거리: **마이크**(통화 중엔 음소거/해제, 작업 중엔 말로 시키기 시작), **답변 끊기**(통화 중 즉시 말 끊기), **작업 중단**(빨간 ✕), **통화 끄기**(빨간 수화기), 작업 중에는 **끼어들기**(주문 시트로 바꿔 말하기). 접근성 오버레이가 없으면 "다른 앱 위에 표시" 레이어로, 둘 다 없으면 뜨지 않고, 모든 스크린샷·미러 캡처에서 숨김 처리돼요.
+- **통화 하나로 끝내는 폰 조작 (단일 라이브 세션).** 라이브 모델이 이제 `run_phone_task`(채팅 에이전트 루프)에 넘기지 않고 자기 세션 안에서 직접, 한 도구씩 연달아 폰을 움직여요. 새 라이브 도구: **`long_press_screen`**(길게 누르기), **`tap_text`**(보이는 글자/버튼 이름으로 찾아 누르기·길게 누르기), **`scroll_screen`**(방향 스크롤), **`press_key`**(home·recents·notifications·quick_settings·back), **`open_app`**(앱 이름/패키지로 열기), **`open_url`**(링크·딥링크 열기). 기존 `tap_screen`·`swipe_screen`·`type_text`·`press_back`·`point_screen`·`draw_screen`·`clear_screen`·`steer_task`·`stop_task`와 합쳐 라이브 도구 16종이 Gemini Live와 OpenAI Realtime 양쪽에 똑같이 선언되고 같은 실행기(`LiveDirect`)를 써요. 안내문도 "화면에서 할 수 있는 여러 단계 일은 직접 도구를 연달아 불러 끝까지 하고, `run_phone_task`는 화면 도구로 안 되는 것(채팅 지식·캘린더·메일·일정·기억·PC·더 깊은 설정)에만"으로 바뀌었어요. (기존 텍스트 채팅의 에이전트 루프는 그대로예요.)
+- **말 끊기 즉시 + 에코 가드 다듬기.** `ReplyGate`가 인터럽트 순간 이미 소켓으로 날아오던 같은 답변의 오디오 조각을 턴이 끝날 때까지 버려서, 말을 끊은 직후 다시 이어 말하는 일이 없어요. OpenAI 레인은 `response.cancel`을 서버에 보내 생성 자체를 멈추고, Gemini 레인은 서버 `interrupted`/턴 종료에 맞춰 게이트를 열어요. 에코 가드·자동 끼어들기는 그대로 동작해요.
+- **통화 시작 시 화면 공유 자동 연결 (`CallProjection`).** 통화가 시작되면 미러가 이미 붙어 있거나 Android 14+ 창 캡처가 준비된 폰에서는 그대로 매끄럽게 가고, 아니면 시스템 화면 공유 동의창을 통화당 한 번 자동으로 띄워 곧바로 1fps 실시간 미러가 붙어요. 사용자가 거절하면 기존 전체 스크린샷으로 폴백해요.
+- **프레임 해상도·품질을 스카이다이브 기본과 동일하게.** 라이브·작업 프레임 기본을 **긴 변 1280px / JPEG 품질 70**으로 올렸어요(1080×2400 폰 → 576×1280). 창 캡처·MediaProjection 미러·접근성 캡처·태스크 스트림 모두 같은 기준으로 스케일해요.
+- **일반 작업에도 실시간 1fps 화면 스트림 (`TaskScreenStream`).** 통화가 아니라 텍스트 요청으로 폰을 조작할 때도(치퍼·OpenLux·GPT Plus / PlanAuth 포함) 작업이 시작되면 백그라운드에서 최신 프레임(1280px/70)을 계속 갱신해요 — Android 14+ 창 캡처 → MediaProjection 미러 → 접근성 스크린샷 순. 에이전트 스텝은 스크린샷을 새로 찍고 오버레이를 숨기고 기다리지 않고 **캐시된 최신 프레임에 번호 마크만 얹어 즉시** 모델에 보내요(마크 없는 `screenshot`은 캐시 JPEG 그대로, 그리드·캡처 가능 확인도 캐시 사용). 화면 변경은 접근성 이벤트 시계로 감지해 최대 1초 간격으로, 동작 직후에는 150ms 안에 새 프레임을 요청해요(`requestNow`). 고정 sleep 없이 120ms 틱으로 깨어나요.
+- **일반 작업 중에도 클릭 투과 오버레이로 대상 표시.** `tap`은 누를 자리에 원+탭 링, `click`은 요소 박스(동작+라벨)+링, `swipe`/`drag`는 시작→끝 화살표, `scroll`은 방향 화살표, `setText`는 입력칸 박스+"입력: 라벨"을 실행 직전에 클릭 투과 가이드 레이어(`announceTarget`)에 2.2초간 띄우고, 동작 뒤에는 다음 프레임을 바로 갱신해요.
+- **온디바이스 음성 인식으로 현재 모델 바로 움직이기 (`runDeviceVoice`).** Gemini Live / OpenAI Realtime 키가 없거나 실시간 연결이 모든 키에서 실패하면, 통화·HUD 마이크가 안드로이드 `SpeechRecognizer`(온디바이스 강제, 서버 전사 안 씀)로 연속 듣고 **문장이 끝날 때마다 즉시 현재 채팅 모델**(치퍼·OpenLux·GPT Plus 등 그대로)에 `sendOrSteer`로 보내요. "멈춰/그만/통화 종료" 같은 말은 통화를 끝내고, 화면엔 실시간 스트림이 함께 돌아요. HUD가 듣는 중·생각 중·스트리밍 답변을 보여주고, 기기에 인앱 인식기가 없을 때만 기존 서버 STT 음성 통화로 폴백해요.
+- 단위 테스트: `LiveSingleSessionTest`(공유 실행기·ReplyGate·16종 도구·안내문), `PillHudTest`(HUD 상태 모델·드래그 클램프·버튼/호스팅 고정), `TaskScreenStreamTest`(1fps/1280/70 상수·캐시 프레임·대상 오버레이·requestNow), `DeviceVoiceTest`(정지어·세그먼트 추출·화면 공유 판단·온디바이스 음성 경로), `LiveScreenTest`·`GeminiLiveToolTest`·`OpenAiRealtimeTest`·`WindowCaptureTest`·`ShizukuShellTest` 갱신.
+
 ## [0.0.80] - 2026-12-19
 
 - **실시간 통화가 Skydive/DroidDive 수준의 화면·음성 구조로.** 매 초 화면 전체 스크린샷을 새로 찍고 접근성 트리를 통째로 다시 읽던 라이브 화면 루프를 바꿨어요. 이제 ① **Android 14+ 창 캡처**([WindowCapture] — `AccessibilityService.takeScreenshotOfWindow`로 앱 창만 찍어 합성, 우리 잉크·독은 사진에 들어가지 않아 **가리지도 번쩍이지도 않아요**, Skydive와 같은 경로) → ② **MediaProjection 연속 미러**(`VirtualDisplaySupport.latestJpeg` — VirtualDisplay가 백그라운드에서 최신 프레임을 들고 있고 요청 때 그 프레임만 인코딩) → ③ 기존 접근성 전체 스크린샷 순으로 자동 폴백해요. 통화 중 접근성 서비스가 꺼져도 프로젝션이 붙어 있으면 화면은 계속 올라가요.

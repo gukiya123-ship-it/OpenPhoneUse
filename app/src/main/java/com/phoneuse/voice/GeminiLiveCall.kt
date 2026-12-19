@@ -182,6 +182,14 @@ class GeminiLiveCall(
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
     }
 
+    /** v0.0.81: the fast tools and the full single-session set, shared with the OpenAI Realtime lane. */
+    private val liveDirect by lazy {
+        LiveDirect(context, { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } }, onToolTask)
+    }
+
+    /** v0.0.81: hides the rest of a reply the user cut off with the HUD's interrupt until the turn ends. */
+    private val replyGate = ReplyGate()
+
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
     override fun start() {
         audioOut = LiveAudioOut(
@@ -261,6 +269,8 @@ class GeminiLiveCall(
     override fun stopSpeaking() {
         speaking = false
         loud = 0
+        // v0.0.81: the interrupt also drops the rest of this reply as the socket delivers it (no resume).
+        replyGate.interrupt()
         audioOut?.clear()
     }
 
@@ -442,10 +452,9 @@ class GeminiLiveCall(
             val calls = GeminiLiveProtocol.parseToolCalls(raw)
             if (calls.isNotEmpty()) {
                 toolChoseTurn = true
-                val run = onToolTask
                 calls.forEach { call ->
                     scope.launch {
-                        val result = answer(call, run)
+                        val result = liveDirect.answer(call.name, call.args)
                         val scheduling = if (schedulingOff) null else GeminiLiveProtocol.SCHEDULING_WHEN_IDLE
                         val frame = GeminiLiveProtocol.toolResponse(listOf(call), listOf(result), scheduling)
                         runCatching { socket?.send(frame.toString()) }
@@ -468,6 +477,7 @@ class GeminiLiveCall(
         if (content["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
             speaking = false
             loud = 0
+            replyGate.onTurnEnd()
             audioOut?.clear()
         }
         content["modelTurn"]?.jsonObject?.get("parts")?.jsonArray?.forEach { part ->
@@ -477,6 +487,7 @@ class GeminiLiveCall(
             speak(pcm)
         }
         if (content["turnComplete"] != null) {
+            replyGate.onTurnEnd()
             onPhase(CallPhase.LISTENING)
             val said = input.toString().trim()
             val reply = output.toString().trim()
@@ -546,11 +557,13 @@ class GeminiLiveCall(
                 LiveScreenGuard.sends(own)
             },
             onSize = { w0, h0 ->
-                val w = minOf(w0, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
-                frameWidth = w
-                frameHeight = (h0.toLong() * w / w0.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+                // v0.0.81: 1280 px on the long side (Skydive's default), scaled from the display's pixels.
+                val long = maxOf(w0, h0).coerceAtLeast(1)
+                val scale = minOf(1f, LiveFrame.MAX_EDGE.toFloat() / long)
+                frameWidth = (w0 * scale).toInt().coerceAtLeast(1)
+                frameHeight = (h0 * scale).toInt().coerceAtLeast(1)
             },
-            capture = { runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }.getOrNull() },
+            capture = { runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_EDGE, LiveFrame.QUALITY) }.getOrNull() },
             send = { jpeg ->
                 val frame = GeminiLiveProtocol.imageFrame(jpeg, legacy = legacyFrames)
                 runCatching { socket?.send(frame.toString()) }
@@ -561,178 +574,9 @@ class GeminiLiveCall(
         pump.start()
     }
 
-    /** What one function call of the model's turn came to, as the one line it hears back. */
-    private suspend fun answer(call: GeminiLiveProtocol.ToolCall, run: (suspend (String) -> String)?): String =
-        when {
-            call.name == GeminiLiveProtocol.RUN_PHONE_TASK -> when {
-                run == null -> tr("The phone cannot take tasks in this call.", "이 통화에서는 폰 작업을 실행할 수 없어요.")
-                call.instruction.isBlank() -> tr("I did not catch what to do.", "무엇을 할지 못 들었어요.")
-                else -> runCatching { run(call.instruction) }
-                    .getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
-            }
-            call.name in LiveTools.DIRECT -> direct(call)
-            else -> tr("This call cannot do that.", "이 통화에서는 그건 못 해요.")
-        }
-
-    /**
-     * A fast action, done here through the same accessibility engine a step uses: about a second from the model's tool
-     * call to the touch on the screen, with the same pointer drawn on it ([com.phoneuse.overlay.TouchMarks] through the
-     * controller), instead of a whole agent loop being planned around it.
-     */
-    private suspend fun direct(call: GeminiLiveProtocol.ToolCall): String {
-        val command = LiveTools.command(call.name, call.args, frameWidth, frameHeight)
-            ?: return tr(
-                "I did not catch that point or those words. Give a point on the 0-1000 screen scale.",
-                "좌표나 문장을 못 알아들었어요. 0~1000 기준 좌표로 다시 말해 주세요.",
-            )
-        return when (command) {
-            is LiveCommand.Tap -> tapAt(command.x, command.y)
-            is LiveCommand.Swipe -> swipeTo(command)
-            is LiveCommand.Scroll -> if (act { LiveDeviceController.scroll(null, command.direction) }) {
-                tr("Moved ${command.direction}. Done.", "${directionWord(command.direction)} 했어요.")
-            } else {
-                tr("The screen did not move.", "화면이 움직이지 않았어요.")
-            }
-            is LiveCommand.Type -> typeText(command)
-            LiveCommand.Back -> if (act { LiveDeviceController.globalAction(com.phoneuse.agent.GlobalAction.BACK) }) {
-                tr("Went back.", "뒤로 갔어요.")
-            } else {
-                tr("The back press did not go through.", "뒤로 가기가 안 먹었어요.")
-            }
-            is LiveCommand.Steer -> steerTask(command.instruction)
-            LiveCommand.StopTask -> {
-                runCatching { AppGraph.runner.stop() }
-                tr("Stopped the task.", "작업을 멈췄어요.")
-            }
-            is LiveCommand.Point -> pointAt(command)
-            is LiveCommand.Draw -> drawMarks(command)
-            LiveCommand.ClearMarks -> {
-                LiveDeviceController.clearGuide()
-                tr("Cleared the marks on the screen.", "화면 표시를 지웠어요.")
-            }
-        }
-    }
-
-    /**
-     * Click-through ink the live model asked for (v0.0.80): the same marks guide_screen draws, placed from the 0-1000
-     * coordinates of the screen it sees. The layer takes no touch, so the user's finger — and the model's own taps —
-     * still reach the app underneath.
-     */
-    private suspend fun drawMarks(command: LiveCommand.Draw): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val items = try {
-            com.phoneuse.agent.GuidePlan.live(
-                size.first,
-                size.second,
-                buildJsonObject { put("marks", command.marks) },
-                command.seconds,
-            )
-        } catch (e: IllegalArgumentException) {
-            return tr("I did not catch that drawing (${e.message}).", "그리기를 못 알아들었어요 (${e.message}).")
-        }
-        return if (act { LiveDeviceController.guide(items, replace = true) }) {
-            val what = com.phoneuse.agent.GuidePlan.describe(items)
-            tr("Drew $what on the screen.", "화면에 $what 표시했어요.")
-        } else {
-            tr("I could not draw on the screen.", "화면에 그리지 못했어요.")
-        }
-    }
-
-    /**
-     * An arrow and a ring at a point of the screen, and nothing pressed (v0.0.73): the click-through guide layer draws
-     * it over whatever app the user is in, so "거기 눌러" becomes "여기" without her finger getting in the way.
-     */
-    private suspend fun pointAt(command: LiveCommand.Point): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val px = LivePoint.px(command.x, size.first)
-        val py = LivePoint.px(command.y, size.second)
-        val marks = listOf(
-            com.phoneuse.overlay.GuideItem.point(px, py, command.label),
-            com.phoneuse.overlay.GuideItem.ripple(px, py),
-        )
-        return if (act { LiveDeviceController.guide(marks) }) {
-            tr("Pointed at it ($px, $py).", "화면에 짚어 줬어요 ($px, $py).")
-        } else {
-            tr("I could not point at the screen.", "화면에 짚지 못했어요.")
-        }
-    }
-
-    private suspend fun tapAt(x: Int, y: Int): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val px = LivePoint.px(x, size.first)
-        val py = LivePoint.px(y, size.second)
-        return if (act { LiveDeviceController.tap(px, py) }) {
-            // The pixels are said back so a point read off the picture in the wrong scale is visible in the log.
-            tr("Tapped ($px, $py).", "눌렀어요 (${px}, ${py}).")
-        } else {
-            tr("The tap did not go through.", "누르기가 안 먹었어요.")
-        }
-    }
-
-    private suspend fun swipeTo(command: LiveCommand.Swipe): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val x1 = LivePoint.px(command.x1, size.first)
-        val y1 = LivePoint.px(command.y1, size.second)
-        val x2 = LivePoint.px(command.x2, size.first)
-        val y2 = LivePoint.px(command.y2, size.second)
-        return if (act { LiveDeviceController.swipe(x1, y1, x2, y2, command.durationMs.toLong()) }) {
-            tr("Swiped ($x1, $y1) to ($x2, $y2).", "밀었어요 ($x1, $y1) → ($x2, $y2).")
-        } else {
-            tr("The swipe did not go through.", "미는 게 안 먹었어요.")
-        }
-    }
-
-    /**
-     * Words into the field with the caret. A screen with no field is said so plainly rather than typed into nothing:
-     * the model taps the field it can see first, then says the words.
-     */
-    private suspend fun typeText(command: LiveCommand.Type): String {
-        val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull()
-            ?: return tr("I cannot read the screen yet.", "아직 화면을 못 읽어요.")
-        val field = LiveField.target(snap.roots)
-            ?: return tr(
-                "There is no field to type into. Tap the field first, then say the words.",
-                "입력칸이 없어요. 먼저 입력칸을 누르고 다시 말해 주세요.",
-            )
-        if (!act { LiveDeviceController.setText(field, command.text) }) {
-            return tr("Typing did not go through.", "입력이 안 됐어요.")
-        }
-        if (command.enter) act { LiveDeviceController.imeEnter(field) }
-        return if (command.enter) tr("Typed it and pressed enter.", "입력하고 엔터 눌렀어요.") else tr("Typed it.", "입력했어요.")
-    }
-
-    /**
-     * A new instruction for the task that is already running; with nothing running it becomes the task itself, so
-     * "아니 그거 말고" mid-call never lands on nothing.
-     */
-    private suspend fun steerTask(instruction: String): String {
-        if (runCatching { AppGraph.runner.steer(instruction) }.getOrDefault(false)) {
-            return tr("Told the running task.", "진행 중인 작업에 새 지시를 넣었어요.")
-        }
-        val started = runCatching { AppGraph.runner.steerOrSend(instruction) }.getOrDefault(false)
-        return if (started) tr("Started that.", "그걸 새로 시작했어요.")
-        else tr("The phone could not take it.", "폰이 지금 그걸 못 받아요.")
-    }
-
-    /** One engine action, its failure a line instead of an exception in the middle of a call. */
-    private suspend fun act(block: suspend () -> Boolean): Boolean =
-        runCatching { block() }.getOrDefault(false)
-
-    /** "down" for the model's line and "밑으로" for the user's. */
-    private fun directionWord(direction: String): String = when (direction) {
-        "up" -> tr("Scrolled up", "위로")
-        "left" -> tr("Scrolled left", "왼쪽으로")
-        "right" -> tr("Scrolled right", "오른쪽으로")
-        else -> tr("Scrolled down", "밑으로")
-    }
-
     /** Queues a chunk for the dedicated playback thread: the socket reader never waits on the audio device. */
     private fun speak(pcm: ByteArray) {
-        if (closed.get()) return
+        if (closed.get() || replyGate.suppressed) return
         if (!hasFocus) requestFocus()
         speaking = true
         onPhase(CallPhase.SPEAKING)
@@ -957,15 +801,16 @@ class GeminiLiveCall(
                                                     if (behavior) put("behavior", "NON_BLOCKING")
                                                     put(
                                                         "description",
-                                                        "Do something that takes several steps, on this phone or on the user's PC: open " +
-                                                            "an app and go through it, search the web, send or draft a message, set an " +
-                                                            "alarm, change a setting, find a place, fill a form, read or write a calendar, " +
-                                                            "or work on the PC (its screen, click, typing, keys, windows, files, shell, " +
-                                                            "Aside). It runs on the same assistant as the chat, with every tool the chat " +
-                                                            "has, in the conversation this call is in. Use tap_screen, swipe_screen, " +
-                                                            "type_text and press_back instead for one press or one scroll you can already " +
-                                                            "see. Call a tool instead of saying you cannot; do not call one for plain " +
-                                                            "conversation.",
+                                                        "Hand a job to the chat's own brain when the live screen tools cannot do it: " +
+                                                            "research or facts from the chat, memory, calendars, mail, connected services, " +
+                                                            "scheduled tasks, routines, app settings the screen tools cannot reach, or the " +
+                                                            "user's PC (its screen, click, typing, keys, windows, files, shell, Aside). " +
+                                                            "It runs on the same assistant as the chat, with every tool the chat has, in " +
+                                                            "the conversation this call is in. For ordinary phone work — open an app, " +
+                                                            "tap, scroll, type, go back or home, open a link — call the screen tools " +
+                                                            "yourself one after another until the job is done; do not hand that to " +
+                                                            "run_phone_task. Call a tool instead of saying you cannot; do not call " +
+                                                            "one for plain conversation.",
                                                     )
                                                     put(
                                                         "parameters",
@@ -1019,8 +864,8 @@ class GeminiLiveCall(
                                                 liveTool(
                                                     behavior = behavior,
                                                     name = LiveTools.SWIPE_SCREEN,
-                                                    description = "Move the screen. Give direction to scroll the page you see (down shows " +
-                                                        "what is below), or a start and an end point on the same 0-1000 scale to drag.",
+                                                    description = "Drag or swipe the screen between two points on the 0-1000 scale, or " +
+                                                        "give direction to scroll the page you see (down shows what is below).",
                                                     properties = mapOf(
                                                         "direction" to string("up, down, left or right."),
                                                         "x" to integer("Start, left to right 0-1000."),
@@ -1053,6 +898,66 @@ class GeminiLiveCall(
                                                     description = "Press the system back (leave a screen, a keyboard or a dialog).",
                                                     properties = emptyMap(),
                                                     required = emptyList(),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.LONG_PRESS_SCREEN,
+                                                    description = "Long-press one point on the screen you can see (a menu, a card, a drag handle). x and y are on the 0-1000 scale of the screen.",
+                                                    properties = mapOf(
+                                                        "x" to integer("Left to right, 0-1000."),
+                                                        "y" to integer("Top to bottom, 0-1000."),
+                                                    ),
+                                                    required = listOf("x", "y"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.TAP_TEXT,
+                                                    description = "Find a visible control by its words on the screen and tap its centre (or long-press it with long true). Safer than guessing a coordinate for a labelled button or list item.",
+                                                    properties = mapOf(
+                                                        "text" to string("The words on the control to press (part of its label is enough)."),
+                                                        "long" to bool("Long-press it instead of tapping."),
+                                                    ),
+                                                    required = listOf("text"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.SCROLL_SCREEN,
+                                                    description = "Scroll the screen one screenful in a direction: down shows what is below, up what is above.",
+                                                    properties = mapOf("direction" to string("up, down, left or right.")),
+                                                    required = listOf("direction"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.PRESS_KEY,
+                                                    description = "Press a system key: back, home, recents, notifications (pull the shade down) or quick_settings.",
+                                                    properties = mapOf("key" to string("back, home, recents, notifications or quick_settings.")),
+                                                    required = listOf("key"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.OPEN_APP,
+                                                    description = "Open an installed app by its name (e.g. 카카오톡, 쿠팡, 설정) or its package name.",
+                                                    properties = mapOf("name" to string("The app's name or package.")),
+                                                    required = listOf("name"),
+                                                ),
+                                            )
+                                            add(
+                                                liveTool(
+                                                    behavior = behavior,
+                                                    name = LiveTools.OPEN_URL,
+                                                    description = "Open a web or app link (https://..., a deep link, or a local file path).",
+                                                    properties = mapOf("url" to string("The link or URI to open.")),
+                                                    required = listOf("url"),
                                                 ),
                                             )
                                             add(

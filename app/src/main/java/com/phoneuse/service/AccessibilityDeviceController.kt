@@ -222,25 +222,37 @@ class AccessibilityDeviceController(
         return InFlight(start, budget, result)
     }
 
-    override suspend fun screenshot(): ByteArray? = markedScreenshot(emptyList())
+    override suspend fun screenshot(): ByteArray? {
+        // v0.0.81: the task's real-time screen stream already has the newest picture: send it unchanged.
+        TaskScreenStream.latest()?.let { return it }
+        return markedScreenshot(emptyList())
+    }
 
     /**
      * A live call's frame (v0.0.68): the same capture as a screenshot, scaled to [maxWidth] and compressed at
      * [quality] — light enough to go up the call's socket once a second. The overlay is hidden for it exactly as it
      * is for a step's picture, so the dock never appears inside what the model is looking at.
      */
-    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? {
+    override suspend fun liveFrame(maxWidth: Int, quality: Int): ByteArray? = rawFrame(maxWidth, quality)
+
+    /**
+     * One picture straight from the phone, without the task stream's cache (v0.0.81): Android 14+ window capture
+     * first, then the continuous MediaProjection mirror, then the accessibility whole-screen screenshot. Also the
+     * capture [TaskScreenStream] runs in the background for a plain task.
+     */
+    internal suspend fun rawFrame(maxWidth: Int, quality: Int): ByteArray? {
         val s = service()
+        val maxEdge = maxWidth.coerceIn(160, 2400)
         // v0.0.80, Skydive's flicker-free route: on Android 14+ the app's own window is photographed, so our
         // click-through ink and the dock are not in the picture and nothing has to be hidden for it.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            WindowCapture.captureJpeg(s, maxWidth, quality)?.let { return it }
+            WindowCapture.captureJpeg(s, maxEdge, quality)?.let { return it }
         }
         // v0.0.80: the continuous MediaProjection mirror, when the background screen projection is attached. The
         // newest mirrored frame is already in memory, so a live picture costs an encode instead of a full screenshot.
         if (VirtualDisplaySupport.isActive()) {
             val jpeg = VirtualDisplaySupport.latestJpeg(
-                maxEdge = maxOf(maxWidth, 160),
+                maxEdge = maxEdge,
                 quality = quality,
                 context = s,
             )
@@ -250,24 +262,34 @@ class AccessibilityDeviceController(
                 // (an idle layer has no window and nothing blinks).
                 return s.withoutGuideMarks {
                     com.phoneuse.overlay.OverlayInk.hiddenForCapture {
-                        if (o != null) o.hiddenForCapture { jpeg } else jpeg
+                        com.phoneuse.overlay.PillHud.hiddenForCapture {
+                            if (o != null) o.hiddenForCapture { jpeg } else jpeg
+                        }
                     }
                 }
             }
         }
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
-        val width = maxWidth.coerceIn(160, 1080)
-        val scaled = if (bitmap.width > width) {
-            val f = width.toFloat() / bitmap.width
-            Bitmap.createScaledBitmap(bitmap, width, (bitmap.height * f).toInt().coerceAtLeast(1), true)
-        } else {
-            bitmap
+        // v0.0.81: longest side at most maxEdge (Skydive's 1280 px default), keeping the aspect ratio.
+        return withContext(Dispatchers.Default) {
+            val longest = maxOf(bitmap.width, bitmap.height)
+            val scaled = if (longest > maxEdge) {
+                val f = maxEdge.toFloat() / longest
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * f).toInt().coerceAtLeast(1),
+                    (bitmap.height * f).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 90), out)
+            if (scaled !== bitmap) scaled.recycle()
+            bitmap.recycle()
+            out.toByteArray()
         }
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(20, 90), out)
-        if (scaled !== bitmap) scaled.recycle()
-        bitmap.recycle()
-        return out.toByteArray()
     }
 
     override fun windowCaptureReady(): Boolean = runCatching {
@@ -287,9 +309,30 @@ class AccessibilityDeviceController(
 
     override suspend fun griddedScreenshot(): ByteArray? = shot(grid = true)
 
-    override suspend fun canCaptureScreen(): Boolean = capture(copyPixels = false) == ShotResult.Allowed
+    override suspend fun canCaptureScreen(): Boolean {
+        // v0.0.81: while the stream runs, its last capture already says whether the screen can be photographed —
+        // no binder probe on every step.
+        if (TaskScreenStream.isRunning()) {
+            TaskScreenStream.lastBlocked()?.let { return !it }
+        }
+        return capture(copyPixels = false) == ShotResult.Allowed
+    }
 
     override suspend fun markedScreenshot(marks: List<ScreenMark>): ByteArray? {
+        // v0.0.81, the owner: "화면보고 실시간으로 움직이는 스카이다이브처럼". The background stream keeps the
+        // newest frame (1280 px / quality 70); a step marks that cached frame and sends it at once instead of
+        // photographing the whole screen again with the overlays hidden.
+        if (marks.isEmpty()) TaskScreenStream.latest()?.let { return it }
+        TaskScreenStream.latest()?.let { cached -> markCached(cached, marks)?.let { return it } }
+        if (TaskScreenStream.isRunning()) {
+            val asked = android.os.SystemClock.uptimeMillis()
+            TaskScreenStream.requestNow()
+            val fresh = TaskScreenStream.awaitFresh(asked, STREAM_WAIT_MS)
+            if (fresh != null) {
+                if (marks.isEmpty()) return fresh
+                markCached(fresh, marks)?.let { return it }
+            }
+        }
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
         // v0.0.77: the scale, the marking and the JPEG encode are CPU work — off the caller's thread (Dispatchers.Default)
         // so a step's tree read and the next action never wait behind them, and a smaller encode (1152 px, quality 62)
@@ -316,8 +359,33 @@ class AccessibilityDeviceController(
         }
     }
 
+    /** Marks a cached stream frame (already at most 1280 px on its long side) and encodes it as the step's picture. */
+    private suspend fun markCached(jpeg: ByteArray, marks: List<ScreenMark>): ByteArray? = withContext(Dispatchers.Default) {
+        val bitmap = runCatching { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }.getOrNull()
+            ?: return@withContext null
+        try {
+            if (marks.isNotEmpty()) {
+                val displayWidth = TaskScreenStream.latestDisplaySize()?.first?.takeIf { it > 0 } ?: bitmap.width
+                MarkPainter.paint(bitmap, marks, bitmap.width.toFloat() / displayWidth)
+            }
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            out.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     /** The same shot with the pixel grid drawn on it (see [GridPainter]). */
     private suspend fun shot(grid: Boolean): ByteArray? {
+        if (grid) {
+            TaskScreenStream.latest()?.let { cached -> gridCached(cached)?.let { return it } }
+            if (TaskScreenStream.isRunning()) {
+                val asked = android.os.SystemClock.uptimeMillis()
+                TaskScreenStream.requestNow()
+                TaskScreenStream.awaitFresh(asked, STREAM_WAIT_MS)?.let { fresh -> gridCached(fresh)?.let { return it } }
+            }
+        }
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
         return withContext(Dispatchers.Default) {
             val longest = maxOf(bitmap.width, bitmap.height)
@@ -339,6 +407,26 @@ class AccessibilityDeviceController(
             bitmap.recycle()
             out.toByteArray()
         }
+    }
+
+    private suspend fun gridCached(jpeg: ByteArray): ByteArray? = withContext(Dispatchers.Default) {
+        val bitmap = runCatching { android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }.getOrNull()
+            ?: return@withContext null
+        try {
+            val displayWidth = TaskScreenStream.latestDisplaySize()?.first?.takeIf { it > 0 } ?: bitmap.width
+            GridPainter.paint(bitmap, bitmap.width.toFloat() / displayWidth)
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            out.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    /** Click-through target marks for a plain task's action: where it is about to press or just pressed (v0.0.81). */
+    private fun announceTarget(items: List<com.phoneuse.overlay.GuideItem>) {
+        val svc = PhoneUseAccessibilityService.instance ?: return
+        runCatching { svc.showGuide(items, replace = false) }
     }
 
     private sealed interface ShotResult {
@@ -365,7 +453,9 @@ class AccessibilityDeviceController(
         // before must not come back inside the picture the model reads, or it looks like part of the app.
         return s.withoutGuideMarks {
             com.phoneuse.overlay.OverlayInk.hiddenForCapture {
-                if (o != null) o.hiddenForCapture(run) else run()
+                com.phoneuse.overlay.PillHud.hiddenForCapture {
+                    if (o != null) o.hiddenForCapture(run) else run()
+                }
             }
         }
     }
@@ -408,15 +498,36 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun tap(x: Int, y: Int): Boolean {
+        // v0.0.81: the target on the click-through layer just before the press, and the ring after it.
+        announceTarget(
+            listOf(
+                com.phoneuse.overlay.GuideItem.circle(
+                    Bounds(x - 36, y - 36, x + 36, y + 36), tr("tap", "탭"), ttlMs = TARGET_TTL_MS,
+                ),
+                com.phoneuse.overlay.GuideItem.ripple(x, y),
+            ),
+        )
         overlay?.showTouch(x, y)
         chain.tap(x, y)
-        return passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
+        val ok = passThrough(x, y) { dispatch(point(x, y, TAP_MS), TAP_MS) }
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     override suspend fun longPress(x: Int, y: Int): Boolean {
+        announceTarget(
+            listOf(
+                com.phoneuse.overlay.GuideItem.circle(
+                    Bounds(x - 36, y - 36, x + 36, y + 36), tr("long press", "길게 누름"), ttlMs = TARGET_TTL_MS,
+                ),
+                com.phoneuse.overlay.GuideItem.ripple(x, y),
+            ),
+        )
         overlay?.showTouch(x, y, long = true)
         chain.tap(x, y, long = true)
-        return passThrough(x, y) { dispatch(point(x, y, LONG_PRESS_MS), LONG_PRESS_MS) }
+        val ok = passThrough(x, y) { dispatch(point(x, y, LONG_PRESS_MS), LONG_PRESS_MS) }
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     /**
@@ -460,12 +571,22 @@ class AccessibilityDeviceController(
             if (n.isEnabled && (if (long) n.isLongClickable else n.isClickable)) {
                 if (!n.isVisibleToUser) return false
                 val label = node.text ?: node.contentDescription
-                overlay?.showAction(
-                    node.bounds, label, tr(if (long) "long press" else "tap", if (long) "길게 누름" else "탭"),
-                )
+                val verb = tr(if (long) "long press" else "tap", if (long) "길게 누름" else "탭")
+                overlay?.showAction(node.bounds, label, verb)
                 overlay?.showTouch(node.bounds.centerX, node.bounds.centerY, long = long)
+                val tb = node.uncovered ?: node.bounds
+                announceTarget(
+                    listOf(
+                        com.phoneuse.overlay.GuideItem.box(
+                            tb, listOfNotNull(verb, label?.take(24)).joinToString(" "), ttlMs = TARGET_TTL_MS,
+                        ),
+                        com.phoneuse.overlay.GuideItem.ripple(tb.centerX, tb.centerY),
+                    ),
+                )
                 chain.tap(node.bounds.centerX, node.bounds.centerY, long)
-                return n.performAction(action)
+                val ok = n.performAction(action)
+                TaskScreenStream.requestNow()
+                return ok
             }
             cur = n.parent
         }
@@ -474,10 +595,17 @@ class AccessibilityDeviceController(
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
         val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
+        announceTarget(
+            listOf(
+                com.phoneuse.overlay.GuideItem.arrow(g.x1, g.y1, g.x2, g.y2, tr("swipe", "밀기"), ttlMs = TARGET_TTL_MS),
+            ),
+        )
         overlay?.showTouch(g.x1, g.y1, g.x2, g.y2)
         // Its fling keeps reporting scroll events after the gesture returns: they are the agent's, not the user's.
         overlay?.markAgentScroll()
-        return passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
+        val ok = passThrough(g.x1, g.y1) { dispatch(line(g.x1, g.y1, g.x2, g.y2, durationMs), durationMs) }
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     /**
@@ -499,8 +627,15 @@ class AccessibilityDeviceController(
             return false
         }
         val gesture = GestureDescription.Builder().addStroke(held).build()
+        announceTarget(
+            listOf(
+                com.phoneuse.overlay.GuideItem.arrow(x1, y1, x2, y2, tr("drag", "끌기"), ttlMs = TARGET_TTL_MS),
+            ),
+        )
         overlay?.showTouch(x1, y1, x2, y2)
-        return passThrough(x1, y1) { dispatch(gesture, DRAG_HOLD_MS + moveMs) }
+        val ok = passThrough(x1, y1) { dispatch(gesture, DRAG_HOLD_MS + moveMs) }
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     override suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long): Boolean {
@@ -685,10 +820,23 @@ class AccessibilityDeviceController(
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
+        val fieldLabel = (node.text ?: node.hint ?: node.contentDescription).orEmpty().take(20)
         overlay?.showAction(node.bounds, node.text ?: node.hint ?: node.contentDescription, tr("type", "입력"))
+        announceTarget(
+            listOf(
+                com.phoneuse.overlay.GuideItem.box(
+                    node.uncovered ?: node.bounds,
+                    tr("Type", "입력") + (if (fieldLabel.isNotEmpty()) ": $fieldLabel" else ""),
+                    ttlMs = TARGET_TTL_MS,
+                ),
+            ),
+        )
         chain.focus(node.bounds.centerX, node.bounds.centerY)
         val live = reader.resolve(node)
-        if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+        if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            TaskScreenStream.requestNow()
+            return true
+        }
         // Fallback: tap the field and type into whatever took input focus, if it is safe to.
         val d = displayBounds(s)
         val b = node.bounds.clippedTo(d.width(), d.height())
@@ -705,13 +853,17 @@ class AccessibilityDeviceController(
         val fr = Rect()
         focused.getBoundsInScreen(fr)
         if (!Bounds(fr.left, fr.top, fr.right, fr.bottom).intersects(node.bounds)) return false
-        return focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val ok = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {
         overlay?.markAgentAction()
         val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
-        return live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
+        val ok = live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
@@ -720,11 +872,29 @@ class AccessibilityDeviceController(
         // A scroll it does itself (a gesture or the accessibility action below) is not the user scrolling.
         overlay?.markAgentAction()
         val display = displayBounds(s)
+        run {
+            val cx = display.centerX()
+            val cy = display.centerY()
+            val fwd = when (direction) {
+                "down" -> listOf(cx, cy + 220, cx, cy - 220)
+                "up" -> listOf(cx, cy - 220, cx, cy + 220)
+                "right" -> listOf(cx + 220, cy, cx - 220, cy)
+                else -> listOf(cx - 220, cy, cx + 220, cy)
+            }
+            announceTarget(
+                listOf(
+                    com.phoneuse.overlay.GuideItem.arrow(
+                        fwd[0], fwd[1], fwd[2], fwd[3], tr("scroll $direction", "스크롤"), ttlMs = TARGET_TTL_MS,
+                    ),
+                ),
+            )
+        }
         // Settings "빠른 스크롤" (v0.0.55): a list that can move itself crosses a screen in one step, which is the
         // fastest a scroll can be. The swipe stays for views that refuse the action (they swallow touches or draw
         // their own scrolling), and for the setting turned off.
         if (com.phoneuse.app.FastScroll.on && scrollByAction(node, direction, s)) {
             chain.scroll(SmoothScroll.Move(direction, 1f, 0L))
+            TaskScreenStream.requestNow()
             return true
         }
         // Like a finger: 50%-60% of the box per swipe, ease-out over 220-280 ms, so the list moves a long way in
@@ -736,7 +906,10 @@ class AccessibilityDeviceController(
             return true
         }
         // A view that will not take a gesture (it swallows touches): the accessibility action, as before.
-        if (scrollByAction(node, direction, s)) return true
+        if (scrollByAction(node, direction, s)) {
+            TaskScreenStream.requestNow()
+            return true
+        }
         val m = display
         return swipeInside(0, 0, m.width(), m.height(), direction)
     }
@@ -918,7 +1091,9 @@ class AccessibilityDeviceController(
         val s = service()
         // BACK and friends must reach the app, not a focused dock text field.
         overlay?.releaseInputFocus()
-        return s.performGlobalAction(code)
+        val ok = s.performGlobalAction(code)
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     override fun playingOrInCall(): Boolean {
@@ -933,7 +1108,9 @@ class AccessibilityDeviceController(
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Clears the app's back stack, so a finished booking or an old search from last time is not the first screen.
         if (fresh) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        return start(s, intent)
+        val ok = start(s, intent)
+        TaskScreenStream.requestNow()
+        return ok
     }
 
     /**
@@ -1132,8 +1309,12 @@ class AccessibilityDeviceController(
         const val BLANK_WAIT_MS = 700L
         const val LONG_PRESS_MS = 600L
         /** v0.0.77: 1152 px and quality 62 — a Korean label is still readable, the upload is smaller. */
-        const val MAX_EDGE = 1152
-        const val JPEG_QUALITY = 62
+        const val MAX_EDGE = 1280
+        const val JPEG_QUALITY = 70
+        /** How long a step waits for the stream's fresh frame before photographing the phone itself. */
+        const val STREAM_WAIT_MS = 450L
+        /** How long a task action's target mark (box, circle, arrow, label) stays on the click-through layer. */
+        const val TARGET_TTL_MS = 2_200L
         const val MIN_GESTURE_MS = 1L
         const val MAX_GESTURE_MS = 10_000L
 

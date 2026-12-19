@@ -14,6 +14,7 @@ import java.io.File
 
 class PhoneUseApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val hudScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +29,15 @@ class PhoneUseApp : Application() {
         // The SYSTEM_ALERT_WINDOW fallback of the click-through guide layer (v0.0.80): works even while the
         // accessibility service is off or reconnecting.
         com.phoneuse.overlay.OverlayInk.init(this)
+        // v0.0.81: the draggable pill HUD (call and plain task) and the task's real-time screen stream.
+        com.phoneuse.overlay.PillHud.init(this)
+        com.phoneuse.service.TaskScreenStream.init(this)
+        hudScope.launch {
+            AppGraph.runner.running.collect { on ->
+                if (on) com.phoneuse.service.TaskScreenStream.start(hudScope)
+                else com.phoneuse.service.TaskScreenStream.stop()
+            }
+        }
         // The one-tap routes: the store under the app's own files, read by the buttons and written by a run's finish.
         com.phoneuse.macro.MacroStore.install(filesDir)
         // The model server's TLS + HTTP/2 connection is opened at launch, not while the user waits for a first word.

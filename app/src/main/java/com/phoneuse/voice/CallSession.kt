@@ -233,6 +233,7 @@ object CallSession {
         job = null
         scope?.cancel()
         this.scope = null
+        runCatching { com.phoneuse.service.CallProjection.reset() }
         release()
         _state.value = CallState(phase = CallPhase.IDLE)
     }
@@ -276,6 +277,9 @@ object CallSession {
                 fail(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
                 return
             }
+            // v0.0.81: a live call brings the screen up by itself — on Android 14+ window capture is already
+            // flicker-free, otherwise the system's screen-share consent goes up once so the 1 fps mirror runs.
+            runCatching { com.phoneuse.service.CallProjection.maybeStart(context) }
             val ran = when (engine) {
                 // AUTO: if the first engine's keys all failed (quota, refused key), the other key gets one chance
                 // before the call falls back to the app's own voice.
@@ -289,6 +293,14 @@ object CallSession {
             // dies because the real-time route failed is worse than one that says so — but the switch is no longer
             // silent: the bar shows why (v0.0.58).
             _state.update { it.copy(live = false, phase = CallPhase.STARTING, note = liveFallbackNote()) }
+        }
+        // v0.0.81, the owner: "화면보고 말하면 음성인식해서 알아서 내 말대로 인식되게". No real-time key (or the
+        // socket failed on every key): Android's own SpeechRecognizer is the ears, and every sentence goes straight
+        // to the current chat model (CheaperInference / OpenLux / GPT Plus) while the real-time screen stream keeps
+        // it looking at the phone. The server-STT call below stays as the fallback when the device has no recognizer.
+        if (hasMic(context)) {
+            runCatching { com.phoneuse.service.CallProjection.maybeStart(context) }
+            if (runDeviceVoice(context, scope)) return
         }
         val stt = runCatching { AppGraph.sttConfigNow() }.getOrNull()
         if (stt == null || !stt.usable) {
@@ -667,6 +679,102 @@ object CallSession {
             } catch (e: Exception) {
                 Log.w(TAG, "storing a call turn failed", e)
             }
+        }
+    }
+
+    /**
+     * The on-device voice line (v0.0.81): Android's SpeechRecognizer listens continuously (forced on-device, never
+     * the server STT), and each finished sentence is handed to the current chat model at once
+     * ([onDeviceUtterance]) while the real-time screen stream (TaskScreenStream) keeps a fresh frame in hand. The
+     * call stays up (HUD shows listening / thinking / the streaming reply) until the user ends it or says stop.
+     * Returns false when the device has no in-app recognizer, so the server-STT call can take over.
+     */
+    private suspend fun runDeviceVoice(context: Context, scope: CoroutineScope): Boolean {
+        val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
+        val vr = withContext(Dispatchers.Main.immediate) {
+            VoiceRecognizer(
+                context = context.applicationContext,
+                onText = {},
+                onPartial = {},
+                onInterrupted = {},
+                onAudioActivity = {},
+                // Always the phone's own recognizer: the words never go to a server transcription endpoint.
+                stt = { SttConfig(enabled = false, key = "") },
+            )
+        }
+        val engine = withContext(Dispatchers.Main.immediate) { vr.engine }
+        if (engine == VoiceEngine.Dialog) {
+            withContext(Dispatchers.Main.immediate) { vr.destroy() }
+            return false
+        }
+        _state.update {
+            it.copy(
+                live = false,
+                phase = CallPhase.LISTENING,
+                note = tr(
+                    "On-device voice · the chat model watches the screen live",
+                    "온디바이스 음성 인식 · 채팅 모델이 화면을 실시간으로 봐요",
+                ),
+            )
+        }
+        val watcher = scope.launch {
+            withContext(Dispatchers.Main.immediate) {
+                launch {
+                    var previous = ""
+                    vr.state.collect { vs ->
+                        if (vs.committed != previous) {
+                            val fresh = DeviceVoice.newSegment(previous, vs.committed)
+                            previous = vs.committed
+                            if (fresh.isNotEmpty()) onDeviceUtterance(fresh)
+                        }
+                        val shown = if (vs.partial.isNotBlank()) vs.partial else vs.committed
+                        if (shown.isNotBlank() && _state.value.phase != CallPhase.THINKING) {
+                            _state.update { it.copy(heard = shown) }
+                        }
+                    }
+                }
+                launch {
+                    AppGraph.runner.streamingText.collect { text ->
+                        if (text.isNotBlank()) {
+                            _state.update { it.copy(reply = text.takeLast(200), phase = CallPhase.SPEAKING) }
+                        }
+                    }
+                }
+                launch {
+                    AppGraph.runner.running.collect { running ->
+                        if (running) {
+                            _state.update { it.copy(phase = CallPhase.THINKING) }
+                        } else if (_state.value.phase == CallPhase.THINKING) {
+                            _state.update { it.copy(phase = CallPhase.LISTENING) }
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            withContext(Dispatchers.Main.immediate) { vr.start(language) }
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            watcher.cancel()
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { vr.cancel() }
+                runCatching { vr.destroy() }
+            }
+        }
+        return true
+    }
+
+    /** One sentence heard on the on-device voice line: a stop word ends the line, anything else drives the model. */
+    private suspend fun onDeviceUtterance(words: String) {
+        if (DeviceVoice.isStop(words)) {
+            stop()
+            return
+        }
+        _state.update { it.copy(heard = words, reply = "", phase = CallPhase.THINKING) }
+        val conversation = conversationNow()
+        val sent = runCatching { AppGraph.runner.sendOrSteer(conversation, words, Source.APP) }.getOrDefault(false)
+        if (!sent) {
+            _state.update { it.copy(phase = CallPhase.LISTENING) }
         }
     }
 

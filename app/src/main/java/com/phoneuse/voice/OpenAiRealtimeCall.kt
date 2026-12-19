@@ -114,6 +114,14 @@ class OpenAiRealtimeCall(
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
     }
 
+    /** v0.0.81: the same fast tools and full single-session set as the Gemini lane. */
+    private val liveDirect by lazy {
+        LiveDirect(context, { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } }, onToolTask)
+    }
+
+    /** v0.0.81: drops the rest of a reply the user cut off until the response finishes. */
+    private val replyGate = ReplyGate()
+
     override fun start() {
         audioOut = LiveAudioOut(
             onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
@@ -179,7 +187,10 @@ class OpenAiRealtimeCall(
 
     override fun stopSpeaking() {
         speaking = false
+        replyGate.interrupt()
         audioOut?.clear()
+        // Tell the server to stop generating this reply; the next turn is heard from its first word (v0.0.81).
+        if (ready && !closed.get()) runCatching { socket?.send(OpenAiRealtimeProtocol.cancelResponse().toString()) }
     }
 
     override fun seed(turns: List<Pair<Boolean, String>>) {
@@ -313,13 +324,13 @@ class OpenAiRealtimeCall(
             }
             OpenAiRealtimeProtocol.Event.SpeechStarted -> {
                 if (speaking || audioOut?.playing == true) cutIn()
+                replyGate.onTurnEnd()
                 output.setLength(0)
             }
             is OpenAiRealtimeProtocol.Event.FunctionCall -> {
                 toolChoseTurn = true
-                val run = onToolTask
                 scope.launch {
-                    val result = answer(event, run)
+                    val result = liveDirect.answer(event.name, event.args)
                     runCatching {
                         socket?.send(OpenAiRealtimeProtocol.functionOutput(event.callId, result).toString())
                         socket?.send(OpenAiRealtimeProtocol.responseCreate().toString())
@@ -328,6 +339,7 @@ class OpenAiRealtimeCall(
                 }
             }
             OpenAiRealtimeProtocol.Event.TurnDone -> {
+                replyGate.onTurnEnd()
                 onPhase(CallPhase.LISTENING)
                 val said = input.toString().trim()
                 val reply = output.toString().trim()
@@ -399,164 +411,21 @@ class OpenAiRealtimeCall(
                 LiveScreenGuard.sends(own)
             },
             onSize = { w0, h0 ->
-                val w = minOf(w0, LiveFrame.MAX_WIDTH).coerceAtLeast(1)
-                frameWidth = w
-                frameHeight = (h0.toLong() * w / w0.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+                // v0.0.81: 1280 px on the long side (Skydive's default), scaled from the display's pixels.
+                val long = maxOf(w0, h0).coerceAtLeast(1)
+                val scale = minOf(1f, LiveFrame.MAX_EDGE.toFloat() / long)
+                frameWidth = (w0 * scale).toInt().coerceAtLeast(1)
+                frameHeight = (h0 * scale).toInt().coerceAtLeast(1)
             },
-            capture = { runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_WIDTH, LiveFrame.QUALITY) }.getOrNull() },
+            capture = { runCatching { LiveDeviceController.liveFrame(LiveFrame.MAX_EDGE, LiveFrame.QUALITY) }.getOrNull() },
             send = { jpeg -> runCatching { socket?.send(OpenAiRealtimeProtocol.imageItem(jpeg).toString()) } },
         )
         screenPump = pump
         pump.start()
     }
 
-    private suspend fun answer(call: OpenAiRealtimeProtocol.Event.FunctionCall, run: (suspend (String) -> String)?): String =
-        when (call.name) {
-            OpenAiRealtimeProtocol.RUN_PHONE_TASK -> {
-                val instruction = call.args["instruction"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                when {
-                    run == null -> tr("The phone cannot take tasks in this call.", "이 통화에서는 폰 작업을 실행할 수 없어요.")
-                    instruction.isBlank() -> tr("I did not catch what to do.", "무엇을 할지 못 들었어요.")
-                    else -> runCatching { run(instruction) }.getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
-                }
-            }
-            in LiveTools.DIRECT -> direct(call.name, call.args)
-            else -> tr("This call cannot do that.", "이 통화에서는 그건 못 해요.")
-        }
-
-    private suspend fun direct(name: String, args: JsonObject): String {
-        val command = LiveTools.command(name, args, frameWidth, frameHeight)
-            ?: return tr(
-                "I did not catch that point or those words. Give a point on the 0-1000 screen scale.",
-                "좌표나 문장을 못 알아들었어요. 0~1000 기준 좌표로 다시 말해 주세요.",
-            )
-        return when (command) {
-            is LiveCommand.Tap -> tapAt(command.x, command.y)
-            is LiveCommand.Swipe -> swipeTo(command)
-            is LiveCommand.Scroll -> if (act { LiveDeviceController.scroll(null, command.direction) }) {
-                tr("Moved ${command.direction}. Done.", "${directionWord(command.direction)} 했어요.")
-            } else {
-                tr("The screen did not move.", "화면이 움직이지 않았어요.")
-            }
-            is LiveCommand.Type -> typeText(command)
-            LiveCommand.Back -> if (act { LiveDeviceController.globalAction(com.phoneuse.agent.GlobalAction.BACK) }) {
-                tr("Went back.", "뒤로 갔어요.")
-            } else {
-                tr("The back press did not go through.", "뒤로 가기가 안 먹었어요.")
-            }
-            is LiveCommand.Steer -> steerTask(command.instruction)
-            LiveCommand.StopTask -> {
-                runCatching { AppGraph.runner.stop() }
-                tr("Stopped the task.", "작업을 멈췄어요.")
-            }
-            is LiveCommand.Point -> pointAt(command)
-            is LiveCommand.Draw -> drawMarks(command)
-            LiveCommand.ClearMarks -> {
-                LiveDeviceController.clearGuide()
-                tr("Cleared the marks on the screen.", "화면 표시를 지웠어요.")
-            }
-        }
-    }
-
-    private suspend fun pointAt(command: LiveCommand.Point): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val px = LivePoint.px(command.x, size.first)
-        val py = LivePoint.px(command.y, size.second)
-        val marks = listOf(
-            com.phoneuse.overlay.GuideItem.point(px, py, command.label),
-            com.phoneuse.overlay.GuideItem.ripple(px, py),
-        )
-        return if (act { LiveDeviceController.guide(marks) }) {
-            tr("Pointed at it ($px, $py).", "화면에 짚어 줬어요 ($px, $py).")
-        } else {
-            tr("I could not point at the screen.", "화면에 짚지 못했어요.")
-        }
-    }
-
-    private suspend fun drawMarks(command: LiveCommand.Draw): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val items = try {
-            com.phoneuse.agent.GuidePlan.live(
-                size.first,
-                size.second,
-                buildJsonObject { put("marks", command.marks) },
-                command.seconds,
-            )
-        } catch (e: IllegalArgumentException) {
-            return tr("I did not catch that drawing (${e.message}).", "그리기를 못 알아들었어요 (${e.message}).")
-        }
-        return if (act { LiveDeviceController.guide(items, replace = true) }) {
-            val what = com.phoneuse.agent.GuidePlan.describe(items)
-            tr("Drew $what on the screen.", "화면에 $what 표시했어요.")
-        } else {
-            tr("I could not draw on the screen.", "화면에 그리지 못했어요.")
-        }
-    }
-
-    private suspend fun tapAt(x: Int, y: Int): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val px = LivePoint.px(x, size.first)
-        val py = LivePoint.px(y, size.second)
-        return if (act { LiveDeviceController.tap(px, py) }) {
-            tr("Tapped ($px, $py).", "눌렀어요 (${px}, ${py}).")
-        } else {
-            tr("The tap did not go through.", "누르기가 안 먹었어요.")
-        }
-    }
-
-    private suspend fun swipeTo(command: LiveCommand.Swipe): String {
-        val size = LiveDeviceController.displaySize()
-            ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
-        val x1 = LivePoint.px(command.x1, size.first)
-        val y1 = LivePoint.px(command.y1, size.second)
-        val x2 = LivePoint.px(command.x2, size.first)
-        val y2 = LivePoint.px(command.y2, size.second)
-        return if (act { LiveDeviceController.swipe(x1, y1, x2, y2, command.durationMs.toLong()) }) {
-            tr("Swiped ($x1, $y1) to ($x2, $y2).", "밀었어요 ($x1, $y1) → ($x2, $y2).")
-        } else {
-            tr("The swipe did not go through.", "미는 게 안 먹었어요.")
-        }
-    }
-
-    private suspend fun typeText(command: LiveCommand.Type): String {
-        val snap = runCatching { LiveDeviceController.snapshot() }.getOrNull()
-            ?: return tr("I cannot read the screen yet.", "아직 화면을 못 읽어요.")
-        val field = LiveField.target(snap.roots)
-            ?: return tr(
-                "There is no field to type into. Tap the field first, then say the words.",
-                "입력칸이 없어요. 먼저 입력칸을 누르고 다시 말해 주세요.",
-            )
-        if (!act { LiveDeviceController.setText(field, command.text) }) {
-            return tr("Typing did not go through.", "입력이 안 됐어요.")
-        }
-        if (command.enter) act { LiveDeviceController.imeEnter(field) }
-        return if (command.enter) tr("Typed it and pressed enter.", "입력하고 엔터 눌렀어요.") else tr("Typed it.", "입력했어요.")
-    }
-
-    private suspend fun steerTask(instruction: String): String {
-        if (runCatching { AppGraph.runner.steer(instruction) }.getOrDefault(false)) {
-            return tr("Told the running task.", "진행 중인 작업에 새 지시를 넣었어요.")
-        }
-        val started = runCatching { AppGraph.runner.steerOrSend(instruction) }.getOrDefault(false)
-        return if (started) tr("Started that.", "그걸 새로 시작했어요.")
-        else tr("The phone could not take it.", "폰이 지금 그걸 못 받아요.")
-    }
-
-    private suspend fun act(block: suspend () -> Boolean): Boolean =
-        runCatching { block() }.getOrDefault(false)
-
-    private fun directionWord(direction: String): String = when (direction) {
-        "up" -> tr("Scrolled up", "위로")
-        "left" -> tr("Scrolled left", "왼쪽으로")
-        "right" -> tr("Scrolled right", "오른쪽으로")
-        else -> tr("Scrolled down", "밑으로")
-    }
-
     private fun speak(pcm: ByteArray) {
-        if (closed.get()) return
+        if (closed.get() || replyGate.suppressed) return
         if (!hasFocus) requestFocus()
         speaking = true
         onPhase(CallPhase.SPEAKING)
@@ -786,6 +655,9 @@ internal object OpenAiRealtimeProtocol {
 
     fun responseCreate(): JsonObject = buildJsonObject { put("type", "response.create") }
 
+    /** Stops the reply being generated right now (the HUD's interrupt button, v0.0.81). */
+    fun cancelResponse(): JsonObject = buildJsonObject { put("type", "response.cancel") }
+
     fun functionOutput(callId: String, output: String): JsonObject = buildJsonObject {
         put("type", "conversation.item.create")
         put(
@@ -859,11 +731,17 @@ internal object OpenAiRealtimeProtocol {
 
     /** The function tools in the OpenAI Realtime `tools` shape: the same names and arguments as the Gemini lane. */
     fun tools(): JsonArray = buildJsonArray {
-        add(fn("run_phone_task", "Do something that takes several steps, on this phone or the user's PC: open an app and go through it, search the web, send or draft a message, set an alarm, read or write a calendar, or work on the PC. Runs on the same assistant as the chat, with every tool the chat has. Use tap_screen, swipe_screen, type_text and press_back for one press you can already see.", obj(mapOf("instruction" to str("The task in one clear Korean sentence, with every detail the user said.")), listOf("instruction"))))
+        add(fn("run_phone_task", "Hand a job to the chat's own brain only when the live screen tools cannot do it: research or facts from the chat, memory, calendars, mail, connected services, scheduled tasks, routines, deeper settings, or the user's PC. Runs on the same assistant as the chat, with every tool the chat has. For ordinary phone work (open an app, tap, scroll, type, back or home, open a link), call the screen tools yourself one after another instead.", obj(mapOf("instruction" to str("The task in one clear Korean sentence, with every detail the user said.")), listOf("instruction"))))
         add(fn("tap_screen", "Tap one point on the screen you can see: a close or X button, a chip, an item, a field. x and y are on a 0-1000 scale of the screen (0,0 top-left).", obj(mapOf("x" to int("Left to right, 0-1000."), "y" to int("Top to bottom, 0-1000.")), listOf("x", "y"))))
         add(fn("swipe_screen", "Move the screen: give direction to scroll (up, down, left, right), or a start and an end point on the 0-1000 scale to drag.", obj(mapOf("direction" to str("up, down, left or right."), "x" to int("Start x, 0-1000."), "y" to int("Start y, 0-1000."), "to_x" to int("End x, 0-1000."), "to_y" to int("End y, 0-1000."), "duration_ms" to int("How long the drag takes; about 260 is a natural flick.")), emptyList())))
         add(fn("type_text", "Type into the field that has the caret, or the only field on the screen. Set enter true to also press the keyboard's enter.", obj(mapOf("text" to str("The exact words to type."), "enter" to bool("Also press enter afterwards.")), listOf("text"))))
+        add(fn("long_press_screen", "Long-press one point on the screen you can see (a menu, a card, a drag handle). x and y are on the 0-1000 scale of the screen.", obj(mapOf("x" to int("Left to right, 0-1000."), "y" to int("Top to bottom, 0-1000.")), listOf("x", "y"))))
+        add(fn("tap_text", "Find a visible control by its words on the screen and tap its centre (or long-press it with long true). Safer than guessing a coordinate for a labelled button or list item.", obj(mapOf("text" to str("The words on the control to press (part of its label is enough)."), "long" to bool("Long-press it instead of tapping.")), listOf("text"))))
+        add(fn("scroll_screen", "Scroll the screen one screenful in a direction: down shows what is below, up what is above.", obj(mapOf("direction" to str("up, down, left or right.")), listOf("direction"))))
         add(fn("press_back", "Press the system back (leave a screen, a keyboard or a dialog).", obj(emptyMap(), emptyList())))
+        add(fn("press_key", "Press a system key: back, home, recents, notifications (pull the shade down) or quick_settings.", obj(mapOf("key" to str("back, home, recents, notifications or quick_settings.")), listOf("key"))))
+        add(fn("open_app", "Open an installed app by its name (e.g. 카카오톡, 쿠팡, 설정) or its package name.", obj(mapOf("name" to str("The app's name or package.")), listOf("name"))))
+        add(fn("open_url", "Open a web or app link (https://..., a deep link, or a local file path).", obj(mapOf("url" to str("The link or URI to open.")), listOf("url"))))
         add(fn("point_screen", "Point at something on the screen instead of pressing it: an arrow, a ring and a label over the app, and the user presses it himself.", obj(mapOf("x" to int("Left to right, 0-1000."), "y" to int("Top to bottom, 0-1000."), "label" to str("Two or three words to show with the arrow.")), listOf("x", "y"))))
         add(fn("draw_screen", "Draw click-through ink on the user's screen while you talk, pressing nothing: a box, a highlighted circle, an arrow, a pointer, a floating text bubble, a freehand line or a tap ripple. Coordinates are on the 0-1000 scale of the screen you see. The marks fade after seconds (default 8).", obj(mapOf("marks" to marksArray(), "seconds" to int("How long the marks stay, 1-60 (default 8).")), listOf("marks"))))
         add(fn("clear_screen", "Take every ink mark off the user's screen right now.", obj(emptyMap(), emptyList())))

@@ -23,18 +23,24 @@ class GeminiLiveToolTest {
         val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
         assertEquals("Kore", voiceConfig["voiceName"]!!.jsonPrimitive.content)
         // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), v0.0.73's
-        // point_screen that shows the user where to press instead of pressing, and v0.0.80's draw_screen/clear_screen
-        // that draw click-through ink over the live screen.
+        // point_screen that shows the user where to press instead of pressing, v0.0.80's draw_screen/clear_screen
+        // that draw click-through ink over the live screen, and v0.0.81's full single-session set (long press,
+        // press by words, scroll, system keys, open app, open link) so ordinary phone work stays in the session.
         val tools = frame["tools"]!!.jsonArray
         val declarations = tools[0].jsonObject["functionDeclarations"]!!.jsonArray
-        assertEquals(10, declarations.size)
+        assertEquals(16, declarations.size)
         assertEquals(
             listOf(
-                "run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back", "point_screen",
-                "draw_screen", "clear_screen", "steer_task", "stop_task",
+                "run_phone_task", "tap_screen", "swipe_screen", "type_text", "press_back",
+                "long_press_screen", "tap_text", "scroll_screen", "press_key", "open_app", "open_url",
+                "point_screen", "draw_screen", "clear_screen", "steer_task", "stop_task",
             ),
             declarations.map { it.jsonObject["name"]!!.jsonPrimitive.content },
         )
+        // run_phone_task is no longer for ordinary screen work: the tools above do it step by step.
+        val taskDesc = declarations[0].jsonObject["description"]!!.jsonPrimitive.content
+        assertTrue(taskDesc.contains("only when the live screen tools cannot do it") || taskDesc.contains("Hand a job to the chat's own brain"))
+        assertTrue(taskDesc.contains("do not hand that to run_phone_task"))
         // The draw tool speaks the live 0-1000 screen scale, takes a marks array and an optional lifetime.
         val draw = declarations.first { it.jsonObject["name"]!!.jsonPrimitive.content == "draw_screen" }.jsonObject
         val drawParams = draw["parameters"]!!.jsonObject
