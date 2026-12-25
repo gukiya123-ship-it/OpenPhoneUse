@@ -48,6 +48,9 @@ object AutoUpdater {
     /** How long after a check that found nothing (or failed) the next resume may ask GitHub again. */
     const val RECHECK_MS = 120_000L
 
+    /** v0.0.84: while the app stays open, the update check runs again by itself every 6 hours. */
+    const val PERIODIC_MS = 6 * 60 * 60 * 1000L
+
     /** How long a build that was already offered stays quiet, so a restart does not download and show it again. */
     const val OFFER_COOLDOWN_MS = 12 * 60 * 60 * 1000L
 
@@ -93,12 +96,8 @@ object AutoUpdater {
      */
     fun start(context: Context, http: OkHttpClient) {
         val app = context.applicationContext
-        // A personal build (its keys are compiled in) is never replaced by a public, keyless release: the download
-        // would throw the keys away. It may take its updates from its own channel instead (PERSONAL_UPDATE_URL), and
-        // without one it simply does not update by itself; the owner installs a build by hand when they want one.
         val personalUrl = PersonalUpdates.url()
         val personal = UpdateChannel.personal()
-        if (personal && personalUrl.isBlank()) return
         // An update already downloaded and waiting for the install permission is not replaced by a second check.
         if (pending != null) return
         if (!running.compareAndSet(false, true)) return
@@ -112,11 +111,10 @@ object AutoUpdater {
                 if (!session.begin(auto)) return@launch
                 val current = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
                 _state.value = State.Checking
-                // The owner's own channel first: one small JSON beside the personal APK.
-                if (personal) {
-                    checkPersonal(app, http, personalUrl)
-                    return@launch
-                }
+                // The owner's own channel first, when this personal build has one and it offers a newer build.
+                if (personal && personalUrl.isNotBlank() && checkPersonal(app, http, personalUrl)) return@launch
+                // Then the public GitHub release: all builds (personal included) update from it, because the fixed fork
+                // signing key and package keep the keys saved in the app's settings (v0.0.84).
                 when (val outcome = UpdateChecker(http, current).check()) {
                     is UpdateChecker.Outcome.Available -> {
                         val version = outcome.release.version.toString()
@@ -149,10 +147,25 @@ object AutoUpdater {
     }
 
     /**
-     * The personal channel: one GET of a tiny JSON (versionCode/versionName/downloadUrl), and the same download and
-     * install path as a public release. A file that is missing, unreadable or not newer leaves the app quiet.
+     * While the app stays open (a tablet left on, a long task), asks again every [PERIODIC_MS]. The cooldown and the
+     * once-per-version rules of [start] still apply, so this adds a check, never a second download.
      */
-    private suspend fun checkPersonal(context: Context, http: OkHttpClient, url: String) {
+    fun startPeriodic(scope: CoroutineScope, context: Context, http: OkHttpClient) {
+        val app = context.applicationContext
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(PERIODIC_MS)
+                runCatching { start(app, http) }
+            }
+        }
+    }
+
+    /**
+     * The personal channel: one GET of a tiny JSON (versionCode/versionName/downloadUrl/sha256), and the same
+     * download and install path as a public release. Returns true when it offered something (so the GitHub check is
+     * skipped); false when the JSON is missing, unreadable or not newer, and the GitHub release is checked next.
+     */
+    private suspend fun checkPersonal(context: Context, http: OkHttpClient, url: String): Boolean {
         val body = try {
             withContext(Dispatchers.IO) {
                 val request = Request.Builder().url(url).header("User-Agent", UpdateChecker.USER_AGENT).build()
@@ -166,8 +179,7 @@ object AutoUpdater {
         val entry = body?.let(PersonalUpdates::parse)
         if (entry == null) {
             session.settled()
-            _state.value = State.Idle
-            return
+            return false
         }
         val installed = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
@@ -175,8 +187,7 @@ object AutoUpdater {
         val release = PersonalUpdates.newer(entry, installed)
         if (release == null) {
             session.settled()
-            _state.value = State.Idle
-            return
+            return false
         }
         val now = System.currentTimeMillis()
         val prefs = prefs(context)
@@ -184,10 +195,11 @@ object AutoUpdater {
         val offeredAt = prefs.getLong(KEY_OFFERED_AT, 0L)
         if (!shouldOffer(entry.versionName, offered, offeredAt, now) || !session.claim(entry.versionName)) {
             _state.value = State.Idle
-            return
+            return false
         }
         prefs.edit().putString(KEY_OFFERED_VERSION, entry.versionName).putLong(KEY_OFFERED_AT, now).apply()
         download(context, http, release)
+        return true
     }
 
     /** The app came back to the front: the install permission may have been granted while it was away. */

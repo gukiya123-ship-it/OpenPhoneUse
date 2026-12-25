@@ -466,7 +466,6 @@ private fun BackgroundRow(
             Text(
                 when {
                     busy -> tr("Working…", "처리 중…")
-                    on && prefer -> tr("Background ON", "백그라운드 켜짐")
                     on -> tr("Background ON", "백그라운드 켜짐")
                     else -> tr("Background", "백그라운드")
                 },

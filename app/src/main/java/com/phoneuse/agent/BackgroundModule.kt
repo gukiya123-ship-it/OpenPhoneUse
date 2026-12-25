@@ -152,9 +152,9 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
                 { e -> ToolResult("ERROR: ${e.message}", null, null, null) },
             )
         }
-        val width = args.int("width") ?: 1080
-        val height = args.int("height") ?: 2400
-        val dpi = args.int("dpi") ?: 420
+        val width = args.int("width") ?: com.phoneuse.virtual.BackgroundDisplayPolicy.DEFAULT_WIDTH
+        val height = args.int("height") ?: com.phoneuse.virtual.BackgroundDisplayPolicy.DEFAULT_HEIGHT
+        val dpi = args.int("dpi") ?: com.phoneuse.virtual.BackgroundDisplayPolicy.DEFAULT_DPI
         return BackgroundDisplay.enable(this.context, width, height, dpi).fold(
             { id ->
                 ToolResult(
@@ -185,7 +185,12 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
         }
         lines += tr("shell user: $who", "셸 권한: $whoKo")
         lines += if (id != null) {
-            tr("background display: on, id $id", "백그라운드 화면: 켜짐, ${id}번")
+            val how = when (BackgroundDisplay.route) {
+                BackgroundDisplay.Route.VIRTUAL_DISPLAY -> tr("VirtualDisplay (live frames)", "VirtualDisplay (실시간 프레임)")
+                BackgroundDisplay.Route.OVERLAY_DISPLAY -> tr("overlay display (shell screenshots)", "오버레이 디스플레이 (셸 스크린샷)")
+                null -> ""
+            }
+            tr("background display: on, id $id · $how", "백그라운드 화면: 켜짐, ${id}번 · $how")
         } else {
             tr("background display: off", "백그라운드 화면: 꺼짐")
         }

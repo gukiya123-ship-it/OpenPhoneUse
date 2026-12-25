@@ -95,6 +95,12 @@ object TaskScreenStream {
         frame = null
         blocked = false
         running = true
+        // v0.0.84: the tablet viewer's live mirror and the last-completed preview follow this stream, and a new run
+        // forgets the previous run's background-display use and marker.
+        WorkFrameStore.clearMain()
+        WorkFrameStore.clearMarker()
+        WorkFrameStore.clearPc()
+        runCatching { com.phoneuse.virtual.BackgroundDisplay.resetRunUse() }
         // v0.0.82: a plain task is its own screen session too. When the mirror is off and Android 14+ window capture
         // cannot run, the system's screen-share consent goes up once so the 1 fps mirror attaches at once; with the
         // window capture ready or the mirror already attached nothing pops up, and a refusal falls back to the
@@ -112,6 +118,8 @@ object TaskScreenStream {
         job?.cancel()
         job = null
         running = false
+        // The last picture stays in WorkFrameStore.lastCompleted for the viewer's idle preview.
+        WorkFrameStore.markCompleted()
         frame = null
         blocked = false
         // The task session is over: the next task may ask once again (unless a call still owns the session).
@@ -155,6 +163,7 @@ object TaskScreenStream {
                     val size = runCatching { svc!!.controller.displaySize() }.getOrNull() ?: (1080 to 2400)
                     frame = Frame(jpeg, SystemClock.uptimeMillis(), size.first, size.second)
                     blocked = false
+                    WorkFrameStore.publishMain(jpeg, size.first, size.second)
                 } else {
                     blocked = true
                 }

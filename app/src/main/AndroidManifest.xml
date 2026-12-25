@@ -120,12 +120,16 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
+        android:resizeableActivity="true"
         android:networkSecurityConfig="@xml/network_security_config">
 
         <!-- v0.0.63 (the owner: "화면 껐다 켜면 그렇게 걸려"): the conversation is over the lock screen from the window's
              first frame, not only from the request onCreate makes, so a display that goes off and comes back shows this
              screen instead of the keyguard. Only this app's own screen: a step that operates another app still asks for
              the unlock (AgentRunner, ScreenGate), and no lock PIN is ever read or typed. -->
+        <!-- v0.0.84: large screens (tablets, DeX, large split windows) get a two-pane workspace. The activity already
+             handles orientation / screenSize config changes itself and is resizeableActivity, so its window can be
+             any size the device gives it (phone, tablet, fold, split screen). -->
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale"

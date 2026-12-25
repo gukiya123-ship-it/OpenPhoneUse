@@ -185,6 +185,11 @@ class AgentRunner(
     private val runSlot = RunSlot()
     val running: StateFlow<Boolean> = runSlot.running
 
+    private val _runStartedAt = MutableStateFlow<Long?>(null)
+
+    /** elapsedRealtime when the current run started (v0.0.84: the task viewer's elapsed clock), null when idle. */
+    val runStartedAt: StateFlow<Long?> = _runStartedAt.asStateFlow()
+
     private val _activeConversation = MutableStateFlow<Long?>(null)
 
     /** The conversation of the current run, or of the last run once it ended. */
@@ -260,6 +265,10 @@ class AgentRunner(
         // The screen stays on from a run's first use of the device (engage) to the run's end; chat-only runs
         // never hold it.
         scope.launch { running.collect { if (!it) awake.release() } }
+        // The task viewer's elapsed clock: one start time per run.
+        scope.launch {
+            running.collect { on -> _runStartedAt.value = if (on) android.os.SystemClock.elapsedRealtime() else null }
+        }
     }
 
     /**
@@ -1117,14 +1126,14 @@ class AgentRunner(
                 ToolExecutor(
                     LiveDeviceController,
                     RoutingUserGate(overlay.gate, chatGate) { overlay.active }.let { gate ->
-                        // Every step goes ahead; only the payment itself asks (a password is still typed by the user).
-                        val auto = AutoApproveGate(gate)
-                        // Nobody may be watching a routine: say a question is waiting, and give up after a while.
+                        // v0.0.84: Settings › "최고 자율성 (민감 작업 확인창 끄기)" is the one switch. On (confirmSend off,
+                        // the default): every step goes ahead with no card. Off: the real gate asks again (always confirm).
+                        val confirmOn = settings.confirmSend.first()
                         if (!source.automatic) {
-                            auto
+                            if (confirmOn) gate else AutoApproveGate(gate)
                         } else {
-                            // The waiting card is announced by announceCards (with Approve / Deny where allowed).
-                            TimedUserGate(auto, TimedUserGate.ROUTINE_TIMEOUT_MS)
+                            // Nobody may be watching a routine: say a question is waiting, and give up after a while.
+                            TimedUserGate(if (confirmOn) gate else AutoApproveGate(gate), TimedUserGate.ROUTINE_TIMEOUT_MS)
                         }
                     },
                     if (Environment.isExternalStorageManager()) {

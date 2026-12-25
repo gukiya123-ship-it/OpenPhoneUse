@@ -275,31 +275,20 @@ fun ConnectorsScreen(connectors: Connectors, resumeTick: Int, onBack: () -> Unit
                     button = if (naver?.usable == true) tr("Manage", "관리") else tr("Connect", "연결"),
                     primary = naver?.usable != true,
                 ) { naverDialog = true }
+                // v0.0.84: presets without an official remote server (Outlook, Spotify — no URL yet) are left out
+                // instead of showing disabled "Coming soon" rows that can never be connected.
                 for (preset in McpPreset.entries) {
+                    val presetUrl = preset.url ?: continue
                     val server = servers.firstOrNull { it.preset == preset.key }
-                    val presetUrl = preset.url
                     AccountRow(
                         letter = preset.title.take(1),
                         title = preset.title,
-                        sub = when {
-                            presetUrl == null -> tr("Coming soon", "준비 중")
-                            server != null -> status[server.id]?.let { "${preset.subtitle} · $it" } ?: preset.subtitle
-                            else -> preset.subtitle
-                        },
-                        button = when {
-                            presetUrl == null -> tr("Coming soon", "준비 중")
-                            server != null -> tr("Manage", "관리")
-                            else -> tr("Connect", "연결")
-                        },
-                        primary = server == null && presetUrl != null,
-                        enabled = presetUrl != null,
+                        sub = if (server != null) status[server.id]?.let { "${preset.subtitle} · $it" } ?: preset.subtitle else preset.subtitle,
+                        button = if (server != null) tr("Manage", "관리") else tr("Connect", "연결"),
+                        primary = server == null,
                         loading = busy == preset.key,
-                        dim = presetUrl == null,
                     ) {
-                        when {
-                            server != null -> serverDialog = server.id
-                            presetUrl != null -> act(preset.key) { add(presetUrl, preset.key) }
-                        }
+                        if (server != null) serverDialog = server.id else act(preset.key) { add(presetUrl, preset.key) }
                     }
                 }
             }

@@ -119,9 +119,10 @@ class ToolSpecsPinTest {
             "update_plan",
             "flashlight", "set_volume", "media_control", "device_status", "recent_calls", "add_contact",
             "korea_apps", "guide_screen", "guide_mode", "clear_guide", "system_shortcut",
-            "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop",
+            "pc_aside", "pc_open_link", "pc_aside_status", "pc_aside_stop", "pc_aside_run",
             "pc_screen", "pc_click", "pc_scroll", "pc_drag", "pc_type", "pc_hotkey", "pc_windows",
             "pc_window_action", "pc_open_url", "pc_shell", "pc_clipboard", "pc_files_search", "pc_files_open",
+            "pc_health", "pc_screenshot", "pc_mouse", "pc_key", "pc_launch_app",
             "mcp__notion__search",
         )
         // v0.0.69: hand_to_user no longer offers himself for a password, card or payment (only a fingerprint sensor),
@@ -136,7 +137,9 @@ class ToolSpecsPinTest {
         // v0.0.73: guide_screen and guide_mode (pointing at the screen instead of pressing it) join the list just above
         // the system shortcuts, and pinch_out / pinch_in are the pinch gesture with its direction in the tool's name,
         // so both pinned lists and their hashes moved on purpose.
+        // v0.0.84: pc_health, pc_screenshot, pc_mouse, pc_key, pc_launch_app and pc_aside_run join the PC tools
+        // (pc-remote 3.7.0 bridge), so the full list and its hash moved on purpose.
         const val BARE_HASH = "6b2f9b69d8dfbada7c5d235cde4ed620df746ab5b1f43a40d2eb6eee5232e80b"
-        const val FULL_HASH = "24c5ef5434a10609164526c5429bc241b9bfc25b0d8807411028b274ccee6c28"
+        const val FULL_HASH = "21c40da36666ad3c94450f27bec02ec7627cbb6596849da4865d28073232256e"
     }
 }

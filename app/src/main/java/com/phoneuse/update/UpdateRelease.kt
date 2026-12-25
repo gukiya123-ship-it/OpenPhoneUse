@@ -25,6 +25,8 @@ data class AppRelease(
     val apk: UpdateAsset?,
     /** GitHub's own "pre-release" mark. A pre-release is never installed, even when its tag has no `-suffix`. */
     val prerelease: Boolean = false,
+    /** v0.0.84: the SHA-256 of the APK when the release (or the personal channel) states it; checked after download. */
+    val sha256: String? = null,
 )
 
 /**
@@ -62,16 +64,22 @@ object ReleaseJson {
             val url = asset.string("browser_download_url")?.trim().orEmpty()
             if (name.isEmpty() || url.isEmpty()) null else UpdateAsset(name, url, asset.long("size") ?: 0L)
         } ?: emptyList()
+        val body = o.string("body").orEmpty()
         return AppRelease(
             tag = tag,
             version = version,
             title = o.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: tag,
-            notes = o.string("body").orEmpty(),
+            notes = body,
             pageUrl = o.string("html_url")?.trim()?.takeIf { it.isNotEmpty() },
             apk = pickApk(assets),
             prerelease = o.boolean("prerelease") == true,
+            sha256 = sha256Of(body),
         )
     }
+
+    /** "SHA-256: <64 hex>" anywhere in the release notes (the form our releases are published with). */
+    fun sha256Of(notes: String): String? =
+        Regex("""(?i)sha-?256[^0-9a-f]{0,8}([0-9a-f]{64})""").find(notes)?.groupValues?.get(1)?.lowercase()
 
     /**
      * The APK to install out of [assets].

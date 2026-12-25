@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -130,9 +132,15 @@ import com.phoneuse.ui.cards.rememberCardActionRunner
 import com.phoneuse.ui.fold.FlexScreen
 import com.phoneuse.ui.fold.FoldLayoutPolicy
 import com.phoneuse.ui.fold.FoldMode
+import com.phoneuse.ui.fold.Posture
 import com.phoneuse.ui.fold.ResultPane
 import com.phoneuse.ui.fold.rememberMultiWindow
 import com.phoneuse.ui.fold.rememberPosture
+import com.phoneuse.ui.split.ExpandSplitPill
+import com.phoneuse.ui.split.PhoneMiniViewer
+import com.phoneuse.ui.split.SplitDivider
+import com.phoneuse.ui.split.SplitLayoutPolicy
+import com.phoneuse.ui.split.WorkViewerPane
 import com.phoneuse.ui.routines.RoutinesScreen
 import com.phoneuse.ui.schedule.SchedulesScreen
 import com.phoneuse.proactive.ProactiveSystem
@@ -860,6 +868,44 @@ private fun AppRoot(
 
     // The ideas the user put away from 둘러보기; the cards stop appearing until the id is removed.
     val hiddenIdeas by settings.hiddenIdeas.collectAsState(emptySet())
+
+    // v0.0.84: the large-screen split workspace (chat beside the live task screen) and the background display.
+    val runnerRunning by AppGraph.runner.running.collectAsState()
+    val runnerPaused by AppGraph.runner.paused.collectAsState()
+    val runStartedAt by AppGraph.runner.runStartedAt.collectAsState()
+    val bgActive by com.phoneuse.virtual.BackgroundDisplay.active.collectAsState()
+    val bgPrefer by com.phoneuse.virtual.BackgroundDisplay.preferBackgroundFlow.collectAsState()
+    var bgBusy by remember { mutableStateOf(false) }
+    var splitCollapsed by rememberSaveable { mutableStateOf(false) }
+    // The divider's ratio is remembered across launches (SharedPreferences, v0.0.84).
+    var splitFraction by remember { mutableFloatStateOf(com.phoneuse.ui.split.WorkspacePrefs.splitFraction(context)) }
+    val shizukuReady by produceState(false, resumeTick) {
+        value = runCatching { com.phoneuse.virtual.ShizukuLink.isReady() }.getOrDefault(false)
+    }
+    val toggleBackground: () -> Unit = {
+        if (!bgBusy) {
+            bgBusy = true
+            scope.launch {
+                if (com.phoneuse.virtual.BackgroundDisplay.active.value) {
+                    com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, false)
+                    val r = com.phoneuse.virtual.BackgroundDisplay.disable(context)
+                    r.exceptionOrNull()?.let { Toast.makeText(context, it.message, Toast.LENGTH_LONG).show() }
+                } else {
+                    val r = com.phoneuse.virtual.BackgroundDisplay.enable(context)
+                    if (r.isSuccess) {
+                        com.phoneuse.virtual.BackgroundDisplay.setPreferBackground(context, true)
+                    } else {
+                        Toast.makeText(
+                            context,
+                            r.exceptionOrNull()?.message ?: tr("Couldn't turn on the background screen", "백그라운드 화면을 켜지 못했어요"),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+                bgBusy = false
+            }
+        }
+    }
     // The board's "보관함" is the same list the archive tab reads.
 
     // The read is a single join, off the main thread; a repository that does not index attachments opens empty.
@@ -984,6 +1030,17 @@ private fun AppRoot(
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
         val wide = maxWidth >= WIDE
+        val chatScreen = screen == Screen.CHAT
+        val expandedWidth = SplitLayoutPolicy.isExpandedWidth(maxWidth.value.toInt())
+        val split = SplitLayoutPolicy.shouldUseSplitLayout(maxWidth.value.toInt(), posture, splitCollapsed, chatScreen)
+        LaunchedEffect(split) {
+            if (split) {
+                // First time the large screen shows the viewer: with Shizuku ready and the user not having chosen,
+                // the background display turns on by itself (v0.0.84).
+                com.phoneuse.virtual.BackgroundDisplay.initState(context)
+                com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(context)
+            }
+        }
         val chatColumn = FoldLayoutPolicy.chatColumnDp(maxWidth.value.toInt()).dp
         val fold = FoldLayoutPolicy.decide(
             widthDp = maxWidth.value.toInt(),
@@ -1334,6 +1391,45 @@ private fun AppRoot(
             Screen.CHAT -> {
                 val card = resultCard
                 when {
+                    // v0.0.84: large screens (>= 840dp): chat on the left, the live task screen on the right.
+                    split -> {
+                        val left = SplitLayoutPolicy.clampFraction(splitFraction)
+                        val totalWidthPx = constraints.maxWidth
+                        withDrawer {
+                            Row(Modifier.fillMaxSize().background(c.bg)) {
+                                Column(Modifier.weight(left).fillMaxHeight()) {
+                                    Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)) {
+                                        chatPane(true, Modifier.fillMaxSize(), ChatPaneLayout.NORMAL, Triple(current, draftState, !imeVisible))
+                                    }
+                                    if (!imeVisible) DaisyBottomBar(selected = MainTab.CHAT, onSelect = { openTab(it) })
+                                }
+                                SplitDivider(
+                                    onDrag = { dragPx ->
+                                        if (totalWidthPx > 0) {
+                                            splitFraction = SplitLayoutPolicy.clampFraction(left + dragPx / totalWidthPx)
+                                        }
+                                    },
+                                    onDragEnd = { com.phoneuse.ui.split.WorkspacePrefs.setSplitFraction(context, splitFraction) },
+                                )
+                                WorkViewerPane(
+                                    running = runnerRunning,
+                                    paused = runnerPaused,
+                                    startedAt = runStartedAt,
+                                    steps = liveSteps,
+                                    backgroundActive = bgActive,
+                                    backgroundPrefer = bgPrefer,
+                                    backgroundBusy = bgBusy,
+                                    shizukuReady = shizukuReady,
+                                    onToggleBackground = toggleBackground,
+                                    onPause = { AppGraph.runner.pause() },
+                                    onResume = { AppGraph.runner.resume() },
+                                    onStop = { AppGraph.runner.stop() },
+                                    onCollapse = { splitCollapsed = true },
+                                    modifier = Modifier.weight(1f - left).fillMaxHeight().windowInsetsPadding(topInsets),
+                                )
+                            }
+                        }
+                    }
                     fold.mode == FoldMode.TWO_PANE -> Row(Modifier.fillMaxSize()) {
                         Box(Modifier.width(LIST_RAIL).fillMaxHeight().background(c.surface)) {
                             drawer(Modifier.fillMaxWidth())
@@ -1387,6 +1483,18 @@ private fun AppRoot(
                                 Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets)) {
                                     chatPane(true, Modifier.fillMaxSize(), layout, Triple(current, draftState, !barShown))
                                 }
+                                // v0.0.84: on a phone, a task working on the background display shows a small picture
+                                // of that screen in the chat's corner (tap to enlarge, with pause and stop).
+                                if (layout == ChatPaneLayout.NORMAL) {
+                                    PhoneMiniViewer(
+                                        running = runnerRunning,
+                                        paused = runnerPaused,
+                                        onPause = { AppGraph.runner.pause() },
+                                        onResume = { AppGraph.runner.resume() },
+                                        onStop = { AppGraph.runner.stop() },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                             if (barShown) {
                                 DaisyBottomBar(
@@ -1399,6 +1507,13 @@ private fun AppRoot(
                 }
             }
         }
+        }
+        // The split view was folded away: a small pill brings the task screen back.
+        if (chatScreen && !split && expandedWidth && posture != Posture.TABLETOP) {
+            ExpandSplitPill(
+                onClick = { splitCollapsed = false },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 112.dp),
+            )
         }
     }
 

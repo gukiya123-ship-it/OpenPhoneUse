@@ -265,6 +265,11 @@ The half second before the tap (숫자·목록·키보드는 늦게 온다):
             "- Work on the PC directly: pc_screen, then the one click, key or command that moves it on. Every action " +
             "answers with the PC's new screen, so read that instead of asking for another one. A click's x and y are " +
             "fractions of that picture (0..1, centre 0.5, 0.5), not this phone's pixels.\n" +
+            "- The pc-remote 3.7.0 bridge tools: pc_health (is the PC on), pc_screenshot (the picture again; it also " +
+            "shows in the task screen), pc_mouse (click, double_click, right_click, move, scroll, drag), pc_type " +
+            "(types Korean via clipboard), pc_key (enter, ctrl+f, alt+tab, win+r …), pc_launch_app (start an app by " +
+            "its Start-menu name) and pc_aside_run (an Aside job). If the PC is offline or asleep, tell the user in " +
+            "one short line \"지금 PC가 절전/오프라인이야\" and carry on with the phone work as usual.\n" +
             "- A long job, or one that spans several programs on the PC, goes to pc_aside (the PC's own desktop AI) and " +
             "is read on with pc_aside_status; a single known click or file should not wait on it.\n" +
             "- Report what happened on the PC with its own words: the window, the file, the number the command printed."

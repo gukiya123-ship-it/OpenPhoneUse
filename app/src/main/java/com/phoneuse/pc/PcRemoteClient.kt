@@ -215,6 +215,28 @@ interface PcRemote {
     /** Types [text] into the focused field (pasted, so anything non-ASCII works); [enter] presses Enter after it. */
     suspend fun typeText(text: String, enter: Boolean = false, shot: Boolean = true): Result<PcAction>
 
+    /** v0.0.84 pc-remote 3.7.0: typing through POST /input/type (ASCII via SendInput, Korean etc. via clipboard). */
+    suspend fun inputType(text: String, enter: Boolean = false, shot: Boolean = true): Result<PcAction> = typeText(text, enter, shot)
+
+    /** v0.0.84 pc-remote 3.7.0: POST /input/mouse — click, double_click, right_click, move, scroll or drag. */
+    suspend fun mouse(
+        action: String,
+        x: Double? = null,
+        y: Double? = null,
+        coordMode: String = "norm",
+        delta: Int? = null,
+        toX: Double? = null,
+        toY: Double? = null,
+    ): Result<String> = Result.failure(PcRemoteException("mouse input is not available on this PC agent"))
+
+    /** v0.0.84 pc-remote 3.7.0: POST /input/key — a key combo such as ctrl+f, enter, alt+tab, win+r. */
+    suspend fun inputKey(keys: String, count: Int = 1): Result<String> =
+        Result.failure(PcRemoteException("key input is not available on this PC agent"))
+
+    /** v0.0.84 pc-remote 3.7.0: POST /app/launch — starts an app by its Start-menu name or app id. */
+    suspend fun launchApp(name: String = "", appId: String = ""): Result<String> =
+        Result.failure(PcRemoteException("app launch is not available on this PC agent"))
+
     /** Presses [keys] together, e.g. ["ctrl", "s"]; one key is a plain press. */
     suspend fun hotkey(keys: List<String>, shot: Boolean = true): Result<PcAction>
 
@@ -267,9 +289,14 @@ interface PcRemote {
          * BuildConfig, so a personal build knows them and a public build ships with both empty, reading them from
          * Settings instead.
          */
-        fun defaultTopic(): String = runCatching { com.phoneuse.BuildConfig.PC_SYNC_TOPIC }.getOrDefault("")
+        fun defaultTopic(): String = runCatching { com.phoneuse.BuildConfig.PC_SYNC_TOPIC.ifBlank { com.phoneuse.app.PersonalSeed.get("pc.syncTopic") } }.getOrDefault("")
 
-        fun defaultToken(): String = runCatching { com.phoneuse.BuildConfig.PC_TOKEN }.getOrDefault("")
+        fun defaultToken(): String = runCatching { com.phoneuse.BuildConfig.PC_TOKEN.ifBlank { com.phoneuse.app.PersonalSeed.get("pc.token") } }.getOrDefault("")
+
+        /** v0.0.84: the PC's own tailnet address (personal.properties `pc.url`), used when Settings has no address. */
+        fun defaultUrl(): String = runCatching {
+            com.phoneuse.BuildConfig.PC_URL.ifBlank { com.phoneuse.app.PersonalSeed.get("pc.url") }
+        }.getOrDefault("").trim().trimEnd('/')
 
         /** The topic to read: the one typed in Settings, else the personal build's own. */
         fun topicOf(typed: String = ""): String = typed.trim().ifBlank { defaultTopic() }
@@ -428,7 +455,9 @@ class HttpPcRemote(
     /** True when the last call was answered by the PC's own LAN address rather than the tunnel. */
     val onLan: Boolean get() = active.isNotEmpty() && PcEndpoints.isLan(active)
 
-    override val endpoint: String get() = config.url.trim().trimEnd('/').ifBlank { active.ifBlank { found.tunnel.ifBlank { found.lan } } }
+    override val endpoint: String get() = config.url.trim().trimEnd('/').ifBlank { PcRemote.defaultUrl() }.ifBlank { active.ifBlank { found.tunnel.ifBlank { found.lan } } }
+
+    private fun typedUrl(): String = config.url.trim().trimEnd('/').ifBlank { PcRemote.defaultUrl() }
 
     private fun token(): String = config.token.trim().ifBlank { PcRemote.defaultToken() }
 
@@ -442,7 +471,7 @@ class HttpPcRemote(
      * answered a moment ago costs neither.
      */
     private suspend fun addresses(fresh: Boolean = false): List<String> {
-        val typed = config.url.trim().trimEnd('/')
+        val typed = typedUrl()
         val order = ArrayList<String>()
         if (typed.isNotEmpty()) order += typed
         if (!fresh) {
@@ -468,7 +497,7 @@ class HttpPcRemote(
 
     /** Reads the published addresses; with the lookup off and no topic named, only a typed address may be used. */
     private suspend fun discoverNow(): PcEndpoints {
-        val typed = config.url.trim().trimEnd('/')
+        val typed = typedUrl()
         if (!looksUp()) {
             if (typed.isNotEmpty()) return PcEndpoints()
             throw PcRemoteException(
@@ -640,6 +669,82 @@ class HttpPcRemote(
                     put("shot", shot)
                 }
                 action("type", PcRemote.request("$url/type", t, body.toString()))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- pc-remote 3.7.0 direct input bridge
+
+    override suspend fun inputType(text: String, enter: Boolean, shot: Boolean): Result<PcAction> = withContext(Dispatchers.IO) {
+        runCatching {
+            withPc { url, t ->
+                val body = buildJsonObject {
+                    put("text", text)
+                    put("enter", enter)
+                }
+                val said = PcRemote.request("$url/input/type", t, body.toString(), 20_000)
+                val typed = action("type", said)
+                if (!shot) typed else {
+                    val after = screenshot("turbo", "").getOrNull()
+                    typed.copy(
+                        jpeg = after?.jpeg ?: typed.jpeg,
+                        width = after?.width ?: typed.width,
+                        height = after?.height ?: typed.height,
+                        hash = after?.hash ?: typed.hash,
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun mouse(
+        action: String,
+        x: Double?,
+        y: Double?,
+        coordMode: String,
+        delta: Int?,
+        toX: Double?,
+        toY: Double?,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            withPc { url, t ->
+                val body = buildJsonObject {
+                    put("action", action)
+                    put("coord_mode", coordMode)
+                    if (x != null && y != null) {
+                        put("x", x)
+                        put("y", y)
+                    }
+                    if (delta != null) put("delta", delta)
+                    if (toX != null && toY != null) {
+                        put("to_x", toX)
+                        put("to_y", toY)
+                    }
+                }
+                PcRemote.request("$url/input/mouse", t, body.toString(), 15_000)
+            }
+        }
+    }
+
+    override suspend fun inputKey(keys: String, count: Int): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            withPc { url, t ->
+                val body = buildJsonObject {
+                    put("keys", keys)
+                    put("count", count)
+                }
+                PcRemote.request("$url/input/key", t, body.toString(), 15_000)
+            }
+        }
+    }
+
+    override suspend fun launchApp(name: String, appId: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            withPc { url, t ->
+                val body = buildJsonObject {
+                    if (appId.isNotBlank()) put("app_id", appId) else put("name", name)
+                }
+                PcRemote.request("$url/app/launch", t, body.toString(), 20_000)
             }
         }
     }

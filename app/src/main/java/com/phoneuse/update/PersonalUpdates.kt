@@ -54,6 +54,7 @@ object PersonalUpdates {
             notes = entry.notes,
             pageUrl = null,
             apk = UpdateAsset("PhoneUse-v${entry.versionName.removePrefix("v")}-enhanced.apk", entry.downloadUrl, 0),
+            sha256 = entry.sha256,
         )
     }
 

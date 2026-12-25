@@ -42,6 +42,9 @@ class PhoneUseApp : Application() {
         com.phoneuse.macro.MacroStore.install(filesDir)
         // The model server's TLS + HTTP/2 connection is opened at launch, not while the user waits for a first word.
         com.phoneuse.app.HttpPrewarm.warm(AppGraph.http)
+        // v0.0.84 ("모두 다 내가 까는 앱들은 자동업뎃 기본이야"): the update check runs again by itself every 6 hours
+        // while the app stays open; a resume check (MainActivity.onResume) and the manual "업데이트 확인" also run it.
+        com.phoneuse.update.AutoUpdater.startPeriodic(appScope, this, AppGraph.http)
         // Settings "백그라운드 실행": with it on the process is kept up from launch, before any task asks for it.
         appScope.launch {
             val standing = runCatching { AppGraph.settings.backgroundKeepAlive.first() }.getOrDefault(false)
@@ -49,9 +52,25 @@ class PhoneUseApp : Application() {
         }
         // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
         com.phoneuse.virtual.ShellAccess.init(this)
+        // v0.0.84: the background display's live feed (overlay route) and its state at launch.
+        com.phoneuse.virtual.BackgroundFrameFeed.init(this)
+        com.phoneuse.virtual.BackgroundDisplay.initState(this)
+        hudScope.launch {
+            kotlinx.coroutines.flow.combine(
+                com.phoneuse.virtual.BackgroundDisplay.active,
+                com.phoneuse.virtual.BackgroundDisplay.routeFlow,
+            ) { on, route -> on && route == com.phoneuse.virtual.BackgroundDisplay.Route.OVERLAY_DISPLAY }
+                .collect { on -> if (on) com.phoneuse.virtual.BackgroundFrameFeed.start(appScope) else com.phoneuse.virtual.BackgroundFrameFeed.stop() }
+        }
         // A phone that was paired once stays paired: the adb connection is picked up again at launch and kept warm
         // while the app runs (wireless debugging drops idle peers), so the background display works when it is asked.
-        appScope.launch { com.phoneuse.virtual.ShellAccess.keepConnected() }
+        appScope.launch {
+            com.phoneuse.virtual.ShellAccess.keepConnected()
+        }
+        appScope.launch {
+            // Background display left on: bring it back (a Shizuku background screen ends with the previous process).
+            runCatching { com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(this@PhoneUseApp) }
+        }
         com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)
         // The built-in guides for the 30 Korean apps, once per install: the first task in each starts from a guide.
         appScope.launch {

@@ -135,9 +135,10 @@ class ShizukuShellTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 83"))
-        assertTrue(build.contains("versionName = \"0.0.83\""))
+        assertTrue(build.contains("versionCode = 84"))
+        assertTrue(build.contains("versionName = \"0.0.84\""))
         val changelog = file("CHANGELOG.md")
+        assertTrue(changelog.contains("## [0.0.84] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.83] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.82] - 2026-12-19"))
         assertTrue(changelog.contains("## [0.0.79] - 2026-12-18"))

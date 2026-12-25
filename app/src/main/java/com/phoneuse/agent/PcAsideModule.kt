@@ -81,10 +81,30 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
                 ),
             ),
         ),
+        // v0.0.84: pc-remote 3.7.0 POST /aside/run (the same job runner, named as the bridge endpoint).
+        ToolSpec(
+            NAME_RUN_BRIDGE,
+            "Start an Aside job on the user's PC through the pc-remote 3.7.0 bridge (POST /aside/run) and return its " +
+                "first output. Same as pc_aside; prompt is the task to run on the PC. Read it on with pc_aside_status.",
+            schema(
+                required = listOf("prompt"),
+                props = mapOf(
+                    "prompt" to prop("string", "What the PC should do (up to 4000 characters)."),
+                    "permission" to enumProp("guard (default) or full-access.", PERMISSIONS),
+                    "model" to prop("string", "Optional Aside model id."),
+                    "effort" to prop("string", "Optional reasoning effort."),
+                    "resume" to prop("string", "Optional session id (ses_...)."),
+                    "wait_seconds" to prop("integer", "How long to wait (default 40, at most 170)."),
+                ),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         NAME_RUN -> start(args)
+        NAME_RUN_BRIDGE -> start(if (args.str("task") == null && args.str("prompt") != null) {
+            JsonObject(args + ("task" to args.getValue("prompt")))
+        } else args)
         NAME_LINK -> openLink(args)
         NAME_STATUS -> check(args)
         NAME_STOP -> stop(args)
@@ -250,6 +270,7 @@ internal class PcAsideModule(private val pc: PcRemote) : ToolModule {
 
     companion object {
         const val NAME_RUN = "pc_aside"
+        const val NAME_RUN_BRIDGE = "pc_aside_run"
         const val NAME_LINK = "pc_open_link"
         const val NAME_STATUS = "pc_aside_status"
         const val NAME_STOP = "pc_aside_stop"

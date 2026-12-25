@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.IBinder
 import android.os.Parcel
+import android.view.Surface
 import com.phoneuse.BuildConfig
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,9 @@ internal fun shizukuState(installed: Boolean, running: Boolean, permitted: Boole
     !permitted -> ShizukuState.PERMISSION_DENIED
     else -> ShizukuState.READY
 }
+
+/** What the shell service answered to a display request: the id (below 0 on refusal) and why. */
+data class DisplayCreate(val id: Int, val message: String)
 
 /** What the one-tap Shizuku row should do for a state (v0.0.80): the permission request flow in one pure place. */
 enum class ShizukuStep { INSTALL, OPEN_APP, REQUEST_PERMISSION, READY }
@@ -213,6 +217,90 @@ object ShizukuLink {
             }
         } catch (t: Throwable) {
             // The binder died or the service went away: forget it and let the caller try the next route.
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /**
+     * v0.0.84: asks the shell service to create a public VirtualDisplay that draws to [surface] (an ImageReader in
+     * this process). Null when Shizuku cannot take the call; a display id below 0 carries the service's message.
+     */
+    suspend fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int): DisplayCreate? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                surface.writeToParcel(data, 0)
+                data.writeInt(width)
+                data.writeInt(height)
+                data.writeInt(dpi)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_CREATE_DISPLAY, data, reply, 0)) return@withContext null
+                reply.readException()
+                val id = reply.readInt()
+                val message = reply.readString().orEmpty()
+                DisplayCreate(id, message)
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /** v0.0.84: releases a virtual display the shell service created. Null when Shizuku could not take the call. */
+    suspend fun releaseDisplay(displayId: Int): Boolean? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_RELEASE_DISPLAY, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readInt() == 1
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /** v0.0.84: starts [packageName] on the shell service's virtual display. Null when the binder call failed. */
+    suspend fun startApp(displayId: Int, packageName: String): Int? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                data.writeString(packageName)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_START_APP, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readInt()
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
             binder = null
             connection = null
             invalidate()

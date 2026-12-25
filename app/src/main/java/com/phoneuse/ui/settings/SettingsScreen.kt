@@ -381,8 +381,17 @@ fun SettingsScreen(
             Section(tr("Phone control", "폰 조작"))
             Group {
                 // v0.0.77: the owner's "비번 결제 송금 다 풀어놔" — nothing stops for a card, a password or a check.
-                LockRow(tr("Payments, transfers, passwords: no confirmation card", "결제 · 송금 · 비밀번호 확인 없이 바로 진행"), first = true, badge = tr("Auto", "자동"))
-                LockRow(tr("Deleting, changing, sending and permissions go ahead", "삭제 · 변경 · 전송 · 권한도 바로 진행"), badge = tr("Auto", "자동"))
+                // v0.0.84: the same rule is one switch, on by default; turning it off brings back "always confirm".
+                val confirmCheck by settings.confirmSend.collectAsState(false)
+                SwitchRow(
+                    tr("Maximum autonomy (skip sensitive-action confirmations)", "최고 자율성 (민감 작업 확인창 끄기)"),
+                    tr(
+                        "Payments, transfers, passwords, deletions, changes, sends and permissions go ahead without a confirmation card · off = always confirm",
+                        "결제 · 송금 · 비밀번호 · 삭제 · 변경 · 전송 · 권한을 확인창 없이 바로 진행해요 · 끄면 항상 확인해요",
+                    ),
+                    !confirmCheck,
+                    first = true,
+                ) { v -> scope.launch { settings.setConfirmSend(!v) } }
                 SwitchRow(
                     tr("AI safety check", "AI 안전 검사"),
                     tr("The AI judges from the screen whether a step pays, and asks you then. Off: keyword checks only", "AI가 화면을 보고 결제인지 판단해 결제 직전에 확인을 받아요. 끄면 키워드 검사만 해요"),

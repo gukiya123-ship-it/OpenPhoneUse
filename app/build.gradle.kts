@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 83
-        versionName = "0.0.83"
+        versionCode = 84
+        versionName = "0.0.84"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -83,6 +83,9 @@ android {
         unitTests.all {
             it.systemProperty("user.language", "ko")
             it.systemProperty("user.country", "KR")
+            // v0.0.84: the whole suite (2,900+ tests) keeps its fixtures in memory; the default worker heap ran out
+            // on a small build machine, so the test JVM gets a fixed 900 MB.
+            it.maxHeapSize = "900m"
         }
     }
     // Compressed dex keeps the download small enough to attach to an email (about 75MB uncompressed).
@@ -142,6 +145,8 @@ android {
                 .replace("\"", "\\\"")
         buildConfigField("String", "PC_SYNC_TOPIC", "\"${personalProp("pc.syncTopic", "PC_SYNC_TOPIC")}\"")
         buildConfigField("String", "PC_TOKEN", "\"${personalProp("pc.token", "PC_TOKEN")}\"")
+        // v0.0.84: the PC's tailnet address (pc-remote 3.7.0), used when Settings has no address typed.
+        buildConfigField("String", "PC_URL", "\"${personalProp("pc.url", "PC_URL")}\"")
     }
 }
 

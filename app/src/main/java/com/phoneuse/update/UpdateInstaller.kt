@@ -161,6 +161,34 @@ object UpdateInstaller {
                 ),
             )
         }
+        // v0.0.84: a stated SHA-256 must match the file byte for byte (the personal channel and our releases state it).
+        val expected = release.sha256?.trim()?.lowercase()?.takeIf { it.length == 64 }
+        if (expected != null) {
+            val actual = fileDigest(file)
+            if (actual != expected) {
+                file.delete()
+                throw IOException(
+                    tr(
+                        "The download's SHA-256 doesn't match · nothing was installed",
+                        "내려받은 파일의 SHA-256이 맞지 않아요 · 아무것도 설치하지 않았어요",
+                    ),
+                )
+            }
+        }
+    }
+
+    /** SHA-256 of a whole file as lowercase hex. */
+    private fun fileDigest(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
     /**

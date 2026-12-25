@@ -208,10 +208,74 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
                 ),
             ),
         ),
+        // v0.0.84: the pc-remote 3.7.0 direct input bridge (mouse, key combo, app launch) and health.
+        ToolSpec(
+            NAME_HEALTH,
+            "Is the user's PC reachable right now: its name, the remote agent's version, whether Aside is installed and " +
+                "the monitor size. Use it before PC work when the PC may be asleep, and to tell the user briefly that " +
+                "the PC is offline instead of trying more PC calls.",
+            schema(),
+        ),
+        ToolSpec(
+            NAME_SHOT,
+            "Take a picture of the user's PC screen right now (the same picture as pc_screen). The picture is attached " +
+                "to the result, and the tablet task screen shows it as the PC screen.",
+            schema(
+                props = mapOf(
+                    "mode" to enumProp("Picture size and quality. turbo (default) is fastest, sharp is clearest for small text.", MODES),
+                    "since" to prop("string", "The hash of the picture you already have: when the screen has not changed, no picture is sent again."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            NAME_MOUSE,
+            "Direct mouse input on the user's PC: click (default), double_click, right_click, move, scroll or drag. " +
+                "Give x and y as 0..1 fractions of the screen (coord_mode norm, default: converted to 0..1000) or as " +
+                "monitor pixels (coord_mode screen). scroll takes delta (notches, negative = up); drag takes to_x and to_y.",
+            schema(
+                props = mapOf(
+                    "action" to enumProp("What the mouse does (default click).", MOUSE_ACTIONS),
+                    "x" to prop("number", "0..1 across the screen (or pixels with coord_mode screen)."),
+                    "y" to prop("number", "0..1 down the screen (or pixels with coord_mode screen)."),
+                    "coord_mode" to enumProp("norm (0..1000, default; 0..1 fractions are scaled) or screen (pixels).", COORD_MODES),
+                    "delta" to prop("integer", "Scroll notches (positive down/right, negative up/left)."),
+                    "to_x" to prop("number", "Drag end x."),
+                    "to_y" to prop("number", "Drag end y."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            NAME_KEY,
+            "Press a key or key combination on the user's PC: enter, esc, tab, space, f5, delete, ctrl+f, ctrl+c, " +
+                "ctrl+v, alt+tab, alt+f4, win+r, win+d … (joined with +). count presses it repeatedly.",
+            schema(
+                required = listOf("keys"),
+                props = mapOf(
+                    "keys" to prop("string", "The combo, e.g. ctrl+f or enter."),
+                    "count" to prop("integer", "How many times (default 1, at most 50)."),
+                ),
+            ),
+        ),
+        ToolSpec(
+            NAME_LAUNCH,
+            "Start an app on the user's PC by its Start-menu name (e.g. Chrome, 메모장, 카카오톡) or by its app id. " +
+                "Then take a picture with pc_screenshot.",
+            schema(
+                props = mapOf(
+                    "name" to prop("string", "The app's name as it appears in the Start menu."),
+                    "app_id" to prop("string", "The app's id from the Start menu, when known."),
+                ),
+            ),
+        ),
     )
 
     override suspend fun run(name: String, args: JsonObject, context: ToolContext): ToolResult = when (name) {
         NAME_SCREEN -> screen(args)
+        NAME_SHOT -> screen(args)
+        NAME_HEALTH -> health()
+        NAME_MOUSE -> mouse(args)
+        NAME_KEY -> key(args)
+        NAME_LAUNCH -> launch(args)
         NAME_CLICK -> click(args)
         NAME_SCROLL -> scroll(args)
         NAME_DRAG -> drag(args)
@@ -229,11 +293,74 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
 
     // ---------------------------------------------------------------- the screen
 
+    /** v0.0.84: the PC screen as a picture in the task workspace too (tablet split pane / phone mini window). */
+    private fun publish(frame: ByteArray?, width: Int, height: Int) {
+        if (frame == null || width <= 0 || height <= 0) return
+        runCatching { com.phoneuse.service.WorkFrameStore.publishPc(frame, width, height) }
+    }
+
+    private suspend fun health(): ToolResult {
+        val h = pc.health().getOrElse { return unreachable(it) }
+        tellPcOfflineIfAny(h)
+        val text = buildString {
+            append("OK: PC ").append(h.host.ifBlank { "?" })
+            if (h.agentVersion.isNotBlank()) append(" · agent ").append(h.agentVersion)
+            append(if (h.asideAvailable) " · Aside ready" else " · Aside not installed")
+            if (h.screenWidth > 0) append(" · screen ${h.screenWidth}×${h.screenHeight}")
+        }
+        return ToolResult(text, null, null, null)
+    }
+
+    private fun tellPcOfflineIfAny(h: com.phoneuse.pc.PcHealth) {
+        // A live health answer: clear the offline note of this run.
+        pcOffline = false
+    }
+
+    private var pcOffline = false
+
+    private suspend fun mouse(args: JsonObject): ToolResult {
+        val action = (args.str("action") ?: "click").trim().lowercase()
+        if (action !in MOUSE_ACTIONS) throw ArgException("action must be one of ${MOUSE_ACTIONS.joinToString(", ")}")
+        val mode = (args.str("coord_mode") ?: "norm").trim().lowercase()
+        if (mode !in COORD_MODES) throw ArgException("coord_mode must be norm or screen")
+        fun coord(v: Double?): Double? = v?.let { if (mode == "norm" && it in -1.0..1.0) it * 1000.0 else it }
+        val x = coord(args.num("x"))
+        val y = coord(args.num("y"))
+        if (action != "scroll" && (x == null || y == null)) throw ArgException("x and y are required for $action")
+        if (action == "drag") {
+            val tx = args.num("to_x") ?: throw ArgException("to_x required for drag")
+            val ty = args.num("to_y") ?: throw ArgException("to_y required for drag")
+            val said = pc.mouse(action, x, y, mode, null, coord(tx), coord(ty)).getOrElse { return unreachable(it) }
+            return ToolResult("OK: dragged on the PC ($said)", null, null, null)
+        }
+        val said = pc.mouse(action, x, y, mode, args.int("delta"), null, null).getOrElse { return unreachable(it) }
+        return ToolResult("OK: mouse $action on the PC", null, null, null)
+    }
+
+    private suspend fun key(args: JsonObject): ToolResult {
+        val keys = args.str("keys")?.trim().orEmpty()
+        if (keys.isEmpty()) throw ArgException("keys required")
+        val count = (args.int("count") ?: 1).coerceIn(1, 50)
+        pc.inputKey(keys, count).getOrElse { return unreachable(it) }
+        return ToolResult("OK: pressed $keys on the PC", null, null, null)
+    }
+
+    private suspend fun launch(args: JsonObject): ToolResult {
+        val name = args.str("name")?.trim().orEmpty()
+        val appId = args.str("app_id")?.trim().orEmpty()
+        if (name.isEmpty() && appId.isEmpty()) throw ArgException("name or app_id required")
+        val said = pc.launchApp(name, appId).getOrElse { return unreachable(it) }
+        val matched = Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(said)?.groupValues?.get(1) ?: name
+        return ToolResult("OK: launched $matched on the PC", null, null, null)
+    }
+
     private suspend fun screen(args: JsonObject): ToolResult {
         val mode = mode(args.str("mode"))
         val since = args.str("since")?.trim().orEmpty()
         val shot = pc.screenshot(mode, since).getOrElse { return unreachable(it) }
         remember(shot.width, shot.height)
+        // v0.0.84: the PC picture also lands in the task viewer (tablet split pane / phone mini window).
+        publish(shot.jpeg, shot.width, shot.height)
         val text = StringBuilder()
         if (shot.jpeg == null) {
             text.append("OK: the PC screen has not changed since $since (${shot.mode}, ${shot.width}×${shot.height}).")
@@ -291,7 +418,7 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
         val text = args.str("text").orEmpty()
         if (text.isEmpty()) throw ArgException("text required")
         if (text.length > 4000) throw ArgException("text is too long (4000 characters at most)")
-        val action = pc.typeText(text, args.bool("enter") ?: false, args.bool("shot") ?: true)
+        val action = pc.inputType(text, args.bool("enter") ?: false, args.bool("shot") ?: true)
             .getOrElse { return unreachable(it) }
         val enters = if (args.bool("enter") == true) " and pressed Enter" else ""
         return act("typed ${text.length} characters$enters", action, mentionDetail = false)
@@ -450,6 +577,7 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
         if (mentionDetail && detail.isNotEmpty() && detail !in what) text.append(" · ").append(detail)
         text.append(pictureLine(action))
         if (action.width > 0) remember(action.width, action.height)
+        publish(action.jpeg, action.width, action.height)
         return ToolResult(text.toString(), null, action.jpeg, null)
     }
 
@@ -530,13 +658,15 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
      * knows nothing was done, so it can say so instead of pretending the click landed.
      */
     private fun unreachable(e: Throwable): ToolResult {
+        pcOffline = true
         val advice = tr(
             "The PC may be off, asleep, or its remote agent (pc-agent.py) may not be running.",
             "PC가 꺼져 있거나 절전 상태이거나, 원격제어 에이전트(pc-agent.py)가 실행 중이 아닐 수 있어요.",
         )
         return ToolResult(
             "ERROR: nothing was done on the PC. ${e.message ?: e.toString()}\n$advice\n" +
-                "Tell the user the PC isn't reachable and that its remote agent needs to be running.",
+                "Tell the user briefly in one short line: \"지금 PC가 절전/오프라인이야\", then carry on with the phone " +
+                "work as usual — do not retry PC calls in a loop.",
             null, null, null,
         )
     }
@@ -555,6 +685,14 @@ internal class PcControlModule(private val pc: PcRemote) : ToolModule {
         const val NAME_CLIPBOARD = "pc_clipboard"
         const val NAME_FILES_SEARCH = "pc_files_search"
         const val NAME_FILES_OPEN = "pc_files_open"
+        // v0.0.84 pc-remote 3.7.0 bridge
+        const val NAME_HEALTH = "pc_health"
+        const val NAME_SHOT = "pc_screenshot"
+        const val NAME_MOUSE = "pc_mouse"
+        const val NAME_KEY = "pc_key"
+        const val NAME_LAUNCH = "pc_launch_app"
+        val MOUSE_ACTIONS = listOf("click", "double_click", "right_click", "move", "scroll", "drag")
+        val COORD_MODES = listOf("norm", "screen")
 
         private val MODES = listOf("turbo", "balanced", "sharp")
         private val BUTTONS = listOf("left", "right", "double")

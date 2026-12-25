@@ -552,6 +552,8 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var touchIds = 0L
 
     override fun showTouch(x: Int, y: Int, x2: Int?, y2: Int?, long: Boolean) {
+        // v0.0.84: the task viewer draws the same pointer on its own picture of the screen.
+        com.phoneuse.service.WorkFrameStore.publishTouch(x, y, x2, y2, long)
         onMain {
             if (!shown) return@onMain
             val mark = TouchMark(++touchIds, x, y, x2, y2, long)
@@ -565,6 +567,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private var spotIds = 0L
 
     override fun showAction(bounds: Bounds?, label: String?, verb: String?) {
+        bounds?.let { com.phoneuse.service.WorkFrameStore.publishAction(it.left, it.top, it.right, it.bottom, label, verb) }
         onMain {
             if (!shown) return@onMain
             val spot = ActionSpot(++spotIds, bounds ?: return@onMain, label, verb)
