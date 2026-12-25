@@ -541,7 +541,7 @@ fun PhoneMiniViewer(
     // ("백그라운드 화면 대기 중").
     val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive)
     if (!show) return
-    val shownFrame = if (pcActive) pcFrame else frame
+    val shownFrame = if (pcActive) pcFrame else frame.takeIf { showBg }
     val density = LocalDensity.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     var widthDp by remember { mutableFloatStateOf(WorkspacePrefs.miniWidthDp(context)) }

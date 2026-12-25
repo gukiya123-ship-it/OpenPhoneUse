@@ -389,12 +389,17 @@ private fun SystemPipContent(
     val context = androidx.compose.ui.platform.LocalContext.current
     val active by BackgroundDisplay.active.collectAsState()
     val app by BackgroundDisplay.runningApp.collectAsState()
+    val used by BackgroundDisplay.usedByRun.collectAsState()
     val captureFailed by BackgroundDisplay.captureFailed.collectAsState()
     val bgFrame by WorkFrameStore.background.collectAsState()
     val pcFrame by WorkFrameStore.pc.collectAsState()
+    val runningForFeed by AppGraph.runner.running.collectAsState()
     val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
-    val frame = if (pcActive) pcFrame else bgFrame.takeIf { active && !captureFailed }
-    val bmp = rememberFrameBitmap(if (pcActive || (active && !captureFailed)) frame else null)
+    // v0.0.85: without an app on the background screen (a display left on from an earlier run, showing black) the frame
+    // is not a picture — the card says "백그라운드 화면 대기 중" instead of showing an empty black screen.
+    val bgLive = active && !captureFailed && (app != null || (runningForFeed && used))
+    val frame = if (pcActive) pcFrame else bgFrame.takeIf { bgLive }
+    val bmp = rememberFrameBitmap(frame)
     val title = if (pcActive) {
         tr("PC screen", "PC 화면")
     } else {
