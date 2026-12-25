@@ -92,8 +92,8 @@ class V089IntegrityTest {
         assertTrue(pip.contains("SystemPipPolicy.clampWindow(p.x + d.x, p.y + d.y, p.width, p.height, bb.width(), bb.height())"))
         assertTrue(pip.contains("onDragEnd = { persistPosition() }"))
         assertTrue(pip.contains("onPinchEnd = { persistWidth() }"))
-        // The corner handle resizes diagonally (aspect kept).
-        assertTrue(pip.contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+        // The corner handle resizes diagonally (aspect kept) — in the one shared card both PIPs draw.
+        assertTrue(main("overlay/PipCard.kt").contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
         // No truncation of the finger travel anymore.
         assertFalse(pip.contains("p.x + dx.toInt()"))
 
@@ -138,9 +138,10 @@ class V089IntegrityTest {
         val recompute = pip.substringAfter("private fun recompute()").substringBefore("private const val VIEWER_KEY")
         assertFalse(recompute.contains("backgroundShows = "))
         assertFalse(recompute.contains("update {"))
-        // The label tells the user it is a minimise.
-        assertTrue(pip.contains("Minimize (the task keeps running)"))
-        assertTrue(pip.contains("최소화 (작업은 계속 실행돼요)"))
+        // The label tells the user it is a minimise (in the shared card both PIPs draw).
+        val card = main("overlay/PipCard.kt")
+        assertTrue(card.contains("Minimize (the task keeps running)"))
+        assertTrue(card.contains("최소화 (작업은 계속 실행돼요)"))
         // Policy: dismissing hides the preview; the background screen/task inputs are untouched, so [화면] on shows it again.
         assertFalse(SystemPipPolicy.shouldShow(appInFront = false, wanted = false, backgroundShows = true, pcFresh = false, dismissed = true))
         assertFalse(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = true, pcFresh = false, dismissed = true))
