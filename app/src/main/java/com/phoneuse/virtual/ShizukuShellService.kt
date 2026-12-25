@@ -497,6 +497,8 @@ class ShizukuShellService : Binder() {
         if (!surface.isValid) return -1 to "surface is not valid"
         if (width !in 1..4096 || height !in 1..4096 || dpi !in 72..1000) return -1 to "bad display size ${width}x$height/$dpi"
         val sdk = Build.VERSION.SDK_INT
+        // v0.0.90: whether this display got the trusted flags (ScreenOffFocus applies only to a trusted display).
+        var trusted = true
         val vd: VirtualDisplay = try {
             create(surface, width, height, dpi, ShizukuShellProtocol.displayFlags(sdk, trusted = true))
         } catch (t: Throwable) {
@@ -506,6 +508,7 @@ class ShizukuShellService : Binder() {
             }
             // The shell lacks ADD_TRUSTED_DISPLAY on this build: retry with only the flags any uid may use.
             try {
+                trusted = false
                 create(surface, width, height, dpi, ShizukuShellProtocol.displayFlags(sdk, trusted = false))
             } catch (t2: Throwable) {
                 Log.e(TAG, "createVirtualDisplay without trusted flags failed", t2)
