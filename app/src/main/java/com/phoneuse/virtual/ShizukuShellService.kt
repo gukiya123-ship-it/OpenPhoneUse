@@ -41,6 +41,34 @@ internal object ShizukuShellProtocol {
     /** v0.0.84: start a package on the app's own virtual display (the user's main screen keeps its app). */
     const val TRANSACTION_START_APP = 4
 
+    /**
+     * v0.0.88: inject input straight into the virtual display (Mika's ShellInputOps): MotionEvent / KeyEvent through
+     * InputManager.injectInputEvent with the event's displayId set, instead of spawning an `input -d` process per
+     * action (which took ~0.5-1 s each). One op code follows the display id; the reply is [INJECT_OK] or
+     * [INJECT_FAILED] (the caller then runs the shell command as before).
+     */
+    const val TRANSACTION_INPUT = 5
+    const val INPUT_TAP = 1
+    const val INPUT_STROKE = 2
+    const val INPUT_KEY = 3
+    const val INPUT_TEXT = 4
+    const val INJECT_OK = 1
+    const val INJECT_FAILED = 0
+
+    // InputManager.INJECT_INPUT_EVENT_MODE_* (hidden constants, values as in Mika's ShellService)
+    const val INJECT_MODE_ASYNC = 0
+    const val INJECT_MODE_WAIT_FOR_RESULT = 1
+    const val INJECT_MODE_WAIT_FOR_FINISH = 2
+    const val VIRTUAL_KEYBOARD = -1
+    const val TAP_MS = 50L
+    const val STROKE_MAX_MS = 10_000L
+
+    /** PowerManager.WAKE_REASON_APPLICATION (hidden constant) */
+    const val WAKE_REASON_APPLICATION = 2
+
+    /** How long to wait after waking our display group (while the main screen is off) before injecting. */
+    const val WAKE_SETTLE_MS = 500L
+
     /** Results of [TRANSACTION_START_APP]. */
     const val APP_STARTED = 0
     const val APP_ERROR = -1
@@ -96,6 +124,19 @@ internal object ShizukuShellProtocol {
     /** Only a missing permission (SecurityException, possibly inside an InvocationTargetException) retries untrusted. */
     fun deniedByPermission(t: Throwable): Boolean =
         generateSequence(t) { it.cause }.any { it is SecurityException }
+
+    /** Pure rule (v0.0.88): MainScreen.isOnState — ON/VR/ON_SUSPEND are on, OFF/DOZE are off, anything else falls back. */
+    fun mainDisplayStateOn(state: Int?): Boolean? = when (state) {
+        android.view.Display.STATE_ON, android.view.Display.STATE_VR, android.view.Display.STATE_ON_SUSPEND -> true
+        android.view.Display.STATE_OFF, android.view.Display.STATE_DOZE, android.view.Display.STATE_DOZE_SUSPEND -> false
+        else -> null
+    }
+
+    /** Pure rule (v0.0.88): the settle wait (ms) before the next injection after waking our group, 0 when none. */
+    fun settleWait(nowMs: Long, wokenAtMs: Long?, settleMs: Long = WAKE_SETTLE_MS): Long {
+        if (wokenAtMs == null) return 0L
+        return (wokenAtMs + settleMs - nowMs).coerceAtLeast(0L)
+    }
 }
 
 /**
@@ -177,6 +218,42 @@ class ShizukuShellService : Binder() {
     private val wakeJobs = HashMap<Int, ScheduledFuture<*>>()
     private val lock = Any()
 
+    /** v0.0.88: when the main screen was off and this display's group was last woken (uptimeMillis), for the settle wait. */
+    private val wokenAt = HashMap<Int, Long>()
+
+    /** v0.0.88: the system's IPowerManager (per-display userActivity and wakeUpWithDisplayId). */
+    @get:SuppressLint("PrivateApi")
+    private val powerService: Any? by lazy {
+        runCatching {
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "power")
+            Class.forName("android.os.IPowerManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
+        }.onFailure { Log.w(TAG, "power service unavailable: ${it.message}") }.getOrNull()
+    }
+
+    /** IPowerManager.userActivity(displayId, time, event, flags): ours only, never the default group's. */
+    private val userActivityMethod: Method? by lazy {
+        powerService?.javaClass?.methods?.firstOrNull {
+            it.name == "userActivity" && it.parameterTypes.contentEquals(
+                arrayOf(Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!),
+            )
+        }
+    }
+
+    /** IPowerManager.wakeUpWithDisplayId(time, reason, details, opPackageName, displayId): null on builds without it. */
+    private val wakeWithDisplayMethod: Method? by lazy {
+        powerService?.javaClass?.methods?.firstOrNull {
+            it.name == "wakeUpWithDisplayId" && it.parameterTypes.contentEquals(
+                arrayOf(Long::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, String::class.java, String::class.java, Int::class.javaPrimitiveType!!),
+            )
+        }.also { if (it == null) Log.i(TAG, "no wakeUpWithDisplayId: only periodic userActivity keeps the display awake") }
+    }
+
+    @get:SuppressLint("PrivateApi")
+    private val inputManagerInstance: Any? by lazy {
+        runCatching { Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null) }.getOrNull()
+            ?: runCatching { Class.forName("android.hardware.input.InputManager").getMethod("getInstance").invoke(null) }.getOrNull()
+    }
+
     private val context: Context by lazy { ShellContext.create() }
 
     private val displayManager: DisplayManager by lazy {
@@ -235,6 +312,23 @@ class ShizukuShellService : Binder() {
                 val result = startApp(id, pkg)
                 reply?.writeNoException()
                 reply?.writeInt(result)
+                return true
+            }
+            ShizukuShellProtocol.TRANSACTION_INPUT -> {
+                data.enforceInterface(ShizukuShellProtocol.DESCRIPTOR)
+                val id = data.readInt()
+                val op = data.readInt()
+                val ok = when (op) {
+                    ShizukuShellProtocol.INPUT_TAP -> sendTap(id, data.readInt(), data.readInt())
+                    ShizukuShellProtocol.INPUT_STROKE -> sendStroke(
+                        id, data.readInt(), data.readInt(), data.readInt(), data.readInt(), data.readLong(),
+                    )
+                    ShizukuShellProtocol.INPUT_KEY -> sendKey(id, data.readInt())
+                    ShizukuShellProtocol.INPUT_TEXT -> sendText(id, data.readString().orEmpty())
+                    else -> false
+                }
+                reply?.writeNoException()
+                reply?.writeInt(if (ok) ShizukuShellProtocol.INJECT_OK else ShizukuShellProtocol.INJECT_FAILED)
                 return true
             }
             ShizukuShellProtocol.TRANSACTION_DESTROY,
@@ -311,31 +405,201 @@ class ShizukuShellService : Binder() {
      * A display that is its own display group has its own sleep timer and injected touches do not count as user
      * activity: without a periodic userActivity the display sleeps and stops producing frames or taking taps. It is
      * reported for our display id only, so the user's own screen is never kept awake by this.
+     *
+     * v0.0.88 (Mika's DisplayAwake): with the main screen off the system also puts this group to sleep and userActivity
+     * cannot wake it — the wakeUpWithDisplayId call does (our group only; the main screen stays dark).
      */
     private fun startAwake(id: Int) {
         if (wakeUnavailable) return
-        val power = runCatching {
-            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "power")
-            Class.forName("android.os.IPowerManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
-        }.getOrNull() ?: run { wakeUnavailable = true; return }
-        val method: Method = power.javaClass.methods.firstOrNull {
-            it.name == "userActivity" && it.parameterTypes.contentEquals(
-                arrayOf(Int::class.javaPrimitiveType!!, Long::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!),
-            )
-        } ?: run { wakeUnavailable = true; return }
+        val power = powerService ?: run { wakeUnavailable = true; return }
+        val method: Method = userActivityMethod ?: run { wakeUnavailable = true; return }
         val job = runCatching {
             wakeTimer.scheduleWithFixedDelay({
+                if (synchronized(lock) { id !in displays }) return@scheduleWithFixedDelay
+                if (!mainScreenOn()) wakeDisplayGroup(id)
+                else synchronized(lock) { wokenAt.remove(id) }
                 runCatching {
                     method.invoke(power, id, android.os.SystemClock.uptimeMillis(), ShizukuShellProtocol.EVENT_TOUCH, 0)
                 }
-                if (synchronized(lock) { id !in displays }) return@scheduleWithFixedDelay
             }, 0, WAKE_PERIOD_MS, TimeUnit.MILLISECONDS)
         }.getOrNull()
         if (job != null) synchronized(lock) { wakeJobs[id] = job }
     }
 
+    /** Whether the user's main screen (display 0) is on, by its own Display state (Mika's MainScreen). */
+    private fun mainScreenOn(): Boolean {
+        val state = runCatching { displayManager.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.state }.getOrNull()
+        return ShizukuShellProtocol.mainDisplayStateOn(state) ?: runCatching {
+            val pm = context.getSystemService(android.os.PowerManager::class.java)
+            pm?.isInteractive ?: true
+        }.getOrDefault(true)
+    }
+
+    /** Wakes only our display's group (wakeUpWithDisplayId); the main screen is left alone. */
+    private fun wakeDisplayGroup(id: Int): Boolean {
+        val power = powerService ?: return false
+        val method = wakeWithDisplayMethod ?: return false
+        val ok = runCatching {
+            method.invoke(power, android.os.SystemClock.uptimeMillis(), ShizukuShellProtocol.WAKE_REASON_APPLICATION, "daisy:wake", ShellContext.SHELL_PACKAGE, id)
+            true
+        }.getOrDefault(false)
+        if (ok) synchronized(lock) { wokenAt.putIfAbsent(id, android.os.SystemClock.uptimeMillis()) }
+        return ok
+    }
+
+    /**
+     * Before injecting into or starting an app on [id]: with the main screen off, wake our group and wait out the
+     * settle time (about 300-450 ms on the phone, 500 ms here) so the display accepts the input.
+     */
+    private fun awakeBeforeUse(id: Int) {
+        if (id <= 0 || synchronized(lock) { id !in displays }) return
+        if (mainScreenOn()) {
+            synchronized(lock) { wokenAt.remove(id) }
+            return
+        }
+        val at = synchronized(lock) { wokenAt[id] } ?: (if (wakeDisplayGroup(id)) synchronized(lock) { wokenAt[id] } else return)
+        val wait = ShizukuShellProtocol.settleWait(android.os.SystemClock.uptimeMillis(), at)
+        if (wait > 0) android.os.SystemClock.sleep(wait)
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.88: input injection (Mika's ShellInputOps): the event's own displayId + InputManager.injectInputEvent
+    // ------------------------------------------------------------------------------------------------
+
+    private fun ownDisplay(id: Int): Boolean = synchronized(lock) { id in displays }
+
+    private fun inject(event: android.view.InputEvent, displayId: Int, waitForFinish: Boolean = false): Boolean = try {
+        awakeBeforeUse(displayId)
+        event.javaClass.getMethod("setDisplayId", Int::class.java).invoke(event, displayId)
+        val manager = inputManagerInstance ?: return false
+        val mode = when {
+            waitForFinish -> ShizukuShellProtocol.INJECT_MODE_WAIT_FOR_FINISH
+            event is android.view.KeyEvent -> ShizukuShellProtocol.INJECT_MODE_WAIT_FOR_RESULT
+            else -> ShizukuShellProtocol.INJECT_MODE_ASYNC
+        }
+        manager.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType)
+            .invoke(manager, event, mode) as Boolean
+    } catch (t: Throwable) {
+        Log.w(TAG, "injectInputEvent failed: ${(t.cause ?: t).javaClass.simpleName}")
+        false
+    }
+
+    /** Targeted injection to the top task's own uid (Android 13+): keys follow the input focus, not the displayId. */
+    private fun injectTo(event: android.view.InputEvent, displayId: Int, targetUid: Int): Boolean = try {
+        awakeBeforeUse(displayId)
+        event.javaClass.getMethod("setDisplayId", Int::class.java).invoke(event, displayId)
+        val manager = inputManagerInstance ?: return false
+        manager.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(manager, event, ShizukuShellProtocol.INJECT_MODE_WAIT_FOR_FINISH, targetUid) as Boolean
+    } catch (t: Throwable) {
+        false
+    }
+
+    /** All tasks on [displayId], newest first, from IActivityTaskManager.getTasks. */
+    private fun tasksOn(displayId: Int): List<Any> {
+        val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
+        val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
+        val tasks = (if (withDisplay != null) withDisplay.invoke(taskManager, 30, false, false, displayId)
+        else methods.first { it.parameterTypes.size == 3 }.invoke(taskManager, 30, false, false)) as List<*>
+        val info = Class.forName("android.app.TaskInfo")
+        val displayField = info.getField("displayId")
+        return tasks.filterNotNull().filter { displayField.getInt(it) == displayId }
+    }
+
+    /** The uid that owns the top task's activity on [displayId] (target of a key or text event), or null. */
+    @SuppressLint("PrivateApi")
+    private fun topTaskUid(displayId: Int): Int? = try {
+        val info = Class.forName("android.app.TaskInfo")
+        val task = tasksOn(displayId).firstOrNull() ?: return null
+        val top = info.getField("topActivity").get(task) as? ComponentName ?: return null
+        val userId = info.getField("userId").getInt(task)
+        val pm = context.packageManager
+        (pm.javaClass.getMethod("getPackageUidAsUser", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(pm, top.packageName, 0, userId) as Int).takeIf { it >= 0 }
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun sendTap(displayId: Int, x: Int, y: Int): Boolean {
+        if (!ownDisplay(displayId)) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat(), 0)
+        val up = android.view.MotionEvent.obtain(now, now + ShizukuShellProtocol.TAP_MS, android.view.MotionEvent.ACTION_UP, x.toFloat(), y.toFloat(), 0)
+        return try {
+            down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            inject(down, displayId) && (inject(up, displayId) || inject(up, displayId))
+        } finally {
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    /** A straight-line stroke from (x1, y1) to (x2, y2) paced like a finger (a point every ~16 ms over [durationMs]). */
+    private fun sendStroke(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
+        if (!ownDisplay(displayId)) return false
+        val dur = durationMs.coerceIn(50L, ShizukuShellProtocol.STROKE_MAX_MS)
+        val steps = (dur / 16L).toInt().coerceIn(2, 60)
+        val down = android.os.SystemClock.uptimeMillis()
+        fun event(t: Long, action: Int, px: Float, py: Float): android.view.MotionEvent {
+            val props = android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = android.view.MotionEvent.TOOL_TYPE_FINGER }
+            val coords = android.view.MotionEvent.PointerCoords().apply { x = px; y = py; pressure = 1f; size = 1f }
+            return android.view.MotionEvent.obtain(down, down + t, action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        }
+        fun send(i: Int, action: Int): Boolean {
+            val frac = i / steps.toFloat()
+            val t = (dur * frac).toLong()
+            val wait = down + t - android.os.SystemClock.uptimeMillis()
+            if (wait > 0) android.os.SystemClock.sleep(wait)
+            val e = event(t, action, x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac)
+            return try { inject(e, displayId) } finally { e.recycle() }
+        }
+        if (!send(0, android.view.MotionEvent.ACTION_DOWN)) return false
+        for (i in 1 until steps) send(i, android.view.MotionEvent.ACTION_MOVE)
+        return send(steps, android.view.MotionEvent.ACTION_UP) || send(steps, android.view.MotionEvent.ACTION_UP)
+    }
+
+    /** A key press on the display's top task (targeted by uid when known); false when nothing took it. */
+    private fun sendKey(displayId: Int, keyCode: Int): Boolean {
+        if (!ownDisplay(displayId)) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0, 0, ShizukuShellProtocol.VIRTUAL_KEYBOARD, 0, 0, android.view.InputDevice.SOURCE_KEYBOARD)
+        val up = android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)
+        return try {
+            val uid = topTaskUid(displayId)
+            if (uid != null) {
+                injectTo(down, displayId, uid) && (injectTo(up, displayId, uid) || injectTo(up, displayId, uid))
+            } else {
+                inject(down, displayId) && (inject(up, displayId) || inject(up, displayId))
+            }
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * ASCII text as keyboard events (KeyCharacterMap.VIRTUAL_KEYBOARD) into the display's top task; false when the
+     * text has a character the map cannot type (Korean and other IME text) so the caller keeps the shell command.
+     */
+    private fun sendText(displayId: Int, text: String): Boolean {
+        if (!ownDisplay(displayId) || text.isEmpty()) return false
+        val events = try {
+            android.view.KeyCharacterMap.load(ShizukuShellProtocol.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+        } catch (t: Throwable) {
+            null
+        } ?: return false
+        if (events.isEmpty()) return false
+        val uid = topTaskUid(displayId)
+        for (e in events) {
+            e.source = android.view.InputDevice.SOURCE_KEYBOARD
+            val sent = if (uid != null) injectTo(e, displayId, uid) else inject(e, displayId, waitForFinish = true)
+            if (!sent) return false
+        }
+        return true
+    }
+
     private fun releaseDisplay(id: Int): Boolean {
-        synchronized(lock) { wakeJobs.remove(id)?.cancel(false) }
+        synchronized(lock) { wakeJobs.remove(id)?.cancel(false); wokenAt.remove(id) }
         val vd = synchronized(lock) { displays.remove(id) }
         if (vd != null) runCatching { vd.release() }
         return vd != null
@@ -348,6 +612,7 @@ class ShizukuShellService : Binder() {
      */
     private fun startApp(displayId: Int, packageName: String): Int {
         if (synchronized(lock) { displayId !in displays }) return ShizukuShellProtocol.APP_ERROR
+        awakeBeforeUse(displayId)
         if (inUseOnMain(packageName)) return ShizukuShellProtocol.APP_IN_USE_ON_MAIN
         val intent = try {
             context.packageManager.getLaunchIntentForPackage(packageName)
@@ -373,10 +638,7 @@ class ShizukuShellService : Binder() {
     @SuppressLint("PrivateApi")
     private fun inUseOnMain(packageName: String): Boolean = try {
         val info = Class.forName("android.app.TaskInfo")
-        val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
-        val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
-        val tasks = (if (withDisplay != null) withDisplay.invoke(taskManager, 30, false, false, 0)
-        else methods.first { it.parameterTypes.size == 3 }.invoke(taskManager, 30, false, false)) as List<*>
+        val tasks = tasksOn(0)
         val displayField = info.getField("displayId")
         val visible = runCatching { info.getField("isVisible") }.getOrNull()
         val baseIntent = runCatching { info.getField("baseIntent") }.getOrNull()

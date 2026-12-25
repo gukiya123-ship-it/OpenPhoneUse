@@ -2,6 +2,17 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.88] - 2026-12-25
+
+**GitHub `Mika`의 백그라운드 작동 구조를 다시 뜯어와 데이지 `v0.0.84` 백그라운드 화면에 이식 — 입력은 디스플레이로 직접 주입, 프레임은 밀리지 않고 예약 처리, 메인 화면이 꺼져 있으면 가상화면만 깨워 입력, 작업 시작과 동시에 백그라운드 화면이 먼저 준비. `gpt-6-luna`(#275)는 화면 비전·툴콜 실측 PASS로 빠른 화면조작 추천 모델이 됐어요.**
+
+- **입력 직접 주입 (Mika `ShellInputOps` 이식 — `ShizukuShellService`·`ShizukuLink`·`BackgroundDisplay`).** 지금까지는 `background_tap`·`background_swipe`·`background_text`·`background_key`마다 `input -d <id> …` 프로세스를 새로 띄워 한 번에 0.5~1초가 걸렸어요. 이제 셸 서비스의 새 트랜잭션(`TRANSACTION_INPUT`)이 `MotionEvent`/`KeyEvent`에 `setDisplayId`로 가상화면 번호를 박고 `InputManager.injectInputEvent`로 곧바로 주입해요 — 탭은 DOWN/UP(비동기), 스와이프는 ~16ms 간격의 MOVE 점으로 실제 손가락처럼(최대 10초), 키는 입력 포커스를 따라가므로 가상화면 맨 위 작업의 uid로 **타깃 주입**(`injectInputEvent(event, mode, targetUid)`)을 먼저 시도하고 안 되면 비타깃 주입, ASCII 텍스트는 `KeyCharacterMap.VIRTUAL_KEYBOARD` 이벤트로 입력해요(한글 등 키맵이 못 만드는 글자는 예전 `input -d text`로 폴백). 주입이 안 되면 기존 `input -d` 명령이 그대로 폴백이에요.
+- **프레임 엔진 (Mika `AgentDisplay` 이식 — `BackgroundDisplay`).** ① 간격(100ms) 안에 들어온 새 프레임을 그냥 버리던 v0.0.84~87의 `pumpVirtual`을 Mika 방식으로 바꿔, 새 프레임이 오면 `postDelayed`로 **나중에 최신 프레임을 다시 집어 처리**해요 — 움직임이 멈춘 마지막 화면이 누락되지 않아요. ② 행 패딩이 있는 `stride` 폭의 **전체 프레임 비트맵 하나를 재사용**하고(`copyStridedFrame`), 회전·축소를 한 번의 `Canvas` 그리기로 처리해(`renderUpright`) 매 프레임 전체 비트맵 2장을 새로 만들지 않아요. ③ 미리보기는 **짧은 변 기준** 360px(대기)·720px(뷰어가 보는 중), 주기는 100ms(≤10fps)·33ms(~30fps)로 뷰어가 뜨면 곧바로 그 크기로 다시 그려 올려요(`setViewerVisible` — 시스템 오버레이 PIP, 인앱 미니 카드, 태블릿 분할 뷰어가 각각 알려 줌). 정지 화면에서 PIP를 열어도 선명한 프레임이 바로 나와요.
+- **메인 화면이 꺼져 있을 때 가상화면만 깨우기 (Mika `DisplayAwake`·`DisplayWake` 이식).** 가상화면이 자기 디스플레이 그룹을 가지면(신뢰 플래그 `OWN_DISPLAY_GROUP`) 메인 화면이 꺼질 때 시스템이 그 그룹도 재워 입력이 버려져요. 이제 4초마다 메인 화면(0번 디스플레이)의 `Display.state`를 직접 보고, 꺼져 있으면 `IPowerManager.wakeUpWithDisplayId`로 **우리 가상화면 그룹만** 깨운 뒤 500ms(실기기 300~450ms) 기다렸다가 입력·앱 실행을 해요. 메인 화면은 꺼진 채로 둬요.
+- **작업 시작 시 백그라운드 화면이 먼저 준비 (`AgentRunner`·`BackgroundDisplay.ensureForTask`·`AgentPrompt`).** v0.0.87은 모델이 첫 단계로 `background_mode(on=true)`를 불러야 했고(그 전에 표시가 없거나 설정 스위치가 꺼져 있으면 일반 `open_app` 경로를 탔음), 이제 백그라운드 화면 선호 + Shizuku 준비 상태면 런이 시작되기 전에 `ensureForTask`가 가상화면을 직접 띄워요. 프롬프트(`BACKGROUND_HINT_FIRST`)는 "화면은 이미 준비돼 있으니 곧바로 `background_open_app`부터, `background_mode(on=true)` 단계는 필요 없다, 세 폴백 경우가 아니면 사용자 화면 도구를 먼저 쓰지 마라"로 바뀌었고, `INSTRUCTIONS`의 `open_app`·직접 경로 안내도 백그라운드 화면일 때 `background_open_app`이라고 맞췄어요.
+- **`gpt-6-luna`(#275) 화면 비전 실측 PASS → 모델 목록 맨 위 '빠른 화면조작 추천'.** APIMaster #275 채널에서 계산기 스크린샷(720×1600 `image_url`) + `tap` 툴콜을 실호출: 화면 글자 `15 × 12 = 180` 정확히 읽음, `tap` 좌표 `(110,752)`·`(111,751)`(정답 `(110,752)`)로 **픽셀 단위 정확**, 비스트림 3.4~4.4초·스트림 TTFT 2.97초, 한 단계 `$0.00005` 수준(입력 `$0.028/M`·출력 `$0.141/M`). 지금까지 모델 목록은 최신 세대만 보여 주는 필터(`ModelCatalog.latest`)에 `gpt-6-luna`가 같은 `gpt` 패밀리의 구버전으로 걸려 **보이지 않았는데**, 이제 목록 맨 위에 `빠른 화면조작 추천` 배지로 남아 바로 고를 수 있어요(`FAST_SCREEN_MODELS`).
+- 단위 테스트: `V088IntegrityTest`(입력 주입·폴백, 프레임 예약/재사용/대화형 갱신, 메인 화면 꺼짐 깨우기, 작업 시작 자동 준비·프롬프트, gpt-6-luna 추천·버전 핀) 추가, `V087IntegrityTest`·`V086IntegrityTest`·`ShizukuShellTest` 버전 핀 88로 갱신.
+
 ## [0.0.87] - 2026-12-25
 
 **백그라운드 화면을 1순위 기본으로 · 폰 조작 작업은 전부 백그라운드 화면에서 실시간으로 · 호출어 알림 문구 실시간 갱신.**

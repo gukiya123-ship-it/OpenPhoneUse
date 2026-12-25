@@ -289,11 +289,16 @@ object SystemPip {
     private fun recompute() {
         val i = inputs
         val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value, taskShows(i))
+        // v0.0.88: while the overlay draws the background display, its frames come at ~30 fps / 720 px (Mika's
+        // interactive quality); the rest cadence stays at 10 fps / 360 px.
+        BackgroundDisplay.setViewerVisible(VIEWER_KEY, show && backgroundShows(i))
         if (show) {
             showWindow()
             applyPassive()
         } else hideWindow()
     }
+
+    private const val VIEWER_KEY = "system_pip"
 
     /**
      * v0.0.87: while the agent works on the phone's own screen (the accessibility fallback), its taps land where this

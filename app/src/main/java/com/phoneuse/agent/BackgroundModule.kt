@@ -28,9 +28,9 @@ internal class BackgroundModule(private val context: Context) : ToolModule {
                 required = listOf("on"),
                 props = mapOf(
                     "on" to prop("boolean", "true creates the display, false takes it down."),
-                    "width" to prop("integer", "Display width in pixels (default 1080)."),
-                    "height" to prop("integer", "Display height in pixels (default 2400)."),
-                    "dpi" to prop("integer", "Density in dpi (default 420)."),
+                    "width" to prop("integer", "Display width in pixels (default 720)."),
+                    "height" to prop("integer", "Display height in pixels (default 1600)."),
+                    "dpi" to prop("integer", "Density in dpi (default 280)."),
                 ),
             ),
         ),

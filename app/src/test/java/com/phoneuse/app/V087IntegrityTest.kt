@@ -47,10 +47,13 @@ class V087IntegrityTest {
         // The prompt stays fixed for a mode, so the prompt cache still hits.
         assertEquals(first, AgentPrompt.build(Personalization(), memoryOn = false, autoRemember = false, backgroundFirst = true))
 
+        // v0.0.88: the first-route check moved just above the prompt build (it now brings the display up first).
         val runner = main("app/AgentRunner.kt")
+        val bg = runner.substringAfter("val backgroundFirst = ").substringBefore("val instructions = AgentPrompt.build(")
+        assertTrue(bg.contains("com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&"))
+        assertTrue(bg.contains("com.phoneuse.virtual.ShizukuLink.isReady()"))
         val build = runner.substringAfter("val instructions = AgentPrompt.build(").substringBefore("val memoryNote")
-        assertTrue(build.contains("backgroundFirst = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&"))
-        assertTrue(build.contains("com.phoneuse.virtual.ShizukuLink.isReady()"))
+        assertTrue(build.contains("backgroundFirst = backgroundFirst"))
         // Only one prompt builder, so every run sees the branch.
         assertEquals(1, Regex("AgentPrompt\\.build\\(").findAll(runner).count())
     }
@@ -137,8 +140,8 @@ class V087IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 87"))
-        assertTrue(build.contains("versionName = \"0.0.87\""))
+        assertTrue(build.contains("versionCode = 88"))
+        assertTrue(build.contains("versionName = \"0.0.88\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.87] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.86] - 2026-12-25"))

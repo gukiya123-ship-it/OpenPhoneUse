@@ -1017,15 +1017,21 @@ class AgentRunner(
                 // v0.0.76: the address store, so the PC's LAN address is found on the same Wi-Fi.
                 topic = settings.pcRemoteTopic.first(),
             )
+            // v0.0.87: background display preferred and Shizuku ready → background display is the first route.
+            // v0.0.88: the display is brought up here, at the start of the run, before the model's first step, so the
+            // model never has to call background_mode(on=true) itself (and cannot take the user's-screen route because
+            // the display was not up yet — the v0.0.87 first try). ensureForTask returns true only when the virtual
+            // display is really up; otherwise the ordinary screen hint stays.
+            val backgroundFirst = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
+                com.phoneuse.virtual.ShizukuLink.isReady() &&
+                runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureForTask(context) }.getOrDefault(false)
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
                 harness = harnessOn,
                 screenshots = screenshotMode,
                 customRules = settings.customRules.first(),
                 pc = pcConfig.usable,
-                // v0.0.87: background display preferred and Shizuku ready → background display is the first route.
-                backgroundFirst = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
-                    com.phoneuse.virtual.ShizukuLink.isReady(),
+                backgroundFirst = backgroundFirst,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             // What is still in the air (v0.0.74) goes in front of the memories: the first line can be the job that

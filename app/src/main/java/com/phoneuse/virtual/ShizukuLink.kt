@@ -308,6 +308,59 @@ object ShizukuLink {
         }
     }
 
+    /**
+     * v0.0.88: input injected straight into the virtual display (Mika's ShellInputOps). Returns true when the shell
+     * service injected it, false when it could not (the caller runs the shell command instead), and null when the
+     * binder call itself failed.
+     */
+    private suspend fun input(displayId: Int, op: Int, args: (Parcel) -> Unit): Boolean? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                data.writeInt(op)
+                args(data)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_INPUT, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readInt() == ShizukuShellProtocol.INJECT_OK
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    suspend fun tap(displayId: Int, x: Int, y: Int): Boolean? = input(displayId, ShizukuShellProtocol.INPUT_TAP) {
+        it.writeInt(x)
+        it.writeInt(y)
+    }
+
+    suspend fun stroke(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean? =
+        input(displayId, ShizukuShellProtocol.INPUT_STROKE) {
+            it.writeInt(x1)
+            it.writeInt(y1)
+            it.writeInt(x2)
+            it.writeInt(y2)
+            it.writeLong(durationMs)
+        }
+
+    suspend fun key(displayId: Int, keyCode: Int): Boolean? = input(displayId, ShizukuShellProtocol.INPUT_KEY) {
+        it.writeInt(keyCode)
+    }
+
+    suspend fun text(displayId: Int, text: String): Boolean? = input(displayId, ShizukuShellProtocol.INPUT_TEXT) {
+        it.writeString(text)
+    }
+
     /** The bound user service, binding once (up to [BIND_TIMEOUT_MS]) when there is none yet. */
     private suspend fun bind(): IBinder? {
         binder?.takeIf { it.isBinderAlive && it.pingBinder() }?.let { return it }

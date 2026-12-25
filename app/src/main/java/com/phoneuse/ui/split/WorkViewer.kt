@@ -39,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -183,6 +184,12 @@ fun WorkViewerPane(
         WorkViewerMode.MIRROR -> mainFrame
         WorkViewerMode.PC -> pcFrame
         WorkViewerMode.IDLE -> null
+    }
+    // v0.0.88 (Mika's interactive quality): while this pane shows the background display, its frames come at ~30 fps
+    // and 720 px short side; a static screen is re-rendered at that size at once.
+    DisposableEffect(mode) {
+        BackgroundDisplay.setViewerVisible("split_pane", mode == WorkViewerMode.BACKGROUND)
+        onDispose { BackgroundDisplay.setViewerVisible("split_pane", false) }
     }
     // The elapsed clock ticks while a task runs.
     var tick by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
@@ -547,6 +554,11 @@ fun PhoneMiniViewer(
     // v0.0.85: the top bar [화면] toggle opens this card even before an app sits on the background screen
     // ("백그라운드 화면 대기 중").
     val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive, pipDismissed, showMain)
+    // v0.0.88: the mini card showing the background display makes its frames interactive-quality (720 px, ~30 fps).
+    DisposableEffect(show, showBg) {
+        BackgroundDisplay.setViewerVisible("mini_card", show && showBg)
+        onDispose { BackgroundDisplay.setViewerVisible("mini_card", false) }
+    }
     if (!show) return
     val shownFrame = when {
         pcActive -> pcFrame

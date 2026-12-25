@@ -153,6 +153,9 @@ fun EffortSheet(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, on
     }
 }
 
+/** v0.0.88: the fast screen-control models the picker keeps at the top (gpt-6-luna, vision + tool calls measured PASS). */
+val FAST_SCREEN_MODELS = listOf("gpt-6-luna")
+
 /** The names of these two settings, shared by this sheet and Settings so the two screens cannot drift apart. */
 val FAST_MODE_LABEL get() = tr("Fast mode", "빠른 모드")
 val REASONING_EFFORT_LABEL get() = tr("Reasoning effort", "추론 강도")
@@ -222,7 +225,11 @@ fun ModelSettingsContent(
     val context = LocalContext.current
     val everyId = (choices.presets + choices.listed).distinct()
     // The newest generation of each family; the search box reaches everything else the provider still serves.
-    val all = ModelCatalog.latest(everyId, keep = model)
+    // v0.0.88 ("데이지에 화면 조작 쓸만한 모델로 추가해줘 솔은 좀 느리다"): gpt-6-luna was hidden by that filter (it is
+    // the same "gpt" family as the newer gpt-6.2-sol). It measured PASS on screen vision + tool calls on APIMaster
+    // #275 (2026-12-25: $0.028/$0.141 per 1M, 1.4-3.1 s, exact tap coordinates), so it stays at the top as the fast
+    // screen-control pick.
+    val all = (FAST_SCREEN_MODELS.filter { it in everyId } + ModelCatalog.latest(everyId, keep = model).filter { it !in FAST_SCREEN_MODELS }).distinct()
     var query by remember { mutableStateOf("") }
     // What is typed searches every id the provider serves, not only the newest ones shown: an older generation is
     // still pickable by name (see ModelCatalog).
@@ -328,6 +335,20 @@ fun ModelSettingsContent(
                     color = c.text,
                     maxLines = 1,
                 )
+                if (id in FAST_SCREEN_MODELS) {
+                    Text(
+                        tr("Fast screen control", "빠른 화면조작 추천"),
+                        Modifier
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(c.lavenderSoft)
+                            .border(1.dp, c.lavenderBorder, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.lavender,
+                    )
+                }
                 if (onAuto == null && id == choices.defaultModel) {
                     Text(
                         tr("Default", "기본"),

@@ -3,8 +3,10 @@ package com.phoneuse.virtual
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.media.Image
 import android.media.ImageReader
@@ -18,6 +20,7 @@ import com.phoneuse.service.KeepAlive
 import com.phoneuse.service.WorkFrameStore
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +63,19 @@ object BackgroundDisplayPolicy {
         "This app can't be shown in the background — showing the current screen instead",
         "백그라운드로 표시할 수 없는 앱이에요 → 현재 화면으로 전환",
     )
+
+    /**
+     * v0.0.88 (Mika's DisplayFrameGeometry / AgentDisplay): the preview is limited by its SHORT side so a landscape
+     * screen is not squeezed to a thin low-resolution strip; the upright size swaps width and height on a quarter turn.
+     */
+    fun previewScale(logicalW: Int, logicalH: Int, shortSide: Int): Float {
+        val short = minOf(logicalW, logicalH).coerceAtLeast(1)
+        return minOf(1f, shortSide.toFloat() / short)
+    }
+
+    /** Logical (upright) size of a [bufferW] x [bufferH] buffer at [rotation] (ROTATION_90/270 swap the axes). */
+    fun logicalSize(bufferW: Int, bufferH: Int, rotation: Int): Pair<Int, Int> =
+        uprightSize(bufferW, bufferH, rotation)
 }
 
 /**
@@ -93,9 +109,13 @@ object BackgroundDisplay {
     /** How the background display is made. */
     enum class Route { VIRTUAL_DISPLAY, OVERLAY_DISPLAY }
 
-    private const val VIRTUAL_FRAME_GAP_MS = 120L
+    private const val VIRTUAL_FRAME_GAP_MS = 100L
+    private const val INTERACTIVE_FRAME_GAP_MS = 33L
     private const val VIEWER_MAX_EDGE = 720
     private const val VIEWER_QUALITY = 70
+    /** v0.0.88 (Mika AgentDisplay): a frame's short side — 360 px while only the small PIP is up, 720 while a viewer is open. */
+    private const val PREVIEW_SHORT_SIDE = 360
+    private const val INTERACTIVE_SHORT_SIDE = 720
 
     /** The display the background work runs on, or null when no display is up. */
     @Volatile
@@ -135,7 +155,39 @@ object BackgroundDisplay {
 
     private var reader: ImageReader? = null
     private var readerThread: HandlerThread? = null
+    private var readerHandler: Handler? = null
     private var lastVirtualFrameAt = 0L
+
+    // v0.0.88 frame engine (Mika's AgentDisplay): one whole-frame bitmap reused across frames (stride padding kept),
+    // a scheduled process so a frame that arrives inside the interval is taken LATER instead of being dropped, and a
+    // preview re-rendered at the interactive resolution when a viewer opens on a static screen.
+    private val frameLock = Any()
+    private var fullFrame: Bitmap? = null
+    private var scratch: ByteBuffer? = null
+    private var hasFrame = false
+    private var lastProcessedAt = 0L
+    private var framePending = false
+    private var frameTimestampNanos = 0L
+    @Volatile
+    private var frameInteractive = false
+    private val viewers = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * v0.0.88: a viewer (system PIP, in-app mini card, split pane) says it is showing the background screen. While any
+     * does, frames come at ~30 fps and 720 px short side; when none does, the rest cadence (10 fps, 360 px) saves work.
+     */
+    fun setViewerVisible(viewer: String, visible: Boolean) {
+        val before = viewers.isNotEmpty()
+        if (visible) viewers.add(viewer) else viewers.remove(viewer)
+        val after = viewers.isNotEmpty()
+        frameInteractive = after
+        if (after && !before) readerHandler?.post(refreshPreview)
+    }
+
+    /** For tests: the frame interval and preview short side for the current viewer state. */
+    fun frameIntervalMs(): Long = if (frameInteractive) INTERACTIVE_FRAME_GAP_MS else VIRTUAL_FRAME_GAP_MS
+
+    fun previewShortSide(): Int = if (frameInteractive) INTERACTIVE_SHORT_SIDE else PREVIEW_SHORT_SIDE
 
     /** Loads the persisted flags into the in-memory StateFlows. */
     fun initState(context: Context) {
@@ -264,7 +316,7 @@ object BackgroundDisplay {
                 thread.quitSafely()
                 return@withContext Result.failure(IllegalStateException(t.message ?: "ImageReader failed"))
             }
-            imageReader.setOnImageAvailableListener({ r -> pumpVirtual(r) }, handler)
+            imageReader.setOnImageAvailableListener({ scheduleFrame() }, handler)
             val created = ShizukuLink.createDisplay(imageReader.surface, width, height, dpi)
             if (created == null || created.id <= 0) {
                 runCatching { imageReader.setOnImageAvailableListener(null, null) }
@@ -275,7 +327,17 @@ object BackgroundDisplay {
             }
             reader = imageReader
             readerThread = thread
+            readerHandler = handler
+            handler.post { scheduleFrame() }
             lastVirtualFrameAt = 0L
+            lastProcessedAt = 0L
+            framePending = false
+            synchronized(frameLock) {
+                fullFrame?.recycle()
+                fullFrame = null
+                hasFrame = false
+                frameTimestampNanos = 0L
+            }
             displayId = created.id
             route = Route.VIRTUAL_DISPLAY
             _route.value = Route.VIRTUAL_DISPLAY
@@ -292,28 +354,104 @@ object BackgroundDisplay {
             Result.success(created.id)
         }
 
-    /** The ImageReader's callback: copies the latest frame (padding rows skipped), turns it upright, and publishes it. */
-    private fun pumpVirtual(imageReader: ImageReader) {
-        val image = runCatching { imageReader.acquireLatestImage() }.getOrNull() ?: return
-        try {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastVirtualFrameAt < VIRTUAL_FRAME_GAP_MS) return
-            lastVirtualFrameAt = now
-            val bmp = imageToBitmap(image) ?: return
-            val ctx = appContext
-            val id = displayId ?: 0
-            val rotation: Int = runCatching {
-                ctx?.getSystemService(DisplayManager::class.java)?.getDisplay(id)?.rotation ?: Surface.ROTATION_0
-            }.getOrDefault(Surface.ROTATION_0)
-            val upright = uprightBitmap(bmp, BackgroundDisplayPolicy.uprightDegrees(rotation))
-            if (upright !== bmp) bmp.recycle()
-            val (displayW, displayH) = BackgroundDisplayPolicy.uprightSize(upright.width, upright.height, 0)
-            val jpeg = encodeFrame(upright, VIEWER_MAX_EDGE, VIEWER_QUALITY)
-            upright.recycle()
-            if (jpeg != null) {
-                WorkFrameStore.publishBackground(jpeg, displayW, displayH)
-                if (_captureFailed.value) _captureFailed.value = false
+    /** The ImageReader's callback: take the newest frame now, or a little later when the last one is too recent. */
+    private fun scheduleFrame() {
+        if (framePending) return
+        val handler = readerHandler ?: return
+        framePending = true
+        val wait = lastProcessedAt + frameIntervalMs() - SystemClock.uptimeMillis()
+        if (wait > 0) handler.postDelayed(processFrame, wait) else handler.post(processFrame)
+    }
+
+    private val processFrame = Runnable {
+        framePending = false
+        lastProcessedAt = SystemClock.uptimeMillis()
+        processLatestFrame()
+    }
+
+    /** Re-renders the cached whole frame at the current preview size (viewer opened on a static screen). */
+    private val refreshPreview = Runnable {
+        val rotation = currentRotation()
+        val shortSide = previewShortSide()
+        var preview: Bitmap? = null
+        var logicalW = 0
+        var logicalH = 0
+        synchronized(frameLock) {
+            val bmp = fullFrame
+            if (hasFrame && bmp != null) {
+                val (lw, lh) = BackgroundDisplayPolicy.logicalSize(imageWidth, imageHeight, rotation)
+                logicalW = lw
+                logicalH = lh
+                preview = renderUpright(bmp, imageWidth, imageHeight, rotation, shortSide)
             }
+        }
+        preview?.let { publishPreview(it, logicalW, logicalH) }
+    }
+
+    @Volatile
+    private var imageWidth = 0
+    @Volatile
+    private var imageHeight = 0
+
+    private fun currentRotation(): Int {
+        val ctx = appContext ?: return Surface.ROTATION_0
+        val id = displayId ?: 0
+        return runCatching {
+            ctx.getSystemService(DisplayManager::class.java)?.getDisplay(id)?.rotation ?: Surface.ROTATION_0
+        }.getOrDefault(Surface.ROTATION_0)
+    }
+
+    /** Copies the plane (row padding skipped) into the reused stride-width bitmap, padding a short last row if needed. */
+    private fun copyStridedFrame(dst: Bitmap, buffer: ByteBuffer, scratch: ByteBuffer?): ByteBuffer? {
+        val needed = dst.byteCount
+        val src = buffer.duplicate()
+        src.rewind()
+        if (src.remaining() >= needed) {
+            dst.copyPixelsFromBuffer(src)
+            return scratch
+        }
+        val pad = scratch?.takeIf { it.capacity() >= needed } ?: ByteBuffer.allocateDirect(needed)
+        pad.clear()
+        pad.put(src)
+        pad.rewind()
+        dst.copyPixelsFromBuffer(pad)
+        return pad
+    }
+
+    private fun processLatestFrame() {
+        val r = reader ?: return
+        val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return
+        try {
+            val plane = image.planes.firstOrNull() ?: return
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            if (pixelStride <= 0 || image.width <= 0 || image.height <= 0) return
+            val strideWidth = rowStride / pixelStride
+            val rotation = currentRotation()
+            val shortSide = previewShortSide()
+            var preview: Bitmap? = null
+            var logicalW = image.width
+            var logicalH = image.height
+            synchronized(frameLock) {
+                if (reader !== r) return
+                var bmp = fullFrame
+                if (bmp == null || bmp.width != strideWidth || bmp.height != image.height) {
+                    bmp?.recycle()
+                    bmp = Bitmap.createBitmap(strideWidth, image.height, Bitmap.Config.ARGB_8888)
+                    fullFrame = bmp
+                }
+                scratch = copyStridedFrame(bmp, plane.buffer, scratch)
+                imageWidth = image.width
+                imageHeight = image.height
+                hasFrame = true
+                frameTimestampNanos = image.timestamp
+                val (lw, lh) = BackgroundDisplayPolicy.logicalSize(image.width, image.height, rotation)
+                logicalW = lw
+                logicalH = lh
+                preview = renderUpright(bmp, image.width, image.height, rotation, shortSide)
+            }
+            preview?.let { publishPreview(it, logicalW, logicalH) }
+            if (_captureFailed.value) _captureFailed.value = false
         } catch (t: Throwable) {
             Log.w(TAG, "background frame failed", t)
         } finally {
@@ -321,28 +459,37 @@ object BackgroundDisplay {
         }
     }
 
-    private fun imageToBitmap(image: Image): Bitmap? {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        if (pixelStride <= 0) return null
-        val rowPadding = rowStride - pixelStride * image.width
-        val padded = Bitmap.createBitmap(image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888)
-        padded.copyPixelsFromBuffer(buffer)
-        if (padded.width != image.width) {
-            val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
-            padded.recycle()
-            return cropped
+    /**
+     * v0.0.88 (Mika's uprightDisplayFrame): rotates the buffer upright and scales in one draw — no full-size intermediate
+     * bitmap. [width] x [height] is the content inside the stride-padded [buffer].
+     */
+    private fun renderUpright(buffer: Bitmap, width: Int, height: Int, rotation: Int, shortSide: Int): Bitmap {
+        val (logicalW, logicalH) = BackgroundDisplayPolicy.logicalSize(width, height, rotation)
+        val scale = BackgroundDisplayPolicy.previewScale(logicalW, logicalH, shortSide)
+        val outW = (logicalW * scale).toInt().coerceAtLeast(1)
+        val outH = (logicalH * scale).toInt().coerceAtLeast(1)
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        Canvas(out).apply {
+            scale(outW.toFloat() / logicalW, outH.toFloat() / logicalH)
+            when (rotation) {
+                Surface.ROTATION_90 -> { translate(0f, width.toFloat()); rotate(-90f) }
+                Surface.ROTATION_180 -> { translate(width.toFloat(), height.toFloat()); rotate(180f) }
+                Surface.ROTATION_270 -> { translate(height.toFloat(), 0f); rotate(90f) }
+            }
+            val content = Rect(0, 0, width, height)
+            drawBitmap(buffer, content, content, previewPaint)
         }
-        return padded
+        return out
     }
 
-    private fun uprightBitmap(bmp: Bitmap, degrees: Int): Bitmap {
-        if (degrees == 0) return bmp
-        val m = Matrix().apply { postRotate(degrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-        return rotated
+    private val previewPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private fun publishPreview(upright: Bitmap, displayW: Int, displayH: Int) {
+        val out = ByteArrayOutputStream()
+        val ok = upright.compress(Bitmap.CompressFormat.JPEG, VIEWER_QUALITY, out)
+        upright.recycle()
+        if (!ok) return
+        WorkFrameStore.publishBackground(out.toByteArray(), displayW, displayH)
     }
 
     private fun encodeFrame(bitmap: Bitmap, maxEdge: Int, quality: Int): ByteArray? {
@@ -430,8 +577,16 @@ object BackgroundDisplay {
         runCatching { reader?.setOnImageAvailableListener(null, null) }
         runCatching { reader?.close() }
         reader = null
+        readerHandler = null
         readerThread?.quitSafely()
         readerThread = null
+        framePending = false
+        synchronized(frameLock) {
+            fullFrame?.recycle()
+            fullFrame = null
+            hasFrame = false
+            frameTimestampNanos = 0L
+        }
         WorkFrameStore.clearBackground()
         WorkFrameStore.clearMarker()
         _captureFailed.value = false
@@ -477,23 +632,42 @@ object BackgroundDisplay {
     }
 
     suspend fun tap(x: Int, y: Int): Result<Unit> =
-        input("tap $x $y").onSuccess { WorkFrameStore.publishTouch(x, y, null, null, false) }
+        injectOrInput("tap $x $y") { id -> ShizukuLink.tap(id, x, y) }
+            .onSuccess { WorkFrameStore.publishTouch(x, y, null, null, false) }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Result<Unit> =
-        input("swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(50, 5000)}")
-            .onSuccess { WorkFrameStore.publishTouch(x1, y1, x2, y2, false) }
+        injectOrInput("swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(50, 5000)}") { id ->
+            ShizukuLink.stroke(id, x1, y1, x2, y2, durationMs.coerceIn(50, 5000))
+        }.onSuccess { WorkFrameStore.publishTouch(x1, y1, x2, y2, false) }
 
     suspend fun longPress(x: Int, y: Int): Result<Unit> =
-        input("swipe $x $y $x $y 700").onSuccess { WorkFrameStore.publishTouch(x, y, null, null, true) }
+        injectOrInput("swipe $x $y $x $y 700") { id -> ShizukuLink.stroke(id, x, y, x, y, 700) }
+            .onSuccess { WorkFrameStore.publishTouch(x, y, null, null, true) }
 
     /** Types [text] into whatever has focus on the background display. */
     suspend fun text(value: String): Result<Unit> {
         val escaped = value.replace("%", "%%").replace(" ", "%s").replace("'", "")
-        return input("text '$escaped'")
+        return injectOrInput("text '$escaped'") { id -> ShizukuLink.text(id, value) }
     }
 
-    suspend fun key(code: Int): Result<Unit> = input("keyevent $code")
+    suspend fun key(code: Int): Result<Unit> = injectOrInput("keyevent $code") { id -> ShizukuLink.key(id, code) }
 
+    /**
+     * v0.0.88 (Mika's ShellInputOps): on our own virtual display the event is injected straight into that display with
+     * InputManager (a binder call, tens of ms) instead of spawning an `input -d` process (0.5-1 s). When the shell
+     * service could not inject it (false) or the binder call failed (null), the shell command runs as before.
+     */
+    private suspend fun injectOrInput(command: String, direct: suspend (Int) -> Boolean?): Result<Unit> {
+        val id = displayId ?: return Result.failure(
+            IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
+        )
+        noteRunUse()
+        if (route == Route.VIRTUAL_DISPLAY) {
+            if (direct(id) == true) return Result.success(Unit)
+        }
+        val result = ShellAccess.exec("input -d $id $command", 15_000)
+        return if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output.trim()))
+    }
     /**
      * A picture of the background display: the newest live frame (JPEG) when there is one, else a shell screenshot
      * of the overlay display. The file goes through the app's own external files directory, which the shell user may
@@ -543,15 +717,6 @@ object BackgroundDisplay {
         return DisplayDump.overlayDisplayId(out)
     }
 
-    private suspend fun input(command: String): Result<Unit> {
-        val id = displayId ?: return Result.failure(
-            IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
-        )
-        noteRunUse()
-        val result = ShellAccess.exec("input -d $id $command", 15_000)
-        return if (result.ok) Result.success(Unit) else Result.failure(IllegalStateException(result.output.trim()))
-    }
-
     fun noShellMessage(): String = tr(
         "This needs the shell user: start Shizuku and allow Daisy there (Settings > Shizuku shell), or connect this " +
             "phone's wireless debugging once with its six-digit code (Settings > Connect wireless debugging), then " +
@@ -559,6 +724,25 @@ object BackgroundDisplay {
         "셸 권한이 필요해요. Shizuku 앱을 실행해 데이지를 허용하거나(설정 › 시주쿠(Shizuku) 셸), 설정 > 무선 디버깅 " +
             "연결에서 6자리 코드로 한 번만 연결한 뒤 백그라운드 모드를 다시 켜 주세요.",
     )
+
+    /**
+     * v0.0.88: a task starts on the background display without the model having to ask for it — the display is brought
+     * up here when Shizuku is ready and the user prefers the background display, so the first tool call can be
+     * background_open_app. Returns true when the display is up.
+     */
+    suspend fun ensureForTask(context: Context): Boolean {
+        appContext = context.applicationContext
+        if (displayId != null && route == Route.VIRTUAL_DISPLAY) return true
+        val result = ensureViewerDefault(context)
+        if (result) return true
+        // A display made earlier by the overlay route or a stale id: try a fresh virtual display once.
+        if (displayId == null && runCatching { ShizukuLink.isReady() }.getOrDefault(false)) {
+            val created = enable(context)
+            if (created.isSuccess) return true
+            _lastError.value = created.exceptionOrNull()?.message
+        }
+        return displayId != null && route == Route.VIRTUAL_DISPLAY
+    }
 
     /** Called by [BackgroundFrameFeed] when a shell screenshot failed or came back empty. */
     internal fun noteCaptureResult(ok: Boolean) {

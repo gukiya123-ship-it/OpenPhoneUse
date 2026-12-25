@@ -63,16 +63,17 @@ object AgentPrompt {
      * to guess; the tools' own descriptions still carry the arguments.
      */
     const val BACKGROUND_HINT_FIRST =
-        "- Background display FIRST (background mode is on and Shizuku is ready): for any ordinary app task, start on " +
-            "the background display — call background_mode(on=true), then use only background_open_app, background_tap, " +
-            "background_long_press, background_swipe, background_text, background_key and background_screenshot, and end " +
-            "with finish(stay_in_app=true). Do not ask, and do not open the app on the user's own screen first: the phone " +
-            "in his hand stays as it is while Daisy works on the background display.\n" +
+        "- Background display FIRST (background mode is on and Shizuku is ready): at the start of an ordinary app task " +
+            "the background display is already up — go straight to background_open_app (no background_mode(on=true) " +
+            "step is needed), then use only background_tap, background_long_press, background_swipe, background_text, " +
+            "background_key and background_screenshot, and end with finish(stay_in_app=true). Do not ask, and do not " +
+            "open the app on the user's own screen first: the phone in his hand stays as it is while Daisy works on " +
+            "the background display.\n" +
             "- Fall back to the ordinary screen tools (open_app, tap, swipe, type, get_screen, screenshot …) only in " +
             "these three cases: (1) the user asked for his own screen (\"내 화면에서\", \"현재 화면에서\", \"직접 열어\"); " +
             "(2) the task is about the screen he is looking at right now (\"지금 화면 봐줘\"); (3) the background display " +
             "failed or the app does not work on it (for example a secure or DRM screen) — say so in one line and go on " +
-            "on the ordinary screen.\n" +
+            "on the ordinary screen. In every other case the user's-screen tools are not the first move.\n" +
             "- background_mode(on=false) takes it down; background_status says whether it is up."
 
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
@@ -123,10 +124,10 @@ Answer quality:
 Tools and screens:
 - Use the element's screen number ("index"); x/y only when no numbered element fits.
 - A picture is for layout, icons and drawn content; numbers, prices and names come from the list.
-- Direct route first: open_uri (intent:, tel:/sms:/geo:/https:, android.settings.*) or open_app instead of menus. It never replaces checking the result.
+- Direct route first: open_uri (intent:, tel:/sms:/geo:/https:, android.settings.*) or open_app instead of menus. It never replaces checking the result. (background display first: background_open_app).
 - Never type into a search field when a URL or deep link reaches the place (google.com/search?q=…, search.naver.com, nmap://); type only when it is refused.
 - batch for sure sequences, naming unseen screens by the visible label in args.target; a search box, its words and its key are ONE batch (tap → type_text → press_key ENTER), and a batch breaks where you must look.
-- One screen action per response (data tools and update_plan all run). Apps reopen where they were left: start with open_app fresh=true.
+- One screen action per response (data tools and update_plan all run). Apps reopen where they were left: start with open_app fresh=true (background first: background_open_app).
 - Every action result already has the new screen: Do not call get_screen right after an action, unless the screen is still loading; then call wait.
 - A terse app request ("카카오방문택배신청") is phone work: call tools, never say you can't operate the phone, and never tell him to do it himself. If the accessibility service is off, say only that (Settings › 접근성).
 - Files use the file tools (paths under /storage/emulated/0); a document to keep is create_document (docx/pdf/txt/md/csv), which leaves a file card in the chat; read_document reads it back. Tidying a folder finishes however many files it holds: never hand it back because of the file count; one move_files call per kind, leave folders, say how many went where.
