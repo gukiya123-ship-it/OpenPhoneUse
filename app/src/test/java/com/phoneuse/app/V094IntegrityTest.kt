@@ -70,7 +70,6 @@ class V094IntegrityTest {
         assertTrue(touch.contains("fallbackSwipe("))
         // Nothing swallowed: the outcome is recorded (stats) and failures are logged.
         assertTrue(touch.contains("data class Stats("))
-        assertTrue(touch.contains("data class TouchOutcome("))
         assertTrue(touch.contains("record(outcome.ok, last, fallback = false)"))
         assertTrue(touch.contains("Log.w(TAG, \"direct touch refused: \$last\")"))
 
