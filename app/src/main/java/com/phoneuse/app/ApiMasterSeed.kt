@@ -43,14 +43,14 @@ object ApiMasterSeed {
     ): Plan? {
         if (seeded || apimasterKey.isBlank()) return null
         // Where the build itself put the app: APIMaster, OpenLux (v0.0.68) or the default server (CheaperInference).
-        val here = CompatibleEndpoints.isApiMaster(baseUrl) ||
-            CompatibleEndpoints.isOpenLux(baseUrl) ||
-            sameServer(baseUrl, CompatibleEndpoints.DEFAULT_BASE_URL) ||
-            sameServer(baseUrl, LEGACY_CHEAPER_BASE)
+        val legacyDefault = CompatibleEndpoints.isOpenLux(baseUrl) || sameServer(baseUrl, LEGACY_CHEAPER_BASE)
+        val here = CompatibleEndpoints.isApiMaster(baseUrl) || legacyDefault || sameServer(baseUrl, CompatibleEndpoints.DEFAULT_BASE_URL)
         if (!here) return null
-        // Whose key the field holds: none, or one this build carries. Another key is the user's own arrangement.
+        // Whose key the field holds: none, or one this build carries. Another key is the user's own arrangement —
+        // except on the build's old default servers (OpenLux / CheaperInference), whose stored key came from the older
+        // build's personal.properties and is not in this file any more: those move to APIMaster outright (v0.0.85).
         val buildKey = storedKey.isBlank() || storedKey in buildKeys || storedKey == apimasterKey
-        if (!buildKey) return null
+        if (!buildKey && !legacyDefault) return null
         return Plan(
             useApiMaster = !CompatibleEndpoints.isApiMaster(baseUrl),
             writeKey = storedKey != apimasterKey,

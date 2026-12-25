@@ -109,6 +109,17 @@ class ApiMasterSeedTest {
         )!!
         assertEquals(true, onOpenLux.useApiMaster)
         assertEquals(true, onOpenLux.writeKey)
+        // v0.0.85: a phone left on OpenLux holds the key the OLD build's personal.properties carried, which the new
+        // file does not contain any more — it still moves (the server is the build's old default, not the user's).
+        val oldKey = ApiMasterSeed.plan(
+            seeded = false,
+            baseUrl = CompatibleEndpoints.OPENLUX_BASE_URL,
+            storedKey = "old-openlux-key-not-in-new-file",
+            buildKeys = buildKeys,
+            apimasterKey = "apimaster-key",
+        )!!
+        assertEquals(true, oldKey.useApiMaster)
+        assertEquals(true, oldKey.writeKey)
         // Old CheaperInference default, same.
         val onCheaper = ApiMasterSeed.plan(
             seeded = false,
