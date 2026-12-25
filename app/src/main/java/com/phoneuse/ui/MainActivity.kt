@@ -936,7 +936,8 @@ private fun AppRoot(
     val bgShowsNow = bgActive && !bgCaptureFailed && ((runnerRunning && bgUsed) || bgApp != null)
     val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow)
     LaunchedEffect(Unit) { com.phoneuse.overlay.SystemPip.start(context) }
-    val wideNow = context.resources.configuration.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP
+    // Configuration-aware read (lint LocalContextConfigurationRead): LocalConfiguration, not context.resources.
+    val wideNow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP
     val togglePip: () -> Unit = {
         if (wideNow) {
             // Tablet / large window: the right split pane is the screen viewer.
