@@ -111,7 +111,7 @@ class V089IntegrityTest {
         // The window never leaves the screen.
         assertEquals(0 to 0, SystemPipPolicy.clampWindow(-5, -5, 100, 200, 1000, 2000))
         assertEquals(900 to 1800, SystemPipPolicy.clampWindow(950, 1900, 100, 200, 1000, 2000))
-        assertEquals(0 to 0, SystemPipPolicy.clampWindow(10, 10, 1200, 200, 1000, 2000))
+        assertEquals(0 to 10, SystemPipPolicy.clampWindow(10, 10, 1200, 200, 1000, 2000))
         assertEquals(3 to 4, SystemPipPolicy.clampWindow(3, 4, 100, 200, 1000, 2000))
 
         // A tap within the slop is not a drag.
