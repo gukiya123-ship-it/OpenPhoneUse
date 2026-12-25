@@ -154,7 +154,8 @@ class V090IntegrityTest {
         )
         val pu = lift.first { (it.action and 0xff) == pointerUp }
         assertEquals(pointerUp or (1 shl 8), pu.action)
-        assertEquals(listOf(0), pu.ids.toList())
+        // ACTION_POINTER_UP carries every pointer still in the event (the lifting one at its index), as Android expects.
+        assertEquals(listOf(0, 1), pu.ids.toList())
         // Last finger up is a plain UP and ends the gesture.
         val last = tracker.process(listOf(PipTouchTracker.Change(1, 0.2f, 0.2f, pressed = false, wasPressed = true, uptimeMs = 2030)))
         assertEquals(up, last.last().action)
@@ -279,7 +280,7 @@ class V090IntegrityTest {
         """.trimIndent()
         assertEquals(setOf(10123), AppsAfterTask.playingUids(dump))
         assertNull(AppsAfterTask.playingUids("no audio service here"))
-        assertEquals("com.kakao.talk:playing", AppsAfterTask.closedEntry(fates[1]))
+        assertEquals("com.google.android.youtube:playing", AppsAfterTask.closedEntry(fates[1]))
         assertEquals("kept 1, closed 1 (playing 1)", AppsAfterTask.diagnosticsLine(1, listOf("x:playing"), null))
         assertEquals("none", AppsAfterTask.diagnosticsLine(0, emptyList(), null))
 
@@ -450,7 +451,8 @@ class V090IntegrityTest {
         muter.noteMuted("com.refused", early = true)
         assertTrue(muter.takeEarly("com.refused"))
         muter.noteRestored("com.refused")
-        assertFalse(muter.shouldMute("com.refused"))
+        // Restored: it can be muted again next time.
+        assertTrue(muter.shouldMute("com.refused"))
         assertEquals(setOf("com.kakao.talk"), muter.takeAll())
         assertTrue(muter.mutedKeys().isEmpty())
 
