@@ -205,8 +205,9 @@ internal fun PipFullCard(
                             change.consume()
                             // v0.0.85: diagonal drag — right widens, down lengthens the portrait window (its height is
                             // width / aspect, so a vertical move of dy widens it by dy * aspect).
+                            // v0.0.92: a non-finite delta (NaN aspect) is dropped instead of resizing to NaN.
                             val deltaDp = with(density) { drag.x.toDp().value + drag.y.toDp().value * aspect }
-                            onResize(deltaDp)
+                            if (deltaDp.isFinite()) onResize(deltaDp)
                         }
                     }
                     .semantics { contentDescription = tr("Drag to resize", "끌어서 크기 조절") },

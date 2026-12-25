@@ -42,37 +42,58 @@ object WorkspacePrefs {
     /** The floating window's top-left corner as fractions (0..1) of the area it can move in. */
     fun miniPosition(context: Context): Pair<Float, Float> {
         val p = prefs(context)
-        val x = p.getFloat(KEY_MINI_X, 1f).coerceIn(0f, 1f)
-        val y = p.getFloat(KEY_MINI_Y, 0.72f).coerceIn(0f, 1f)
+        // v0.0.92: a stored NaN/infinity (a bad drag division in an older build) reads as the default, never NaN —
+        // `Float.coerceIn` keeps NaN as NaN, which later throws "Cannot round NaN value" in `Modifier.offset`.
+        val x = finiteFraction(p.getFloat(KEY_MINI_X, 1f), 1f)
+        val y = finiteFraction(p.getFloat(KEY_MINI_Y, 0.72f), 0.72f)
         return x to y
     }
 
     fun setMiniPosition(context: Context, x: Float, y: Float) {
+        if (!x.isFinite() || !y.isFinite()) return
         prefs(context).edit().putFloat(KEY_MINI_X, x.coerceIn(0f, 1f)).putFloat(KEY_MINI_Y, y.coerceIn(0f, 1f)).apply()
     }
 
-    fun miniWidthDp(context: Context): Float =
-        prefs(context).getFloat(KEY_MINI_W, MINI_W_DP).coerceIn(MINI_MIN_W_DP, maxMiniWidthDp(context))
+    fun miniWidthDp(context: Context): Float {
+        // v0.0.92: a stored NaN reads as the default width instead of NaN.
+        val v = prefs(context).getFloat(KEY_MINI_W, MINI_W_DP).takeIf { it.isFinite() } ?: MINI_W_DP
+        return v.coerceIn(MINI_MIN_W_DP, maxMiniWidthDp(context))
+    }
 
     fun setMiniWidthDp(context: Context, widthDp: Float) {
+        if (!widthDp.isFinite()) return
         prefs(context).edit().putFloat(KEY_MINI_W, widthDp.coerceIn(MINI_MIN_W_DP, maxMiniWidthDp(context))).apply()
     }
 
     /** The size a pinch or resize should land on: clamped to the allowed range and to the room available. */
     fun clampMiniWidth(widthDp: Float, availableWidthDp: Float): Float {
-        val hi = availableWidthDp.coerceAtLeast(MINI_MIN_W_DP)
+        // v0.0.92: NaN (a pinch zoom of 0/0, a NaN drag delta) falls back to the default width instead of spreading.
+        if (!widthDp.isFinite()) return MINI_W_DP
+        val room = if (availableWidthDp.isFinite()) availableWidthDp else MINI_MIN_W_DP
+        val hi = room.coerceAtLeast(MINI_MIN_W_DP)
         return widthDp.coerceIn(MINI_MIN_W_DP, hi)
     }
 
     /** Where a window of [window] px may sit inside [room] px, given a saved fraction [fraction]. */
-    fun placeIn(fraction: Float, room: Float, window: Float): Float =
-        (fraction.coerceIn(0f, 1f) * (room - window).coerceAtLeast(0f)).coerceIn(0f, (room - window).coerceAtLeast(0f))
+    fun placeIn(fraction: Float, room: Float, window: Float): Float {
+        if (!room.isFinite() || !window.isFinite()) return 0f
+        val f = finiteFraction(fraction, 0f)
+        val span = (room - window).coerceAtLeast(0f)
+        val v = f * span
+        return if (v.isFinite()) v.coerceIn(0f, span) else 0f
+    }
 
     /** The fraction for a dragged pixel position (the inverse of [placeIn]). */
     fun fractionOf(position: Float, room: Float, window: Float): Float {
+        // v0.0.92: a non-finite position would be stored as NaN (coerceIn keeps NaN); keep the old value instead.
+        if (!position.isFinite() || !room.isFinite() || !window.isFinite()) return 0f
         val span = (room - window).coerceAtLeast(1f)
-        return (position / span).coerceIn(0f, 1f)
+        val f = position / span
+        return if (f.isFinite()) f.coerceIn(0f, 1f) else 0f
     }
+
+    private fun finiteFraction(v: Float, fallback: Float): Float =
+        if (v.isFinite()) v.coerceIn(0f, 1f) else fallback
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

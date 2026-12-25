@@ -97,11 +97,15 @@ object BackgroundDisplayPolicy {
         if (width <= 0 || height <= 0 || deviceDpi <= 0) {
             return Triple(DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_DPI)
         }
-        val scale = minOf(1f, 2048f / maxOf(width, height))
-        val w = (width * scale).roundToInt().coerceAtLeast(1)
-        val h = (height * scale).roundToInt().coerceAtLeast(1)
+        // v0.0.92: the inputs are bounded first — a wild window size (0, huge) must not turn into an ImageReader
+        // size the platform rejects (IllegalArgumentException on the resize thread = the app process dies).
+        val inW = width.coerceIn(1, 4096)
+        val inH = height.coerceIn(1, 4096)
+        val scale = minOf(1f, 2048f / maxOf(inW, inH))
+        val w = (inW * scale).roundToInt().coerceIn(1, 2048)
+        val h = (inH * scale).roundToInt().coerceIn(1, 2048)
         val shortSide = minOf(w, h)
-        val dpi = minOf(deviceDpi * scale, shortSide * 160f / 320f).roundToInt().coerceIn(72, 1000)
+        val dpi = minOf(deviceDpi.coerceIn(72, 1000) * scale, shortSide * 160f / 320f).roundToInt().coerceIn(72, 1000)
         return Triple(w, h, dpi)
     }
 }
@@ -713,20 +717,29 @@ object BackgroundDisplay {
      * display and picture (the card keeps scaling the frame — safe fallback).
      */
     fun scheduleResize(widthPx: Int, heightPx: Int) {
-        if (route != Route.VIRTUAL_DISPLAY || displayId == null) return
-        if (widthPx < 80 || heightPx < 80) return
-        val dpi = appContext?.resources?.displayMetrics?.densityDpi ?: return
-        resizeTarget = BackgroundDisplayPolicy.viewportFor(widthPx, heightPx, dpi)
-        if (resizeJob?.isActive == true) return
-        resizeJob = resizeScope.launch {
-            var done: Triple<Int, Int, Int>? = null
-            while (done != resizeTarget) {
-                done = resizeTarget
-                delay(ShizukuShellProtocol.RESIZE_DEBOUNCE_MS)
+        runCatching {
+            if (route != Route.VIRTUAL_DISPLAY || displayId == null) return
+            if (widthPx < 80 || heightPx < 80) return
+            val dpi = appContext?.resources?.displayMetrics?.densityDpi ?: return
+            if (dpi <= 0) return
+            resizeTarget = BackgroundDisplayPolicy.viewportFor(widthPx, heightPx, dpi)
+            if (resizeJob?.isActive == true) return
+            resizeJob = resizeScope.launch {
+                // v0.0.92: the resize runs on its own IO scope; an uncaught exception there kills the whole app
+                // process (no crash dialog to the user, just gone) — every failure is logged and swallowed.
+                try {
+                    var done: Triple<Int, Int, Int>? = null
+                    while (done != resizeTarget) {
+                        done = resizeTarget
+                        delay(ShizukuShellProtocol.RESIZE_DEBOUNCE_MS)
+                    }
+                    val (w, h, d) = done ?: return@launch
+                    resize(w, h, d)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "resize: the virtual display resize failed", t)
+                }
             }
-            val (w, h, d) = done ?: return@launch
-            resize(w, h, d)
-        }
+        }.onFailure { Log.w(TAG, "resize: could not schedule", it) }
     }
 
     /**
@@ -737,6 +750,7 @@ object BackgroundDisplay {
      * or the size is what the display already has.
      */
     suspend fun resize(width: Int, height: Int, dpi: Int): Boolean = withContext(Dispatchers.IO) {
+        if (width <= 0 || height <= 0 || dpi <= 0) return@withContext false
         val id = displayId ?: return@withContext false
         if (route != Route.VIRTUAL_DISPLAY) return@withContext false
         val handler = readerHandler ?: return@withContext false
@@ -746,11 +760,14 @@ object BackgroundDisplay {
         if (current != null && current.first == width && current.second == height && current.third == dpi) return@withContext true
         // A rotated display keeps its turn: the physical buffer swaps the logical axes.
         val rotation = currentRotation()
-        val (bw, bh) = BackgroundDisplayPolicy.resized(
+        val (rawW, rawH) = BackgroundDisplayPolicy.resized(
             current?.first ?: BackgroundDisplayPolicy.DEFAULT_WIDTH,
             current?.second ?: BackgroundDisplayPolicy.DEFAULT_HEIGHT,
             rotation, width, height,
         )
+        val bw = rawW.coerceIn(1, 4096)
+        val bh = rawH.coerceIn(1, 4096)
+        val safeDpi = dpi.coerceIn(72, 1000)
         val next = try {
             ImageReader.newInstance(bw, bh, PixelFormat.RGBA_8888, 2)
         } catch (t: Throwable) {
@@ -758,7 +775,7 @@ object BackgroundDisplay {
             return@withContext false
         }
         next.setOnImageAvailableListener({ scheduleFrame() }, handler)
-        val ok = ShizukuLink.resizeDisplay(id, next.surface, bw, bh, dpi) == true
+        val ok = ShizukuLink.resizeDisplay(id, next.surface, bw, bh, safeDpi) == true
         if (!ok) {
             runCatching { next.setOnImageAvailableListener(null, null) }
             runCatching { next.close() }
@@ -777,9 +794,9 @@ object BackgroundDisplay {
         imageWidth = bw
         imageHeight = bh
         lastProcessedAt = 0L
-        prefs(ctx).edit().putString(KEY_SIZE, "${width}x$height/$dpi").apply()
+        prefs(ctx).edit().putString(KEY_SIZE, "${width}x$height/$safeDpi").apply()
         scheduleFrame()
-        Log.i(TAG, "virtual display $id resized to logical ${width}x$height ${dpi}dpi (buffer ${bw}x$bh, rotation $rotation)")
+        Log.i(TAG, "virtual display $id resized to logical ${width}x$height ${safeDpi}dpi (buffer ${bw}x$bh, rotation $rotation)")
         true
     }
 

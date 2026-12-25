@@ -597,9 +597,11 @@ fun PhoneMiniViewer(
         showBg -> appLabel(app, context) ?: tr("Background screen", "백그라운드 화면")
         else -> tr("Task screen", "작업 화면")
     }
-    val aspect = if (shownFrame != null && shownFrame.displayWidth > 0 && shownFrame.displayHeight > 0) {
+    // v0.0.92: a NaN/infinite aspect (a bad frame size) must never reach the card's height and offset maths.
+    val aspectRaw = if (shownFrame != null && shownFrame.displayWidth > 0 && shownFrame.displayHeight > 0) {
         shownFrame.displayWidth.toFloat() / shownFrame.displayHeight.toFloat()
-    } else 720f / 1600f
+    } else 0f
+    val aspect = if (aspectRaw.isFinite() && aspectRaw > 0f) aspectRaw else 720f / 1600f
 
     BoxWithConstraints(modifier) {
         val roomW = constraints.maxWidth.toFloat()
@@ -620,8 +622,14 @@ fun PhoneMiniViewer(
         val cardH = imgH
         val maxX = (roomW - cardW).coerceAtLeast(0f)
         val maxY = (roomH - cardH).coerceAtLeast(0f)
-        val x = (anchorX ?: WorkspacePrefs.placeIn(saved.first, roomW, cardW)).coerceIn(0f, maxX)
-        val y = (anchorY ?: WorkspacePrefs.placeIn(saved.second, roomH, cardH)).coerceIn(0f, maxY)
+        // v0.0.92: the card's offset goes through `roundToInt()`, which THROWS "Cannot round NaN value" on a NaN —
+        // an anchor or a stored fraction that is not finite falls back to the placed position (0 when that fails).
+        val placedX = WorkspacePrefs.placeIn(saved.first, roomW, cardW)
+        val placedY = WorkspacePrefs.placeIn(saved.second, roomH, cardH)
+        val rawX = anchorX?.takeIf { it.isFinite() } ?: placedX
+        val rawY = anchorY?.takeIf { it.isFinite() } ?: placedY
+        val x = (if (rawX.isFinite()) rawX else 0f).coerceIn(0f, maxX)
+        val y = (if (rawY.isFinite()) rawY else 0f).coerceIn(0f, maxY)
         val persistPos = rememberUpdatedState {
             WorkspacePrefs.setMiniPosition(
                 context,
@@ -635,8 +643,10 @@ fun PhoneMiniViewer(
                 onDragCancel = { persistPos.value() },
             ) { change, drag ->
                 change.consume()
-                anchorX = ((anchorX ?: x) + drag.x).coerceIn(0f, maxX)
-                anchorY = ((anchorY ?: y) + drag.y).coerceIn(0f, maxY)
+                val nx = (anchorX?.takeIf { it.isFinite() } ?: x) + drag.x
+                val ny = (anchorY?.takeIf { it.isFinite() } ?: y) + drag.y
+                anchorX = if (nx.isFinite()) nx.coerceIn(0f, maxX) else null
+                anchorY = if (ny.isFinite()) ny.coerceIn(0f, maxY) else null
             }
         }
         val pinchMod = Modifier.pointerInput(Unit) {
@@ -651,7 +661,7 @@ fun PhoneMiniViewer(
                     if (pressed.isEmpty()) break
                     if (pressed.size >= 2) {
                         val zoom = event.calculateZoom()
-                        if (zoom != 1f) {
+                        if (zoom.isFinite() && zoom > 0f && zoom != 1f) {
                             widthDp = WorkspacePrefs.clampMiniWidth(widthDp * zoom, availDp - 16f)
                             changed = true
                         }
@@ -715,9 +725,11 @@ fun PhoneMiniViewer(
                 // v0.0.90 (resizeDisplay): the card's own size gesture (handle / pinch) ended — the virtual display follows.
                 LaunchedEffect(resizeTick) {
                     if (resizeTick > 0 && showBg) {
-                        com.phoneuse.virtual.BackgroundDisplay.scheduleResize(
-                            expandedW.toInt().coerceAtLeast(1), imgH.toInt().coerceAtLeast(1),
-                        )
+                        val w = expandedW.toInt()
+                        val h = imgH.toInt()
+                        if (w >= 80 && h >= 80) {
+                            runCatching { com.phoneuse.virtual.BackgroundDisplay.scheduleResize(w, h) }
+                        }
                     }
                 }
                 com.phoneuse.overlay.PipFullCard(
@@ -733,7 +745,9 @@ fun PhoneMiniViewer(
                     foldLabel = tr("Fold the window", "접기"),
                     onFold = { expanded = false },
                     onClose = { com.phoneuse.overlay.SystemPip.setWanted(context, false) },
-                    onResize = { deltaDp -> widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f) },
+                    onResize = { deltaDp ->
+                        if (deltaDp.isFinite()) widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f)
+                    },
                     onResizeEnd = {
                         WorkspacePrefs.setMiniWidthDp(context, widthDp)
                         resizeTick++

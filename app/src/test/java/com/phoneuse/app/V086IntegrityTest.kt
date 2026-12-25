@@ -113,7 +113,7 @@ class V086IntegrityTest {
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
         // Historical pin: the 0.0.86 changelog entry stays, the current version pin lives in V087IntegrityTest.
-        assertTrue(build.contains("versionCode = 91"))
+        assertTrue(build.contains("versionCode = 92"))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.86] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.85] - 2026-12-25"))

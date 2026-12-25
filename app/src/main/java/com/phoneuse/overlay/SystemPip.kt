@@ -128,9 +128,13 @@ object SystemPipPolicy {
 
     /** The overlay window's size in pixels from the chosen card width in dp and the frame's aspect. */
     fun windowSize(widthDp: Float, density: Float, aspect: Float): Pair<Int, Int> {
-        val w = (widthDp * density).toInt().coerceAtLeast(1)
-        val a = if (aspect in 0.2f..3f) aspect else 720f / 1600f
-        val h = (w / a).toInt().coerceAtLeast(1)
+        // v0.0.92: a NaN width (stored NaN dp) or a NaN aspect must never reach WindowManager.LayoutParams — the
+        // window size falls back to the default card (216 dp, 720:1600) and stays inside sane pixel limits.
+        val dp = if (widthDp.isFinite() && widthDp > 0f) widthDp.coerceIn(24f, 2000f) else 216f
+        val d = if (density.isFinite() && density > 0f) density else 1f
+        val w = (dp * d).toInt().coerceIn(1, 4096)
+        val a = if (aspect.isFinite() && aspect in 0.2f..3f) aspect else 720f / 1600f
+        val h = (w / a).toInt().coerceIn(1, 4096)
         return w to h
     }
 
@@ -171,8 +175,13 @@ class PipDragAccumulator {
     }
 
     fun step(dx: Float, dy: Float): PipDelta {
+        if (!dx.isFinite() || !dy.isFinite()) return PipDelta(0, 0)
         restX += dx
         restY += dy
+        if (!restX.isFinite() || !restY.isFinite()) {
+            reset()
+            return PipDelta(0, 0)
+        }
         val ix = restX.toInt()
         val iy = restY.toInt()
         if (ix == 0 && iy == 0) return PipDelta(0, 0)
@@ -372,8 +381,15 @@ object SystemPip {
     }
 
     private fun update(change: (Inputs) -> Inputs) {
-        inputs = change(inputs)
-        recompute()
+        // v0.0.92: a failure while working out or showing the preview is logged, never thrown on the main thread
+        // (the v0.0.91 start crash had no stack; this keeps a preview fault from taking the app down with it).
+        runCatching {
+            inputs = change(inputs)
+            recompute()
+        }.onFailure {
+            Log.w(TAG, "system PIP update failed", it)
+            runCatching { hideWindow() }
+        }
     }
 
     /** The background screen has something to show (a running app or the task using it). */
@@ -395,6 +411,13 @@ object SystemPip {
     }
 
     private fun recompute() {
+        runCatching { recomputeNow() }.onFailure {
+            Log.w(TAG, "system PIP recompute failed", it)
+            runCatching { hideWindow() }
+        }
+    }
+
+    private fun recomputeNow() {
         val i = inputs
         val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value, taskShows(i))
         // v0.0.88: while the overlay draws the background display, its frames come at ~30 fps / 720 px (Mika's
@@ -431,6 +454,15 @@ object SystemPip {
     }
 
     private fun showWindow() {
+        // v0.0.92: any failure in creating the overlay (Compose, WindowManager, lifecycle) is caught and the window
+        // state is cleared — the overlay must never crash the app it floats over.
+        runCatching { showWindowNow() }.onFailure {
+            Log.w(TAG, "the system PIP could not be shown", it)
+            runCatching { hideWindow() }
+        }
+    }
+
+    private fun showWindowNow() {
         val ctx = appContext ?: return
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { showWindow() }
@@ -546,7 +578,8 @@ object SystemPip {
             else -> currentFrame()
         }
         return if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
-            frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
+            val a = frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
+            if (a.isFinite() && a > 0f) a else 720f / 1600f
         } else {
             720f / 1600f
         }
@@ -583,6 +616,7 @@ object SystemPip {
 
     /** v0.0.89: moves the window by the raw finger travel — the sub-pixel rest is kept, the window stays on screen. */
     private fun dragBy(dx: Float, dy: Float) {
+        if (!dx.isFinite() || !dy.isFinite()) return
         val v = view ?: return
         val p = params ?: return
         val manager = wm ?: return
@@ -597,18 +631,21 @@ object SystemPip {
     }
 
     private fun persistPosition() {
-        val p = params ?: return
-        val manager = wm ?: return
-        val ctx = appContext ?: return
-        val bb = screenBounds(manager) ?: return
-        WorkspacePrefs.setMiniPosition(
-            ctx,
-            WorkspacePrefs.fractionOf(p.x.toFloat(), bb.width().toFloat(), p.width.toFloat()),
-            WorkspacePrefs.fractionOf(p.y.toFloat(), bb.height().toFloat(), p.height.toFloat()),
-        )
+        runCatching {
+            val p = params ?: return
+            val manager = wm ?: return
+            val ctx = appContext ?: return
+            val bb = screenBounds(manager) ?: return
+            WorkspacePrefs.setMiniPosition(
+                ctx,
+                WorkspacePrefs.fractionOf(p.x.toFloat(), bb.width().toFloat(), p.width.toFloat()),
+                WorkspacePrefs.fractionOf(p.y.toFloat(), bb.height().toFloat(), p.height.toFloat()),
+            )
+        }
     }
 
     private fun resizeBy(deltaDp: Float) {
+        if (!deltaDp.isFinite()) return
         val ctx = appContext ?: return
         val widthDp = WorkspacePrefs.miniWidthDp(ctx)
         setWidth(widthDp + deltaDp)
@@ -617,7 +654,7 @@ object SystemPip {
     /** v0.0.85: two-finger pinch on the window scales it the same way the corner handle does. */
     private fun pinchBy(scale: Float) {
         val ctx = appContext ?: return
-        if (scale <= 0f || scale == 1f) return
+        if (!scale.isFinite() || scale <= 0f || scale == 1f) return
         setWidth(WorkspacePrefs.miniWidthDp(ctx) * scale)
     }
 
@@ -627,19 +664,22 @@ object SystemPip {
         val (sw, sh) = screenSizeDp(ctx)
         val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
         val byHeight = (sh * 0.85f) * aspect
-        return minOf(sw - 8f, byHeight.coerceAtLeast(WorkspacePrefs.MINI_MIN_W_DP))
+        val cap = if (byHeight.isFinite()) byHeight.coerceAtLeast(WorkspacePrefs.MINI_MIN_W_DP) else WorkspacePrefs.MINI_MIN_W_DP
+        return minOf(sw - 8f, cap)
     }
 
     private fun screenSizeDp(ctx: Context): Pair<Float, Float> {
         val dm = ctx.resources.displayMetrics
+        val d = if (dm.density.isFinite() && dm.density > 0f) dm.density else 1f
         val m = runCatching { wm?.currentWindowMetrics }.getOrNull()
-        val w = (m?.bounds?.width() ?: dm.widthPixels) / dm.density
-        val h = (m?.bounds?.height() ?: dm.heightPixels) / dm.density
-        return w to h
+        val w = (m?.bounds?.width() ?: dm.widthPixels) / d
+        val h = (m?.bounds?.height() ?: dm.heightPixels) / d
+        return (if (w.isFinite() && w > 0f) w else 360f) to (if (h.isFinite() && h > 0f) h else 640f)
     }
 
     /** v0.0.85 ("크기를 그냥 내맘대로 조절하게"): the old 440 dp hard cap is gone — the limit is the screen itself. */
     private fun setWidth(widthDp: Float) {
+        if (!widthDp.isFinite()) return
         val ctx = appContext ?: return
         val clamped = WorkspacePrefs.clampMiniWidth(widthDp, maxWidthDp())
         WorkspacePrefs.setMiniWidthDp(ctx, clamped)
@@ -649,6 +689,10 @@ object SystemPip {
     private fun persistWidth() = applySize()
 
     private fun applySize() {
+        runCatching { applySizeNow() }.onFailure { Log.w(TAG, "system PIP resize failed", it) }
+    }
+
+    private fun applySizeNow() {
         val ctx = appContext ?: return
         val v = view ?: return
         val p = params ?: return
@@ -657,9 +701,8 @@ object SystemPip {
         val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
         val (w0, h0) = SystemPipPolicy.windowSize(WorkspacePrefs.miniWidthDp(ctx), density, aspect)
         val (_, sh) = screenSizeDp(ctx)
-        val maxH = (sh * 0.85f * density).toInt()
-        val w = if (h0 > maxH) (maxH * aspect).toInt() else w0
-        val h = if (h0 > maxH) maxH else h0
+        val maxH = (sh * 0.85f * density).toInt().coerceIn(1, 4096)
+        val (w, h) = if (h0 > maxH) ((maxH * aspect).toInt().coerceIn(1, 4096) to maxH) else (w0 to h0)
         if (p.width == w && p.height == h) return
         p.width = w
         p.height = h
@@ -721,9 +764,10 @@ private fun SystemPipContent(
         else -> null
     }
     // The picture's shape — a diagonal handle drag turns vertical movement into width through it.
-    val aspect = if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
+    val aspectRaw = if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
         frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
-    } else 720f / 1600f
+    } else 0f
+    val aspect = if (aspectRaw.isFinite() && aspectRaw > 0f) aspectRaw else 720f / 1600f
     val title = when {
         pcActive -> tr("PC screen", "PC 화면")
         bgLive -> {
@@ -769,7 +813,7 @@ private fun SystemPipContent(
                     multi = true
                     if (!dragging) {
                         val zoom = event.calculateZoom()
-                        if (zoom != 1f) onPinch(zoom)
+                        if (zoom.isFinite() && zoom != 1f) onPinch(zoom)
                     }
                     pressed.forEach { it.consume() }
                     continue

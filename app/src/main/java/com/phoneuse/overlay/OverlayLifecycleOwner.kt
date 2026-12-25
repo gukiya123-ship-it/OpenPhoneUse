@@ -24,15 +24,19 @@ class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModel
     }
 
     fun resume() {
-        if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = Lifecycle.State.RESUMED
+        // v0.0.92: a lifecycle state change that the registry refuses (called off the main thread or after destroy)
+        // is logged away instead of crashing the process that owns the overlay window.
+        runCatching { if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = Lifecycle.State.RESUMED }
     }
 
     fun pause() {
-        if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = Lifecycle.State.CREATED
+        runCatching { if (registry.currentState != Lifecycle.State.DESTROYED) registry.currentState = Lifecycle.State.CREATED }
     }
 
     fun destroy() {
-        registry.currentState = Lifecycle.State.DESTROYED
-        viewModelStore.clear()
+        runCatching {
+            registry.currentState = Lifecycle.State.DESTROYED
+            viewModelStore.clear()
+        }
     }
 }

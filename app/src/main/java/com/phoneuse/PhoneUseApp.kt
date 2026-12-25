@@ -18,23 +18,32 @@ class PhoneUseApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        updateLanguage(resources.configuration)
+        // v0.0.92: the crash recorder goes in before anything else, and a crash recorded at the previous start
+        // turns on SAFE MODE (preview toggle off, background display not auto-restored at launch) before any of
+        // those persisted states are read. Keys, conversations and memories are never touched.
+        runCatching { com.phoneuse.app.CrashGuard.install(this) }
+        runCatching { com.phoneuse.app.CrashGuard.recoverIfNeeded(this) }
+        runCatching { updateLanguage(resources.configuration) }
         // OSM tile policy: identify the app; keep tiles in the cache dir (no storage permission needed).
-        Configuration.getInstance().apply {
-            userAgentValue = "PhoneUse/${BuildConfig.VERSION_NAME}"
-            osmdroidBasePath = File(cacheDir, "osmdroid")
-            osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
+        runCatching {
+            Configuration.getInstance().apply {
+                userAgentValue = "PhoneUse/${BuildConfig.VERSION_NAME}"
+                osmdroidBasePath = File(cacheDir, "osmdroid")
+                osmdroidTileCache = File(cacheDir, "osmdroid/tiles")
+            }
         }
-        AppGraph.init(this)
+        runCatching { AppGraph.init(this) }
         // The SYSTEM_ALERT_WINDOW fallback of the click-through guide layer (v0.0.80): works even while the
         // accessibility service is off or reconnecting.
-        com.phoneuse.overlay.OverlayInk.init(this)
+        runCatching { com.phoneuse.overlay.OverlayInk.init(this) }
         // v0.0.81: the draggable pill HUD (call and plain task) and the task's real-time screen stream.
-        com.phoneuse.overlay.PillHud.init(this)
+        runCatching { com.phoneuse.overlay.PillHud.init(this) }
         // v0.0.85: the background screen PIP as a system overlay (stays above any app) and its visibility rule.
-        com.phoneuse.overlay.SystemPip.init(this)
-        com.phoneuse.overlay.SystemPip.start(this)
-        com.phoneuse.service.TaskScreenStream.init(this)
+        // v0.0.92: each launch hook is guarded on its own — one failing piece of the preview must not stop the app
+        // from opening (the v0.0.91 start crash went lost with no stack; now it is recorded and isolated).
+        runCatching { com.phoneuse.overlay.SystemPip.init(this) }
+        runCatching { com.phoneuse.overlay.SystemPip.start(this) }
+        runCatching { com.phoneuse.service.TaskScreenStream.init(this) }
         hudScope.launch {
             AppGraph.runner.running.collect { on ->
                 if (on) com.phoneuse.service.TaskScreenStream.start(hudScope)
@@ -42,9 +51,9 @@ class PhoneUseApp : Application() {
             }
         }
         // The one-tap routes: the store under the app's own files, read by the buttons and written by a run's finish.
-        com.phoneuse.macro.MacroStore.install(filesDir)
+        runCatching { com.phoneuse.macro.MacroStore.install(filesDir) }
         // The model server's TLS + HTTP/2 connection is opened at launch, not while the user waits for a first word.
-        com.phoneuse.app.HttpPrewarm.warm(AppGraph.http)
+        runCatching { com.phoneuse.app.HttpPrewarm.warm(AppGraph.http) }
         // v0.0.84 ("모두 다 내가 까는 앱들은 자동업뎃 기본이야"): the update check runs again by itself every 6 hours
         // while the app stays open; a resume check (MainActivity.onResume) and the manual "업데이트 확인" also run it.
         com.phoneuse.update.AutoUpdater.startPeriodic(appScope, this, AppGraph.http)
@@ -54,10 +63,10 @@ class PhoneUseApp : Application() {
             if (standing) KeepAlive.acquire(this@PhoneUseApp, KeepAlive.SETTING_REASON)
         }
         // The app's own adb client (wireless debugging pairing) needs the app context for its key and port.
-        com.phoneuse.virtual.ShellAccess.init(this)
+        runCatching { com.phoneuse.virtual.ShellAccess.init(this) }
         // v0.0.84: the background display's live feed (overlay route) and its state at launch.
-        com.phoneuse.virtual.BackgroundFrameFeed.init(this)
-        com.phoneuse.virtual.BackgroundDisplay.initState(this)
+        runCatching { com.phoneuse.virtual.BackgroundFrameFeed.init(this) }
+        runCatching { com.phoneuse.virtual.BackgroundDisplay.initState(this) }
         hudScope.launch {
             kotlinx.coroutines.flow.combine(
                 com.phoneuse.virtual.BackgroundDisplay.active,
@@ -73,8 +82,9 @@ class PhoneUseApp : Application() {
         appScope.launch {
             // Background display left on: bring it back (a Shizuku background screen ends with the previous process).
             runCatching { com.phoneuse.virtual.BackgroundDisplay.syncIfNeeded(this@PhoneUseApp) }
+                .onFailure { android.util.Log.w("PhoneUse", "background display sync skipped", it) }
         }
-        com.phoneuse.understand.UnderstandScheduler.ensureSweep(this)
+        runCatching { com.phoneuse.understand.UnderstandScheduler.ensureSweep(this) }
         // The built-in guides for the 30 Korean apps, once per install: the first task in each starts from a guide.
         appScope.launch {
             runCatching {

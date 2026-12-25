@@ -2,6 +2,16 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.92] - 2026-12-26
+
+**v0.0.91 실기기에서 `[화면]` 미리보기를 켠 뒤 채팅을 보내자 데이지가 시작할 때마다 꺼지던 문제를 고치고, 앞으로는 같은 일이 생겨도 원인 스택을 앱 안에 남기고 안전 모드로 다시 열려요. 앱 데이터 초기화 없이 키·대화·기억은 그대로예요.**
+
+- **크래시 기록 + 안전 모드 복구 (`CrashGuard`).** 앱이 열리는 첫 줄(`PhoneUseApp.onCreate`)에서 `Thread.setDefaultUncaughtExceptionHandler`를 앞에 세워, 처리되지 않은 예외가 나면 스택 전체(시간·스레드·cause 포함)를 `filesDir/crash/last_crash.txt`와 SharedPreferences(`daisy_crash_guard`)에 **동기로** 적어 둔 뒤 원래의 시스템 핸들러에 넘겨요(시스템 크래시 다이얼로그는 그대로). 다음 시작 때 기록이 남아 있으면 **안전 모드**로 켜요 — `[화면]` 미리보기 토글 `wanted=false`, 백그라운드 화면은 시작 시 자동 복구하지 않음(`on=false`, 작업에서 쓰겠다는 선호는 유지)으로 두고, 기록된 스택은 조용한 최소 우선순위 알림(`시작 오류 기록`)으로 띄워 디버거 없이도 폰에서 바로 볼 수 있어요. 키·대화·기억·설정은 건드리지 않아요.
+- **시작 훅 하나하나 격리 (`PhoneUseApp`).** `AppGraph.init`·`SystemPip.init/start`·`PillHud.init`·`OverlayInk.init`·`BackgroundDisplay.initState`·`BackgroundFrameFeed.init`·`ShellAccess.init`·`TaskScreenStream.init`·`MacroStore.install`·`HttpPrewarm.warm`·`UnderstandScheduler.ensureSweep`을 각각 `runCatching`으로 감싸 미리보기 쪽 하나가 실패해도 앱이 열리지 못하는 일을 막았어요.
+- **NaN·비정상 크기 가드 (`SystemPip`·`PipCard`·`WorkViewer`·`WorkspacePrefs`·`BackgroundDisplay`).** `Float.coerceIn`은 NaN을 NaN 그대로 돌려주는데, 그 값이 카드 위치 `roundToInt()`에서 `IllegalArgumentException: Cannot round NaN value`로 터지거나 `WindowManager.LayoutParams`·`ImageReader`로 들어갈 수 있었어요. ① 저장된 미니 카드 위치·폭, 드래그 이동량(`PipDragAccumulator`), 핀치 배율, 프레임 비율이 NaN·무한대면 기본값으로 떨어져요. ② `SystemPipPolicy.windowSize`는 폭·비율을 유한값 1~4096 px로 제한하고, `SystemPip`·`PhoneMiniViewer`의 카드 x·y는 유한할 때만 `roundToInt`를 통과해요. ③ `BackgroundDisplayPolicy.viewportFor`는 입력을 1~4096으로 자른 뒤 2048 px·dpi 72~1000 안에서 계산하고, `scheduleResize`/`resize`는 잘못된 크기를 거르고 리사이즈 스레드의 예외를 전부 잡아요. ④ `PipFullCard`의 리사이즈 이동량이 비유한값이면 무시해요.
+- **오버레이·미리보기 실패 격리 (`SystemPip`·`OverlayLifecycleOwner`·`WorkViewer`).** `SystemPip.update`·`recompute`·`showWindow`·`applySize`·`persistPosition`과 `OverlayLifecycleOwner.resume/pause/destroy`를 `runCatching`으로 감싸, 시스템 오버레이 PIP 생성·합성·라이프사이클에서 난 오류가 앱 프로세스를 죽이지 않고 창 상태만 정리돼요.
+- 단위 테스트: `V092IntegrityTest`(크래시 기록 문구·알림 요약·안전 모드 판정·가드 설치 순서·시작 훅 격리, NaN 창 크기·카드 폭·위치·이동량·뷰포트 한계, 소스 가드, 버전 핀 92) 추가, `V086`~`V091`·`ShizukuShellTest` 버전 핀 92로 갱신.
+
 ## [0.0.91] - 2026-12-25
 
 **`SkyLive`의 실시간 양방향 음성 엔진을 `데이지`에 통합했어요 — 이제 `데이지` 하나에서 미카급 가상화면 조작과 `SkyLive`급 실시간 음성 티키타카를 같이 써요. 통화 엔진 3단(APIMaster 초고속 하이브리드 · OpenAI Realtime · Gemini Live), 끼어들기, 핸즈프리 음성 승인("응/진행해" · "취소/멈춰"), 진행 상황 브리핑, 마이크 음소거까지.**
