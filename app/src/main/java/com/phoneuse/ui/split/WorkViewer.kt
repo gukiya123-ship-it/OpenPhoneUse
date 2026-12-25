@@ -537,9 +537,11 @@ fun PhoneMiniViewer(
     val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
     val showBg = active && !captureFailed && ((running && used) || app != null)
     val pipWanted by com.phoneuse.overlay.SystemPip.wanted.collectAsState()
+    // v0.0.85 fix: a manual close hides the card even while a background screen or a PC frame exists.
+    val pipDismissed by com.phoneuse.overlay.SystemPip.dismissed.collectAsState()
     // v0.0.85: the top bar [화면] toggle opens this card even before an app sits on the background screen
     // ("백그라운드 화면 대기 중").
-    val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive)
+    val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive, pipDismissed)
     if (!show) return
     val shownFrame = if (pcActive) pcFrame else frame.takeIf { showBg }
     val density = LocalDensity.current
@@ -669,6 +671,9 @@ fun PhoneMiniViewer(
                             modifier = Modifier.weight(1f),
                         )
                         IconBtn(PuIcons.ChevronDown, tr("Fold the window", "접기"), { expanded = false }, size = 28.dp, iconSize = 16.dp, tint = c.textSub)
+                        // v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): close from inside the app — sets
+                        // the manual-close flag, so the card stays gone until [화면] is turned on again.
+                        IconBtn(PuIcons.Close, tr("Close the background screen viewer", "백그라운드 화면 닫기"), { com.phoneuse.overlay.SystemPip.setWanted(context, false) }, size = 28.dp, iconSize = 16.dp, tint = c.textSub)
                     }
                     Row(
                         Modifier.fillMaxWidth().height(26.dp),

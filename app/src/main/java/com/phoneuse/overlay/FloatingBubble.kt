@@ -209,7 +209,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val running = AppGraph.runner.running.value
         val paused = AppGraph.runner.paused.value
         val callActive = com.phoneuse.voice.CallSession.state.value.active
-        val screenOn = SystemPip.wanted.value
+        val screenOn = SystemPip.isVisibleNow()
         val rows = BubbleMenuLogic.rows(running)
         val box = BubbleMenuLogic.place(
             p.x, p.y, size,
@@ -308,8 +308,10 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
      */
     private fun toggleScreen() {
         val ctx = service.applicationContext
-        if (SystemPip.wanted.value) {
-            SystemPip.setWanted(ctx, false)
+        // v0.0.85 fix: the same toggle as the top-bar [화면] button — one state (wanted / dismissed) behind both, so
+        // ON → OFF closes at once (even with a background screen or PC frame) and OFF → ON opens at once.
+        if (SystemPip.isVisibleNow()) {
+            SystemPip.turnOff(ctx)
             return
         }
         if (!SystemPip.canDraw(ctx)) {
@@ -320,7 +322,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 )
             }
         }
-        SystemPip.setWanted(ctx, true)
+        SystemPip.turnOn(ctx)
         if (!com.phoneuse.virtual.BackgroundDisplay.active.value) {
             val ready = runCatching { com.phoneuse.virtual.ShizukuLink.isReady() }.getOrDefault(false)
             if (ready) scope.launch { runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(ctx) } }

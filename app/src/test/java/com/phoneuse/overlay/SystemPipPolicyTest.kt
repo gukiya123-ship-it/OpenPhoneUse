@@ -30,6 +30,36 @@ class SystemPipPolicyTest {
         assertFalse(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = false, pcFresh = false))
     }
 
+    /**
+     * v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): a manual close (dismissed) hides the preview inside
+     * Daisy and above other apps at once, even while a background screen or a fresh PC frame exists.
+     */
+    @Test fun aManualCloseHidesItEvenWhenABackgroundScreenExists() {
+        assertFalse(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = true, pcFresh = true, dismissed = true))
+        assertFalse(SystemPipPolicy.shouldShow(appInFront = false, wanted = false, backgroundShows = true, pcFresh = true, dismissed = true))
+        assertFalse(SystemPipPolicy.shouldShow(appInFront = false, wanted = true, backgroundShows = false, pcFresh = false, dismissed = true))
+        // Turning [화면] on (wanted, not dismissed) shows it again at once.
+        assertTrue(SystemPipPolicy.inAppVisible(wanted = true, backgroundShows = true, pcFresh = false, dismissed = false))
+        assertTrue(SystemPipPolicy.shouldShow(appInFront = false, wanted = true, backgroundShows = false, pcFresh = false, dismissed = false))
+        // A new task clears the close: the background preview returns on its own.
+        assertTrue(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = true, pcFresh = false, dismissed = false))
+    }
+
+    @Test fun theSameToggleStateIsReadFromOneRule() {
+        val pip = java.io.File("src/main/java/com/phoneuse/overlay/SystemPip.kt").let { f ->
+            if (f.isFile) f else java.io.File("app/src/main/java/com/phoneuse/overlay/SystemPip.kt")
+        }.readText()
+        assertTrue(pip.contains("fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh)"))
+        assertTrue(pip.contains("fun turnOn(context: Context) = setWanted(context, true)"))
+        assertTrue(pip.contains("fun turnOff(context: Context) = setWanted(context, false)"))
+        assertTrue(pip.contains("val dismissed: StateFlow<Boolean>"))
+        // setWanted(false) sets dismissed, setWanted(true) clears it.
+        assertTrue(pip.contains("val dismissed = !on"))
+        assertTrue(pip.contains("putBoolean(KEY_DISMISSED, dismissed)"))
+        // A new run clears the manual close.
+        assertTrue(pip.contains("if (v && !prevRunning && _dismissed.value)"))
+    }
+
     @Test fun windowSizeKeepsTheFrameAspect() {
         val (w, h) = SystemPipPolicy.windowSize(widthDp = 200f, density = 2f, aspect = 720f / 1600f)
         assertEquals(400, w)

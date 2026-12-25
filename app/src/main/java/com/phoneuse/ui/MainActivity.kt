@@ -927,6 +927,8 @@ private fun AppRoot(
     // app is in front (and the in-app mini card inside Daisy). Large screen: the right split pane. With no app on the
     // background screen yet it still opens and says "백그라운드 화면 대기 중".
     val pipWanted by com.phoneuse.overlay.SystemPip.wanted.collectAsState()
+    // v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): a manual close (dismissed) hides it inside and outside.
+    val pipDismissed by com.phoneuse.overlay.SystemPip.dismissed.collectAsState()
     val bgUsed by com.phoneuse.virtual.BackgroundDisplay.usedByRun.collectAsState()
     val bgCaptureFailed by com.phoneuse.virtual.BackgroundDisplay.captureFailed.collectAsState()
     val bgApp by com.phoneuse.virtual.BackgroundDisplay.runningApp.collectAsState()
@@ -934,14 +936,14 @@ private fun AppRoot(
     val pcFrame by com.phoneuse.service.WorkFrameStore.pc.collectAsState()
     val pcFreshNow = pcFrame != null && com.phoneuse.service.WorkFrameStore.pcFresh()
     val bgShowsNow = bgActive && !bgCaptureFailed && ((runnerRunning && bgUsed) || bgApp != null)
-    val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow)
+    val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow, pipDismissed)
     LaunchedEffect(Unit) { com.phoneuse.overlay.SystemPip.start(context) }
     // Configuration-aware read (lint LocalContextConfigurationRead): LocalConfiguration, not context.resources.
     val wideNow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP
     val togglePip: () -> Unit = {
         if (wideNow) {
             // Tablet / large window: the right split pane is the screen viewer.
-            if (splitCollapsed) {
+            if (!pipVisible) {
                 splitCollapsed = false
                 com.phoneuse.overlay.SystemPip.setWanted(context, true)
                 if (!bgActive && !bgBusy && shizukuReady) scope.launch { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(context) }

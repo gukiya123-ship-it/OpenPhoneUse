@@ -83,13 +83,17 @@ object SystemPipPolicy {
      * The overlay window shows while Daisy is NOT in front and either the user switched the screen preview on ([wanted])
      * or a background screen / fresh PC screenshot is already there. Inside Daisy the in-app mini card / tablet split
      * pane draws the same picture, so the window steps aside (no double card).
+     *
+     * v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): a manual close sets [dismissed] — then nothing shows it
+     * (neither inside Daisy nor over other apps) even while a background screen or a PC screenshot exists. Turning the
+     * [화면] toggle on again, or a new task starting, clears it.
      */
-    fun shouldShow(appInFront: Boolean, wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean): Boolean =
-        !appInFront && (wanted || backgroundShows || pcFresh)
+    fun shouldShow(appInFront: Boolean, wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean, dismissed: Boolean = false): Boolean =
+        !dismissed && !appInFront && (wanted || backgroundShows || pcFresh)
 
     /** Whether the in-app mini card / split viewer has something to draw: the user's toggle or a live picture. */
-    fun inAppVisible(wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean): Boolean =
-        wanted || backgroundShows || pcFresh
+    fun inAppVisible(wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean, dismissed: Boolean = false): Boolean =
+        !dismissed && (wanted || backgroundShows || pcFresh)
 
     /** The line shown when nothing has been drawn on the background screen yet. */
     fun waitingText(): String = tr("Waiting for the background screen", "백그라운드 화면 대기 중")
@@ -113,6 +117,7 @@ object SystemPip {
     private const val TAG = "PhoneUse"
     private const val PREFS = "daisy_pip"
     private const val KEY_WANTED = "wanted"
+    private const val KEY_DISMISSED = "dismissed"
 
     private val main = android.os.Handler(Looper.getMainLooper())
     private var appContext: Context? = null
@@ -126,6 +131,12 @@ object SystemPip {
     private val _wanted = MutableStateFlow(false)
     /** The user switched the preview on (the top-bar [화면] button): keep the PIP up even with no app yet. */
     val wanted: StateFlow<Boolean> = _wanted.asStateFlow()
+
+    private val _dismissed = MutableStateFlow(false)
+    /** v0.0.85 fix: the user closed the preview — nothing shows it until the toggle is turned on or a new task runs. */
+    val dismissed: StateFlow<Boolean> = _dismissed.asStateFlow()
+    private var loaded = false
+    private var prevRunning = false
 
     private val _showing = MutableStateFlow(false)
     /** True while the system overlay window is on screen. */
@@ -150,18 +161,37 @@ object SystemPip {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
-        if (_wanted.value) return
-        _wanted.value = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_WANTED, false)
+        if (loaded) return
+        loaded = true
+        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _wanted.value = p.getBoolean(KEY_WANTED, false)
+        _dismissed.value = p.getBoolean(KEY_DISMISSED, false)
     }
 
-    /** The top-bar [화면] toggle and the window's close button. */
+    /**
+     * The one toggle behind the top-bar [화면] button, the floating button's [화면] row and the window's close button.
+     * On: wanted, not dismissed. Off: wanted cleared AND dismissed, so a background screen or a fresh PC frame cannot
+     * bring it back right away (the v0.0.85 "못 끄는" bug).
+     */
     fun setWanted(context: Context, on: Boolean) {
         val app = context.applicationContext
         init(app)
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_WANTED, on).apply()
+        val dismissed = !on
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_WANTED, on)
+            .putBoolean(KEY_DISMISSED, dismissed)
+            .apply()
         _wanted.value = on
+        _dismissed.value = dismissed
         recompute()
     }
+
+    fun turnOn(context: Context) = setWanted(context, true)
+
+    fun turnOff(context: Context) = setWanted(context, false)
+
+    /** What the [화면] toggles show as their ON state right now (same rule as the visibility itself). */
+    fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh)
 
     /** Starts observing the screen sources (idempotent). */
     fun start(context: Context) {
@@ -177,7 +207,17 @@ object SystemPip {
         s.launch { BackgroundDisplay.runningApp.collect { v -> update { it.copy(bgApp = v) } } }
         s.launch { BackgroundDisplay.usedByRun.collect { v -> update { it.copy(bgUsed = v) } } }
         s.launch { BackgroundDisplay.captureFailed.collect { v -> update { it.copy(bgCaptureFailed = v) } } }
-        s.launch { AppGraph.runner.running.collect { v -> update { it.copy(bgRunning = v) } } }
+        s.launch {
+            AppGraph.runner.running.collect { v ->
+                // A new task starting clears a manual close (v0.0.85: "다음 새 작업 시작 시 리셋").
+                if (v && !prevRunning && _dismissed.value) {
+                    appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(KEY_DISMISSED, false)?.apply()
+                    _dismissed.value = false
+                }
+                prevRunning = v
+                update { it.copy(bgRunning = v) }
+            }
+        }
         s.launch {
             WorkFrameStore.pc.collect { frame ->
                 update { it.copy(pcFresh = frame != null && WorkFrameStore.pcFresh()) }
@@ -204,7 +244,7 @@ object SystemPip {
 
     private fun recompute() {
         val i = inputs
-        val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh)
+        val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value)
         if (show) showWindow() else hideWindow()
     }
 
