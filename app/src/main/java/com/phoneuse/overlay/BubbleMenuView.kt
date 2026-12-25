@@ -52,6 +52,7 @@ internal fun BubbleMenu(
     rows: List<BubbleMenuLogic.Row>,
     paused: Boolean,
     callActive: Boolean,
+    screenOn: Boolean,
     onDismiss: () -> Unit,
     onChat: () -> Unit,
     onSpeak: () -> Unit,
@@ -59,6 +60,7 @@ internal fun BubbleMenu(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onCall: () -> Unit,
+    onScreen: () -> Unit,
 ) {
     val c = pu
     val shape = RoundedCornerShape(18.dp)
@@ -115,6 +117,12 @@ internal fun BubbleMenu(
                         PuIcons.Phone,
                         if (callActive) tr("Go to call", "통화 화면") else tr("Start a call", "통화 걸기"),
                         onClick = onCall,
+                    )
+                    // v0.0.85: the background screen preview (system-overlay PIP) — one tap opens it, another closes it.
+                    BubbleMenuLogic.Row.SCREEN -> MenuRow(
+                        PuIcons.Screen,
+                        if (screenOn) tr("Turn off screen preview", "화면 끄기") else tr("Screen preview", "화면"),
+                        onClick = onScreen,
                     )
                 }
             }

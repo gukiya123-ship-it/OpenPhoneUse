@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -260,6 +261,7 @@ object SystemPip {
                         onDragEnd = { persistPosition() },
                         onResize = { deltaDp -> resizeBy(deltaDp) },
                         onResizeEnd = { persistWidth() },
+                        onPinch = { scale -> pinchBy(scale) },
                         onPreset = { dp -> setWidth(dp) },
                         onClose = {
                             appContext?.let { setWanted(it, false) }
@@ -351,10 +353,34 @@ object SystemPip {
         setWidth(widthDp + deltaDp)
     }
 
+    /** v0.0.85: two-finger pinch on the window scales it the same way the corner handle does. */
+    private fun pinchBy(scale: Float) {
+        val ctx = appContext ?: return
+        if (scale <= 0f || scale == 1f) return
+        setWidth(WorkspacePrefs.miniWidthDp(ctx) * scale)
+    }
+
+    /** The room the overlay may take: screen width - 8 dp, and no taller than 85% of the screen (height = width / aspect). */
+    private fun maxWidthDp(): Float {
+        val ctx = appContext ?: return WorkspacePrefs.MINI_MAX_W_DP
+        val (sw, sh) = screenSizeDp(ctx)
+        val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
+        val byHeight = (sh * 0.85f) * aspect
+        return minOf(sw - 8f, byHeight.coerceAtLeast(WorkspacePrefs.MINI_MIN_W_DP))
+    }
+
+    private fun screenSizeDp(ctx: Context): Pair<Float, Float> {
+        val dm = ctx.resources.displayMetrics
+        val m = runCatching { wm?.currentWindowMetrics }.getOrNull()
+        val w = (m?.bounds?.width() ?: dm.widthPixels) / dm.density
+        val h = (m?.bounds?.height() ?: dm.heightPixels) / dm.density
+        return w to h
+    }
+
+    /** v0.0.85 ("크기를 그냥 내맘대로 조절하게"): the old 440 dp hard cap is gone — the limit is the screen itself. */
     private fun setWidth(widthDp: Float) {
         val ctx = appContext ?: return
-        val density = ctx.resources.displayMetrics.density
-        val clamped = WorkspacePrefs.clampMiniWidth(widthDp, 440f)
+        val clamped = WorkspacePrefs.clampMiniWidth(widthDp, maxWidthDp())
         WorkspacePrefs.setMiniWidthDp(ctx, clamped)
         applySize()
     }
@@ -367,7 +393,12 @@ object SystemPip {
         val p = params ?: return
         val manager = wm ?: return
         val density = ctx.resources.displayMetrics.density
-        val (w, h) = SystemPipPolicy.windowSize(WorkspacePrefs.miniWidthDp(ctx), density, aspectOf(backgroundShows(inputs), inputs.pcFresh))
+        val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
+        val (w0, h0) = SystemPipPolicy.windowSize(WorkspacePrefs.miniWidthDp(ctx), density, aspect)
+        val (_, sh) = screenSizeDp(ctx)
+        val maxH = (sh * 0.85f * density).toInt()
+        val w = if (h0 > maxH) (maxH * aspect).toInt() else w0
+        val h = if (h0 > maxH) maxH else h0
         if (p.width == w && p.height == h) return
         p.width = w
         p.height = h
@@ -382,6 +413,7 @@ private fun SystemPipContent(
     onDragEnd: () -> Unit,
     onResize: (Float) -> Unit,
     onResizeEnd: () -> Unit,
+    onPinch: (Float) -> Unit,
     onPreset: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -400,6 +432,13 @@ private fun SystemPipContent(
     val bgLive = active && !captureFailed && (app != null || (runningForFeed && used))
     val frame = if (pcActive) pcFrame else bgFrame.takeIf { bgLive }
     val bmp = rememberFrameBitmap(frame)
+    // v0.0.85: the picture's shape — a diagonal handle drag turns vertical movement into width through it.
+    val aspect = if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
+        frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
+    } else 720f / 1600f
+    val pinchMod = Modifier.pointerInput(Unit) {
+        detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
+    }
     val title = if (pcActive) {
         tr("PC screen", "PC 화면")
     } else {
@@ -432,7 +471,8 @@ private fun SystemPipContent(
                         detectDragGestures(onDragEnd = { onDragEnd() }, onDragCancel = { onDragEnd() }) { change, drag ->
                             change.consume(); onDrag(drag.x, drag.y)
                         }
-                    },
+                    }
+                    .then(pinchMod),
             ) {
                 if (bmp != null) {
                     Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -489,7 +529,7 @@ private fun SystemPipContent(
                     Text(tr("Drag to move", "끌어서 이동"), fontSize = 10.sp, color = c.textSub, maxLines = 1)
                 }
                 Spacer(Modifier.height(4.dp))
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sunken), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sunken).then(pinchMod), contentAlignment = Alignment.Center) {
                     if (bmp != null) {
                         Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     } else {
@@ -518,7 +558,9 @@ private fun SystemPipContent(
                     .pointerInput(Unit) {
                         detectDragGestures(onDragEnd = { onResizeEnd() }, onDragCancel = { onResizeEnd() }) { change, drag ->
                             change.consume()
-                            val deltaDp = with(density) { drag.x.toDp().value }
+                            // v0.0.85: diagonal drag — right widens, down lengthens the portrait window (its height is
+                            // width / aspect, so a vertical move of dy widens it by dy * aspect).
+                            val deltaDp = with(density) { drag.x.toDp().value + drag.y.toDp().value * aspect }
                             onResize(deltaDp)
                         }
                     }

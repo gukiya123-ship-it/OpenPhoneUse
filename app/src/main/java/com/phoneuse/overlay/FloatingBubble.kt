@@ -209,6 +209,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
         val running = AppGraph.runner.running.value
         val paused = AppGraph.runner.paused.value
         val callActive = com.phoneuse.voice.CallSession.state.value.active
+        val screenOn = SystemPip.wanted.value
         val rows = BubbleMenuLogic.rows(running)
         val box = BubbleMenuLogic.place(
             p.x, p.y, size,
@@ -239,6 +240,7 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 rows = rows,
                 paused = paused,
                 callActive = callActive,
+                screenOn = screenOn,
                 onDismiss = { removeMenu() },
                 onChat = {
                     removeMenu()
@@ -263,6 +265,10 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
                 onCall = {
                     removeMenu()
                     startOrShowCall()
+                },
+                onScreen = {
+                    removeMenu()
+                    toggleScreen()
                 },
             )
         }
@@ -293,6 +299,32 @@ class FloatingBubble(private val service: PhoneUseAccessibilityService) {
     private fun raise(v: android.view.View, p: WindowManager.LayoutParams) {
         runCatching { wm.removeView(v) }
         runCatching { wm.addView(v, p) }.onFailure { Log.w(TAG, "raise failed", it) }
+    }
+
+    /**
+     * v0.0.85: the [화면] row — the background screen preview (system-overlay PIP) opened or closed from above any
+     * app: a tap turns it on ("백그라운드 화면 대기 중" until an app sits on the background screen) and the next tap
+     * turns it off. Without "display over other apps" the system screen for it opens once.
+     */
+    private fun toggleScreen() {
+        val ctx = service.applicationContext
+        if (SystemPip.wanted.value) {
+            SystemPip.setWanted(ctx, false)
+            return
+        }
+        if (!SystemPip.canDraw(ctx)) {
+            runCatching {
+                service.startActivity(
+                    Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+        SystemPip.setWanted(ctx, true)
+        if (!com.phoneuse.virtual.BackgroundDisplay.active.value) {
+            val ready = runCatching { com.phoneuse.virtual.ShizukuLink.isReady() }.getOrDefault(false)
+            if (ready) scope.launch { runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(ctx) } }
+        }
     }
 
     /**

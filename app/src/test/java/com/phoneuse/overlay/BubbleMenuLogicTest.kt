@@ -57,12 +57,19 @@ class BubbleMenuLogicTest {
 
     @Test fun theRunAddsItsOwnRowsWhileItWorks() {
         // v0.0.72: pause/resume and stop live on the button while a task runs — the dock no longer covers the screen.
+        // v0.0.85: the [화면] row (background screen preview, system-overlay PIP) is always there, one tap from any app.
         assertEquals(
-            listOf(BubbleMenuLogic.Row.ORDER, BubbleMenuLogic.Row.CALL),
+            listOf(BubbleMenuLogic.Row.ORDER, BubbleMenuLogic.Row.SCREEN, BubbleMenuLogic.Row.CALL),
             BubbleMenuLogic.rows(running = false),
         )
         assertEquals(
-            listOf(BubbleMenuLogic.Row.ORDER, BubbleMenuLogic.Row.PAUSE, BubbleMenuLogic.Row.STOP, BubbleMenuLogic.Row.CALL),
+            listOf(
+                BubbleMenuLogic.Row.ORDER,
+                BubbleMenuLogic.Row.PAUSE,
+                BubbleMenuLogic.Row.STOP,
+                BubbleMenuLogic.Row.SCREEN,
+                BubbleMenuLogic.Row.CALL,
+            ),
             BubbleMenuLogic.rows(running = true),
         )
     }

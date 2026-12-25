@@ -130,6 +130,46 @@ class V085IntegrityTest {
         assertTrue(main("overlay/TouchMarks.kt").contains("drawPointer"))
     }
 
+    @Test fun theSystemPipResizesFreelyAndRemembersIt() {
+        val pip = main("overlay/SystemPip.kt")
+        // v0.0.85 steering: "크기를 그냥 내맘대로 조절하게" — no 440 dp cap; up to screen width - 8 dp, min 96 dp.
+        assertTrue(!pip.contains("440f"))
+        assertTrue(pip.contains("maxWidthDp()"))
+        assertTrue(pip.contains("sw - 8f"))
+        assertTrue(pip.contains("detectTransformGestures"))
+        assertTrue(pip.contains("onPinch"))
+        assertTrue(pip.contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+        // The size is saved (dp) and read back when the window opens again.
+        val prefs = main("ui/split/WorkspacePrefs.kt")
+        assertTrue(prefs.contains("const val MINI_MIN_W_DP = 96f"))
+        assertTrue(prefs.contains("fun maxMiniWidthDp(context: Context)"))
+        assertTrue(prefs.contains("widthPixels / dm.density - 8f"))
+        assertTrue(pip.contains("WorkspacePrefs.setMiniWidthDp(ctx, clamped)"))
+        assertTrue(pip.contains("WorkspacePrefs.miniWidthDp(ctx)"))
+        // The in-app mini card's corner handle follows the diagonal drag too.
+        assertTrue(main("ui/split/WorkViewer.kt").contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+    }
+
+    @Test fun theFloatingBubbleHasTheScreenRow() {
+        // v0.0.85 steering: "데이지 플로팅 버튼에 추가햇어?" — [화면] (system-overlay PIP toggle) one tap from any app.
+        val logic = main("overlay/BubbleMenuLogic.kt")
+        assertTrue(logic.contains("SCREEN"))
+        assertTrue(logic.contains("add(Row.SCREEN)"))
+        val view = main("overlay/BubbleMenuView.kt")
+        assertTrue(view.contains("BubbleMenuLogic.Row.SCREEN ->"))
+        assertTrue(view.contains("PuIcons.Screen"))
+        assertTrue(view.contains("화면 끄기"))
+        val bubble = main("overlay/FloatingBubble.kt")
+        assertTrue(bubble.contains("toggleScreen()"))
+        assertTrue(bubble.contains("SystemPip.setWanted(ctx, true)"))
+        assertTrue(bubble.contains("SystemPip.setWanted(ctx, false)"))
+        assertTrue(bubble.contains("screenOn = screenOn"))
+        val rows = com.phoneuse.overlay.BubbleMenuLogic.rows(running = false)
+        assertTrue(rows.contains(com.phoneuse.overlay.BubbleMenuLogic.Row.SCREEN))
+        assertTrue(rows.contains(com.phoneuse.overlay.BubbleMenuLogic.Row.CALL))
+        assertTrue(rows.contains(com.phoneuse.overlay.BubbleMenuLogic.Row.ORDER))
+    }
+
     @Test fun autoUpdateChecksAtOnceOnEveryAppOpen() {
         assertEquals(0L, com.phoneuse.update.AutoUpdater.RECHECK_MS)
         assertEquals(0L, com.phoneuse.update.AutoUpdater.OFFER_COOLDOWN_MS)

@@ -601,7 +601,8 @@ fun PhoneMiniViewer(
                 onDragCancel = { WorkspacePrefs.setMiniWidthDp(context, widthDp) },
             ) { change, drag ->
                 change.consume()
-                val deltaDp = with(density) { drag.x.toDp().value }
+                // v0.0.85: diagonal drag — moving down lengthens the portrait card, which widens it by dy * aspect.
+                val deltaDp = with(density) { drag.x.toDp().value + drag.y.toDp().value * aspect }
                 widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f)
             }
         }

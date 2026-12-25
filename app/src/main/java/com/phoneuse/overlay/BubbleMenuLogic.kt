@@ -29,6 +29,9 @@ object BubbleMenuLogic {
 
         /** A live voice call: start one, or go back to the one that is up. */
         CALL,
+
+        /** v0.0.85: the background screen preview (system-overlay PIP) — one tap opens it, another closes it. */
+        SCREEN,
     }
 
     /** One more row is this tall (a 22dp mark, its padding and the gap between rows). */
@@ -38,7 +41,9 @@ object BubbleMenuLogic {
      * The rows the menu shows now (v0.0.72). The order is always there; the run's pause and stop join it only while a
      * task is in progress — that is what makes the button the run's own control now that the dock no longer covers the
      * bottom of the screen (the owner: "플로팅 버튼 안에 일시정지, 중단 버튼 추가로 만들어주고" and, later, a call
-     * button too). The call row is always there: a call is one tap from wherever the user is.
+     * button too). The call row is always there: a call is one tap from wherever the user is. The [Row.SCREEN] row
+     * (v0.0.85: "플로팅 버튼 [화면] 1탭으로 백그라운드 오버레이 PIP를 바로 열고 닫게") is always there too, so the preview
+     * opens and closes from above any app without going back to Daisy.
      */
     fun rows(running: Boolean): List<Row> = buildList {
         add(Row.ORDER)
@@ -46,6 +51,7 @@ object BubbleMenuLogic {
             add(Row.PAUSE)
             add(Row.STOP)
         }
+        add(Row.SCREEN)
         add(Row.CALL)
     }
 
