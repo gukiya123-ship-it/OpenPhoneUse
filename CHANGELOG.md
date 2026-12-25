@@ -2,6 +2,20 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.91] - 2026-12-25
+
+**`SkyLive`의 실시간 양방향 음성 엔진을 `데이지`에 통합했어요 — 이제 `데이지` 하나에서 미카급 가상화면 조작과 `SkyLive`급 실시간 음성 티키타카를 같이 써요. 통화 엔진 3단(APIMaster 초고속 하이브리드 · OpenAI Realtime · Gemini Live), 끼어들기, 핸즈프리 음성 승인("응/진행해" · "취소/멈춰"), 진행 상황 브리핑, 마이크 음소거까지.**
+
+- **3단 실시간 통화 엔진 (`LiveBackend`·`CallEngines`·`CallSession`).** v0.0.80부터 있던 OpenAI Realtime·Gemini Live에 **`APIMaster 초고속 하이브리드`**를 세 번째 엔진으로 더하고, `SkyLive`와 같은 순서로 골라요 — ① 하이브리드(추가 키 없음, 기본) ② OpenAI Realtime ③ Gemini Live. 설정 › 실시간 통화 엔진에서 직접 고르거나 `자동`으로 두면 키가 있는 첫 엔진으로 이어서 통화하고, 고른 엔진이 실패하면 다음 엔진, 다 안 되면 기존 앱 자체 음성으로 넘어가요(이유는 통화 화면에 표시).
+- **APIMaster 초고속 하이브리드 (기본 엔진).** 폰(또는 설정한 서버)의 연속 음성 인식(`VoiceRecognizer`)이 듣고 → 문장이 끝나면 데이지의 에이전트 루프(`AppGraph.runner`)가 처리하고 → 답이 쓰이는 대로 **문장 단위 즉시 TTS**(`CallVoice` — Supertonic 3, 없으면 폰 기본 음성)로 말해요. 말이 끝나기 전에 끼어들면 그 순간 소리를 멈추고 새 문장을 다음 차례로 들어요(에코로 되돌아온 자기 목소리는 `HybridVoice.looksLikeEcho`로 걸러요). 마이크 음소거하면 귀를 닫고, 풀면 같은 언어로 다시 열어요.
+- **OpenAI Realtime 모델 선택 (`gpt-realtime-2.1-mini` / `gpt-realtime-2.1`).** `SkyLive`와 같이 기본은 `gpt-realtime-2.1-mini`(오디오 $10/$20 · 이미지 $0.80 /1M, 끼어들기 0.3초대), 고성능 `gpt-realtime-2.1`(오디오 $32/$64 · 이미지 $5)은 설정 › OpenAI 리얼타임 모델에서 골라요. Gemini Live는 `gemini-4-live` 유지. 키는 지금처럼 Keystore에만 있고 APK·Git에는 절대 넣지 않으며 키 입력칸은 마스킹돼요.
+- **통화 화면 엔진 칩 + 글로 지시하기 (`CallScreen`·`CallSession.switchEngine`·`sendText`).** 통화 화면 머리말에 지금 엔진(`APIMaster 하이브리드` / `OpenAI Realtime · gpt-realtime-2.1-mini` / `Gemini Live · gemini-4-live`)이 뜨고, 그 아래 3개 칩을 탭하면 **통화를 끊지 않고** 그 엔진으로 갈아타요(선택은 저장돼 다음 통화도 그 엔진). 하단 입력칸에 문장을 치면 말한 것과 똑같이 처리돼요(승인 답·지시·질문). 상단 📞 버튼은 `데이지와 음성 통화 (실시간)`으로 바로 실시간 통화를 열어요.
+- **핸즈프리 음성 승인 (`VoiceApproval`·`VoiceConfirm`).** `SkyLive`의 승인 단어를 그대로 옮겼어요 — 확인 카드가 뜨면 통화가 질문을 읽고, 말로 `응 / 해줘 / 진행해 / 승인 / 오케이`는 승인, `아니 / 취소 / 안 돼`는 거부, `멈춰 / 그만 / 중지`는 거부하고 작업도 멈춰요. 하이브리드는 통화 루프에서, OpenAI Realtime·Gemini Live는 인식된 말(`onLiveHeard`)과 턴 라우터(`route`)에서 같은 관문(`VoiceConfirm`)을 거쳐요.
+- **진행 상황 실시간 음성 브리핑 (`CallProgress`).** 백그라운드 작업의 단계 줄(`liveSteps`, `background_*` 도구도 사람이 읽는 이름으로 — `background_open_app` = `앱 열기`)을 7초에 한 번, 작업당 8번까지 짧은 문장으로 읽어요("지금 카카오톡 여는 중이야"). **입력칸에 친 글자(비밀번호·카드번호·메시지)는 절대 읽지 않고** "지금 글자 입력하는 중이야"만 말해요. 하이브리드는 답변 문장과 같은 말하기 큐로, 실시간 WebSocket 엔진은 `liveCall.tell("[진행 상황] …")`로 모델이 자기 목소리로 말해요.
+- **실시간 음성 명령은 가상화면(VirtualDisplay 전용) 에이전트 루프가 처리 (`CallBrain.SPEECH_BACKGROUND`·`LiveDirect`·`CallSession.backgroundFirstNow`).** 백그라운드 화면이 켜져 있으면(선호 + 시주쿠 준비) 실시간 모델은 폰 작업을 전부 `run_phone_task`로 넘겨요 — 데이지의 VirtualDisplay 전용 `BACKGROUND-ONLY` 루프가 백그라운드에서 처리하고 **사용자 화면은 건드리지 않아요**. 모델이 직접 쓰던 화면 도구(`tap_screen`·`swipe_screen`·`type_text`·`open_app` 등)는 그 상태에서 `LiveDirect`가 거절해요(화면에 표시하는 `point_screen`·`draw_screen`·`clear_screen`과 `steer_task`·`stop_task`는 유지). 백그라운드 화면이 꺼져 있으면 예전처럼 통화 세션 안에서 한 단계씩 직접 조작해요.
+- 단위 테스트: `V091IntegrityTest`(3엔진 순서·Realtime 모델 2종·음성 승인 단어·진행 브리핑/시간 간격·에코 판별·하이브리드/스위치/전송·백그라운드 가상화면 강제·통화 화면 칩/입력칸·설정·버전 핀 91) 추가, `OpenAiRealtimeTest`·`V085`~`V090`·`ShizukuShellTest`의 구현·버전 핀 91로 갱신.
+
+
 ## [0.0.90] - 2026-12-25
 
 **GitHub `Mika`(0.1.73)에서 아직 안 옮긴 마지막 4가지를 데이지에 그대로 이식 — PIP 카드 안 `[직접 조작]`으로 가상화면을 바로 누르고, 가로 앱이면 가상화면이 스스로 돌고, 작업이 끝나면 배경 앱은 최근 앱 뒤로 안전하게 정돈되고, PIP 크기를 바꾸면 가상화면 해상도도 따라 바뀌어요.**

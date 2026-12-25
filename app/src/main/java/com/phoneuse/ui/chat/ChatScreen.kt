@@ -485,10 +485,12 @@ private fun TopBar(
                     on = hotwordOn,
                     onClick = onToggleHotword,
                 )
-                // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
+                // A call is one tap from the conversation itself: the same agent, spoken instead of typed. v0.0.91:
+                // the one-tap [음성] button opens the real-time call directly (APIMaster hybrid, OpenAI Realtime or
+                // Gemini Live — the engine saved in Settings).
                 RoundGlassButton(
                     PuIcons.Phone,
-                    if (callActive) tr("Call in progress · open the call", "통화 중 · 통화 화면 열기") else tr("Call Daisy", "데이지와 통화"),
+                    if (callActive) tr("Call in progress · open the call", "통화 중 · 통화 화면 열기") else tr("Voice call with Daisy (real-time)", "데이지와 음성 통화 (실시간)"),
                     onCall,
                     tint = if (callActive) c.accentText else c.text,
                 )

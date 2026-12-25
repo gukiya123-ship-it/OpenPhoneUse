@@ -29,11 +29,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +63,7 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.voice.CallPhase
 import com.phoneuse.voice.CallState
+import com.phoneuse.voice.LiveEngine
 import com.phoneuse.voice.VoiceModel
 
 /**
@@ -78,6 +84,10 @@ fun CallScreen(
     onRetryModel: (() -> Unit)? = null,
     /** Switch between the speaker and the earpiece. */
     onSpeaker: (() -> Unit)? = null,
+    /** v0.0.91: hand the live call to another of the three engines (the chips under the header). */
+    onSwitchEngine: (LiveEngine) -> Unit = {},
+    /** v0.0.91: a sentence typed on the call screen — handled as if it had been said ("글로 지시하기"). */
+    onSendText: (String) -> Unit = {},
 ) {
     val c = pu
     val speaking = state.phase == CallPhase.SPEAKING
@@ -126,7 +136,7 @@ fun CallScreen(
             )
             if (state.live) {
                 Text(
-                    tr("Live", "실시간"),
+                    state.engineLabel.ifBlank { tr("Live", "실시간") },
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(c.accentSoft)
@@ -134,11 +144,25 @@ fun CallScreen(
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = c.accentText,
+                    maxLines = 1,
                 )
             }
             if (state.phase != CallPhase.ERROR && onMinimize != null) {
                 Spacer(Modifier.width(4.dp))
                 IconBtn(PuIcons.ChevronDown, tr("Fold the call and keep talking", "통화는 두고 화면만 접기"), onMinimize, tint = c.textSub, iconSize = 20.dp)
+            }
+        }
+
+        // v0.0.91: the three real-time engines of SkyLive — tap a chip to hand the live call to that engine.
+        if (state.phase != CallPhase.ERROR) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EngineChip(tr("APIMaster hybrid", "APIMaster 하이브리드"), state.engine == LiveEngine.COMPAT, Modifier.weight(1f)) { onSwitchEngine(LiveEngine.COMPAT) }
+                EngineChip("OpenAI Realtime", state.engine == LiveEngine.OPENAI, Modifier.weight(1f)) { onSwitchEngine(LiveEngine.OPENAI) }
+                EngineChip("Gemini Live", state.engine == LiveEngine.GEMINI, Modifier.weight(1f)) { onSwitchEngine(LiveEngine.GEMINI) }
             }
         }
 
@@ -272,6 +296,55 @@ fun CallScreen(
 
         Spacer(Modifier.weight(1f))
 
+        // v0.0.91: a text sentence for the call — the same path as speech (a confirmation answer, an instruction, a
+        // question), so a call can also be driven without the microphone and the hybrid engine is testable as typed.
+        if (state.phase != CallPhase.ERROR) {
+            var typed by rememberSaveable { mutableStateOf("") }
+            val send = {
+                val t = typed.trim()
+                if (t.isNotEmpty()) {
+                    onSendText(t)
+                    typed = ""
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().widthIn(max = 420.dp).padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.line, RoundedCornerShape(22.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    if (typed.isEmpty()) {
+                        Text(tr("Type a sentence…", "글로 지시하기…"), fontSize = 13.5.sp, color = c.textSub, maxLines = 1)
+                    }
+                    BasicTextField(
+                        value = typed,
+                        onValueChange = { typed = it },
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 13.5.sp, color = c.text),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    tr("Send", "보내기"),
+                    Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(if (typed.isBlank()) c.sunken else c.accentSoft)
+                        .clickable(enabled = typed.isNotBlank(), role = Role.Button, onClick = send)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (typed.isBlank()) c.textSub else c.accentText,
+                )
+            }
+        }
+
         // The controls: three circles, the end at the middle where the thumb lands, all the same size.
         Row(
             Modifier.fillMaxWidth().widthIn(max = 420.dp),
@@ -300,6 +373,32 @@ fun CallScreen(
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** v0.0.91: one of the three real-time engine chips under the call header. */
+@Composable
+private fun EngineChip(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val c = pu
+    Box(
+        modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) c.accentSoft else c.surface)
+            .border(1.dp, if (active) c.accent else c.line, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 10.5.sp,
+            lineHeight = 13.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = if (active) c.accentText else c.textSub,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

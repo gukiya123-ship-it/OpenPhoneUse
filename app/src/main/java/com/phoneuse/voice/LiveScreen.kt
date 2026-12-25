@@ -219,6 +219,13 @@ internal object LiveTools {
         OPEN_APP, OPEN_URL, STEER_TASK, STOP_TASK, POINT_SCREEN, DRAW_SCREEN, CLEAR_SCREEN,
     )
 
+    /**
+     * v0.0.91: the tools that touch the user's own screen (a press, a swipe, typing, an app or a link). With the
+     * background display on they are refused ([LiveDirect]): phone work goes to `run_phone_task`, the
+     * VirtualDisplay-only agent loop. Marks on the screen (point/draw/clear) and steer/stop are not in this set.
+     */
+    val SCREEN_ACTIONS = DIRECT - setOf(STEER_TASK, STOP_TASK, POINT_SCREEN, DRAW_SCREEN, CLEAR_SCREEN)
+
     /** The system keys `press_key` accepts besides back. */
     val KEYS = setOf("back", "home", "recents", "notifications", "quick_settings")
 

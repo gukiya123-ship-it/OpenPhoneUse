@@ -182,9 +182,16 @@ class GeminiLiveCall(
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
     }
 
-    /** v0.0.81: the fast tools and the full single-session set, shared with the OpenAI Realtime lane. */
+    /** v0.0.81: the fast tools and the full single-session set, shared with the OpenAI Realtime lane. v0.0.91: while
+     * the background display is on, phone work goes through run_phone_task to the VirtualDisplay-only agent loop and
+     * the direct screen tools are refused, so the user's own screen is never touched. */
     private val liveDirect by lazy {
-        LiveDirect(context, { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } }, onToolTask)
+        LiveDirect(
+            context,
+            { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } },
+            onToolTask,
+            backgroundOnly = { com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) && com.phoneuse.virtual.ShizukuLink.isReady() },
+        )
     }
 
     /** v0.0.81: hides the rest of a reply the user cut off with the HUD's interrupt until the turn ends. */
@@ -263,6 +270,15 @@ class GeminiLiveCall(
         if (said.isEmpty() || closed.get() || !ready) return
         val frame = GeminiLiveProtocol.clientContent(said)
         runCatching { socket?.send(frame.toString()) }
+    }
+
+    /** v0.0.91: a sentence typed on the call screen — a pending confirmation is decided by it, an instruction goes
+     * to the agent, anything else is handed to the model as a user turn, the same as a spoken one. */
+    override fun sendTyped(text: String) {
+        val said = text.trim()
+        if (said.isEmpty()) return
+        if (route(said)) return
+        tell(said)
     }
 
     /** Cuts the reply being spoken; the next turn is heard from the first word. */
@@ -514,6 +530,12 @@ class GeminiLiveCall(
      * the air, which is what [onTurn] is for.
      */
     private fun route(said: String): Boolean {
+        // v0.0.91: hands-free voice approval — a pending confirmation card is decided by the user's spoken word
+        // ("응 / 진행해" approves, "취소 / 멈춰" refuses or stops) instead of being sent into the waiting run.
+        if (VoiceConfirm.pending() != null) {
+            val reply = VoiceConfirm.resolve(said)
+            if (reply != ApprovalReply.UNKNOWN) return true
+        }
         val way = CallRoute.way(
             said,
             busy = AppGraph.runner.running.value,

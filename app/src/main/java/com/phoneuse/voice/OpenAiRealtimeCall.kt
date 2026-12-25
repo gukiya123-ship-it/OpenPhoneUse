@@ -114,9 +114,16 @@ class OpenAiRealtimeCall(
         hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
     }
 
-    /** v0.0.81: the same fast tools and full single-session set as the Gemini lane. */
+    /** v0.0.81: the same fast tools and full single-session set as the Gemini lane. v0.0.91: while the background
+     * display is on (the normal state on this phone) the fast screen tools are refused and phone work goes through
+     * run_phone_task to the VirtualDisplay-only agent loop, so the user's own screen is never touched. */
     private val liveDirect by lazy {
-        LiveDirect(context, { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } }, onToolTask)
+        LiveDirect(
+            context,
+            { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } },
+            onToolTask,
+            backgroundOnly = { com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) && com.phoneuse.virtual.ShizukuLink.isReady() },
+        )
     }
 
     /** v0.0.81: drops the rest of a reply the user cut off until the response finishes. */
@@ -183,6 +190,12 @@ class OpenAiRealtimeCall(
             socket?.send(OpenAiRealtimeProtocol.textItem(said).toString())
             socket?.send(OpenAiRealtimeProtocol.responseCreate().toString())
         }
+    }
+
+    /** v0.0.91: a sentence typed on the call screen goes the same way a spoken one does. */
+    override fun sendTyped(text: String) {
+        if (typed(text.trim())) rememberTurn(true, text.trim())
+        else tell(text)
     }
 
     override fun stopSpeaking() {
@@ -373,6 +386,12 @@ class OpenAiRealtimeCall(
     }
 
     private fun route(said: String): Boolean {
+        // v0.0.91: hands-free voice approval — a pending confirmation card is decided by the user's spoken word
+        // ("응 / 진행해" approves, "취소 / 멈춰" refuses or stops) instead of being sent into the waiting run.
+        if (VoiceConfirm.pending() != null) {
+            val reply = VoiceConfirm.resolve(said)
+            if (reply != ApprovalReply.UNKNOWN) return true
+        }
         val way = CallRoute.way(
             said,
             busy = AppGraph.runner.running.value,
@@ -381,6 +400,12 @@ class OpenAiRealtimeCall(
         if (way != CallRoute.Way.AGENT) return false
         val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
         return runCatching { AppGraph.runner.sendOrSteer(conversation, said, com.phoneuse.app.Source.APP) }.getOrDefault(false)
+    }
+
+    /** v0.0.91: a sentence the user typed on the call screen, as if it had been spoken. */
+    private fun typed(said: String): Boolean {
+        if (VoiceConfirm.pending() != null && VoiceConfirm.resolve(said) != ApprovalReply.UNKNOWN) return true
+        return route(said)
     }
 
     private fun rememberTurn(user: Boolean, text: String) {
@@ -555,7 +580,18 @@ class OpenAiRealtimeCall(
  */
 internal object OpenAiRealtimeProtocol {
     const val BASE_URL = "wss://api.openai.com/v1/realtime"
-    const val DEFAULT_MODEL = "gpt-realtime"
+
+    /** v0.0.91 (SkyLive's choice): the cheap, low-latency Realtime mini model is the default. */
+    const val MODEL_MINI = "gpt-realtime-2.1-mini"
+    const val MODEL_FULL = "gpt-realtime-2.1"
+    const val DEFAULT_MODEL = MODEL_MINI
+
+    /** The two Realtime models the Settings screen offers, the default (mini) first. */
+    val MODELS: List<String> = listOf(MODEL_MINI, MODEL_FULL)
+
+    /** [id] when it is one of [MODELS], else [DEFAULT_MODEL] (a blank or unknown value never breaks the socket). */
+    fun modelOf(id: String?): String = id?.trim()?.takeIf { it in MODELS } ?: DEFAULT_MODEL
+
     const val RUN_PHONE_TASK = "run_phone_task"
 
     val VOICES = listOf("alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")

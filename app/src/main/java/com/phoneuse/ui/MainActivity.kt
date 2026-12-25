@@ -368,6 +368,9 @@ class MainActivity : ComponentActivity() {
                             onMute = { CallSession.toggleMute() },
                             onEnd = { CallSession.stop() },
                             onSpeaker = { CallSession.toggleSpeaker() },
+                            // v0.0.91: the three engine chips and the typed sentence on the call screen.
+                            onSwitchEngine = { engine -> CallSession.switchEngine(engine) },
+                            onSendText = { text -> CallSession.sendText(text) },
                             modifier = Modifier.fillMaxSize(),
                             onMinimize = { callOpen = false },
                             // A failed voice download says why; tapping it fetches again without ending the call.

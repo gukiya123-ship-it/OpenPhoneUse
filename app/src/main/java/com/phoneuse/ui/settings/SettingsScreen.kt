@@ -256,6 +256,7 @@ fun SettingsScreen(
     val voicePolish by settings.voicePolish.collectAsState(SettingsStore.DEFAULT_VOICE_POLISH)
     val liveKey by settings.liveApiKey.collectAsState("")
     val liveBackend by settings.liveBackend.collectAsState(com.phoneuse.voice.LiveBackend.AUTO)
+    val liveRealtimeModel by settings.liveRealtimeModel.collectAsState(com.phoneuse.voice.OpenAiRealtimeProtocol.DEFAULT_MODEL)
     val liveVoice by settings.liveVoice.collectAsState(com.phoneuse.voice.LiveVoices.DEFAULT)
     var liveDialog by remember { mutableStateOf(false) }
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
@@ -657,8 +658,17 @@ fun SettingsScreen(
                     label(LIVE_BACKEND_LABELS, liveBackend),
                     onClick = { choice = Choice.LIVE_BACKEND },
                     sub = tr(
-                        "Gemini Live or OpenAI Realtime · a missing key falls back to the other one",
-                        "Gemini Live 또는 OpenAI 리얼타임 · 고른 쪽 키가 없으면 다른 키로 이어서 통화해요",
+                        "APIMaster hybrid (no extra key) · OpenAI Realtime · Gemini Live · a missing key falls back to the next one",
+                        "APIMaster 하이브리드(추가 키 없음) · OpenAI 리얼타임 · Gemini Live · 고른 엔진 키가 없으면 다음 엔진으로 이어서 통화해요",
+                    ),
+                )
+                ValueRow(
+                    tr("OpenAI Realtime model", "OpenAI 리얼타임 모델"),
+                    label(LIVE_MODEL_LABELS, liveRealtimeModel),
+                    onClick = { choice = Choice.LIVE_MODEL },
+                    sub = tr(
+                        "Used when the call runs on OpenAI Realtime · mini is ~3x cheaper with ~0.3 s barge-in",
+                        "OpenAI 리얼타임으로 통화할 때 쓰는 모델 · mini가 약 3배 싸고 끼어들기 0.3초대예요",
                     ),
                 )
                 ValueRow(
@@ -940,10 +950,20 @@ fun SettingsScreen(
                 liveBackend,
                 close,
                 note = tr(
-                    "Gemini Live uses the Gemini Live API key below; OpenAI Realtime uses the OpenAI API key from Settings › Model. Either way the call answers aloud over one WebSocket, sees the screen at up to 1 fps and can tap, scroll and draw on it.",
-                    "Gemini Live는 아래 Gemini Live API 키를 쓰고, OpenAI 리얼타임은 설정 › 모델의 OpenAI API 키를 써요. 어느 쪽이든 한 연결로 목소리로 답하고, 화면을 초당 한 장까지 보며 누르고 스크롤하고 그려요.",
+                    "APIMaster hybrid (the default): continuous speech recognition, Daisy's own agent works the phone on the background virtual display, and the voice speaks sentence by sentence the moment each sentence is written — no extra key. OpenAI Realtime uses the OpenAI API key from Settings › Model (gpt-realtime-2.1-mini by default). Gemini Live uses the Gemini Live API key below with up to three keys rotating. Any choice whose key is missing falls back to the first engine that has one.",
+                    "APIMaster 하이브리드(기본): 연속 음성 인식 → 데이지 에이전트가 백그라운드 가상화면에서 처리 → 문장 단위로 바로 말해요. 추가 키가 없어요. OpenAI 리얼타임은 설정 › 모델의 OpenAI API 키를 쓰고(기본 gpt-realtime-2.1-mini), Gemini Live는 아래 Gemini Live API 키를 최대 3개까지 돌려 써요. 고른 엔진의 키가 없으면 키가 있는 첫 엔진으로 이어서 통화해요.",
                 ),
             ) { v -> scope.launch { settings.setLiveBackend(v) } }
+            Choice.LIVE_MODEL -> ChoiceDialog(
+                tr("OpenAI Realtime model", "OpenAI 리얼타임 모델"),
+                LIVE_MODEL_LABELS,
+                liveRealtimeModel,
+                close,
+                note = tr(
+                    "gpt-realtime-2.1-mini: audio $10 / $20 per 1M tokens, image $0.80 — the default. gpt-realtime-2.1: audio $32 / $64, image $5 — the full model.",
+                    "gpt-realtime-2.1-mini는 오디오 $10/$20, 이미지 $0.80(/1M)으로 기본값이고, gpt-realtime-2.1은 오디오 $32/$64, 이미지 $5의 고성능 모델이에요.",
+                ),
+            ) { v -> scope.launch { settings.setLiveRealtimeModel(v) } }
             Choice.LIVE_VOICE -> ChoiceDialog(
                 tr("Real-time call voice", "실시간 통화 목소리"),
                 LIVE_VOICE_LABELS,

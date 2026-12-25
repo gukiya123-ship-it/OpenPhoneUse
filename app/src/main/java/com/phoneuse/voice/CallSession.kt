@@ -16,6 +16,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -77,6 +78,10 @@ data class CallState(
      */
     val note: String? = null,
     val error: String? = null,
+    /** v0.0.91: the real-time engine this call runs on (COMPAT = APIMaster hybrid, OPENAI, GEMINI); null before it is picked. */
+    val engine: LiveEngine? = null,
+    /** v0.0.91: the engine's name for the call screen ("APIMaster 하이브리드", "OpenAI Realtime · gpt-realtime-2.1-mini" …). */
+    val engineLabel: String = "",
 ) {
     val active: Boolean get() = phase != CallPhase.IDLE && phase != CallPhase.ERROR
 }
@@ -159,11 +164,28 @@ object CallSession {
     @Volatile
     private var interrupted = false
 
+    /** v0.0.91: the APIMaster hybrid engine's ears while a COMPAT call is live (continuous on-device speech recognition). */
+    @Volatile
+    private var hybridEars: VoiceRecognizer? = null
+
+    /** The language tag the hybrid ears listen in, so unmuting reopens them in the same one. */
+    @Volatile
+    private var hybridLanguage: String = "ko-KR"
+
+    /** The finished sentences the hybrid ears heard, answered one at a time (the same shape as the server-STT loop). */
+    @Volatile
+    private var hybridUtterances: Channel<String>? = null
+
+    /** v0.0.91: set while the call is handed from one engine to another, so [release] keeps the call active. */
+    @Volatile
+    private var switchTarget: LiveBackend? = null
+
     /** Starts a call: the microphone opens, the model downloads in the background, and the loop begins. */
     fun begin(context: Context) {
         if (active) return
         val app = context.applicationContext
         appContext = app
+        switchTarget = null
         // The wake word runs its own recognizer on the microphone. Left running beside the call's, the two fight
         // for the device and one of them hears nothing, so it is put down for the call and picked up at its end.
         wakeWordPaused = HotwordService.instance != null
@@ -175,6 +197,11 @@ object CallSession {
         startedAt = System.currentTimeMillis()
         _state.value = CallState(phase = CallPhase.STARTING)
         SupertonicVoices.sync(app)
+        launchRun(app, s)
+    }
+
+    /** Runs one call job: [run] with the error and release rules, on the call's own scope. */
+    private fun launchRun(app: Context, s: CoroutineScope) {
         job = s.launch {
             try {
                 run(app, s)
@@ -188,6 +215,33 @@ object CallSession {
         }
     }
 
+    /**
+     * v0.0.91: hands the live call from one engine to another without ending it (the three engine chips on the call
+     * screen). The choice is saved for the next call too; the call stays active (STARTING) while the old engine lets
+     * go of its microphone and socket and the new one opens.
+     */
+    fun switchEngine(engine: LiveEngine) {
+        if (!active) return
+        val s = scope ?: return
+        val app = appContext ?: return
+        val target = CallEngines.backendOf(engine)
+        switchTarget = target
+        val prev = job
+        job = null
+        prev?.cancel()
+        s.launch {
+            runCatching { prev?.join() }
+            if (!active) {
+                switchTarget = null
+                return@launch
+            }
+            runCatching { AppGraph.settings.setLiveBackend(target) }
+            switchTarget = null
+            _state.value = CallState(phase = CallPhase.STARTING, engine = engine)
+            launchRun(app, s)
+        }
+    }
+
     /** Mutes or unmutes the microphone; muting also cuts a reply that is being read. */
     fun toggleMute() {
         if (!active) return
@@ -198,6 +252,12 @@ object CallSession {
             liveCall?.stopSpeaking()
         }
         liveCall?.setMuted(muted)
+        // v0.0.91: the hybrid engine's ears close on mute and open again on unmute (the voice keeps speaking).
+        hybridEars?.let { vr ->
+            scope?.launch(Dispatchers.Main.immediate) {
+                runCatching { if (muted) vr.cancel() else vr.start(hybridLanguage) }
+            }
+        }
         _state.update { it.copy(muted = muted) }
     }
 
@@ -213,10 +273,27 @@ object CallSession {
 
     /** Stops the reply being spoken (the bar's 정지 button); the call keeps listening. */
     fun stopSpeaking() {
+        interrupted = true
         voice?.stop()
         ear?.playing = false
         liveCall?.stopSpeaking()
         if (active) _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
+    }
+
+    /**
+     * v0.0.91: a sentence typed on the call screen ("글로 지시하기"), handled exactly as if it had been said: the
+     * hybrid engine's next sentence, or the live model's user turn for the two WebSocket engines.
+     */
+    fun sendText(text: String) {
+        val said = text.trim()
+        if (said.isEmpty() || !active) return
+        _state.update { it.copy(heard = said) }
+        val ch = hybridUtterances
+        if (ch != null) {
+            ch.trySend(said)
+            return
+        }
+        liveCall?.sendTyped(said)
     }
 
     /** Ends the call now: the microphone closes, the sound stops, nothing else is sent. */
@@ -239,6 +316,16 @@ object CallSession {
     }
 
     private fun release() {
+        // v0.0.91: a switch between engines keeps the call up — only the old engine lets go of its pieces.
+        if (switchTarget != null) {
+            liveCall?.close()
+            liveCall = null
+            voice?.release()
+            voice = null
+            ear?.stop()
+            ear = null
+            return
+        }
         active = false
         liveCall?.close()
         liveCall = null
@@ -264,35 +351,48 @@ object CallSession {
     }
 
     private suspend fun run(context: Context, scope: CoroutineScope) {
-        // A saved Gemini Live key takes the call over the Live API: the model's own voice over one WebSocket, with a
-        // half-second turn instead of a recognise-then-synthesise round. No key: the app's own voice, exactly as before.
+        // v0.0.91: the call runs on one of SkyLive's three real-time engines — the APIMaster hybrid first (no extra
+        // key: Daisy's own agent answers and the voice speaks sentence by sentence), OpenAI Realtime, then Gemini
+        // Live — whichever the user chose when its key is there (CallEngines.resolve). No engine: the app's own voice.
         val liveKey = runCatching { com.phoneuse.app.AppGraph.settings.liveApiKey.first() }.getOrDefault("")
         val backend = runCatching { com.phoneuse.app.AppGraph.settings.liveBackend.first() }.getOrDefault(LiveBackend.AUTO)
         val openAiKey = openAiKeyNow()
-        // v0.0.80: the real-time line goes over Gemini Live or OpenAI Realtime, whichever key the chosen engine has
-        // (AUTO: Gemini first, OpenAI when only that key is saved).
-        val engine = chooseLiveEngine(backend, liveKey, openAiKey)
+        val keys = CallKeys(compat = true, openAiRealtime = openAiKey.isNotBlank(), gemini = liveKey.isNotBlank())
+        val engine = CallEngines.resolve(backend, keys)
+        // v0.0.91: a confirmation card raised by a background run is read to the user through whichever live line is
+        // up (the hybrid announces its own cards in awaitReply), so "응 / 취소" can decide it hands-free; and a working
+        // task's new steps are briefed aloud on the live WebSocket engines.
+        watchCards(scope)
+        watchProgress(scope)
         if (engine != null) {
             if (!hasMic(context)) {
                 fail(tr("Allow the microphone to take a call", "통화하려면 마이크를 허용해 주세요"))
                 return
             }
-            // v0.0.81: a live call brings the screen up by itself — on Android 14+ window capture is already
-            // flicker-free, otherwise the system's screen-share consent goes up once so the 1 fps mirror runs.
-            runCatching { com.phoneuse.service.CallProjection.maybeStart(context) }
-            val ran = when (engine) {
-                // AUTO: if the first engine's keys all failed (quota, refused key), the other key gets one chance
-                // before the call falls back to the app's own voice.
-                LiveEngine.GEMINI -> runLive(liveKey) ||
-                    (backend == LiveBackend.AUTO && openAiKey.isNotBlank() && runOpenAiLive(openAiKey))
-                LiveEngine.OPENAI -> runOpenAiLive(openAiKey) ||
-                    (backend == LiveBackend.AUTO && liveKey.isNotBlank() && runLive(liveKey))
+            // The chosen engine first, then the other engines that have a key, in CallEngines.ORDER; only when none
+            // of them can carry the call does it fall back to the app's own voice (the bar says why, v0.0.58).
+            val order = listOf(engine) + CallEngines.ORDER.filter { it != engine && CallEngines.has(it, keys) }
+            for (e in order) {
+                if (!currentCoroutineContext().isActive) return
+                val ran = when (e) {
+                    LiveEngine.COMPAT -> runCompatCall(context, scope)
+                    LiveEngine.OPENAI -> {
+                        // v0.0.81: a live call brings the screen up by itself — on Android 14+ window capture is
+                        // already flicker-free, otherwise the screen-share consent goes up once for the 1 fps mirror.
+                        runCatching { com.phoneuse.service.CallProjection.maybeStart(context) }
+                        runOpenAiLive(openAiKey)
+                    }
+                    LiveEngine.GEMINI -> {
+                        runCatching { com.phoneuse.service.CallProjection.maybeStart(context) }
+                        runLive(liveKey)
+                    }
+                }
+                if (ran) return
+                if (switchTarget != null) return
             }
-            if (ran) return
-            // The real-time socket never came up on any key. The call carries on in the app's own voice — a call that
-            // dies because the real-time route failed is worse than one that says so — but the switch is no longer
-            // silent: the bar shows why (v0.0.58).
-            _state.update { it.copy(live = false, phase = CallPhase.STARTING, note = liveFallbackNote()) }
+            // No real-time line could open. The call carries on in the app's own voice — a call that dies because the
+            // real-time route failed is worse than one that says so — but the switch is not silent: the bar shows why.
+            _state.update { it.copy(live = false, phase = CallPhase.STARTING, engine = null, engineLabel = "", note = liveFallbackNote()) }
         }
         // v0.0.81, the owner: "화면보고 말하면 음성인식해서 알아서 내 말대로 인식되게". No real-time key (or the
         // socket failed on every key): Android's own SpeechRecognizer is the ears, and every sentence goes straight
@@ -451,7 +551,14 @@ object CallSession {
     /** One OpenAI Realtime key, start to end: whether the socket came up, why it failed, and how the call ended. */
     private suspend fun runOpenAiOnce(key: String): LiveAttempt {
         val context = appContext ?: return LiveAttempt.FAILED
-        _state.value = CallState(phase = CallPhase.STARTING, live = true)
+        // v0.0.91 (SkyLive's default): gpt-realtime-2.1-mini unless the user chose the full gpt-realtime-2.1.
+        val model = runCatching { AppGraph.settings.liveRealtimeModel.first() }.getOrDefault(OpenAiRealtimeProtocol.DEFAULT_MODEL)
+        _state.value = CallState(
+            phase = CallPhase.STARTING,
+            live = true,
+            engine = LiveEngine.OPENAI,
+            engineLabel = "OpenAI Realtime · $model",
+        )
         val up = CompletableDeferred<Boolean>()
         val ended = CompletableDeferred<Unit>()
         val lastError = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -460,13 +567,14 @@ object CallSession {
         val call = OpenAiRealtimeCall(
             context = context,
             apiKey = key,
+            model = OpenAiRealtimeProtocol.modelOf(model),
             voice = runCatching { AppGraph.settings.liveVoice.first() }.getOrDefault(LiveVoices.DEFAULT),
             instructions = instructions,
             onPhase = { phase ->
                 _state.update { it.copy(phase = phase) }
                 if (phase == CallPhase.LISTENING) up.complete(true)
             },
-            onHeard = { words -> _state.update { it.copy(heard = words) } },
+            onHeard = { words -> onLiveHeard(words) },
             onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
             onError = { message ->
@@ -539,7 +647,13 @@ object CallSession {
     /** One key's socket, start to end: whether it came up, why it failed, and how the call ended. */
     private suspend fun runLiveOnce(key: String): LiveAttempt {
         val context = appContext ?: return LiveAttempt.FAILED
-        _state.value = CallState(phase = CallPhase.STARTING, live = true)
+        val model = GeminiLiveCall.DEFAULT_MODEL
+        _state.value = CallState(
+            phase = CallPhase.STARTING,
+            live = true,
+            engine = LiveEngine.GEMINI,
+            engineLabel = "Gemini Live · $model",
+        )
         // Set by the first LISTENING (the server's setupComplete) or by an error before it.
         val up = CompletableDeferred<Boolean>()
         // Set when the Live call ends after it was working (a dropped socket): the loop below has to stop so the
@@ -555,13 +669,14 @@ object CallSession {
         val call = GeminiLiveCall(
             context = context,
             apiKey = key,
+            model = GeminiLiveCall.DEFAULT_MODEL,
             voice = runCatching { AppGraph.settings.liveVoice.first() }.getOrDefault(LiveVoices.DEFAULT),
             instructions = instructions,
             onPhase = { phase ->
                 _state.update { it.copy(phase = phase) }
                 if (phase == CallPhase.LISTENING) up.complete(true)
             },
-            onHeard = { words -> _state.update { it.copy(heard = words) } },
+            onHeard = { words -> onLiveHeard(words) },
             onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
             onError = { message ->
@@ -602,6 +717,255 @@ object CallSession {
         return if (lastError.get() != null && LiveKeys.quota(lastError.get())) LiveAttempt.QUOTA else LiveAttempt.ENDED
     }
 
+    // ---- v0.0.91: the APIMaster hybrid engine (SkyLive's default) -------------------------------------------
+
+    /**
+     * A call on the APIMaster hybrid engine (v0.0.91, SkyLive's default): continuous speech recognition hears the
+     * user; every finished sentence goes to Daisy's own agent loop ([AppGraph.runner]) — which works the phone in the
+     * background virtual display, BACKGROUND-ONLY — and the reply is read aloud sentence by sentence the moment each
+     * sentence is written ([awaitReply] → [CallVoice], Supertonic 3). The user can talk over the reply (barge-in
+     * stops the voice at once and the sentence is heard as the next turn); a pending confirmation card is answered by
+     * voice ([VoiceConfirm]); while a task works its steps are briefed aloud at most every [CallProgress.MIN_GAP_MS].
+     *
+     * True when the engine carried the call (it runs until the call ends or the engine is switched). False when this
+     * device has no recognizer to listen with, so the caller falls through to the next engine / the server-STT call.
+     */
+    private suspend fun runCompatCall(context: Context, scope: CoroutineScope): Boolean {
+        val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
+        val callVoice = CallVoice(context).also { voice = it }
+        if (SupertonicModel.complete(context)) {
+            withContext(Dispatchers.Default) { callVoice.prepare() }
+        }
+        SupertonicVoices.ensure(context, AppGraph.http, scope)
+        scope.launch {
+            SupertonicVoices.model.collect { model ->
+                if (model is VoiceModel.Ready && active && !callVoice.neural) {
+                    withContext(Dispatchers.Default) { callVoice.prepare() }
+                }
+            }
+        }
+        val vr = withContext(Dispatchers.Main.immediate) {
+            VoiceRecognizer(
+                context = context.applicationContext,
+                onText = {},
+                onPartial = {},
+                onInterrupted = {},
+                onAudioActivity = {},
+            )
+        }
+        val engine = withContext(Dispatchers.Main.immediate) { vr.engine }
+        if (engine == VoiceEngine.Dialog) {
+            withContext(Dispatchers.Main.immediate) { runCatching { vr.destroy() } }
+            if (voice === callVoice) voice = null
+            return false
+        }
+        hybridLanguage = language
+        hybridEars = vr
+        val utterances = Channel<String>(Channel.UNLIMITED).also { hybridUtterances = it }
+        _state.update {
+            it.copy(
+                phase = CallPhase.LISTENING,
+                live = true,
+                engine = LiveEngine.COMPAT,
+                engineLabel = tr("APIMaster hybrid", "APIMaster 하이브리드"),
+                note = tr(
+                    "Listening → Daisy's agent works the phone in the background → speaks sentence by sentence",
+                    "듣는 중 → 데이지가 백그라운드 가상화면에서 처리 → 문장 단위로 바로 말해요",
+                ),
+            )
+        }
+        val briefer = StepBriefer()
+        val handled = scope.launch {
+            for (said in utterances) {
+                runCatching { handleHybridUtterance(said, callVoice, language, briefer) }
+                    .onFailure { if (it !is CancellationException) Log.w(TAG, "hybrid turn failed", it) }
+            }
+        }
+        val ears = scope.launch {
+            var previous = ""
+            vr.state.collect { vs ->
+                val shown = if (vs.partial.isNotBlank()) vs.partial else vs.committed
+                if (shown.isNotBlank() && _state.value.phase != CallPhase.THINKING) {
+                    _state.update { it.copy(heard = shown) }
+                }
+                // Barge-in: the user talks over the reply → the voice stops the same moment, and the sentence that
+                // follows in `committed` is heard as the next turn.
+                if (_state.value.phase == CallPhase.SPEAKING && vs.partial.isNotBlank() &&
+                    !HybridVoice.looksLikeEcho(vs.partial, _state.value.reply)
+                ) {
+                    interrupted = true
+                    callVoice.stop()
+                    if (active) _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
+                }
+                if (vs.committed != previous) {
+                    val fresh = DeviceVoice.newSegment(previous, vs.committed).trim()
+                    previous = vs.committed
+                    if (fresh.isNotEmpty() && !muted) utterances.trySend(VoicePolish.stripSpeakerLabels(fresh))
+                }
+            }
+        }
+        try {
+            withContext(Dispatchers.Main.immediate) { vr.start(language) }
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                ears.cancel()
+                utterances.close()
+                handled.cancel()
+                if (hybridEars === vr) hybridEars = null
+                if (hybridUtterances === utterances) hybridUtterances = null
+                runCatching { vr.cancel() }
+                runCatching { vr.destroy() }
+            }
+        }
+        return true
+    }
+
+    /** One finished sentence heard by the hybrid engine: a card answer, a steer, or a new turn of the agent. */
+    private suspend fun handleHybridUtterance(said: String, callVoice: CallVoice, language: String, briefer: StepBriefer) {
+        val text = said.trim()
+        if (text.isEmpty() || !active || muted) return
+        if (DeviceVoice.isStop(text) && AppGraph.runner.chatGate.card.value == null && !AppGraph.runner.running.value) {
+            stop()
+            return
+        }
+        if (HybridVoice.looksLikeEcho(text, _state.value.reply)) return
+        _state.update { it.copy(heard = text, reply = "", phase = CallPhase.THINKING) }
+        interrupted = false
+        val clock = TurnClock(0L).also { turn = it }
+        clock.askedAt = System.nanoTime()
+        try {
+            val card = AppGraph.runner.chatGate.card.value
+            if (card != null) {
+                // Hands-free approval: "응 / 진행해" approves the confirmation, "취소 / 멈춰" refuses or stops it.
+                val awaiting = AppGraph.runner.activeConversation.value
+                val before = lastReplyId(awaiting)
+                if (card is ChatCard.Confirm && VoiceConfirm.resolve(text) != ApprovalReply.UNKNOWN) {
+                    say(callVoice, VoiceApproval.outcomeLine(VoiceApproval.parse(text)), language)
+                } else {
+                    answer(card, text, callVoice)
+                }
+                if (awaiting != null && AppGraph.runner.running.value) awaitReply(awaiting, callVoice, before, language, briefer)
+                return
+            }
+            val conversation = conversationNow()
+            val after = lastReplyId(conversation)
+            val route = CallRoute.way(text, busy = AppGraph.runner.running.value, waitingOnCard = false)
+            if (route == CallRoute.Way.TALK && AppGraph.runner.speak(conversation, text)) {
+                // A sentence that belongs to a conversation already: the reply is read without waiting for an id.
+                val quick: Long? = conversation ?: startedConversation()
+                if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language, briefer)
+                return
+            }
+            if (!AppGraph.runner.sendOrSteer(conversation, text, Source.APP)) {
+                say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
+                return
+            }
+            // The task runs on the background virtual display (AgentRunner, BACKGROUND-ONLY) — the user's screen is
+            // not touched — and the reply is read sentence by sentence as it is written.
+            val started: Long? = conversation ?: startedConversation()
+            if (started != null) awaitReply(started, callVoice, if (started == conversation) after else 0L, language, briefer)
+        } finally {
+            clock.log()
+        }
+    }
+
+    /** Turns the agent's new step lines into short spoken progress phrases at most once every [CallProgress.MIN_GAP_MS]. */
+    private class StepBriefer {
+        private var seen = 0
+        private var lastAt = 0L
+        private var spoken = 0
+
+        fun next(): String? {
+            val steps = AppGraph.runner.liveSteps.value
+            if (steps.size < seen) {
+                seen = 0
+                lastAt = 0L
+                spoken = 0
+            }
+            if (steps.size == seen) return null
+            val latest = steps.last().text
+            seen = steps.size
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!CallProgress.due(now, lastAt, spoken)) return null
+            val line = CallProgress.brief(latest) ?: return null
+            lastAt = now
+            spoken++
+            return line
+        }
+    }
+
+    /**
+     * v0.0.91: the words recognised on a live WebSocket call (OpenAI Realtime / Gemini Live). Besides the caption, a
+     * pending confirmation card is decided by what was said — "응 / 진행해" approves, "취소 / 멈춰" refuses or stops —
+     * the same hands-free approval the hybrid engine has.
+     */
+    private fun onLiveHeard(words: String) {
+        _state.update { it.copy(heard = words) }
+        if (VoiceConfirm.pending() != null) VoiceConfirm.resolve(words)
+    }
+
+    /**
+     * v0.0.91: while a live WebSocket call is up, a confirmation card a background run asks for is read to the user
+     * through the live voice (the hybrid engine announces its own cards in [awaitReply]).
+     */
+    private fun watchCards(scope: CoroutineScope) {
+        scope.launch {
+            AppGraph.runner.chatGate.card.collect { card ->
+                val live = liveCall ?: return@collect
+                if (card !is ChatCard.Confirm) return@collect
+                runCatching {
+                    live.tell(
+                        tr(
+                            "[Confirmation needed] A phone task is waiting for the user's approval. Ask the user aloud: ",
+                            "[확인 필요] 폰 작업이 사용자 승인을 기다려. 사용자에게 이렇게 물어봐: ",
+                        ) + VoiceApproval.question(card.summary),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * v0.0.91: progress briefings for the two WebSocket engines — while a task works, the agent's new step lines are
+     * handed to the live model at most once every [CallProgress.MIN_GAP_MS], so it says in its own voice what is
+     * happening (the hybrid engine speaks them straight through [awaitReply]).
+     */
+    private fun watchProgress(scope: CoroutineScope) {
+        scope.launch {
+            var seen = 0
+            var lastAt = 0L
+            var spoken = 0
+            while (isActive) {
+                delay(PROGRESS_POLL_MS)
+                val live = liveCall ?: continue
+                val steps = AppGraph.runner.liveSteps.value
+                if (steps.size < seen) {
+                    seen = 0
+                    lastAt = 0L
+                    spoken = 0
+                }
+                if (steps.size == seen) continue
+                val latest = steps.last().text
+                seen = steps.size
+                if (muted || _state.value.phase != CallPhase.LISTENING) continue
+                val now = android.os.SystemClock.uptimeMillis()
+                if (!CallProgress.due(now, lastAt, spoken)) continue
+                val line = CallProgress.brief(latest) ?: continue
+                lastAt = now
+                spoken++
+                runCatching {
+                    live.tell(
+                        tr(
+                            "[Progress] The phone task is working now — say this to the user in one short spoken sentence: ",
+                            "[진행 상황] 폰 작업이 지금 이걸 하고 있어. 사용자에게 한 문장으로 짧게 말해줘: ",
+                        ) + line,
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * What the live call is told for the whole call (v0.0.77, slim): the core conversation rules, the owner's
      * profile and style, the clock, and this conversation's matching memories and open jobs ([CallBrain]).
@@ -634,7 +998,10 @@ object CallSession {
                 com.phoneuse.agent.AgentPrompt.threadNote(threads, memoryOn),
                 com.phoneuse.agent.AgentPrompt.memoryNote(chosen, memoryOn),
             ).joinToString("\n\n").ifBlank { null }
-            CallBrain.instructions(personalization, note, customRules)
+            // v0.0.91: the background virtual display is on (preferBackground && Shizuku ready) → the live model hands
+            // every phone instruction to run_phone_task, the VirtualDisplay-only agent loop; the user's screen is
+            // never touched. Off: the old single-session fast tools on the screen in front.
+            CallBrain.instructions(personalization, note, customRules, backgroundFirst = backgroundFirstNow())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -642,6 +1009,14 @@ object CallSession {
             Log.w(TAG, "call instructions fell back to the plain set", e)
             CallBrain.instructions()
         }
+    }
+
+    /** v0.0.91: the background virtual display is the phone's working screen (preferBackground && Shizuku ready). */
+    private fun backgroundFirstNow(): Boolean {
+        val ctx = appContext ?: return false
+        return runCatching {
+            com.phoneuse.virtual.BackgroundDisplay.preferBackground(ctx) && com.phoneuse.virtual.ShizukuLink.isReady()
+        }.getOrDefault(false)
     }
 
     /** The turns this conversation already had, sent up the call's socket once it is open. */
@@ -898,6 +1273,9 @@ object CallSession {
         callVoice: CallVoice,
         afterId: Long = 0L,
         language: String? = null,
+        /** v0.0.91: the hybrid engine's progress briefer — while the task works, a new step line may be queued as one
+         * short spoken phrase (null on the other engines, which brief through their live model instead). */
+        progress: StepBriefer? = null,
     ) {
         interrupted = false
         var spokenCard = 0L
@@ -924,6 +1302,9 @@ object CallSession {
             }
             try {
                 while (currentCoroutineContext().isActive && !interrupted && !muted) {
+                    // v0.0.91: progress briefing — the agent's new step line, at most once every CallProgress.MIN_GAP_MS,
+                    // goes through the same speaker queue so it never talks over the reply.
+                    if (progress != null) progress.next()?.let { line -> queue.trySend(line) }
                     val card = AppGraph.runner.chatGate.card.value
                     if (card != null && card.belongsTo(conversation) && card.id != spokenCard) {
                         spokenCard = card.id
@@ -1050,12 +1431,22 @@ object CallSession {
         when (card) {
             is ChatCard.Ask -> gate.answer(card.id, pickOption(card.options, said))
             is ChatCard.Confirm -> {
-                when (consent(said)) {
-                    true -> gate.answer(card.id, ChatUserGate.CONFIRM_YES)
-                    false -> gate.answer(card.id, ChatUserGate.CONFIRM_NO)
-                    null -> {
+                // v0.0.91: the same hands-free words as SkyLive's voice loop — "응 / 진행해 / 승인" approve and
+                // "아니 / 취소 / 멈춰" refuse (멈춰 also stops the task).
+                val reply = VoiceApproval.parse(said)
+                when (VoiceApproval.gateAnswer(reply)) {
+                    ChatUserGate.CONFIRM_YES -> {
+                        gate.answer(card.id, ChatUserGate.CONFIRM_YES)
+                        say(callVoice, VoiceApproval.outcomeLine(reply))
+                    }
+                    ChatUserGate.CONFIRM_NO -> {
+                        gate.answer(card.id, ChatUserGate.CONFIRM_NO)
+                        if (reply == ApprovalReply.STOP) runCatching { AppGraph.runner.stop() }
+                        say(callVoice, VoiceApproval.outcomeLine(reply))
+                    }
+                    else -> {
                         // Neither yes nor no: ask once more, and leave the card waiting.
-                        say(callVoice, tr("Say allow or deny.", "허용 또는 거부라고 말해 주세요."))
+                        say(callVoice, VoiceApproval.question(card.summary))
                     }
                 }
             }
@@ -1073,7 +1464,7 @@ object CallSession {
             }
             append(tr("Answer by voice.", "말로 답해 주세요."))
         }
-        is ChatCard.Confirm -> tr("${card.summary}. Say allow to go ahead, or deny.", "${card.summary}. 진행하려면 허용, 아니면 거부라고 말해 주세요.")
+        is ChatCard.Confirm -> VoiceApproval.question(card.summary)
         is ChatCard.HandOff -> card.reason
     }
 
@@ -1098,16 +1489,6 @@ object CallSession {
         if (index in options.indices) return options[index]
         options.firstOrNull { option -> option.isNotBlank() && (trimmed.contains(option) || option.contains(trimmed)) }?.let { return it }
         return said
-    }
-
-    /** True / false for an answer to a confirmation, null when it was neither. */
-    private fun consent(said: String): Boolean? {
-        val text = said.trim()
-        return when {
-            YES.any { text.contains(it) } -> true
-            NO.any { text.contains(it) } -> false
-            else -> null
-        }
     }
 
     private fun hasMic(context: Context): Boolean =
@@ -1170,6 +1551,6 @@ object CallSession {
         }
     }
 
-    private val YES = listOf("응", "네", "예", "좋아", "허용", "진행", "해줘", "해 줘", "오케이", "ok", "yes", "그래")
-    private val NO = listOf("아니", "아뇨", "거부", "안 돼", "안돼", "하지 마", "하지마", "취소", "no", "nope")
+    /** v0.0.91: how often the live WebSocket engines look for a new step line to brief aloud. */
+    private const val PROGRESS_POLL_MS = 400L
 }

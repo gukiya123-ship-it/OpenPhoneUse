@@ -307,6 +307,18 @@ class SettingsStore internal constructor(
         store.edit { it[LIVE_BACKEND] = v.name }
     }
 
+    /**
+     * Settings › 실시간 통화 엔진 › OpenAI Realtime 모델 (v0.0.91): `gpt-realtime-2.1-mini` (the default — cheap, low
+     * latency) or the full `gpt-realtime-2.1`. A saved value this build does not offer reads as the default.
+     */
+    val liveRealtimeModel: Flow<String> = store.data.map { prefs ->
+        com.phoneuse.voice.OpenAiRealtimeProtocol.modelOf(prefs[LIVE_REALTIME_MODEL])
+    }
+
+    suspend fun setLiveRealtimeModel(v: String) {
+        store.edit { it[LIVE_REALTIME_MODEL] = com.phoneuse.voice.OpenAiRealtimeProtocol.modelOf(v) }
+    }
+
     /** Settings "말투와 호칭" and "나에 대해 알려주기". */
     /**
      * Settings "데이지에게 할 말": the owner's own standing rules for how Daisy behaves, in his words, put into every
@@ -1064,6 +1076,7 @@ class SettingsStore internal constructor(
         private val AUTH_MODE = stringPreferencesKey("auth_mode")
         /** v0.0.80: the real-time call engine (AUTO / GEMINI / OPENAI). */
         private val LIVE_BACKEND = stringPreferencesKey("live_backend")
+        private val LIVE_REALTIME_MODEL = stringPreferencesKey("live_realtime_model")
         private val COMPATIBLE_BASE_URL = ModelProviders.BASE_URL
 
         /** Set once the move of a starting model has been made (see migrateStartingModel, migrateBackToStartingModel). */

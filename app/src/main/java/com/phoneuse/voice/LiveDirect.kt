@@ -32,6 +32,12 @@ internal class LiveDirect(
     private val frameSize: () -> Pair<Int, Int>?,
     /** `run_phone_task`: the chat's own brain for what the screen tools cannot do; null when the call cannot take it. */
     private val onToolTask: (suspend (String) -> String)? = null,
+    /**
+     * v0.0.91: the background virtual display is on (the normal state on this phone). Direct screen actions are
+     * refused then — phone work goes through `run_phone_task` to the VirtualDisplay-only agent loop in the
+     * background, so the user's own screen is never touched. Marks on the user's screen and steer/stop still work.
+     */
+    private val backgroundOnly: () -> Boolean = { false },
 ) {
     /** One function call the live model made: the one line it hears back. */
     suspend fun answer(name: String, args: JsonObject): String {
@@ -44,6 +50,13 @@ internal class LiveDirect(
                 else -> runCatching { run(instruction) }
                     .getOrElse { tr("The task could not run.", "작업을 실행하지 못했어요.") }
             }
+        }
+        if (name in LiveTools.SCREEN_ACTIONS && backgroundOnly()) {
+            return tr(
+                "Refused: the phone's background display is on, so the user's screen is never touched. Hand phone work " +
+                    "to run_phone_task with the full instruction instead.",
+                "거절: 지금은 폰의 백그라운드 가상화면이 켜져 있어 사용자 화면을 직접 누르지 않아요. 폰 작업은 run_phone_task로 시켜 주세요.",
+            )
         }
         if (name !in LiveTools.DIRECT) return tr("This call cannot do that.", "이 통화에서는 그건 못 해요.")
         val frame = frameSize()

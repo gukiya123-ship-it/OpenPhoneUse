@@ -13,7 +13,7 @@ import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
 /** The settings that open a choice dialog. */
-enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND }
+enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND, LIVE_MODEL }
 
 val RETENTION_LABELS get() = listOf(30 to tr("30 days", "30일"), 90 to tr("90 days", "90일"), 365 to tr("1 year", "1년"), 0 to tr("Forever", "무기한"))
 val ASSIST_LABELS get() = listOf(AssistAction.SUGGEST to tr("Ideas for this screen", "이 화면으로 할 일"), AssistAction.TYPE to tr("Talk right away", "바로 말하기"))
@@ -27,11 +27,21 @@ val FONT_LABELS get() = listOf(FontSize.DEFAULT to tr("Default", "기본"), Font
 val UNFOLDED_LABELS get() = listOf(UnfoldedLayout.SIDE_BY_SIDE to tr("Chat + result side by side", "대화 + 결과 나란히"), UnfoldedLayout.CHAT_ONLY to tr("Chat only", "대화만"))
 val VOICE_LABELS get() = listOf(VoiceLanguage.KOREAN to "한국어", VoiceLanguage.ENGLISH to "English", VoiceLanguage.SYSTEM to tr("Device language", "기기 언어"))
 
-/** "실시간 통화 엔진" (v0.0.80): which real-time protocol a call tries first. */
+/**
+ * "실시간 통화 엔진" (v0.0.80; v0.0.91 the three engines of SkyLive): which real-time engine a call tries first. AUTO
+ * follows CallEngines.ORDER — the APIMaster hybrid first (no extra key), then OpenAI Realtime, then Gemini Live.
+ */
 val LIVE_BACKEND_LABELS get() = listOf(
-    com.phoneuse.voice.LiveBackend.AUTO to tr("Auto · Gemini Live first, then OpenAI", "자동 · Gemini Live 먼저, 없으면 OpenAI"),
-    com.phoneuse.voice.LiveBackend.GEMINI to "Gemini Live",
+    com.phoneuse.voice.LiveBackend.AUTO to tr("Auto · APIMaster hybrid first", "자동 · APIMaster 하이브리드 먼저"),
+    com.phoneuse.voice.LiveBackend.COMPAT to tr("APIMaster hybrid · ultra-fast", "APIMaster 초고속 하이브리드"),
     com.phoneuse.voice.LiveBackend.OPENAI to tr("OpenAI Realtime", "OpenAI 리얼타임"),
+    com.phoneuse.voice.LiveBackend.GEMINI to "Gemini Live",
+)
+
+/** "OpenAI 리얼타임 모델" (v0.0.91): the mini model (default, about 3x cheaper, ~0.3 s barge-in) or the full one. */
+val LIVE_MODEL_LABELS get() = listOf(
+    com.phoneuse.voice.OpenAiRealtimeProtocol.MODEL_MINI to tr("gpt-realtime-2.1-mini · cheap, lowest latency", "gpt-realtime-2.1-mini · 가성비·초저지연"),
+    com.phoneuse.voice.OpenAiRealtimeProtocol.MODEL_FULL to tr("gpt-realtime-2.1 · full model", "gpt-realtime-2.1 · 고성능"),
 )
 
 /** "실시간 통화 목소리": the Gemini Live voices, each with a word about how it sounds. */

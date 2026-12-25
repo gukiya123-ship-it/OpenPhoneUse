@@ -28,24 +28,31 @@ class OpenAiRealtimeTest {
     // ---- Engine choice ----
 
     @Test fun autoPrefersGeminiAndFallsToOpenAiOnlyWithoutAGeminiKey() {
-        assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.AUTO, "AIza-key", "sk-key"))
-        assertEquals(LiveEngine.OPENAI, chooseLiveEngine(LiveBackend.AUTO, "", "sk-key"))
-        assertNull(chooseLiveEngine(LiveBackend.AUTO, "", ""))
-        // An explicit choice whose key is missing takes the other key rather than the slow voice.
-        assertEquals(LiveEngine.OPENAI, chooseLiveEngine(LiveBackend.GEMINI, "", "sk-key"))
-        assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.OPENAI, "AIza-key", ""))
-        assertNull(chooseLiveEngine(LiveBackend.OPENAI, "", ""))
+        // v0.0.91 (SkyLive's order): AUTO takes the APIMaster hybrid first when the chat brain is there; without it
+        // the OpenAI key comes next and Gemini Live last.
+        assertEquals(LiveEngine.COMPAT, chooseLiveEngine(LiveBackend.AUTO, "AIza-key", "sk-key"))
+        assertEquals(LiveEngine.OPENAI, chooseLiveEngine(LiveBackend.AUTO, "AIza-key", "sk-key", compat = false))
+        assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.AUTO, "AIza-key", "", compat = false))
+        assertNull(chooseLiveEngine(LiveBackend.AUTO, "", "", compat = false))
+        // An explicit choice whose key is missing takes the next engine with a key rather than the slow voice.
+        assertEquals(LiveEngine.OPENAI, chooseLiveEngine(LiveBackend.GEMINI, "", "sk-key", compat = false))
+        assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.OPENAI, "AIza-key", "", compat = false))
+        assertEquals(LiveEngine.COMPAT, chooseLiveEngine(LiveBackend.GEMINI, "AIza-key", "sk-key"))
+        assertNull(chooseLiveEngine(LiveBackend.OPENAI, "", "", compat = false))
         assertEquals(LiveBackend.AUTO, LiveBackend.parse(null))
         assertEquals(LiveBackend.OPENAI, LiveBackend.parse("openai"))
         assertEquals(LiveBackend.GEMINI, LiveBackend.parse("GEMINI"))
+        assertEquals(LiveBackend.COMPAT, LiveBackend.parse("compat"))
         assertEquals(LiveBackend.AUTO, LiveBackend.parse("nonsense"))
     }
 
     // ---- Frames the call sends ----
 
     @Test fun theSocketUrlAndVoices() {
-        assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime", OpenAiRealtimeProtocol.url())
+        // v0.0.91: the default model is the Realtime mini model (gpt-realtime-2.1-mini); the full 2.1 is an option.
+        assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini", OpenAiRealtimeProtocol.url())
         assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-mini", OpenAiRealtimeProtocol.url(" gpt-realtime-mini "))
+        assertEquals("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1", OpenAiRealtimeProtocol.url("gpt-realtime-2.1"))
         assertEquals("coral", OpenAiRealtimeProtocol.voiceOf("Aoede"))
         assertEquals("sage", OpenAiRealtimeProtocol.voiceOf("Kore"))
         assertEquals("alloy", OpenAiRealtimeProtocol.voiceOf(null))
@@ -145,7 +152,7 @@ class OpenAiRealtimeTest {
 
     @Test fun theCallSessionAndSettingsKnowTheOpenAiLane() {
         val session = file("src/main/java/com/phoneuse/voice/CallSession.kt")
-        assertTrue(session.contains("chooseLiveEngine(backend, liveKey, openAiKey)"))
+        assertTrue(session.contains("CallEngines.resolve(backend, keys)"))
         assertTrue(session.contains("OpenAiRealtimeCall("))
         assertTrue(session.contains("private suspend fun runOpenAiLive("))
         assertTrue(session.contains("private var liveCall: LiveVoiceCall?"))

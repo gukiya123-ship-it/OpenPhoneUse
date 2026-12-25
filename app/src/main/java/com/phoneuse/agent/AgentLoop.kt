@@ -1440,6 +1440,13 @@ class AgentLoop(
             "rotate" to ("Rotate" to "회전"), "two_finger_swipe" to ("Two-finger swipe" to "두 손가락 스와이프"), "press_key" to ("Key" to "키"),
             "open_app" to ("Open app" to "앱 열기"), "open_uri" to ("Open link" to "링크 열기"),
             "list_apps" to ("App list" to "앱 목록"), "screenshot" to ("Screenshot" to "스크린샷"), "wait" to ("Wait" to "대기"),
+            // v0.0.91: the background virtual display's tools read as the same steps as the main-screen ones, so a
+            // call's progress briefing (CallProgress) says "앱 열기: 카카오톡" instead of a raw tool name.
+            "background_open_app" to ("Open app" to "앱 열기"), "background_tap" to ("Tap" to "탭"),
+            "background_long_press" to ("Long press" to "길게 누르기"), "background_swipe" to ("Swipe" to "스와이프"),
+            "background_text" to ("Type" to "입력"), "background_key" to ("Key" to "키"),
+            "background_screenshot" to ("Screenshot" to "스크린샷"), "background_mode" to ("Background screen" to "백그라운드 화면"),
+            "background_status" to ("Background status" to "백그라운드 상태"), "background_displays" to ("Displays" to "화면 목록"),
             "batch" to ("Action sequence" to "연속 동작"), "ask_user" to ("Question" to "질문"),
             "hand_to_user" to ("Hand over to you" to "사용자에게 넘김"), "finish" to ("Done" to "완료"),
             "remember" to ("Remember" to "기억"), "forget" to ("Forget" to "기억 지우기"), "recall" to ("Recall" to "기억 찾기"),
