@@ -35,9 +35,9 @@ object BackgroundOnly {
 
     /** The mode for this moment: a display that is up means ACTIVE; wanted but not up means UNAVAILABLE. */
     fun mode(backgroundPreferred: Boolean, displayUp: Boolean): Mode = when {
-        displayUp -> ACTIVE
-        backgroundPreferred -> UNAVAILABLE
-        else -> OFF
+        displayUp -> Mode.ACTIVE
+        backgroundPreferred -> Mode.UNAVAILABLE
+        else -> Mode.OFF
     }
 
     /** True when [tool] must not run in [mode]. */
