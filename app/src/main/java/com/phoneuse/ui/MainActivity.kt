@@ -100,7 +100,6 @@ import com.phoneuse.ui.cards.LocalCardStates
 import androidx.compose.runtime.CompositionLocalProvider
 import com.phoneuse.ui.chat.ChatScreen
 import com.phoneuse.ui.chat.ChatViewModel
-import com.phoneuse.ui.chat.ConversationDraft
 import com.phoneuse.ui.chat.ConversationDrafts
 import com.phoneuse.ui.chat.appendSpeech
 import com.phoneuse.ui.chat.refineSpeech
@@ -941,9 +940,12 @@ private fun AppRoot(
     // Configuration-aware read (lint LocalContextConfigurationRead): LocalConfiguration, not context.resources.
     val wideNow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP
     val togglePip: () -> Unit = {
+        // v0.0.86: the live visibility is read at tap time (SystemPip.isVisibleNow() is the same rule as pipVisible,
+        // read off the flows themselves) so a tap can never act on a stale value.
+        val visibleNow = pipVisible || com.phoneuse.overlay.SystemPip.isVisibleNow()
         if (wideNow) {
             // Tablet / large window: the right split pane is the screen viewer.
-            if (!pipVisible) {
+            if (!visibleNow) {
                 splitCollapsed = false
                 com.phoneuse.overlay.SystemPip.setWanted(context, true)
                 if (!bgActive && !bgBusy && shizukuReady) scope.launch { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(context) }
@@ -951,7 +953,7 @@ private fun AppRoot(
                 splitCollapsed = true
                 com.phoneuse.overlay.SystemPip.setWanted(context, false)
             }
-        } else if (pipVisible) {
+        } else if (visibleNow) {
             com.phoneuse.overlay.SystemPip.setWanted(context, false)
         } else {
             if (!com.phoneuse.overlay.SystemPip.canDraw(context)) {
@@ -995,6 +997,21 @@ private fun AppRoot(
             }
         }
     }
+    // v0.0.86: everything the movable chat pane's top bar shows, bundled as a fresh value on every composition so the
+    // remembered movable content reads the live state instead of the snapshot it was created with.
+    val chatPaneChrome = ChatPaneChrome(
+        model = model,
+        fast = fast && authMode?.let { ModelProviders.supportsFast(it) } == true,
+        effort = effort,
+        memoryIds = memoryIds,
+        memoryTexts = memoryTexts,
+        callActive = callActive,
+        pipOn = pipVisible,
+        hotwordOn = hotwordOn,
+        onCall = onCall,
+        onTogglePip = togglePip,
+        onToggleHotword = toggleHotword,
+    )
     // The board's "보관함" is the same list the archive tab reads.
 
     // The read is a single join, off the main thread; a repository that does not index attachments opens empty.
@@ -1041,15 +1058,18 @@ private fun AppRoot(
     // The picker and import scope survive even when a fold layout temporarily has no chat pane.
     val attach = rememberAttachActions(vm, chatPaneState)
     val chatPane = remember(vm, attach) {
-        movableContentOf { showMenu: Boolean, modifier: Modifier, layout: ChatPaneLayout, composer: Triple<Long?, ConversationDraft, Boolean> ->
-            val (owner, ownerDraft, reserveNavBar) = composer
+        movableContentOf { showMenu: Boolean, modifier: Modifier, layout: ChatPaneLayout, call: ChatPaneCall ->
+            // v0.0.86: ONLY the parameters (showMenu, modifier, layout, call) may be read here — a value read from the
+            // enclosing composition would be the one captured when this remembered lambda was created (the v0.0.85
+            // top-bar toggle bug). All live values arrive through `call.chrome`.
+            val (owner, ownerDraft, reserveNavBar, chrome) = call
             ChatScreen(
                 vm = vm,
                 current = owner,
                 attach = attach,
-                model = model,
-                fast = fast && authMode?.let { ModelProviders.supportsFast(it) } == true,
-                effort = effort,
+                model = chrome.model,
+                fast = chrome.fast,
+                effort = chrome.effort,
                 showMenuButton = showMenu,
                 onMenu = { scope.launch { drawerState.open() } },
                 // v0.0.77: one tap on the top "데이지" pill opens the model sheet with the reasoning level at the top.
@@ -1059,9 +1079,9 @@ private fun AppRoot(
                 onAppendSpeech = { ownerDraft.value = ownerDraft.value.appendSpeech(it) },
                 onRefineSpeech = { spoken, polished -> ownerDraft.value = ownerDraft.value.refineSpeech(spoken, polished) },
                 modifier = modifier,
-                memoryIds = memoryIds,
+                memoryIds = chrome.memoryIds,
                 onForgetMemory = { memoryId -> memoryAction { AppGraph.memories.delete(memoryId) } },
-                memoryTexts = memoryTexts,
+                memoryTexts = chrome.memoryTexts,
                 onRestoreMemory = { forgotten ->
                     memoryAction {
                         AppGraph.memories.restore(
@@ -1085,12 +1105,12 @@ private fun AppRoot(
                 paneState = chatPaneState,
                 onOpenDigest = { go(Screen.DIGEST) },
                 reserveNavBar = reserveNavBar,
-                onCall = onCall,
-                callActive = callActive,
-                pipOn = pipVisible,
-                onTogglePip = togglePip,
-                hotwordOn = hotwordOn,
-                onToggleHotword = toggleHotword,
+                onCall = chrome.onCall,
+                callActive = chrome.callActive,
+                pipOn = chrome.pipOn,
+                onTogglePip = chrome.onTogglePip,
+                hotwordOn = chrome.hotwordOn,
+                onToggleHotword = chrome.onToggleHotword,
             )
         }
     }
@@ -1492,7 +1512,7 @@ private fun AppRoot(
                             Row(Modifier.fillMaxSize().background(c.bg)) {
                                 Column(Modifier.weight(left).fillMaxHeight()) {
                                     Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(topInsets)) {
-                                        chatPane(true, Modifier.fillMaxSize(), ChatPaneLayout.NORMAL, Triple(current, draftState, !imeVisible))
+                                        chatPane(true, Modifier.fillMaxSize(), ChatPaneLayout.NORMAL, ChatPaneCall(current, draftState, !imeVisible, chatPaneChrome))
                                     }
                                     if (!imeVisible) DaisyBottomBar(selected = MainTab.CHAT, onSelect = { openTab(it) })
                                 }
@@ -1529,7 +1549,7 @@ private fun AppRoot(
                         }
                         Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                         Box(Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
-                            chatPane(false, Modifier.widthIn(max = 560.dp), ChatPaneLayout.NORMAL, Triple(current, draftState, true))
+                            chatPane(false, Modifier.widthIn(max = 560.dp), ChatPaneLayout.NORMAL, ChatPaneCall(current, draftState, true, chatPaneChrome))
                         }
                     }
                     // Board UnfoldedFlex: the whole screen; opening the device flat again returns to the chat.
@@ -1558,7 +1578,17 @@ private fun AppRoot(
                                 Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                             }
                             Box(Modifier.width(chatColumn).fillMaxHeight().windowInsetsPadding(topInsets)) {
-                                chatPane(!fold.listRail, Modifier.fillMaxSize(), ChatPaneLayout.BESIDE_RESULT, Triple(current, draftState, true))
+                                chatPane(!fold.listRail, Modifier.fillMaxSize(), ChatPaneLayout.BESIDE_RESULT, ChatPaneCall(current, draftState, true, chatPaneChrome))
+                                // v0.0.86: the same in-app screen card the phone layout draws, so [화면] opens something
+                                // on this layout too (it was missing from the result-pane branch).
+                                PhoneMiniViewer(
+                                    running = runnerRunning,
+                                    paused = runnerPaused,
+                                    onPause = { AppGraph.runner.pause() },
+                                    onResume = { AppGraph.runner.resume() },
+                                    onStop = { AppGraph.runner.stop() },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                             Box(Modifier.width(1.dp).fillMaxHeight().background(c.line))
                             ResultPane(card, onResultAction, Modifier.weight(1f).fillMaxHeight().windowInsetsPadding(topInsets))
@@ -1574,7 +1604,7 @@ private fun AppRoot(
                         Column(Modifier.fillMaxSize().background(c.bg)) {
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets)) {
-                                    chatPane(true, Modifier.fillMaxSize(), layout, Triple(current, draftState, !barShown))
+                                    chatPane(true, Modifier.fillMaxSize(), layout, ChatPaneCall(current, draftState, !barShown, chatPaneChrome))
                                 }
                                 // v0.0.84: on a phone, a task working on the background display shows a small picture
                                 // of that screen in the chat's corner (tap to enlarge, with pause and stop).

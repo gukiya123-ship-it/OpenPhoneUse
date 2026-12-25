@@ -93,6 +93,8 @@ class HotwordService : Service() {
 
     // What decides whether the mic may be open now; each one has its own listener that calls sync().
     private var settingOn = false
+    /** v0.0.86: false until the saved switch has been read once, so an early sync() cannot report "꺼져 있어요" by mistake. */
+    private var switchKnown = false
     private var screenOn = true
     private var appInFront = false
     private var speaking = false
@@ -180,6 +182,45 @@ class HotwordService : Service() {
         }
     }
 
+    /** When the session now open was told to listen, and whether the engine has called back "ready" since. */
+    private var listeningSince = 0L
+    @Volatile
+    private var sessionReady = false
+
+    /**
+     * v0.0.86: a session that was told to listen but never heard "ready" from the engine would leave the line at
+     * "듣고 있어요" while nothing was really listening. After [READY_TIMEOUT_MS] it is a dead engine: say so and start
+     * over (the on-device one hands over to the installed one, like any other engine failure).
+     */
+    private val readyTimeout = Runnable {
+        if (!running || recognizer == null) return@Runnable
+        if (!HotwordStatusRule.neverBecameReady(sessionReady, status.value.kind, listeningSince, SystemClock.elapsedRealtime(), READY_TIMEOUT_MS)) return@Runnable
+        Log.w(TAG, "the recognizer did not become ready; starting over")
+        if (engineInUse == VoiceEngine.OnDevice && !onDeviceFailed) {
+            onDeviceFailed = true
+            engineErrors = 0
+        } else {
+            engineErrors++
+        }
+        report(HotwordStatus.Kind.ENGINE_ERROR, READY_TIMEOUT_DETAIL)
+        restart(HotwordPolicy.SILENCE_MS, recreate = true)
+    }
+
+    /**
+     * v0.0.86: "켜는 중…" must not sit forever (the v0.0.85 실기기 bug). The lines fed by the settings/app flows may
+     * not have arrived yet when the service is created, so the guard looks at the conditions once more and starts a
+     * session — or says what is holding the microphone and keeps looking.
+     */
+    private val startingGuard = Runnable {
+        if (!running) return@Runnable
+        if (status.value.kind != HotwordStatus.Kind.STARTING) return@Runnable
+        if (recognizer == null && retry?.isActive != true) sync()
+        if (status.value.kind == HotwordStatus.Kind.STARTING && recognizer == null && retry?.isActive != true) {
+            report(HotwordStatusRule.idle(settingOn, hasMic(), appInFront))
+            retryListen(HotwordPolicy.AUDIO_MS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -195,10 +236,11 @@ class HotwordService : Service() {
         )
         runCatching { audio?.registerAudioRecordingCallback(recordings, main) }
         if (!startInForeground()) return
-        report(HotwordStatus.Kind.STARTING)
+        report(HotwordStatusRule.starting())
         scope.launch {
             AppGraph.settings.hotword.collect { on ->
                 settingOn = on
+                switchKnown = true
                 // Switched off (in Settings or from the notification): the notification goes with it.
                 if (!on) stopSelf() else {
                     updateWakeLock()
@@ -209,6 +251,16 @@ class HotwordService : Service() {
         scope.launch { AppGraph.appInFront.collect { front -> appInFront = front; sync() } }
         scope.launch { ReadAloud.speaking.collect { now -> speaking = now; sync() } }
         scope.launch { VoiceBridge.activeSession.collect { id -> bridging = id != null; sync() } }
+        // v0.0.86: read the switch once and look at the conditions right away instead of sitting at "켜는 중…" until
+        // the DataStore flow's first emission arrives (the v0.0.85 실기기 bug).
+        scope.launch {
+            val on = runCatching { AppGraph.settings.hotword.first() }.getOrDefault(true)
+            settingOn = on
+            switchKnown = true
+            if (!on) stopSelf() else sync()
+            main.removeCallbacks(startingGuard)
+            main.postDelayed(startingGuard, STARTING_GUARD_MS)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -248,6 +300,8 @@ class HotwordService : Service() {
     /** Re-reads everything that decides the mic, and opens or closes it to match. Main thread. */
     private fun sync() {
         if (!running) return
+        // Never decide on a switch that has not been read yet: the line stays at "켜는 중…" for the few ms it takes.
+        if (!switchKnown) return
         // Every state change is also the moment to make sure the screen-off lock is what it should be.
         updateWakeLock()
         if (!wantListen()) {
@@ -278,14 +332,7 @@ class HotwordService : Service() {
     private fun reportIdle() {
         // A wake that could not open the sheet keeps its line for a few seconds: it is the one thing to act on.
         if (SystemClock.elapsedRealtime() - cannotOpenAt < CANNOT_OPEN_SHOWN_MS) return
-        report(
-            when {
-                !settingOn -> HotwordStatus.Kind.OFF
-                !hasMic() -> HotwordStatus.Kind.NO_PERMISSION
-                appInFront -> HotwordStatus.Kind.APP_OPEN
-                else -> HotwordStatus.Kind.MIC_BUSY
-            },
-        )
+        report(HotwordStatusRule.idle(settingOn, hasMic(), appInFront))
     }
 
     /** Looks again shortly: a held microphone has no callback of its own that outlives the recording. */
@@ -356,8 +403,14 @@ class HotwordService : Service() {
             return
         }
         lastCallbackAt = SystemClock.elapsedRealtime()
+        listeningSince = lastCallbackAt
+        sessionReady = false
         watch()
-        report(HotwordStatus.Kind.LISTENING)
+        // v0.0.86: the line follows at once ("듣고 있어요") and the engine gets READY_TIMEOUT_MS to confirm the
+        // microphone is really open (onReadyForSpeech); a session that never does is reported and retried.
+        report(HotwordStatusRule.listening())
+        main.removeCallbacks(readyTimeout)
+        main.postDelayed(readyTimeout, READY_TIMEOUT_MS)
     }
 
     /** Ends the session (if any), waits [delayMs] and starts another one. */
@@ -415,7 +468,10 @@ class HotwordService : Service() {
         main.postDelayed(watchdog, WATCHDOG_CHECK_MS)
     }
 
-    private fun unwatch() = main.removeCallbacks(watchdog)
+    private fun unwatch() {
+        main.removeCallbacks(watchdog)
+        main.removeCallbacks(readyTimeout)
+    }
 
     /** The on-device recognizer first (no audio leaves the phone), then the installed one. */
     private fun engine(): VoiceEngine? {
@@ -594,7 +650,8 @@ class HotwordService : Service() {
             // of them after the call ended. A session that reached "ready" is proof the microphone came back.
             micBusyStreak = 0
             micBlockedUntil = 0L
-            report(HotwordStatus.Kind.LISTENING)
+            sessionReady = true
+            report(HotwordStatusRule.listening())
         }
 
         override fun onBeginningOfSpeech() = touch()
@@ -708,7 +765,23 @@ class HotwordService : Service() {
         val next = HotwordStatus(kind, detail)
         if (status.value == next) return
         status.value = next
-        if (foreground) runCatching { notifications?.notify(NOTIFICATION_ID, build()) }
+        pushNotification()
+    }
+
+    /**
+     * v0.0.86: re-post the same foreground-service notification with the new line. `NotificationManager.notify()` was
+     * not enough on the owner's Galaxy — the shade kept showing the first line ("켜는 중…") and its 17:25 timestamp
+     * while [status] had already moved on. Calling `startForeground` again is the documented way to update an FGS
+     * notification (same id), so that is the first choice; `notify()` stays as the fallback.
+     */
+    private fun pushNotification() {
+        if (!foreground || !running) return
+        val n = runCatching { build() }.getOrNull() ?: return
+        val reposted = runCatching {
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            true
+        }.getOrDefault(false)
+        if (!reposted) runCatching { notifications?.notify(NOTIFICATION_ID, n) }
     }
 
     /** The engine's name and its error, short enough for a Settings line and a notification. */
@@ -792,6 +865,13 @@ class HotwordService : Service() {
         /** The longest a session may stay silent before it is replaced (any callback counts as life). */
         private const val WATCHDOG_MS = 25_000L
         private const val WATCHDOG_CHECK_MS = 5_000L
+
+        /** v0.0.86: how long a session told to listen may take to say "ready" (onReadyForSpeech) before it counts as a dead engine. */
+        private const val READY_TIMEOUT_MS = 5_000L
+        private const val READY_TIMEOUT_DETAIL = "no response"
+
+        /** v0.0.86: how long after the service is created the line may still say "켜는 중…" before the guard looks again. */
+        private const val STARTING_GUARD_MS = 1_500L
 
         /** How often a voice level reading is allowed to refresh the watchdog's clock (see [Listener.onRmsChanged]). */
         private const val RMS_TOUCH_MS = 1_000L

@@ -10,6 +10,36 @@ import com.phoneuse.i18n.tr
  * that keeps failing, an activity the system refused to open. [detail] carries the recognizer's own error for the
  * engine rows, so the screen can say what the phone said.
  */
+/**
+ * The rules behind the wake word's state line, kept pure so the transitions can be checked on the JVM (v0.0.86).
+ *
+ * v0.0.85 실기기 bug: the notification sat at "켜는 중…" (STARTING) from 17:25 to 17:33 while the service had long
+ * moved on to APP_OPEN / listening — the notification was only ever refreshed with `NotificationManager.notify()`,
+ * which left the foreground-service notification untouched on the phone. The line now always follows [HotwordStatus]
+ * (see `HotwordService.pushNotification`), STARTING is left as soon as the first [idle] / listening look happens, and a
+ * session that never becomes ready is reported as an engine error instead of waiting forever.
+ */
+object HotwordStatusRule {
+
+    /** What the line says while the microphone is closed on purpose. */
+    fun idle(settingOn: Boolean, hasMic: Boolean, appInFront: Boolean): HotwordStatus.Kind = when {
+        !settingOn -> HotwordStatus.Kind.OFF
+        !hasMic -> HotwordStatus.Kind.NO_PERMISSION
+        appInFront -> HotwordStatus.Kind.APP_OPEN
+        else -> HotwordStatus.Kind.MIC_BUSY
+    }
+
+    /** Before the first look at the conditions: the service is up and deciding. */
+    fun starting(): HotwordStatus.Kind = HotwordStatus.Kind.STARTING
+
+    /** Once the microphone is ours and the recognizer has been told to listen. */
+    fun listening(): HotwordStatus.Kind = HotwordStatus.Kind.LISTENING
+
+    /** A session asked to listen that has not heard "ready" within the timeout: a dead engine, not a listener. */
+    fun neverBecameReady(ready: Boolean, kind: HotwordStatus.Kind, sinceMs: Long, nowMs: Long, timeoutMs: Long): Boolean =
+        !ready && kind == HotwordStatus.Kind.LISTENING && nowMs - sinceMs >= timeoutMs
+}
+
 data class HotwordStatus(val kind: Kind, val detail: String = "") {
 
     enum class Kind {

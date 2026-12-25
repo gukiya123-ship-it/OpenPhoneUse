@@ -2,6 +2,14 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.86] - 2026-12-25
+
+**v0.0.85 실기기 검증에서 잡힌 버그 2개 수정 — 상단 `[화면]` 토글 OFF·아이콘 전환, 호출어 알림 `"켜는 중…"` 고착.**
+
+- **상단 `[화면]`·`[음성호출]` 토글이 첫 화면 상태에 붙잡히던 버그 (`MainActivity`).** 채팅 화면은 접기·펼치기 레이아웃 사이에서 살아남도록 `remember { movableContentOf { … } }`인데, 그 안에서 `pipVisible`·`hotwordOn`·`togglePip`·`model`·`memoryIds`·`callActive` 등을 바깥 컴포지션에서 바로 읽어 **프로세스 첫 컴포지션 값에 고정**돼 있었어요. 그래서 `[화면]`을 누르면 매번 "켜기" 분기만 타서 **ON만 되고 OFF가 안 되고**, 아이콘·접근성 라벨도 바뀌지 않았어요. 이제 이 값들은 매 컴포지션마다 새로 만들어지는 `ChatPaneChrome`(`ChatPaneCall.chrome`) 파라미터로 넘어가고, `[화면]` 토글은 탭하는 순간의 `SystemPip.isVisibleNow()`로 판단해요(탭 1회 ON → 탭 2회 OFF, 라벨 `화면 미리보기` ↔ `화면 미리보기 끄기` 실시간 전환). 같은 이유로 모델 칩·통화 버튼·기억 표시도 최신 값으로 갱신돼요. `RESULT_PANE`(펼친 화면 카드) 레이아웃에도 `PhoneMiniViewer` 인앱 카드를 넣었어요.
+- **호출어 `"데이지야"` 알림이 `"켜는 중…"`에서 멈추던 버그 (`HotwordService`).** 상태가 바뀔 때 `NotificationManager.notify()`만으로는 포그라운드 서비스 알림이 갱신되지 않아 알림 본문과 시각이 17:25에 멈춰 있었어요. 이제 `report()`가 **같은 id로 `startForeground()`를 다시 호출**해 알림을 즉시 바꿔요(`notify()`는 폴백). 서비스가 만들어지면 저장된 스위치를 곧바로 한 번 읽어 `sync()`하고 `startingGuard`(1.5초)가 `"켜는 중…"`에 머물지 않게 다시 확인해요. 듣기 세션을 시작하면 즉시 `"데이지야"를 듣고 있어요`로 바뀌고, 5초 안에 `onReadyForSpeech`(마이크 열림 확인)가 없으면 `음성 인식기 오류: no response`를 표시하고 엔진을 다시 만들어 재시도해요(온디바이스 → 설치된 인식기로 자동 전환). 마이크가 막혀 있으면 그 이유(`앱 화면을 보는 동안은 쉬어요`·`다른 앱이 마이크를 쓰고 있어요`·`마이크 권한이 필요해요`·`한국어로 들을 인식기가 없어요`)를 그대로 보여 줘요.
+- 단위 테스트: `HotwordStatusRuleTest`(상태 줄 매핑·`"켜는 중…"`↔`"듣고 있어요"`·ready 타임아웃), `V086IntegrityTest`(movableContentOf 캡처 회귀·RESULT_PANE 미니뷰어·알림 재게시·버전 핀) 추가, `ShizukuShellTest` 버전 핀 86으로 갱신.
+
 ## [0.0.85] - 2026-12-25
 
 **"api 마스터로 싹다 바꿔놔" · "백그라운드 화면인데 왜 데이지 앱에서만 보여?" · "화면 / 음성호출 버튼 추가" · "호출어 기본 ON, 빅스비 대신 데이지" · "병렬 웹 작업" · Joyride식 보강.**
