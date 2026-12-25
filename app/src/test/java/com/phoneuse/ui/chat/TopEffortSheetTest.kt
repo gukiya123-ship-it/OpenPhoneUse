@@ -30,9 +30,11 @@ class TopEffortSheetTest {
         assertTrue(topBar.contains("effort: com.phoneuse.app.ReasoningEffort"))
         // The top-pill tap opens the sheet WITH the effort selector (the Settings' 모델 선택 path leaves it out).
         assertTrue(main().contains("onModelChip = { sheetShowEffort = true; sheetOpen = true }"))
-        // The chat pane passes the live effort setting down from SettingsStore.
+        // The chat pane passes the live effort setting down from SettingsStore — v0.0.86: through the freshly built
+        // ChatPaneChrome parameter, because the remembered movable chat pane froze captured values.
         assertTrue(main().contains("val effort by settings.reasoningEffort.collectAsState("))
-        assertTrue(Regex("ChatScreen\\([\\s\\S]{0,600}effort = effort").containsMatchIn(main()))
+        assertTrue(Regex("ChatPaneChrome\\([\\s\\S]{0,400}effort = effort").containsMatchIn(main()))
+        assertTrue(Regex("ChatScreen\\([\\s\\S]{0,600}effort = chrome\\.effort").containsMatchIn(main()))
     }
 
     @Test fun theFiveStepsSitAtTheTopOfTheModelSheet() {
