@@ -432,7 +432,7 @@ class V090IntegrityTest {
             assertFalse(reopened.restoreAll { key, _ -> key == "com.b@10" })
             assertTrue(reopened.contains("com.a"))
             assertFalse(reopened.contains("com.b@10"))
-            assertEquals("ignore", reopened.restoreMode(reopened["com.a"]))
+            assertEquals("ignore", AudioMuteLedger.restoreMode(reopened["com.a"]))
             assertTrue(reopened.restoreAll { _, _ -> true })
             assertTrue(AudioMuteLedger(file).isEmpty())
         } finally {
@@ -466,7 +466,7 @@ class V090IntegrityTest {
         assertTrue(service.contains("private fun restoreAudioMode(packageName: String, user: Int?, mode: String): Boolean"))
         assertTrue(service.contains("private fun restoreAllAudio(): Boolean"))
         assertTrue(service.contains("TRANSACTION_AUDIO -> {"))
-        assertTrue(service.contains("appops $verb --user $u $packageName PLAY_AUDIO"))
+        assertTrue(service.contains("appops \$verb --user \$u \$packageName PLAY_AUDIO"))
         assertTrue(service.contains("private fun recoverMuted()"))
         assertTrue(service.contains("runCatching { recoverMuted() }"))
         // Restored when the task ends, when the shell service is destroyed, and recovered at the next start.
