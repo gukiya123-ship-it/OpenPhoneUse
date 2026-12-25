@@ -11,14 +11,18 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
 import android.os.Binder
 import android.os.Build
 import android.os.Parcel
 import android.util.Log
 import android.view.Surface
+import com.phoneuse.BuildConfig
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.lang.reflect.Method
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -52,8 +56,40 @@ internal object ShizukuShellProtocol {
     const val INPUT_STROKE = 2
     const val INPUT_KEY = 3
     const val INPUT_TEXT = 4
+
+    /**
+     * v0.0.90: one live touch event from the PIP's direct-touch mode (Mika's ShellInputOps.sendTouchEvent): action
+     * (MotionEvent masks), downTime, eventTime, pointer count, then the ids, xs and ys of every pointer down.
+     */
+    const val INPUT_TOUCH = 5
+    const val TOUCH_MAX_POINTERS = 10
     const val INJECT_OK = 1
     const val INJECT_FAILED = 0
+
+    /**
+     * v0.0.90: a task ended — the apps left on the display are moved behind the main screen (kept) or closed (Mika's
+     * finishDisplay / AppsAfterTask / SettleBehind). One display id in; kept count, closed count and a note out.
+     */
+    const val TRANSACTION_SETTLE_AFTER_TASK = 6
+
+    /**
+     * v0.0.90: resize the virtual display onto a new ImageReader surface (Mika's resizeDisplay): display id, surface,
+     * width, height, dpi in; 1 when resized, 0 when refused (the old display stays).
+     */
+    const val TRANSACTION_RESIZE_DISPLAY = 7
+
+    /** v0.0.90: how long the preview waits after its last size change before the display is resized (Mika: 180 ms). */
+    const val RESIZE_DEBOUNCE_MS = 350L
+
+    /**
+     * v0.0.90: mute an app that runs on the virtual display while a task works (Mika's AppMuter / ShellAudioOps):
+     * PLAY_AUDIO → deny before it starts, put back at the task's end (or at the next shell start after a crash).
+     */
+    const val TRANSACTION_AUDIO = 8
+    const val AUDIO_MUTE = 1
+    const val AUDIO_RESTORE = 2
+    const val AUDIO_RESTORE_ALL = 3
+    const val AUDIO_MODE = 4
 
     // InputManager.INJECT_INPUT_EVENT_MODE_* (hidden constants, values as in Mika's ShellService)
     const val INJECT_MODE_ASYNC = 0
@@ -119,8 +155,12 @@ internal object ShizukuShellProtocol {
      * Flags for a virtual display that apps can run on. The trusted ones (TRUSTED, OWN_DISPLAY_GROUP, ALWAYS_UNLOCKED,
      * OWN_FOCUS, STEAL_TOP_FOCUS_DISABLED) need the shell to hold ADD_TRUSTED_DISPLAY: a SecurityException retries
      * without them. STEAL_TOP_FOCUS_DISABLED keeps the user's main screen focus while an app starts on our display.
+     *
+     * v0.0.90 (Mika's ScreenOffFocus): [focusWindow] is for the tiny temporary display that holds a blank focusable
+     * window while the main screen is off on Android 16+ — it must be allowed to take the top focus, so
+     * STEAL_TOP_FOCUS_DISABLED is left out for it only; the task display always keeps the isolation.
      */
-    fun displayFlags(sdk: Int, trusted: Boolean): Int {
+    fun displayFlags(sdk: Int, trusted: Boolean, focusWindow: Boolean = false): Int {
         var flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or
             FLAG_ROTATES_WITH_CONTENT or FLAG_DESTROY_CONTENT_ON_REMOVAL
         if (sdk >= Build.VERSION_CODES.TIRAMISU) {
@@ -128,7 +168,8 @@ internal object ShizukuShellProtocol {
             if (trusted) flags = flags or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED
         }
         if (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && trusted) {
-            flags = flags or FLAG_OWN_FOCUS or FLAG_STEAL_TOP_FOCUS_DISABLED
+            flags = flags or FLAG_OWN_FOCUS
+            if (!focusWindow) flags = flags or FLAG_STEAL_TOP_FOCUS_DISABLED
         }
         return flags
     }
@@ -229,6 +270,36 @@ class ShizukuShellService : Binder() {
     private val displays = HashMap<Int, VirtualDisplay>()
     private val wakeJobs = HashMap<Int, ScheduledFuture<*>>()
     private val lock = Any()
+
+    /** v0.0.90 (Mika's launchLock): app launches and the after-task settling take turns, never both at once. */
+    private val launchLock = Any()
+
+    /** v0.0.90 (Mika's DisplayOrientationWatch): the orientation the top task asked for, task id -> orientation. */
+    private val requestedOrientations = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    @Volatile
+    private var orientationWatch: DisplayOrientationWatch? = null
+
+    /** v0.0.90 (Mika's kept): tasks of a finished task left behind the main screen, task id -> key and keep time. */
+    private val kept = HashMap<Int, KeptTask>()
+    private val myUser: Int = android.os.Process.myUid() / PER_USER_RANGE
+
+    /** v0.0.90 (Mika's AudioMuteLedger): apps muted while on the virtual display → their PLAY_AUDIO mode before. */
+    private val audioLedger by lazy { AudioMuteLedger(File("/data/local/tmp", "daisy_audio_mute")) }
+
+    /** v0.0.90 (Mika's ScreenOffFocus): the blank focus window on a tiny display while the main screen is off (16+). */
+    internal val screenOffFocus: ScreenOffFocus? by lazy {
+        if (Build.VERSION.SDK_INT >= 36) ScreenOffFocus(
+            ownDisplay = ::ownDisplay,
+            mainOn = ::mainScreenOn,
+            registerMainWatch = ::registerMainScreenWatch,
+            openFocus = ::openFocusWindow,
+        ) else null
+    }
+
+    init {
+        // The shell service was killed while an app was muted: put the sound back first (Mika's recoverMuted).
+        runCatching { recoverMuted() }
+    }
 
     /** v0.0.88: when the main screen was off and this display's group was last woken (uptimeMillis), for the settle wait. */
     private val wokenAt = HashMap<Int, Long>()
@@ -337,16 +408,78 @@ class ShizukuShellService : Binder() {
                     )
                     ShizukuShellProtocol.INPUT_KEY -> sendKey(id, data.readInt())
                     ShizukuShellProtocol.INPUT_TEXT -> sendText(id, data.readString().orEmpty())
+                    ShizukuShellProtocol.INPUT_TOUCH -> {
+                        val action = data.readInt()
+                        val downTime = data.readLong()
+                        val eventTime = data.readLong()
+                        val n = data.readInt().coerceIn(0, ShizukuShellProtocol.TOUCH_MAX_POINTERS)
+                        val ids = IntArray(n) { data.readInt() }
+                        val xs = FloatArray(n) { data.readFloat() }
+                        val ys = FloatArray(n) { data.readFloat() }
+                        sendTouchEvent(id, action, downTime, eventTime, ids, xs, ys)
+                    }
                     else -> false
                 }
                 reply?.writeNoException()
                 reply?.writeInt(if (ok) ShizukuShellProtocol.INJECT_OK else ShizukuShellProtocol.INJECT_FAILED)
                 return true
             }
+            ShizukuShellProtocol.TRANSACTION_SETTLE_AFTER_TASK -> {
+                data.enforceInterface(ShizukuShellProtocol.DESCRIPTOR)
+                val id = data.readInt()
+                val (keptCount, closedCount, note) = settleAfterTask(id)
+                reply?.writeNoException()
+                reply?.writeInt(keptCount)
+                reply?.writeInt(closedCount)
+                reply?.writeString(note)
+                return true
+            }
+            ShizukuShellProtocol.TRANSACTION_RESIZE_DISPLAY -> {
+                data.enforceInterface(ShizukuShellProtocol.DESCRIPTOR)
+                val id = data.readInt()
+                val surface = Surface.CREATOR.createFromParcel(data)
+                val width = data.readInt()
+                val height = data.readInt()
+                val dpi = data.readInt()
+                val ok = resizeDisplay(id, surface, width, height, dpi)
+                reply?.writeNoException()
+                reply?.writeInt(if (ok) 1 else 0)
+                return true
+            }
+            ShizukuShellProtocol.TRANSACTION_AUDIO -> {
+                data.enforceInterface(ShizukuShellProtocol.DESCRIPTOR)
+                val op = data.readInt()
+                reply?.writeNoException()
+                if (op == ShizukuShellProtocol.AUDIO_MODE) {
+                    val pkg = data.readString().orEmpty()
+                    val user = data.readInt().takeIf { it >= 0 }
+                    reply?.writeString(audioMode(pkg, user))
+                } else {
+                    val ok = when (op) {
+                        ShizukuShellProtocol.AUDIO_MUTE -> {
+                            val pkg = data.readString().orEmpty()
+                            val user = data.readInt().takeIf { it >= 0 }
+                            audioMuted(pkg, user, true)
+                        }
+                        ShizukuShellProtocol.AUDIO_RESTORE -> {
+                            val pkg = data.readString().orEmpty()
+                            val user = data.readInt().takeIf { it >= 0 }
+                            restoreAudio(pkg, user)
+                        }
+                        ShizukuShellProtocol.AUDIO_RESTORE_ALL -> restoreAllAudio()
+                        else -> false
+                    }
+                    reply?.writeInt(if (ok) 1 else 0)
+                }
+                return true
+            }
             ShizukuShellProtocol.TRANSACTION_DESTROY,
             ShizukuShellProtocol.TRANSACTION_DESTROY_AIDL -> {
                 // Release the virtual displays before the process goes, so no display is left behind.
                 runCatching { synchronized(lock) { displays.keys.toList() }.forEach { releaseDisplay(it) } }
+                // v0.0.90: the apps on the released display stop, so their mute goes back now (not at the next start).
+                runCatching { screenOffFocus?.clear() }
+                runCatching { restoreAllAudio() }
                 // Reply first, then let the process end so Shizuku's removal call does not hang.
                 reply?.writeNoException()
                 Thread {
@@ -388,6 +521,10 @@ class ShizukuShellService : Binder() {
         setFullscreen(id)
         setImePolicy(id)
         startAwake(id)
+        ensureOrientationWatch()
+        // v0.0.90 (Mika's ScreenOffFocus): on Android 16+ the main screen off can leave no focused window; the tiny
+        // blank focus display keeps the system updating every display while the user's screen is dark.
+        if (trusted) runCatching { screenOffFocus?.add(id) }
         Log.i(TAG, "virtual display $id is up (${width}x$height, ${dpi}dpi)")
         return id to ""
     }
@@ -571,6 +708,72 @@ class ShizukuShellService : Binder() {
         return send(steps, android.view.MotionEvent.ACTION_UP) || send(steps, android.view.MotionEvent.ACTION_UP)
     }
 
+    /**
+     * v0.0.90 (Mika's ShellInputOps.sendTouchEvent): one live touch event streamed from the PIP's direct-touch
+     * mode — a tap, a scroll, a two-finger pinch as the finger moves. The action is the Android MotionEvent action
+     * (DOWN / POINTER_DOWN / MOVE / POINTER_UP / UP / CANCEL with the pointer index), [pointerIds] are the slot ids,
+     * [xs]/[ys] the display's logical pixels. Release and cancel are waited for; moves go on asynchronously.
+     */
+    private fun sendTouchEvent(
+        displayId: Int,
+        action: Int,
+        downTime: Long,
+        eventTime: Long,
+        pointerIds: IntArray,
+        xs: FloatArray,
+        ys: FloatArray,
+    ): Boolean {
+        if (!ownDisplay(displayId)) return false
+        val n = pointerIds.size
+        if (n !in 1..ShizukuShellProtocol.TOUCH_MAX_POINTERS || xs.size != n || ys.size != n) return false
+        if (pointerIds.any { it !in 0..31 } || pointerIds.toSet().size != n) return false
+        if (xs.any { !it.isFinite() } || ys.any { !it.isFinite() }) return false
+        val masked = action and android.view.MotionEvent.ACTION_MASK
+        val allowed = setOf(
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP,
+            android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_CANCEL,
+            android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_POINTER_UP,
+        )
+        if (masked !in allowed) return false
+        if (action and (android.view.MotionEvent.ACTION_MASK or android.view.MotionEvent.ACTION_POINTER_INDEX_MASK).inv() != 0) return false
+        val actionIndex = (action and android.view.MotionEvent.ACTION_POINTER_INDEX_MASK) ushr android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        val validPointers = when (masked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP -> n == 1 && actionIndex == 0
+            android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_POINTER_UP -> n >= 2 && actionIndex < n
+            else -> actionIndex == 0
+        }
+        if (!validPointers) return false
+        val now = android.os.SystemClock.uptimeMillis()
+        val safeEventTime = if (eventTime > 0L) eventTime.coerceAtMost(now) else now
+        val safeDownTime = if (downTime > 0L) downTime.coerceAtMost(safeEventTime) else safeEventTime
+        val props = Array(n) { i ->
+            android.view.MotionEvent.PointerProperties().apply {
+                id = pointerIds[i]
+                toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(n) { i ->
+            val released = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL ||
+                (masked == android.view.MotionEvent.ACTION_POINTER_UP && i == actionIndex)
+            android.view.MotionEvent.PointerCoords().apply {
+                x = xs[i]
+                y = ys[i]
+                pressure = if (released) 0f else 1f
+                size = 1f
+            }
+        }
+        val ev = android.view.MotionEvent.obtain(
+            safeDownTime, safeEventTime, action, n, props, coords, 0, 0, 1f, 1f, 0, 0,
+            android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
+        ) ?: return false
+        return try {
+            // Lifting and cancel are handled before control returns; moves keep going asynchronously.
+            inject(ev, displayId, waitForFinish = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL)
+        } finally {
+            ev.recycle()
+        }
+    }
+
     /** A key press on the display's top task (targeted by uid when known); false when nothing took it. */
     private fun sendKey(displayId: Int, keyCode: Int): Boolean {
         if (!ownDisplay(displayId)) return false
@@ -686,20 +889,609 @@ class ShizukuShellService : Binder() {
 
     private fun releaseDisplay(id: Int): Boolean {
         synchronized(lock) { wakeJobs.remove(id)?.cancel(false); wokenAt.remove(id) }
-        val vd = synchronized(lock) { displays.remove(id) }
+        // v0.0.90: the orientation watch (a binder listener + thread) goes with the last display.
+        val (vd, watch) = synchronized(lock) {
+            val removed = displays.remove(id)
+            removed to (if (displays.isEmpty()) orientationWatch.also { orientationWatch = null } else null)
+        }
+        watch?.close()
+        if (watch != null) requestedOrientations.clear()
+        runCatching { screenOffFocus?.remove(id) }
         if (vd != null) runCatching { vd.release() }
         return vd != null
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.90: sound of apps on the virtual display (Mika's AppMuter / AudioMuteLedger / ShellAudioOps)
+    // ------------------------------------------------------------------------------------------------
+
+    private fun appops(verb: String, packageName: String, user: Int?, mode: String? = null): Pair<Int, String> {
+        val u = (user ?: myUser).toString()
+        val cmd = if (mode == null) "appops $verb --user $u $packageName PLAY_AUDIO"
+        else "appops $verb --user $u $packageName PLAY_AUDIO $mode"
+        val r = runScript(cmd, 8_000)
+        return r.code to r.output
+    }
+
+    /** Mutes [packageName]'s PLAY_AUDIO (deny), remembering its mode before in the ledger; false when refused. */
+    private fun audioMuted(packageName: String, user: Int?, muted: Boolean): Boolean = synchronized(audioLedger) {
+        if (packageName.isBlank()) return false
+        val key = AppAudioKey.of(packageName, user)
+        if (muted) {
+            if (packageName == ShellContext.SHELL_PACKAGE || packageName == BuildConfig.APPLICATION_ID) return false
+            if (!audioLedger.contains(key)) {
+                val (code, out) = appops("get", packageName, user)
+                if (code != 0) return false
+                audioLedger.put(key, AudioMuteLedger.parseSetMode(out) ?: "default")
+            }
+            appops("set", packageName, user, AudioMuteLedger.MUTED_MODE).first == 0
+        } else {
+            val ok = restoreAudioMode(packageName, user, AudioMuteLedger.restoreMode(audioLedger[key]))
+            if (ok) audioLedger.remove(key)
+            ok
+        }
+    }
+
+    /** Puts back one app's sound and removes it from the ledger when the write went through. */
+    private fun restoreAudio(packageName: String, user: Int?): Boolean = synchronized(audioLedger) {
+        val key = AppAudioKey.of(packageName, user)
+        val ok = restoreAudioMode(packageName, user, AudioMuteLedger.restoreMode(audioLedger[key]))
+        if (ok) audioLedger.remove(key)
+        ok
+    }
+
+    private fun restoreAudioMode(packageName: String, user: Int?, mode: String): Boolean {
+        val set = appops("set", packageName, user, mode).first == 0
+        if (set) return true
+        // Some builds refuse shell writes of AppOps: if reading back shows the mode is already what it should be, ok.
+        val (code, output) = appops("get", packageName, user)
+        return code == 0 && AudioMuteLedger.readMode(output) == mode
+    }
+
+    /** Restores every muted app in the ledger; returns true when nothing is left. */
+    private fun restoreAllAudio(): Boolean = synchronized(audioLedger) {
+        audioLedger.restoreAll restore@{ key, mode ->
+            val (pkg, user) = AppAudioKey.parse(key) ?: return@restore true
+            restoreAudioMode(pkg, user, mode)
+        }
+    }
+
+    private fun recoverMuted() {
+        if (audioLedger.isEmpty()) return
+        Log.i(TAG, "recovering ${audioLedger.packages().size} muted app(s)")
+        audioLedger.restoreAll restore@{ key, mode ->
+            val (pkg, user) = AppAudioKey.parse(key) ?: return@restore true
+            restoreAudioMode(pkg, user, mode)
+        }
+    }
+
+    private fun audioMode(packageName: String, user: Int?): String? {
+        val (code, out) = appops("get", packageName, user)
+        return if (code == 0) AudioMuteLedger.parseSetMode(out) ?: "default" else null
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.90: blank focus window while the main screen is off (Mika's ScreenOffFocus)
+    // ------------------------------------------------------------------------------------------------
+
+    /** Calls [onChange] when the main screen (display 0) turns on or off — other groups waking do not count. */
+    internal fun registerMainScreenWatch(handler: android.os.Handler, onChange: () -> Unit): () -> Unit {
+        val defaultDisplay = android.view.Display.DEFAULT_DISPLAY
+        val listener = object : DisplayManager.DisplayListener {
+            private var last = runCatching { displayManager.getDisplay(defaultDisplay)?.state }.getOrNull()
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != defaultDisplay) return
+                val now = runCatching { displayManager.getDisplay(defaultDisplay)?.state }.getOrNull()
+                if (now != last) {
+                    last = now
+                    onChange()
+                }
+            }
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+        }
+        return if (runCatching { displayManager.registerDisplayListener(listener, handler) }.isSuccess) {
+            { runCatching { displayManager.unregisterDisplayListener(listener) } }
+        } else {
+            {}
+        }
+    }
+
+    /**
+     * Opens the tiny temporary display (120x160) holding a blank focusable window of this app ([ScreenOffFocusActivity])
+     * while the main screen is off (Mika's ScreenOffFocus.open). Returns how to close it, or null when this build
+     * refuses another virtual display — the task display keeps working as it is.
+     */
+    private fun openFocusWindow(): AutoCloseable? {
+        val reader = ImageReader.newInstance(120, 160, PixelFormat.RGBA_8888, 2)
+        try {
+            val flags = ShizukuShellProtocol.displayFlags(Build.VERSION.SDK_INT, trusted = true, focusWindow = true)
+            val vd = displayManager.createVirtualDisplay(ScreenOffFocus.NAME, 120, 160, 160, reader.surface, flags)
+            try {
+                val id = vd.display.displayId
+                if (id <= android.view.Display.DEFAULT_DISPLAY || mainScreenOn()) {
+                    runCatching { vd.release() }
+                    runCatching { reader.close() }
+                    return null
+                }
+                val page = Intent().setClassName(BuildConfig.APPLICATION_ID, ScreenOffFocusActivity::class.java.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+                val options = ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle()
+                val started = runCatching {
+                    val start = taskManager.javaClass.methods.first { it.name == "startActivityAsUser" && it.parameterTypes.size == 12 }
+                    (start.invoke(taskManager, null, ShellContext.SHELL_PACKAGE, null, page, null, null, null, 0, 0, null, options, -2) as Int) >= 0
+                }.getOrDefault(false)
+                if (!started) {
+                    runCatching { vd.release() }
+                    runCatching { reader.close() }
+                    return null
+                }
+                return AutoCloseable {
+                    try { runCatching { vd.release() } } finally { runCatching { reader.close() } }
+                }
+            } catch (t: Throwable) {
+                runCatching { vd.release() }
+                runCatching { reader.close() }
+                throw t
+            }
+        } catch (t: Throwable) {
+            runCatching { reader.close() }
+            throw t
+        }
+    }
+
+    /**
+     * v0.0.90 (Mika's ShellService.resizeDisplay): resize the virtual display onto a new surface (the app's new
+     * ImageReader), release the old surface; on any failure put the old size and surface back and say no.
+     */
+    private fun resizeDisplay(displayId: Int, surface: Surface, width: Int, height: Int, dpi: Int): Boolean = synchronized(lock) {
+        val vd = displays[displayId] ?: return@synchronized false
+        if (width !in 1..4096 || height !in 1..4096 || dpi !in 72..1000 || !surface.isValid) return@synchronized false
+        val old = android.util.DisplayMetrics().also { vd.display.getRealMetrics(it) }
+        val oldMode = vd.display.mode
+        val oldSurface = vd.surface
+        try {
+            vd.resize(width, height, dpi)
+            vd.surface = surface
+            oldSurface?.release()
+            Log.i(TAG, "virtual display $displayId resized to ${width}x$height ${dpi}dpi")
+            true
+        } catch (e: Exception) {
+            runCatching {
+                vd.resize(oldMode.physicalWidth, oldMode.physicalHeight, old.densityDpi)
+                vd.surface = oldSurface
+            }
+            Log.w(TAG, "resizeDisplay failed", e)
+            false
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.90: orientation watch (Mika's DisplayOrientationWatch / freezeDisplayRotation)
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * STEAL_TOP_FOCUS_DISABLED keeps the main screen's focus, but on some builds the system then no longer honours a
+     * background activity's rotation request. With a display up, start the watch that only corrects our own display.
+     */
+    private fun ensureOrientationWatch() {
+        if (Build.VERSION.SDK_INT < 34) return
+        if (synchronized(lock) { orientationWatch != null }) return
+        val watch = runCatching {
+            DisplayOrientationWatch(
+                taskManager = taskManager,
+                active = { synchronized(lock) { displays.isNotEmpty() } },
+                onRequestedOrientation = { taskId, orientation -> requestedOrientations[taskId] = orientation },
+                onTaskRemoved = { taskId -> requestedOrientations.remove(taskId) },
+                sync = ::syncDisplayOrientations,
+            )
+        }.onFailure { Log.w(TAG, "display orientation watcher unavailable", it) }.getOrNull() ?: return
+        val spare = synchronized(lock) {
+            if (orientationWatch == null && displays.isNotEmpty()) {
+                orientationWatch = watch
+                null
+            } else watch
+        }
+        spare?.close()
+    }
+
+    /**
+     * Per display on top task: freeze our display to the rotation the app's window wants (Mika's
+     * syncDisplayOrientations). Outside the lock: task queries, reflection and the `wm` fallback do not block
+     * creating or releasing displays.
+     */
+    @SuppressLint("PrivateApi")
+    private fun syncDisplayOrientations() {
+        val ours = synchronized(lock) { displays.toMap() }
+        if (ours.isEmpty()) return
+        val info = Class.forName("android.app.TaskInfo")
+        val top = allTasks().groupBy { info.getField("displayId").getInt(it) }
+        for ((id, vd) in ours) runCatching {
+            val task = top[id]?.firstOrNull() ?: return@runCatching
+            val taskId = info.getField("taskId").getInt(task)
+            val compat = runCatching { info.getField("appCompatTaskInfo").get(task) }.getOrNull() ?: task
+            val cls = compat.javaClass
+            // From Android 15 there is an explicit letterbox flag; on 14 the sizes are only filled in some modes.
+            if (runCatching { cls.getField("topActivityBoundsLetterboxed").getBoolean(compat) }.getOrDefault(true).not()) return@runCatching
+            val width = runCatching { cls.getField("topActivityLetterboxWidth").getInt(compat) }.getOrDefault(0)
+            val height = runCatching { cls.getField("topActivityLetterboxHeight").getInt(compat) }.getOrDefault(0)
+            val display = vd.display
+            val mode = display.mode
+            val rotation = DisplayOrientation.rotation(
+                mode.physicalWidth, mode.physicalHeight, display.rotation, width, height,
+                requestedOrientations[taskId] ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+            ) ?: return@runCatching
+            // The display may have been released since the snapshot.
+            if (!ownDisplay(id)) return@runCatching
+            val ok = runCatching {
+                val wm = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+                val method = wm.javaClass.methods.first { it.name == "freezeDisplayRotation" }
+                if (method.parameterTypes.size == 3) method.invoke(wm, id, rotation, "daisy") else method.invoke(wm, id, rotation)
+            }.isSuccess
+            if (!ok) exec("wm user-rotation -d $id lock $rotation")
+        }.onFailure { Log.w(TAG, "orientation sync failed on display $id", it) }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.90: after a task (Mika's finishDisplay / AppsAfterTask / SettleBehind / kept / resumeKept)
+    // ------------------------------------------------------------------------------------------------
+
+    /** All tasks on every display (the getTasks overload with INVALID_DISPLAY does not filter by display). */
+    private fun allTasks(): List<Any> {
+        val methods = taskManager.javaClass.methods.filter { it.name == "getTasks" }
+        val withDisplay = methods.firstOrNull { it.parameterTypes.size == 4 }
+        val tasks = (if (withDisplay != null) withDisplay.invoke(taskManager, 30, false, false, -1)
+        else methods.first { it.parameterTypes.size == 3 }.invoke(taskManager, 30, false, false)) as List<*>
+        return tasks.filterNotNull()
+    }
+
+    private fun packagesOf(task: Any): List<String> {
+        val info = Class.forName("android.app.TaskInfo")
+        val out = LinkedHashSet<String>()
+        for (field in listOf("topActivity", "baseActivity")) {
+            (runCatching { info.getField(field).get(task) }.getOrNull() as? ComponentName)?.packageName?.let { out += it }
+        }
+        (runCatching { info.getField("baseIntent").get(task) }.getOrNull() as? Intent)?.let { i ->
+            (i.component?.packageName ?: i.`package`)?.let { out += it }
+        }
+        return out.toList()
+    }
+
+    /** The packages of this shell user that belong to Daisy itself — their pages close with the display. */
+    private val ownPackages: Set<String> by lazy {
+        runCatching { context.packageManager.getPackagesForUid(android.os.Process.myUid())?.toSet() }.getOrNull().orEmpty()
+    }
+
+    /** An internal snapshot of the first phase: what was moved, closed, and notes. */
+    private class Sorting(
+        val moved: MutableList<AppsAfterTask.Fate>,
+        val closed: MutableList<String>,
+        val notes: MutableSet<String>,
+        val hidden: Set<Int>,
+    )
+
+    private enum class Behind { OK, HIDDEN, UNSUPPORTED }
+
+    /**
+     * v0.0.90 (Mika's finishDisplay, without releasing the display): when a task ends, decide for every task left on
+     * [displayId] — keep (move behind the main screen, so it waits in Recents at the page the task reached) or close
+     * (playing audio now, own/non-app pages) — move the kept ones behind, wait until they are really out of sight
+     * ([SettleBehind]), send the ones still in front back to close. Returns (kept count, closed count, note).
+     */
+    private fun settleAfterTask(displayId: Int): Triple<Int, Int, String> {
+        val sorting = synchronized(launchLock) {
+            if (!ownDisplay(displayId)) return Triple(0, 0, "no such display")
+            sortAndMove(displayId)
+        }
+        val settled = settleBehind(sorting.moved.mapTo(LinkedHashSet()) { it.task.id })
+        val (keptCount, closedCount) = synchronized(launchLock) { closeOut(displayId, sorting, settled) }
+        // v0.0.90 (Mika's AppMuter): the task is over — put the sound of every app muted on the display back.
+        runCatching { restoreAllAudio() }
+        val note = sorting.notes.joinToString("; ")
+        Log.i(TAG, "after task on $displayId: " + AppsAfterTask.diagnosticsLine(keptCount, sorting.closed, note.ifEmpty { null }))
+        return Triple(keptCount, closedCount, note)
+    }
+
+    /** First phase: decide and move the kept tasks behind the main screen (Mika's sortAndMove). */
+    private fun sortAndMove(displayId: Int): Sorting {
+        val closed = ArrayList<String>()
+        val notes = LinkedHashSet<String>()
+        val moved = ArrayList<AppsAfterTask.Fate>()
+        val hidden = HashSet<Int>()
+        try {
+            val playing = playingUids()
+            if (playing == null) notes += AppsAfterTask.NOTE_PLAYBACK_UNKNOWN
+            val rows = tasksOn(displayId)
+            val idField = Class.forName("android.app.TaskInfo").getField("taskId")
+            val byId = rows.associateBy { idField.getInt(it) }
+            val fates = AppsAfterTask.decide(rows.map { afterTaskRow(it, playing) }, emptySet(), emptySet())
+            var supported = true
+            for (f in fates) {
+                if (!f.keep) {
+                    closed += AppsAfterTask.closedEntry(f)
+                    continue
+                }
+                if (!supported) {
+                    closed += AppsAfterTask.closedEntry(f.copy(keep = false, why = AppsAfterTask.Why.MoveUnsupported))
+                    continue
+                }
+                when (keepBehind(byId.getValue(f.task.id))) {
+                    Behind.OK -> moved += f
+                    Behind.HIDDEN -> {
+                        moved += f
+                        hidden += f.task.id
+                    }
+                    Behind.UNSUPPORTED -> {
+                        supported = false
+                        notes += AppsAfterTask.NOTE_MOVE_UNSUPPORTED
+                        closed += AppsAfterTask.closedEntry(f.copy(keep = false, why = AppsAfterTask.Why.MoveUnsupported))
+                    }
+                }
+            }
+            // One that starts playing after the move (not marked keep) goes back to close with the display.
+            val playingNow = if (moved.isEmpty()) null else playingUids()
+            val nowLoud = moved.map { f -> AppsAfterTask.recheck(f, taskRow(f.task.id)?.let { playingIn(it, playingNow) }) }.filter { !it.keep }
+            for (f in nowLoud) {
+                sendBackToClose(f.task.id, displayId)
+                moved.removeAll { it.task.id == f.task.id }
+                closed += AppsAfterTask.closedEntry(f)
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "after task: cannot inspect tasks", t)
+            notes += "error ${t.javaClass.simpleName}"
+        }
+        return Sorting(moved, closed, notes, hidden)
+    }
+
+    private fun taskRow(taskId: Int): Any? {
+        val idField = Class.forName("android.app.TaskInfo").getField("taskId")
+        return runCatching { allTasks().firstOrNull { idField.getInt(it) == taskId } }.getOrNull()
+    }
+
+    /** One task in the form [AppsAfterTask.decide] takes: keys, ordinary app page?, ours?, playing now?. */
+    private fun afterTaskRow(t: Any, playing: Map<Int, Set<String>>?): AppsAfterTask.Task {
+        val info = Class.forName("android.app.TaskInfo")
+        val user = runCatching { info.getField("userId").getInt(t) }.getOrDefault(myUser)
+        val pkgs = packagesOf(t).distinct()
+        val type = runCatching { info.getField("topActivityType").getInt(t) }.getOrNull()
+        return AppsAfterTask.Task(
+            id = info.getField("taskId").getInt(t),
+            keys = pkgs.map { AppsAfterTask.keyOf(it, user, myUser) },
+            standard = type == null || type == ACTIVITY_TYPE_UNDEFINED || type == ACTIVITY_TYPE_STANDARD,
+            own = pkgs.any { it in ownPackages && it != ShellContext.SHELL_PACKAGE },
+            playing = playingIn(t, playing),
+            muted = false,
+        )
+    }
+
+    /** Is this task's app (same user) playing audio now? Null when playback could not be read. */
+    private fun playingIn(task: Any, playing: Map<Int, Set<String>>?): Boolean? {
+        playing ?: return null
+        val info = Class.forName("android.app.TaskInfo")
+        val user = runCatching { info.getField("userId").getInt(task) }.getOrNull()
+        val pkgs = packagesOf(task)
+        return playing.any { (uid, owners) -> (user == null || uid / PER_USER_RANGE == user) && pkgs.any { it in owners } }
+    }
+
+    /**
+     * Who is playing audio right now: uid -> packages. Asked from AudioManager first (ActivePlaybackConfigurations
+     * with the client uid); when the uid is hidden, from `dumpsys audio`. Null when unreadable.
+     */
+    @SuppressLint("PrivateApi")
+    private fun playingUids(): Map<Int, Set<String>>? {
+        val uids = runCatching {
+            val configs = context.getSystemService(android.media.AudioManager::class.java).activePlaybackConfigurations
+            val uidOf = android.media.AudioPlaybackConfiguration::class.java.getMethod("getClientUid")
+            val stateOf = android.media.AudioPlaybackConfiguration::class.java.getMethod("getPlayerState")
+            val rows = configs.map { (uidOf.invoke(it) as Int) to (stateOf.invoke(it) as Int) }
+            if (rows.any { it.first < 0 }) null
+            else rows.filter { it.second == AppsAfterTask.PLAYER_STATE_STARTED }.map { it.first }.toSet()
+        }.onFailure { Log.w(TAG, "playback configurations unavailable: ${it.message}") }.getOrNull()
+            ?: runScript("dumpsys audio", 8_000).takeIf { it.code == 0 }?.output?.let(AppsAfterTask::playingUids)
+            ?: return null
+        return uids.associateWith { uid ->
+            runCatching { context.packageManager.getPackagesForUid(uid)?.toSet() }.getOrNull().orEmpty()
+        }
+    }
+
+    /**
+     * Moves the task [row] to the back of the main screen (Mika's keepBehind): hide it first with a
+     * WindowContainerTransaction, move it to display 0, then reorder to the back and unhide in one transaction. The
+     * system always puts a moved task on top; hidden, it does not show, take focus or pause the user's page.
+     */
+    private fun keepBehind(row: Any): Behind {
+        val info = Class.forName("android.app.TaskInfo")
+        val id = info.getField("taskId").getInt(row)
+        val token = runCatching { info.getField("token").get(row) }.getOrNull() ?: return Behind.UNSUPPORTED
+        if (!transact { wct -> wctCall(wct, "setHidden", token, true) }) return Behind.UNSUPPORTED
+        if (!moveRoot(id, 0)) {
+            transact { wct -> wctCall(wct, "setHidden", token, false) }
+            return Behind.UNSUPPORTED
+        }
+        val placed = transact { wct ->
+            wctCall(wct, "reorder", token, false)
+            wctCall(wct, "setHidden", token, false)
+        }
+        if (placed) return Behind.OK
+        if (transact { wct -> wctCall(wct, "setHidden", token, false) }) return Behind.OK
+        Log.w(TAG, "task $id is still hidden on the main screen; resumeKept will unhide it")
+        return Behind.HIDDEN
+    }
+
+    /** Which of [ids] are on the main screen now and whether they are visible (top of the main screen when unreadable). */
+    private fun seenOnMain(ids: Set<Int>): List<SettleBehind.Seen> {
+        if (ids.isEmpty()) return emptyList()
+        val info = Class.forName("android.app.TaskInfo")
+        val idField = info.getField("taskId")
+        val visibleField = runCatching { info.getField("isVisible") }.getOrNull()
+        return tasksOn(0).withIndex().mapNotNull { (index, row) ->
+            val id = idField.getInt(row)
+            if (id !in ids) null else SettleBehind.Seen(id, onMain = true, visible = visibleField?.getBoolean(row) ?: (index == 0))
+        }
+    }
+
+    /** Waits (up to [SettleBehind.TIMEOUT_MS]) for the moved tasks to leave the user's sight; null when unreadable. */
+    private fun settleBehind(moved: Set<Int>): SettleBehind.Plan.Done? = try {
+        val start = android.os.SystemClock.uptimeMillis()
+        var lastReorder: Long? = null
+        var watching = moved
+        val gone = LinkedHashSet<Int>()
+        var done: SettleBehind.Plan.Done? = null
+        while (done == null) {
+            val now = android.os.SystemClock.uptimeMillis()
+            when (val plan = SettleBehind.plan(watching, seenOnMain(watching), now - start, lastReorder?.let { now - it })) {
+                is SettleBehind.Plan.Done -> done = plan.copy(gone = plan.gone + gone)
+                is SettleBehind.Plan.Wait -> {
+                    gone += plan.gone
+                    watching = watching - plan.gone
+                    if (plan.reorder.isNotEmpty()) {
+                        lastReorder = now
+                        sendToBack(plan.reorder)
+                    }
+                    Thread.sleep(SettleBehind.POLL_MS)
+                }
+            }
+        }
+        done
+    } catch (t: Throwable) {
+        Log.w(TAG, "cannot watch moved tasks settle on the main screen", t)
+        null
+    }
+
+    /** Sends the main-screen tasks in [ids] to the back again (a transition not finished yet is not a failure). */
+    private fun sendToBack(ids: Set<Int>) {
+        val info = Class.forName("android.app.TaskInfo")
+        val idField = info.getField("taskId")
+        for (row in tasksOn(0)) {
+            val id = idField.getInt(row)
+            if (id !in ids) continue
+            val token = runCatching { info.getField("token").get(row) }.getOrNull() ?: continue
+            transact { wct -> wctCall(wct, "reorder", token, false) }
+        }
+    }
+
+    /** The last phase inside the lock (Mika's closeOut): what is still in front goes back to close; record what stayed. */
+    private fun closeOut(displayId: Int, sorting: Sorting, settled: SettleBehind.Plan.Done?): Pair<Int, Int> {
+        val moved = sorting.moved
+        val closed = sorting.closed
+        if (settled == null) sorting.notes += AppsAfterTask.NOTE_SETTLE_UNKNOWN
+        else try {
+            val ids = moved.mapTo(LinkedHashSet()) { it.task.id }
+            val final = SettleBehind.closeOut(ids, settled.fallback, seenOnMain(ids))
+            for (f in moved.filter { it.task.id in final.fallback }) {
+                Log.w(TAG, "task ${f.task.id} is still in front on the main screen; closing it with display $displayId")
+                sendBackToClose(f.task.id, displayId)
+                closed += AppsAfterTask.closedEntry(f.copy(keep = false, why = AppsAfterTask.Why.StillInFront))
+            }
+            if (final.fallback.isNotEmpty()) sorting.notes += AppsAfterTask.NOTE_STILL_IN_FRONT
+            moved.removeAll { it.task.id !in final.kept }
+        } catch (t: Throwable) {
+            Log.w(TAG, "after task: cannot recheck the main screen", t)
+            sorting.notes += "error ${t.javaClass.simpleName}"
+        }
+        val hidden = moved.count { it.task.id in sorting.hidden }
+        if (hidden > 0) sorting.notes += "$hidden ${AppsAfterTask.NOTE_LEFT_HIDDEN}"
+        val keptAt = android.os.SystemClock.elapsedRealtime()
+        synchronized(kept) { moved.forEach { kept[it.task.id] = KeptTask(it.key, keptAt) } }
+        return moved.size to closed.size
+    }
+
+    /** A task that is not kept goes back to our display [displayId] to close with it; when it cannot, close it directly. */
+    private fun sendBackToClose(taskId: Int, displayId: Int) {
+        if (!moveRoot(taskId, displayId)) removeTask(taskId)
+    }
+
+    /** IActivityTaskManager.moveRootTaskToDisplay; falls back to `am display move-stack` (the same call). */
+    private fun moveRoot(taskId: Int, displayId: Int): Boolean = try {
+        taskManager.javaClass.getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(taskManager, taskId, displayId)
+        true
+    } catch (t: Throwable) {
+        exec("am display move-stack $taskId $displayId") == 0
+    }
+
+    /** IActivityTaskManager.removeTask (the same as swiping it away in Recents); falls back to `am stack remove`. */
+    private fun removeTask(taskId: Int): Boolean = try {
+        taskManager.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType).invoke(taskManager, taskId) as Boolean
+    } catch (t: Throwable) {
+        exec("am stack remove $taskId") == 0
+    }
+
+    /** Applies a WindowContainerTransaction through IWindowOrganizerController (false when unsupported). */
+    @SuppressLint("PrivateApi")
+    private fun transact(build: (Any) -> Unit): Boolean = try {
+        val wct = Class.forName("android.window.WindowContainerTransaction").getConstructor().newInstance()
+        build(wct)
+        val controller = taskManager.javaClass.getMethod("getWindowOrganizerController").invoke(taskManager)!!
+        controller.javaClass.methods.first { it.name == "applyTransaction" && it.parameterTypes.size == 1 }.invoke(controller, wct)
+        true
+    } catch (t: Throwable) {
+        Log.w(TAG, "window container transaction failed: ${t.javaClass.simpleName}")
+        false
+    }
+
+    private fun wctCall(wct: Any, method: String, token: Any, flag: Boolean) {
+        wct.javaClass.getMethod(method, Class.forName("android.window.WindowContainerToken"), Boolean::class.javaPrimitiveType)
+            .invoke(wct, token, flag)
+    }
+
+    /** The tasks we kept behind the main screen for [packageName] that are still there (inkling the user took over). */
+    private fun keptOnMain(packageName: String, userId: Int): List<Any> {
+        if (synchronized(kept) { kept.isEmpty() }) return emptyList()
+        val info = Class.forName("android.app.TaskInfo")
+        val idField = info.getField("taskId")
+        val displayField = info.getField("displayId")
+        val visibleField = runCatching { info.getField("isVisible") }.getOrNull()
+        val activeField = runCatching { info.getField("lastActiveTime") }.getOrNull()
+        val all = allTasks()
+        val ids = synchronized(kept) {
+            val alive = all.associateBy { idField.getInt(it) }
+            kept.entries.removeAll { (id, k) ->
+                val t = alive[id] ?: return@removeAll true
+                k.userTookOver(runCatching { activeField?.getLong(t) }.getOrNull())
+            }
+            kept.keys.toSet()
+        }
+        return all.filter { t ->
+            val user = runCatching { info.getField("userId").getInt(t) }.getOrDefault(myUser)
+            idField.getInt(t) in ids && displayField.getInt(t) == 0 &&
+                packagesOf(t).any { AppsAfterTask.keyOf(it, user, myUser) == AppsAfterTask.keyOf(packageName, userId, myUser) } &&
+                visibleField?.getBoolean(t) != true
+        }
+    }
+
+    /**
+     * v0.0.90 (Mika's resumeKept): the task kept behind the main screen after the last task is moved back to
+     * [displayId] so the app continues at the page the last task worked on instead of starting fresh.
+     */
+    private fun resumeKept(displayId: Int, packageName: String, userId: Int): Boolean {
+        val row = runCatching { keptOnMain(packageName, userId).firstOrNull() }.getOrNull() ?: return false
+        val info = Class.forName("android.app.TaskInfo")
+        val id = info.getField("taskId").getInt(row)
+        if (!moveRoot(id, displayId)) return false
+        // Unhide in case the settle could not do it last time.
+        val token = runCatching { info.getField("token").get(row) }.getOrNull()
+        if (token != null && !transact { wct -> wctCall(wct, "setHidden", token, false) }) {
+            Log.w(TAG, "task $id is still hidden after moving it back to display $displayId")
+        }
+        synchronized(kept) { kept.remove(id) }
+        Log.i(TAG, "resumed kept task $id ($packageName) on display $displayId")
+        return true
     }
 
     /**
      * Starts [packageName] on our own display. An app already visible on (or topping) the user's main screen is not
      * started: doing so would pull the task away from the user — the answer is APP_IN_USE_ON_MAIN so the caller can
      * fall back to operating the screen in front instead.
+     *
+     * v0.0.90: one the last task kept behind the main screen (not visible) comes back to our display first, at the
+     * page the last task left it (Mika's resumeKept).
      */
     private fun startApp(displayId: Int, packageName: String): Int {
         if (synchronized(lock) { displayId !in displays }) return ShizukuShellProtocol.APP_ERROR
         awakeBeforeUse(displayId)
         if (inUseOnMain(packageName)) return ShizukuShellProtocol.APP_IN_USE_ON_MAIN
+        if (runCatching { resumeKept(displayId, packageName, myUser) }.getOrDefault(false)) return ShizukuShellProtocol.APP_STARTED
         val intent = try {
             context.packageManager.getLaunchIntentForPackage(packageName)
         } catch (t: Throwable) {
@@ -803,5 +1595,12 @@ class ShizukuShellService : Binder() {
         private const val TAG = "PhoneUse"
         private const val NAME = "daisy-background"
         private const val WAKE_PERIOD_MS = 4_000L
+
+        /** Android's per-user uid range (UserHandle.PER_USER_RANGE). */
+        private const val PER_USER_RANGE = 100_000
+
+        // ActivityInfo.TYPE_* / topActivityType hidden constants: the ordinary app activity types.
+        private const val ACTIVITY_TYPE_UNDEFINED = 0
+        private const val ACTIVITY_TYPE_STANDARD = 1
     }
 }

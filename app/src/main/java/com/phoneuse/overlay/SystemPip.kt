@@ -75,6 +75,7 @@ import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.theme.pu
 import com.phoneuse.virtual.BackgroundDisplay
+import com.phoneuse.virtual.PipTouch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -248,6 +249,9 @@ object SystemPip {
     /** v0.0.89: the sub-pixel remainder of the current drag. */
     private val dragAcc = PipDragAccumulator()
 
+    /** v0.0.90 (orientation watch): the frame shape the window was last sized to. */
+    private var lastFrameAspect = 0f
+
     /** v0.0.89: raw (screen) positions of the pointers in the last touch event (see [observeTouch]). */
     private val rawIds = LongArray(10)
     private val rawXs = FloatArray(10)
@@ -345,7 +349,17 @@ object SystemPip {
             }
         }
         s.launch {
-            WorkFrameStore.background.collect { update { it } }
+            WorkFrameStore.background.collect { frame ->
+                update { it }
+                // v0.0.90 (DisplayOrientationWatch): a landscape app turns the frame sideways — refit the window to it.
+                val aspect = frame?.let {
+                    if (it.displayWidth > 0 && it.displayHeight > 0) it.displayWidth.toFloat() / it.displayHeight else 0f
+                } ?: 0f
+                if (aspect > 0f && kotlin.math.abs(aspect - lastFrameAspect) > 0.01f) {
+                    lastFrameAspect = aspect
+                    if (view != null) applySize()
+                }
+            }
         }
         // v0.0.87: the fallback work screen (ordinary accessibility tools) is the phone's own screen stream in
         // WorkFrameStore.main; a phone-operation run opens the PIP by itself while that frame is live.
@@ -649,7 +663,17 @@ object SystemPip {
         if (p.width == w && p.height == h) return
         p.width = w
         p.height = h
+        // v0.0.90: a landscape frame can push the window past an edge — keep it on screen.
+        screenBounds(manager)?.let { bb ->
+            val (nx, ny) = SystemPipPolicy.clampWindow(p.x, p.y, w, h, bb.width(), bb.height())
+            if (nx != p.x || ny != p.y) {
+                p.x = nx
+                p.y = ny
+            }
+        }
         runCatching { manager.updateViewLayout(v, p) }
+        // v0.0.90 (resizeDisplay): the virtual display itself follows the card's new size after a short debounce.
+        if (backgroundShows(inputs)) BackgroundDisplay.scheduleResize(w, h)
     }
 }
 
@@ -715,6 +739,10 @@ private fun SystemPipContent(
     }
     val running by AppGraph.runner.running.collectAsState()
     val paused by AppGraph.runner.paused.collectAsState()
+    // v0.0.90 (Mika's PipInput): direct-touch mode — touches inside the card go to the virtual display.
+    val directTouch by PipTouch.enabled.collectAsState()
+    val directAvailable = bgLive
+    val touchMod = rememberDirectTouchModifier(directTouch && directAvailable)
     var controls by remember { mutableStateOf(true) }
     LaunchedEffect(controls) {
         if (controls) {
@@ -788,5 +816,9 @@ private fun SystemPipContent(
         onResizeEnd = onResizeEnd,
         onPauseToggle = { if (paused) AppGraph.runner.resume() else AppGraph.runner.pause() },
         onStop = { AppGraph.runner.stop() },
+        directTouchAvailable = directAvailable,
+        directTouch = directTouch && directAvailable,
+        onToggleDirectTouch = { PipTouch.toggle() },
+        touchModifier = touchMod,
     )
 }

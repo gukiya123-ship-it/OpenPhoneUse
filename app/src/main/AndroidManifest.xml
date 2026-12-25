@@ -338,6 +338,16 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- v0.0.90 (Mika's ScreenOffFocus): a blank focus window on a tiny temporary display while the main screen is
+             off on Android 16+, opened only by the shell user (INTERACT_ACROSS_USERS_FULL). -->
+        <activity
+            android:name=".virtual.ScreenOffFocusActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <!-- Background screen reading: the consent dialog, and the foreground service that keeps the projection. -->
         <activity
             android:name=".service.ProjectionPermissionActivity"

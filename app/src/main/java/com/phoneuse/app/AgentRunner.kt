@@ -1643,6 +1643,14 @@ class AgentRunner(
         // Touches come back first, before any storage work.
         e.overlay.releaseTouches()
         endProgress(e.progress)
+        // v0.0.90 (Mika's AppsAfterTask / SettleBehind): a task that used the background display leaves its apps in
+        // order — kept ones move behind the main screen (Recents, at the page the task reached; the next task opening
+        // the app brings it back), ones playing audio close, and the preview goes back to waiting.
+        if (com.phoneuse.virtual.BackgroundDisplay.usedByRun.value &&
+            com.phoneuse.virtual.BackgroundDisplay.route == com.phoneuse.virtual.BackgroundDisplay.Route.VIRTUAL_DISPLAY
+        ) {
+            guarded("background settle") { com.phoneuse.virtual.BackgroundDisplay.settleAfterTask() }
+        }
         val id = e.conversation
         val answer = e.reply
         // Not on the "Stopped" reply of a Stop that came just after the failure.

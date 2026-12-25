@@ -586,6 +586,8 @@ fun PhoneMiniViewer(
         }
     }
     var widthDp by remember { mutableFloatStateOf(WorkspacePrefs.miniWidthDp(context)) }
+    // v0.0.90 (resizeDisplay): bumped when the card's own size gesture ends — the virtual display follows it.
+    var resizeTick by remember { mutableStateOf(0) }
     val saved = remember { WorkspacePrefs.miniPosition(context) }
     var anchorX by remember { mutableStateOf<Float?>(null) }
     var anchorY by remember { mutableStateOf<Float?>(null) }
@@ -642,15 +644,24 @@ fun PhoneMiniViewer(
             // read inside its own gesture loop instead of detectTransformGestures, which would consume the drag too.
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
+                var changed = false
                 while (true) {
                     val event = awaitPointerEvent()
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) break
                     if (pressed.size >= 2) {
                         val zoom = event.calculateZoom()
-                        if (zoom != 1f) widthDp = WorkspacePrefs.clampMiniWidth(widthDp * zoom, availDp - 16f)
+                        if (zoom != 1f) {
+                            widthDp = WorkspacePrefs.clampMiniWidth(widthDp * zoom, availDp - 16f)
+                            changed = true
+                        }
                         pressed.forEach { it.consume() }
                     }
+                }
+                // v0.0.90: pinch finished — save the width and let the display resize after a short pause.
+                if (changed) {
+                    WorkspacePrefs.setMiniWidthDp(context, widthDp)
+                    resizeTick++
                 }
             }
         }
@@ -697,6 +708,18 @@ fun PhoneMiniViewer(
             } else {
                 // v0.0.89: the same full-bleed card as the system-overlay PIP (PipFullCard) — same picture, floating
                 // controls, corner chip and resize handle on both sides of the app switch.
+                // v0.0.90: the same `[직접 조작]` chip and direct-touch forwarding as the overlay PIP.
+                val directTouch by com.phoneuse.virtual.PipTouch.enabled.collectAsState()
+                val directAvailable = showBg
+                val touchMod = com.phoneuse.overlay.rememberDirectTouchModifier(directTouch && directAvailable)
+                // v0.0.90 (resizeDisplay): the card's own size gesture (handle / pinch) ended — the virtual display follows.
+                LaunchedEffect(resizeTick) {
+                    if (resizeTick > 0 && showBg) {
+                        com.phoneuse.virtual.BackgroundDisplay.scheduleResize(
+                            expandedW.toInt().coerceAtLeast(1), imgH.toInt().coerceAtLeast(1),
+                        )
+                    }
+                }
                 com.phoneuse.overlay.PipFullCard(
                     frame = shownFrame,
                     title = title,
@@ -711,9 +734,16 @@ fun PhoneMiniViewer(
                     onFold = { expanded = false },
                     onClose = { com.phoneuse.overlay.SystemPip.setWanted(context, false) },
                     onResize = { deltaDp -> widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f) },
-                    onResizeEnd = { WorkspacePrefs.setMiniWidthDp(context, widthDp) },
+                    onResizeEnd = {
+                        WorkspacePrefs.setMiniWidthDp(context, widthDp)
+                        resizeTick++
+                    },
                     onPauseToggle = { if (paused) onResume() else onPause() },
                     onStop = onStop,
+                    directTouchAvailable = directAvailable,
+                    directTouch = directTouch && directAvailable,
+                    onToggleDirectTouch = { com.phoneuse.virtual.PipTouch.toggle() },
+                    touchModifier = touchMod,
                 )
             }
         }

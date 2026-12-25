@@ -361,6 +361,162 @@ object ShizukuLink {
         it.writeString(text)
     }
 
+    /**
+     * v0.0.90: one live touch event of the PIP's direct-touch mode (Mika's PipInput.injectTouch): the Android action,
+     * the gesture's downTime / this event's eventTime, and the ids / xs / ys of every pointer down. True when the
+     * shell service injected it; false when it refused; null when the binder call failed.
+     */
+    suspend fun touch(
+        displayId: Int,
+        action: Int,
+        downTime: Long,
+        eventTime: Long,
+        pointerIds: IntArray,
+        xs: FloatArray,
+        ys: FloatArray,
+    ): Boolean? = input(displayId, ShizukuShellProtocol.INPUT_TOUCH) {
+        it.writeInt(action)
+        it.writeLong(downTime)
+        it.writeLong(eventTime)
+        it.writeInt(pointerIds.size)
+        for (v in pointerIds) it.writeInt(v)
+        for (v in xs) it.writeFloat(v)
+        for (v in ys) it.writeFloat(v)
+    }
+
+    /**
+     * v0.0.90: resize the virtual display onto a new ImageReader [surface] (Mika's resizeDisplay). True when resized,
+     * false when the shell service refused (the old display and surface stay), null when the binder call failed.
+     */
+    suspend fun resizeDisplay(displayId: Int, surface: Surface, width: Int, height: Int, dpi: Int): Boolean? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                surface.writeToParcel(data, 0)
+                data.writeInt(width)
+                data.writeInt(height)
+                data.writeInt(dpi)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_RESIZE_DISPLAY, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readInt() == 1
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /**
+     * v0.0.90: a task ended — ask the shell service to settle the apps left on [displayId] (Mika's finishDisplay).
+     * Returns (kept count, closed count, note), or null when the binder call could not be made.
+     */
+    suspend fun settleAfterTask(displayId: Int): Triple<Int, Int, String>? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_SETTLE_AFTER_TASK, data, reply, 0)) return@withContext null
+                reply.readException()
+                val kept = reply.readInt()
+                val closed = reply.readInt()
+                val note = reply.readString().orEmpty()
+                Triple(kept, closed, note)
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    /**
+     * v0.0.90 (Mika's AppMuter): mutes [packageName]'s PLAY_AUDIO while it runs on the virtual display (true when
+     * muted, false when refused, null when the binder call failed). [userId] -1 is the phone's main user.
+     */
+    suspend fun muteAudio(packageName: String, userId: Int = -1): Boolean? = audioCall(ShizukuShellProtocol.AUDIO_MUTE) {
+        it.writeString(packageName)
+        it.writeInt(userId)
+    }
+
+    /** v0.0.90: puts back the sound of one app muted by [muteAudio]. */
+    suspend fun restoreAudio(packageName: String, userId: Int = -1): Boolean? = audioCall(ShizukuShellProtocol.AUDIO_RESTORE) {
+        it.writeString(packageName)
+        it.writeInt(userId)
+    }
+
+    /** v0.0.90: puts back the sound of every app the shell service still has muted. */
+    suspend fun restoreAllAudio(): Boolean? = audioCall(ShizukuShellProtocol.AUDIO_RESTORE_ALL) {}
+
+    /** v0.0.90: the PLAY_AUDIO mode of [packageName] right now ("allow", "deny"…), or null when unreadable. */
+    suspend fun audioMode(packageName: String, userId: Int = -1): String? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(ShizukuShellProtocol.AUDIO_MODE)
+                data.writeString(packageName)
+                data.writeInt(userId)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_AUDIO, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readString()
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
+    private suspend fun audioCall(op: Int, args: (Parcel) -> Unit): Boolean? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext null
+        val remote = bind() ?: return@withContext null
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(op)
+                args(data)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_AUDIO, data, reply, 0)) return@withContext null
+                reply.readException()
+                reply.readInt() == 1
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            binder = null
+            connection = null
+            invalidate()
+            null
+        }
+    }
+
     /** The bound user service, binding once (up to [BIND_TIMEOUT_MS]) when there is none yet. */
     private suspend fun bind(): IBinder? {
         binder?.takeIf { it.isBinderAlive && it.pingBinder() }?.let { return it }

@@ -22,11 +22,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Pure rules of the background display, so they are unit-tested without a phone. */
 object BackgroundDisplayPolicy {
@@ -76,6 +79,31 @@ object BackgroundDisplayPolicy {
     /** Logical (upright) size of a [bufferW] x [bufferH] buffer at [rotation] (ROTATION_90/270 swap the axes). */
     fun logicalSize(bufferW: Int, bufferH: Int, rotation: Int): Pair<Int, Int> =
         uprightSize(bufferW, bufferH, rotation)
+
+    /**
+     * v0.0.90 (Mika's DisplayFrameGeometry.resized): the buffer that is [width] x [height] in the current rotation —
+     * a quarter turn swaps the physical buffer axes so the logical screen keeps its orientation while resizing.
+     */
+    fun resized(bufferW: Int, bufferH: Int, rotation: Int, width: Int, height: Int): Pair<Int, Int> =
+        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) height to width else width to height
+
+    /**
+     * v0.0.90 (Mika's PhoneViewport, extended to landscape): the phone-shaped display that fits a preview of
+     * [width] x [height] px — the same pixels as the preview (long side capped at 2048) and a density that gives the
+     * app at least 320 dp on the SHORT side, so a small PIP card still lays the app out as a phone (a portrait card
+     * gets 320 dp of width, a landscape one 320 dp of height) instead of a tiny tablet.
+     */
+    fun viewportFor(width: Int, height: Int, deviceDpi: Int): Triple<Int, Int, Int> {
+        if (width <= 0 || height <= 0 || deviceDpi <= 0) {
+            return Triple(DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_DPI)
+        }
+        val scale = minOf(1f, 2048f / maxOf(width, height))
+        val w = (width * scale).roundToInt().coerceAtLeast(1)
+        val h = (height * scale).roundToInt().coerceAtLeast(1)
+        val shortSide = minOf(w, h)
+        val dpi = minOf(deviceDpi * scale, shortSide * 160f / 320f).roundToInt().coerceIn(72, 1000)
+        return Triple(w, h, dpi)
+    }
 }
 
 /**
@@ -549,6 +577,8 @@ object BackgroundDisplay {
         val id = displayId
         var message = ""
         if (currentRoute == Route.VIRTUAL_DISPLAY) {
+            // v0.0.90: background mode off — any app still muted gets its sound back first.
+            runCatching { restoreAllMuted() }
             if (id != null) runCatching { ShizukuLink.releaseDisplay(id) }
         }
         // Always clear the overlay setting too: an older run may have left one behind.
@@ -592,28 +622,48 @@ object BackgroundDisplay {
         _captureFailed.value = false
     }
 
+    /** v0.0.90 (Mika's AppMuter): the apps muted while running on the virtual display in this task. */
+    private val audioMuter = AppMuter { pkg -> pkg == appContext?.packageName || pkg == "com.android.shell" }
+
     /** Starts [packageName] on the background display, from its launcher activity. */
     suspend fun openApp(packageName: String): Result<String> {
         val id = displayId ?: return Result.failure(IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")))
         noteRunUse()
         if (route == Route.VIRTUAL_DISPLAY) {
+            // v0.0.90 (Mika's AppMuter): mute the app's sound before it starts, so its first seconds are silent too.
+            if (audioMuter.shouldMute(packageName) && ShizukuLink.muteAudio(packageName) == true) {
+                audioMuter.noteMuted(packageName, early = true)
+            }
             val code = ShizukuLink.startApp(id, packageName)
             return when (code) {
                 ShizukuShellProtocol.APP_STARTED -> {
+                    audioMuter.opened(packageName)
                     _runningApp.value = packageName
                     Result.success(packageName)
                 }
-                ShizukuShellProtocol.APP_IN_USE_ON_MAIN -> Result.failure(
-                    IllegalStateException(
-                        tr(
-                            "$packageName is open on your screen right now — moving it to the background would take it away. Close it there first, or work on the current screen.",
-                            "$packageName 이(가) 지금 사용자 화면에 떠 있어서 백그라운드로 옮기면 화면을 가져가게 돼요. 메인 화면에서 닫거나 현재 화면에서 작업하세요.",
+                ShizukuShellProtocol.APP_IN_USE_ON_MAIN -> {
+                    undoEarlyMute(packageName)
+                    Result.failure(
+                        IllegalStateException(
+                            tr(
+                                "$packageName is open on your screen right now — moving it to the background would take it away. Close it there first, or work on the current screen.",
+                                "$packageName 이(가) 지금 사용자 화면에 떠 있어서 백그라운드로 옮기면 화면을 가져가게 돼요. 메인 화면에서 닫거나 현재 화면에서 작업하세요.",
+                            ),
                         ),
-                    ),
-                )
-                ShizukuShellProtocol.APP_NOT_FOUND -> Result.failure(IllegalStateException("no launcher activity for $packageName"))
-                null -> Result.failure(IllegalStateException(tr("The Shizuku connection was lost.", "시주쿠 연결이 끊겼어요.")))
-                else -> Result.failure(IllegalStateException(tr("Couldn't start $packageName on the background display", "백그라운드 화면에서 $packageName 을(를) 시작하지 못했어요")))
+                    )
+                }
+                ShizukuShellProtocol.APP_NOT_FOUND -> {
+                    undoEarlyMute(packageName)
+                    Result.failure(IllegalStateException("no launcher activity for $packageName"))
+                }
+                null -> {
+                    undoEarlyMute(packageName)
+                    Result.failure(IllegalStateException(tr("The Shizuku connection was lost.", "시주쿠 연결이 끊겼어요.")))
+                }
+                else -> {
+                    undoEarlyMute(packageName)
+                    Result.failure(IllegalStateException(tr("Couldn't start $packageName on the background display", "백그라운드 화면에서 $packageName 을(를) 시작하지 못했어요")))
+                }
             }
         }
         val resolved = ShellAccess.exec(
@@ -634,6 +684,139 @@ object BackgroundDisplay {
     suspend fun tap(x: Int, y: Int): Result<Unit> =
         injectOrInput("tap $x $y") { id -> ShizukuLink.tap(id, x, y) }
             .onSuccess { WorkFrameStore.publishTouch(x, y, null, null, false) }
+
+    // ------------------------------------------------------------------------------------------------
+    // v0.0.90 (Mika: PipInput / ShellInputOps.sendTouchEvent / AgentDisplay.resize / finishDisplay)
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * v0.0.90 (Mika's PipInput.injectTouch): one live touch event streamed from the PIP's direct-touch mode goes
+     * straight into our own virtual display (InputManager.injectInputEvent). Only the virtual-display route can take
+     * it; false otherwise.
+     */
+    suspend fun touchEvent(action: Int, downTime: Long, eventTime: Long, ids: IntArray, xs: FloatArray, ys: FloatArray): Boolean {
+        val id = displayId ?: return false
+        if (route != Route.VIRTUAL_DISPLAY) return false
+        return ShizukuLink.touch(id, action, downTime, eventTime, ids, xs, ys) == true
+    }
+
+    private val resizeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private var resizeJob: Job? = null
+    @Volatile
+    private var resizeTarget: Triple<Int, Int, Int>? = null
+
+    /**
+     * v0.0.90 (Mika's InteractiveOperationScreen debounce + PhoneViewport + AgentDisplay.resize): the preview card was
+     * resized to [widthPx] x [heightPx] (the window's own pixels). After a short pause with no further change the
+     * virtual display itself is resized to the phone viewport that fits that window, so the app lays out for the
+     * card instead of the picture being only scaled. Virtual-display route only; any refusal keeps the current
+     * display and picture (the card keeps scaling the frame — safe fallback).
+     */
+    fun scheduleResize(widthPx: Int, heightPx: Int) {
+        if (route != Route.VIRTUAL_DISPLAY || displayId == null) return
+        if (widthPx < 80 || heightPx < 80) return
+        val dpi = appContext?.resources?.displayMetrics?.densityDpi ?: return
+        resizeTarget = BackgroundDisplayPolicy.viewportFor(widthPx, heightPx, dpi)
+        if (resizeJob?.isActive == true) return
+        resizeJob = resizeScope.launch {
+            var done: Triple<Int, Int, Int>? = null
+            while (done != resizeTarget) {
+                done = resizeTarget
+                delay(ShizukuShellProtocol.RESIZE_DEBOUNCE_MS)
+            }
+            val (w, h, d) = done ?: return@launch
+            resize(w, h, d)
+        }
+    }
+
+    /**
+     * v0.0.90 (Mika's AgentDisplay.resize): resize the virtual display so its LOGICAL screen is [width] x [height]
+     * at [dpi] — a new ImageReader at the matching physical buffer (swapped on a quarter turn, Mika's
+     * DisplayFrameGeometry.resized) takes over as the display's surface, the old one is closed; the app keeps its
+     * task and continues at the new size. False (nothing changed) when the display is not ours, the shell refuses,
+     * or the size is what the display already has.
+     */
+    suspend fun resize(width: Int, height: Int, dpi: Int): Boolean = withContext(Dispatchers.IO) {
+        val id = displayId ?: return@withContext false
+        if (route != Route.VIRTUAL_DISPLAY) return@withContext false
+        val handler = readerHandler ?: return@withContext false
+        val old = reader ?: return@withContext false
+        val ctx = appContext ?: return@withContext false
+        val current = BackgroundDisplayPolicy.parseSize(prefs(ctx).getString(KEY_SIZE, null))
+        if (current != null && current.first == width && current.second == height && current.third == dpi) return@withContext true
+        // A rotated display keeps its turn: the physical buffer swaps the logical axes.
+        val rotation = currentRotation()
+        val (bw, bh) = BackgroundDisplayPolicy.resized(
+            current?.first ?: BackgroundDisplayPolicy.DEFAULT_WIDTH,
+            current?.second ?: BackgroundDisplayPolicy.DEFAULT_HEIGHT,
+            rotation, width, height,
+        )
+        val next = try {
+            ImageReader.newInstance(bw, bh, PixelFormat.RGBA_8888, 2)
+        } catch (t: Throwable) {
+            Log.w(TAG, "resize: new ImageReader failed", t)
+            return@withContext false
+        }
+        next.setOnImageAvailableListener({ scheduleFrame() }, handler)
+        val ok = ShizukuLink.resizeDisplay(id, next.surface, bw, bh, dpi) == true
+        if (!ok) {
+            runCatching { next.setOnImageAvailableListener(null, null) }
+            runCatching { next.close() }
+            Log.w(TAG, "resize: the shell refused ${width}x$height/$dpi (buffer ${bw}x$bh); keeping the old display")
+            return@withContext false
+        }
+        runCatching { old.setOnImageAvailableListener(null, null) }
+        runCatching { old.close() }
+        synchronized(frameLock) {
+            reader = next
+            fullFrame?.recycle()
+            fullFrame = null
+            hasFrame = false
+            frameTimestampNanos = 0L
+        }
+        imageWidth = bw
+        imageHeight = bh
+        lastProcessedAt = 0L
+        prefs(ctx).edit().putString(KEY_SIZE, "${width}x$height/$dpi").apply()
+        scheduleFrame()
+        Log.i(TAG, "virtual display $id resized to logical ${width}x$height ${dpi}dpi (buffer ${bw}x$bh, rotation $rotation)")
+        true
+    }
+
+    /**
+     * v0.0.90 (Mika's AppsAfterTask / SettleBehind): a task that used the background display has ended. The shell
+     * service decides what stays of the apps left on the display — kept ones move behind the main screen (Recents, at
+     * the page the task reached; the next task resuming that app brings it back) and ones playing audio close. The
+     * preview goes back to waiting; nothing is force-stopped here.
+     */
+    suspend fun settleAfterTask(): Result<Unit> {
+        if (route != Route.VIRTUAL_DISPLAY) return Result.success(Unit)
+        val id = displayId ?: return Result.success(Unit)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val (kept, closed, note) = ShizukuLink.settleAfterTask(id) ?: return@runCatching
+                Log.i(TAG, "after task on $id: kept=$kept closed=$closed note=$note")
+                _runningApp.value = null
+                _usedByRun.value = false
+            }.also {
+                // v0.0.90 (Mika's AppMuter): the task ended (done, failed or stopped) — put every muted app's sound back.
+                restoreAllMuted()
+            }
+        }
+    }
+
+    /** v0.0.90 (Mika's AppMuter): the task is over or the background mode goes off — every muted app's sound is back. */
+    private suspend fun restoreAllMuted() {
+        audioMuter.takeAll()
+        runCatching { ShizukuLink.restoreAllAudio() }
+    }
+
+    /** v0.0.90: a launch that did not happen — the early mute of that app goes back right away. */
+    private suspend fun undoEarlyMute(packageName: String) {
+        if (audioMuter.takeEarly(packageName) && ShizukuLink.restoreAudio(packageName) == true) {
+            audioMuter.noteRestored(packageName)
+        }
+    }
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Result<Unit> =
         injectOrInput("swipe $x1 $y1 $x2 $y2 ${durationMs.coerceIn(50, 5000)}") { id ->
