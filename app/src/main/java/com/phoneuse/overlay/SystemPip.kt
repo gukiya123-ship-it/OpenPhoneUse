@@ -527,7 +527,17 @@ object SystemPip {
                 }
             }
         }
-        val v = PipTouchRoot(ctx).apply { addView(compose, android.widget.FrameLayout.LayoutParams(MATCH, MATCH)) }
+        // v0.0.93 (root cause of the v0.0.91 start crash): the window's ROOT view is this PipTouchRoot frame, not the
+        // ComposeView inside it — and Compose's window recomposer looks the ViewTree owners up from the root view.
+        // Setting them on the ComposeView alone threw on Android 17 while the overlay composed:
+        //   IllegalStateException: ViewTreeLifecycleOwner not found from com.phoneuse.overlay.PipTouchRoot{...}
+        // The owners are therefore set on the root BEFORE the ComposeView is attached (kept on the ComposeView too).
+        val v = PipTouchRoot(ctx).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            addView(compose, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
+        }
         try {
             manager.addView(v, p)
         } catch (e: RuntimeException) {

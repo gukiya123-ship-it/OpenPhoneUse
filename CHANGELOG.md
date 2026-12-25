@@ -2,6 +2,14 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.93] - 2026-12-26
+
+**v0.0.91 시작 크래시의 진범을 잡았어요 — `[화면]` 미리보기(시스템 오버레이 PIP)를 켜 둔 채로 데이지를 벗어나거나 다시 열면, 창의 루트 뷰(`PipTouchRoot`)에서 `ViewTreeLifecycleOwner`를 찾지 못해 `IllegalStateException`으로 죽었어요. v0.0.92의 `CrashGuard`가 실기기에서 기록한 스택으로 바로 확인했고, 루트 뷰에 라이프사이클 오너를 세우도록 고쳤어요.**
+
+- **진범: `SystemPip.showWindowNow`의 오버레이 루트 뷰 (`PipTouchRoot`).** v0.0.89에서 터치 raw 좌표를 기록하려고 `ComposeView`를 `PipTouchRoot`(FrameLayout)로 한 겹 쌈으면서, `ViewTreeLifecycleOwner/ViewModelStoreOwner/SavedStateRegistryOwner`는 안쪽 `ComposeView`에만 달았어요. 시스템 오버레이 창의 루트 뷰는 `PipTouchRoot`라서 Compose의 `WindowRecomposer`가 루트에서 오너를 찾지 못하고 던졌어요 — `IllegalStateException: ViewTreeLifecycleOwner not found from com.phoneuse.overlay.PipTouchRoot{...}`. 이제 `PipTouchRoot` 루트 뷰에 오너를 먼저 세우고 `ComposeView`를 붙여요(안쪽에도 그대로 유지). `[화면]` 미리보기가 켜져 있을 때 앱이 뒤로 가는 순간(홈·전환·시스템 다이얼로그)과 그 상태로 다시 켜질 때마다 반복되던 시작 크래시가 사라집니다.
+- **v0.0.92의 복구 장치는 그대로.** `CrashGuard`(실기기에서 실제로 스택을 기록하고 안전 모드로 자동 복구·알림으로 스택 노출), 시작 훅 격리, NaN·비정상 크기 가드, 오버레이 실패 격리는 모든 기능이 유지돼요.
+- 단위 테스트: `V093IntegrityTest`(`PipTouchRoot` 루트 뷰에 `setViewTreeLifecycleOwner/SavedStateRegistryOwner/ViewModelStoreOwner`를 세우는지·`ComposeView`를 그 안에 부는지·버전 핀 93) 추가, `V086`~`V092`·`ShizukuShellTest` 버전 핀 93으로 갱신.
+
 ## [0.0.92] - 2026-12-26
 
 **v0.0.91 실기기에서 `[화면]` 미리보기를 켠 뒤 채팅을 보내자 데이지가 시작할 때마다 꺼지던 문제를 고치고, 앞으로는 같은 일이 생겨도 원인 스택을 앱 안에 남기고 안전 모드로 다시 열려요. 앱 데이터 초기화 없이 키·대화·기억은 그대로예요.**
