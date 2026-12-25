@@ -1,5 +1,7 @@
 package com.phoneuse.voice
 
+import com.phoneuse.i18n.tr
+
 import com.phoneuse.app.ChatUserGate
 
 /**

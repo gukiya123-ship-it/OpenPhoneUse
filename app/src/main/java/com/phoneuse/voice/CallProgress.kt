@@ -1,5 +1,7 @@
 package com.phoneuse.voice
 
+import com.phoneuse.i18n.tr
+
 /**
  * Progress briefings while a call's task works (v0.0.91, SkyLive's "진행 상황 실시간 음성 브리핑"): the step lines
  * the agent publishes while it works ([com.phoneuse.app.AgentRunner.liveSteps]) are turned into one short spoken
