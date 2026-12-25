@@ -42,7 +42,14 @@ object Notifier {
      * foreground services still need a notification to stay alive. A channel's importance cannot be lowered on an
      * upgrade, so [builder] deletes and recreates each of these once.
      */
-    enum class Channel(val id: String, private val en: String, private val ko: String, val quietable: Boolean = true) {
+    enum class Channel(
+        val id: String,
+        private val en: String,
+        private val ko: String,
+        val quietable: Boolean = true,
+        /** The channel's importance; v0.0.87 lets the wake word's status line be IMPORTANCE_LOW (visible, silent). */
+        val importance: Int = NotificationManager.IMPORTANCE_MIN,
+    ) {
         RESULTS("phoneuse_results", "Task results", "작업 결과"),
         NEEDS_OK("phoneuse_needs_ok", "Needs your OK", "확인 필요"),
         PROGRESS("phoneuse_progress", "Running task", "진행 중인 작업", quietable = false),
@@ -53,6 +60,19 @@ object Notifier {
 
         /** The wake word's foreground service: up for as long as it listens, so it stays out of the way and silent. */
         LISTENING("phoneuse_listening", "Wake word", "호출어", quietable = false),
+
+        /**
+         * v0.0.87: the wake word's live state line — a separate ordinary notification (not the FGS one) on its own
+         * LOW channel: silent (no sound, no vibration, no badge) but rated high enough that the shade and the app's
+         * notification settings list it. The old MIN channel did not appear in the settings list at all.
+         */
+        LISTENING_STATUS(
+            "phoneuse_listening_status",
+            "Wake word status",
+            "호출어 상태",
+            quietable = false,
+            importance = NotificationManager.IMPORTANCE_LOW,
+        ),
 
         /**
          * A task's keep-alive foreground service (mediaPlayback): no icon and no sound, up only while a task works so
@@ -115,9 +135,15 @@ object Notifier {
         // Upgraded installs keep the old "Usage" channel, which nothing posts to any more.
         if (retiredChannelGone.compareAndSet(false, true)) nm.deleteNotificationChannel("phoneuse_usage")
         val existing = nm.getNotificationChannel(channel.id)
-        if (existing != null && existing.importance <= NotificationManager.IMPORTANCE_MIN) return
-        if (existing != null) nm.deleteNotificationChannel(channel.id)
-        val fresh = NotificationChannel(channel.id, channel.label, NotificationManager.IMPORTANCE_MIN).apply {
+        val wanted = channel.importance
+        if (existing != null && existing.importance == wanted) return
+        if (existing != null) {
+            // A channel's importance can be lowered only by deleting it first. The forced MIN channels are recreated
+            // at MIN like before; a LOW channel the user raised on purpose is left as they set it (v0.0.87).
+            if (wanted != NotificationManager.IMPORTANCE_MIN) return
+            nm.deleteNotificationChannel(channel.id)
+        }
+        val fresh = NotificationChannel(channel.id, channel.label, wanted).apply {
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)

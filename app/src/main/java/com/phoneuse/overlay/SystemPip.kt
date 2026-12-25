@@ -60,6 +60,7 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.ThemeMode
 import com.phoneuse.i18n.tr
+import com.phoneuse.service.WorkFrame
 import com.phoneuse.service.WorkFrameStore
 import com.phoneuse.ui.split.WorkspacePrefs
 import com.phoneuse.ui.split.rememberFrameBitmap
@@ -87,13 +88,28 @@ object SystemPipPolicy {
      * v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): a manual close sets [dismissed] — then nothing shows it
      * (neither inside Daisy nor over other apps) even while a background screen or a PC screenshot exists. Turning the
      * [화면] toggle on again, or a new task starting, clears it.
+     *
+     * v0.0.87 steering ("폰조작 필요한 작업들은 전부 백그라운드 화면에서 볼 수 있게"): [taskShows] is a phone-operation run
+     * on the ordinary screen (accessibility fallback) whose live frames are in WorkFrameStore.main — the viewer opens
+     * by itself for it too, unless the user closed it.
      */
-    fun shouldShow(appInFront: Boolean, wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean, dismissed: Boolean = false): Boolean =
-        !dismissed && !appInFront && (wanted || backgroundShows || pcFresh)
+    fun shouldShow(
+        appInFront: Boolean,
+        wanted: Boolean,
+        backgroundShows: Boolean,
+        pcFresh: Boolean,
+        dismissed: Boolean = false,
+        taskShows: Boolean = false,
+    ): Boolean = !dismissed && !appInFront && (wanted || backgroundShows || pcFresh || taskShows)
 
     /** Whether the in-app mini card / split viewer has something to draw: the user's toggle or a live picture. */
-    fun inAppVisible(wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean, dismissed: Boolean = false): Boolean =
-        !dismissed && (wanted || backgroundShows || pcFresh)
+    fun inAppVisible(
+        wanted: Boolean,
+        backgroundShows: Boolean,
+        pcFresh: Boolean,
+        dismissed: Boolean = false,
+        taskShows: Boolean = false,
+    ): Boolean = !dismissed && (wanted || backgroundShows || pcFresh || taskShows)
 
     /** The line shown when nothing has been drawn on the background screen yet. */
     fun waitingText(): String = tr("Waiting for the background screen", "백그라운드 화면 대기 중")
@@ -137,6 +153,8 @@ object SystemPip {
     val dismissed: StateFlow<Boolean> = _dismissed.asStateFlow()
     private var loaded = false
     private var prevRunning = false
+    /** v0.0.87: the window is showing the main-screen task the agent is tapping — let touches pass through. */
+    private var passiveShowing = false
 
     private val _showing = MutableStateFlow(false)
     /** True while the system overlay window is on screen. */
@@ -153,6 +171,10 @@ object SystemPip {
         val bgCaptureFailed: Boolean = false,
         val bgApp: String? = null,
         val pcFresh: Boolean = false,
+        /** v0.0.87: the running task has begun driving the phone (any tap/get_screen/background_* tool). */
+        val deviceActive: Boolean = false,
+        /** v0.0.87: WorkFrameStore.main currently holds a live frame of the task screen. */
+        val mainFrame: Boolean = false,
     )
 
     fun canDraw(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
@@ -191,7 +213,7 @@ object SystemPip {
     fun turnOff(context: Context) = setWanted(context, false)
 
     /** What the [화면] toggles show as their ON state right now (same rule as the visibility itself). */
-    fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh)
+    fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh || taskShows(inputs))
 
     /** Starts observing the screen sources (idempotent). */
     fun start(context: Context) {
@@ -231,6 +253,14 @@ object SystemPip {
         s.launch {
             WorkFrameStore.background.collect { update { it } }
         }
+        // v0.0.87: the fallback work screen (ordinary accessibility tools) is the phone's own screen stream in
+        // WorkFrameStore.main; a phone-operation run opens the PIP by itself while that frame is live.
+        s.launch {
+            WorkFrameStore.main.collect { frame -> update { it.copy(mainFrame = frame != null) } }
+        }
+        s.launch {
+            AppGraph.runner.deviceActive.collect { on -> update { it.copy(deviceActive = on) } }
+        }
     }
 
     private fun update(change: (Inputs) -> Inputs) {
@@ -242,10 +272,48 @@ object SystemPip {
     private fun backgroundShows(i: Inputs): Boolean =
         i.bgActive && !i.bgCaptureFailed && ((i.bgRunning && i.bgUsed) || i.bgApp != null)
 
+    /**
+     * v0.0.87: the phone-operation task on the ordinary screen (no background app): its live frame from
+     * TaskScreenStream is in WorkFrameStore.main. Shown by itself so every phone task can be watched in the PIP.
+     */
+    private fun taskShows(i: Inputs): Boolean = i.bgRunning && i.deviceActive && i.mainFrame
+
+    /** The frame the window should draw for the current inputs. */
+    private fun currentFrame(i: Inputs = inputs): WorkFrame? = when {
+        i.pcFresh -> WorkFrameStore.pc.value
+        backgroundShows(i) -> WorkFrameStore.background.value
+        taskShows(i) -> WorkFrameStore.main.value
+        else -> null
+    }
+
     private fun recompute() {
         val i = inputs
-        val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value)
-        if (show) showWindow() else hideWindow()
+        val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value, taskShows(i))
+        if (show) {
+            showWindow()
+            applyPassive()
+        } else hideWindow()
+    }
+
+    /**
+     * v0.0.87: while the agent works on the phone's own screen (the accessibility fallback), its taps land where this
+     * PIP floats. The window goes touch-through then (FLAG_NOT_TOUCHABLE) so it never eats a tap meant for the app;
+     * the user still sees the live task screen, and a background-display task or the idle [화면] toggle keeps it fully
+     * interactive.
+     */
+    private fun applyPassive() {
+        val v = view ?: return
+        val p = params ?: return
+        val manager = wm ?: return
+        val passive = taskShows(inputs) && !backgroundShows(inputs) && !inputs.pcFresh
+        if (passive == passiveShowing) return
+        passiveShowing = passive
+        p.flags = if (passive) {
+            p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else {
+            p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        }
+        runCatching { manager.updateViewLayout(v, p) }
     }
 
     private fun showWindow() {
@@ -279,7 +347,9 @@ object SystemPip {
             },
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                // v0.0.87: a main-screen task opens this by itself, and its taps must pass through the window.
+                (if (taskShows(inputs) && !backgroundShows(inputs) && !inputs.pcFresh) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0),
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -320,6 +390,7 @@ object SystemPip {
         view = v
         params = p
         wm = manager
+        passiveShowing = taskShows(inputs) && !backgroundShows(inputs) && !inputs.pcFresh
         _showing.value = true
         v.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             if (r - l <= 0 || b - t <= 0) return@addOnLayoutChangeListener
@@ -346,11 +417,16 @@ object SystemPip {
         params = null
         wm = null
         _showing.value = false
+        passiveShowing = false
         owner.pause()
     }
 
     private fun aspectOf(background: Boolean, pcFresh: Boolean): Float {
-        val frame = if (pcFresh) WorkFrameStore.pc.value else if (background) WorkFrameStore.background.value else null
+        val frame = when {
+            pcFresh -> WorkFrameStore.pc.value
+            background -> WorkFrameStore.background.value
+            else -> currentFrame()
+        }
         return if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
             frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
         } else {
@@ -464,13 +540,23 @@ private fun SystemPipContent(
     val used by BackgroundDisplay.usedByRun.collectAsState()
     val captureFailed by BackgroundDisplay.captureFailed.collectAsState()
     val bgFrame by WorkFrameStore.background.collectAsState()
+    val mainFrame by WorkFrameStore.main.collectAsState()
+    val deviceActive by AppGraph.runner.deviceActive.collectAsState()
     val pcFrame by WorkFrameStore.pc.collectAsState()
     val runningForFeed by AppGraph.runner.running.collectAsState()
     val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
     // v0.0.85: without an app on the background screen (a display left on from an earlier run, showing black) the frame
     // is not a picture — the card says "백그라운드 화면 대기 중" instead of showing an empty black screen.
     val bgLive = active && !captureFailed && (app != null || (runningForFeed && used))
-    val frame = if (pcActive) pcFrame else bgFrame.takeIf { bgLive }
+    // v0.0.87 steering: every phone-operation task is watchable — when no background app is drawn (the ordinary
+    // accessibility fallback), the live task frame from TaskScreenStream (WorkFrameStore.main) is shown instead.
+    val taskLive = runningForFeed && deviceActive && mainFrame != null
+    val frame = when {
+        pcActive -> pcFrame
+        bgLive -> bgFrame
+        taskLive -> mainFrame
+        else -> null
+    }
     val bmp = rememberFrameBitmap(frame)
     // v0.0.85: the picture's shape — a diagonal handle drag turns vertical movement into width through it.
     val aspect = if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
@@ -479,15 +565,18 @@ private fun SystemPipContent(
     val pinchMod = Modifier.pointerInput(Unit) {
         detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
     }
-    val title = if (pcActive) {
-        tr("PC screen", "PC 화면")
-    } else {
-        val pkg = app
-        val label = if (pkg != null) runCatching {
-            val pm = context.packageManager
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-        }.getOrDefault(pkg) else null
-        label ?: tr("Background screen", "백그라운드 화면")
+    val title = when {
+        pcActive -> tr("PC screen", "PC 화면")
+        bgLive -> {
+            val pkg = app
+            val label = if (pkg != null) runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg) else null
+            label ?: tr("Background screen", "백그라운드 화면")
+        }
+        taskLive -> tr("Task screen", "작업 화면")
+        else -> tr("Background screen", "백그라운드 화면")
     }
     val running by AppGraph.runner.running.collectAsState()
     val paused by AppGraph.runner.paused.collectAsState()

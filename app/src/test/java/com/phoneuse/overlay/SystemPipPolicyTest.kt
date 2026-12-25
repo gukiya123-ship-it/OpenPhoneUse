@@ -45,11 +45,23 @@ class SystemPipPolicyTest {
         assertTrue(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = true, pcFresh = false, dismissed = false))
     }
 
+    /**
+     * v0.0.87 steering ("폰조작 필요한 작업들은 전부 백그라운드 화면에서 볼 수 있게"): a phone-operation run's live task frame
+     * (accessibility fallback) opens the PIP by itself, and a manual close still hides it.
+     */
+    @Test fun aLiveTaskScreenShowsThePipByItselfUnlessClosed() {
+        assertTrue(SystemPipPolicy.shouldShow(appInFront = false, wanted = false, backgroundShows = false, pcFresh = false, taskShows = true))
+        assertFalse(SystemPipPolicy.shouldShow(appInFront = true, wanted = false, backgroundShows = false, pcFresh = false, taskShows = true))
+        assertTrue(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = false, pcFresh = false, taskShows = true))
+        assertFalse(SystemPipPolicy.shouldShow(appInFront = false, wanted = false, backgroundShows = false, pcFresh = false, dismissed = true, taskShows = true))
+        assertFalse(SystemPipPolicy.inAppVisible(wanted = false, backgroundShows = false, pcFresh = false, dismissed = true, taskShows = true))
+    }
+
     @Test fun theSameToggleStateIsReadFromOneRule() {
         val pip = java.io.File("src/main/java/com/phoneuse/overlay/SystemPip.kt").let { f ->
             if (f.isFile) f else java.io.File("app/src/main/java/com/phoneuse/overlay/SystemPip.kt")
         }.readText()
-        assertTrue(pip.contains("fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh)"))
+        assertTrue(pip.contains("fun isVisibleNow(): Boolean = !_dismissed.value && (_wanted.value || backgroundShows(inputs) || inputs.pcFresh || taskShows(inputs))"))
         assertTrue(pip.contains("fun turnOn(context: Context) = setWanted(context, true)"))
         assertTrue(pip.contains("fun turnOff(context: Context) = setWanted(context, false)"))
         assertTrue(pip.contains("val dismissed: StateFlow<Boolean>"))

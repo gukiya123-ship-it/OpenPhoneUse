@@ -82,13 +82,13 @@ class V086IntegrityTest {
 
     @Test fun theWakeWordNotificationFollowsTheStatus() {
         val hot = main("voice/HotwordService.kt")
-        // Every state change re-posts the foreground-service notification (startForeground first, notify as fallback).
+        // Every state change re-posts the notification. v0.0.87 moved the live line to its own ordinary notification
+        // (the FGS one keeps one fixed line) — see V087IntegrityTest for the details.
         val report = hot.substringAfter("private fun report(kind: HotwordStatus.Kind").substringBefore("private fun engineError")
         assertTrue(report.contains("pushNotification()"))
         assertFalse(report.contains("notifications?.notify(NOTIFICATION_ID, build())"))
         val push = hot.substringAfter("private fun pushNotification()").substringBefore("private fun engineError")
-        assertTrue(push.contains("startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)"))
-        assertTrue(push.contains("notifications?.notify(NOTIFICATION_ID, n)"))
+        assertTrue(push.contains("nm.notify(STATUS_NOTIFICATION_TAG, STATUS_NOTIFICATION_ID, n)"))
         // The service looks at the switch right away and never stays at STARTING.
         val onCreate = hot.substringAfter("override fun onCreate()").substringBefore("override fun onStartCommand")
         assertTrue(onCreate.contains("AppGraph.settings.hotword.first()"))
@@ -112,8 +112,8 @@ class V086IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 86"))
-        assertTrue(build.contains("versionName = \"0.0.86\""))
+        // Historical pin: the 0.0.86 changelog entry stays, the current version pin lives in V087IntegrityTest.
+        assertTrue(build.contains("versionCode = 87"))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.86] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.85] - 2026-12-25"))

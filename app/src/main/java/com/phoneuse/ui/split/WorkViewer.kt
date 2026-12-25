@@ -533,17 +533,27 @@ fun PhoneMiniViewer(
     val app by BackgroundDisplay.runningApp.collectAsState()
     val captureFailed by BackgroundDisplay.captureFailed.collectAsState()
     val frame by WorkFrameStore.background.collectAsState()
+    val mainFrame by WorkFrameStore.main.collectAsState()
+    val deviceActive by com.phoneuse.app.AppGraph.runner.deviceActive.collectAsState()
     val pcFrame by WorkFrameStore.pc.collectAsState()
     val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
     val showBg = active && !captureFailed && ((running && used) || app != null)
+    // v0.0.87 steering: a phone-operation task on the ordinary screen (accessibility fallback) shows its live task
+    // frame (TaskScreenStream → WorkFrameStore.main) here too, so every phone task can be watched in the mini card.
+    val showMain = running && deviceActive && mainFrame != null
     val pipWanted by com.phoneuse.overlay.SystemPip.wanted.collectAsState()
     // v0.0.85 fix: a manual close hides the card even while a background screen or a PC frame exists.
     val pipDismissed by com.phoneuse.overlay.SystemPip.dismissed.collectAsState()
     // v0.0.85: the top bar [화면] toggle opens this card even before an app sits on the background screen
     // ("백그라운드 화면 대기 중").
-    val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive, pipDismissed)
+    val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive, pipDismissed, showMain)
     if (!show) return
-    val shownFrame = if (pcActive) pcFrame else frame.takeIf { showBg }
+    val shownFrame = when {
+        pcActive -> pcFrame
+        showBg -> frame
+        showMain -> mainFrame
+        else -> null
+    }
     val density = LocalDensity.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     var widthDp by remember { mutableFloatStateOf(WorkspacePrefs.miniWidthDp(context)) }
@@ -551,8 +561,12 @@ fun PhoneMiniViewer(
     var anchorX by remember { mutableStateOf<Float?>(null) }
     var anchorY by remember { mutableStateOf<Float?>(null) }
     val bmp = rememberFrameBitmap(shownFrame)
-    val title = if (pcActive) tr("PC screen", "PC 화면") else appLabel(app, context) ?: tr("Background screen", "백그라운드 화면")
-    val aspect = if (pcActive && shownFrame != null && shownFrame.displayWidth > 0 && shownFrame.displayHeight > 0) {
+    val title = when {
+        pcActive -> tr("PC screen", "PC 화면")
+        showBg -> appLabel(app, context) ?: tr("Background screen", "백그라운드 화면")
+        else -> tr("Task screen", "작업 화면")
+    }
+    val aspect = if (shownFrame != null && shownFrame.displayWidth > 0 && shownFrame.displayHeight > 0) {
         shownFrame.displayWidth.toFloat() / shownFrame.displayHeight.toFloat()
     } else 720f / 1600f
 

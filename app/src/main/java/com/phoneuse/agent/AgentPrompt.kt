@@ -56,6 +56,25 @@ object AgentPrompt {
             "background_key and background_screenshot, and end with finish(stay_in_app=true). background_mode(on=false) " +
             "takes it down; background_status says whether it is up."
 
+    /**
+     * v0.0.87 (the owner: "아예 무조건 백그라운드를 1순위로 먼저 쓰게"): background display is preferred and Shizuku is
+     * ready, so the ordinary app task starts on the background display first instead of only when it must not take the
+     * screen. The only three cases that fall back to the ordinary screen tools are named so the model does not have
+     * to guess; the tools' own descriptions still carry the arguments.
+     */
+    const val BACKGROUND_HINT_FIRST =
+        "- Background display FIRST (background mode is on and Shizuku is ready): for any ordinary app task, start on " +
+            "the background display — call background_mode(on=true), then use only background_open_app, background_tap, " +
+            "background_long_press, background_swipe, background_text, background_key and background_screenshot, and end " +
+            "with finish(stay_in_app=true). Do not ask, and do not open the app on the user's own screen first: the phone " +
+            "in his hand stays as it is while Daisy works on the background display.\n" +
+            "- Fall back to the ordinary screen tools (open_app, tap, swipe, type, get_screen, screenshot …) only in " +
+            "these three cases: (1) the user asked for his own screen (\"내 화면에서\", \"현재 화면에서\", \"직접 열어\"); " +
+            "(2) the task is about the screen he is looking at right now (\"지금 화면 봐줘\"); (3) the background display " +
+            "failed or the app does not work on it (for example a secure or DRM screen) — say so in one line and go on " +
+            "on the ordinary screen.\n" +
+            "- background_mode(on=false) takes it down; background_status says whether it is up."
+
     const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
 
     /** Settings "모델에 보내는 화면 내용: 자동": the picture comes with every screen read (v0.0.58). */
@@ -346,6 +365,8 @@ What this phone already knows (use it, don't ask):
         customRules: String = "",
         /** Settings › PC 원격제어 is set up: the PC tools are in this run's list (see [PC_RULES]). */
         pc: Boolean = false,
+        /** v0.0.87: background display preferred AND Shizuku ready — the background display is the first route. */
+        backgroundFirst: Boolean = false,
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
@@ -369,8 +390,9 @@ What this phone already knows (use it, don't ask):
         }
         // Only when the hosted web search tool is on (settings "웹 검색").
         if (webSearch) append("\n\nWeb search:\n").append(WEB_SEARCH_HINT)
-        // The second screen: a fixed line, so the prompt cache keeps hitting.
-        append("\n\nBackground display:\n").append(BACKGROUND_HINT)
+        // The second screen: a fixed line, so the prompt cache keeps hitting. v0.0.87: when background mode is
+        // preferred and Shizuku is ready, the prompt names it as the first route (BACKGROUND_HINT_FIRST).
+        append("\n\nBackground display:\n").append(if (backgroundFirst) BACKGROUND_HINT_FIRST else BACKGROUND_HINT)
         // The user's PC, only while its agent is set up on this phone.
         if (pc) append("\n\nThe user's PC (direct control):\n").append(PC_RULES)
         // AUTO sends the picture with every screen read since v0.0.58; OFF needs the opposite. ALWAYS is what the

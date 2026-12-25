@@ -291,6 +291,8 @@ class HotwordService : Service() {
         foreground = false
         status.value = HotwordStatus(HotwordStatus.Kind.OFF)
         Notifier.cancel(this, null, WAKE_NOTIFICATION_ID)
+        // v0.0.87: the live state card goes with the service too (it is a separate ordinary notification).
+        runCatching { notifications?.cancel(STATUS_NOTIFICATION_TAG, STATUS_NOTIFICATION_ID) }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -763,26 +765,38 @@ class HotwordService : Service() {
     private fun report(kind: HotwordStatus.Kind, detail: String = "") {
         if (kind == HotwordStatus.Kind.CANNOT_OPEN) cannotOpenAt = SystemClock.elapsedRealtime()
         val next = HotwordStatus(kind, detail)
-        if (status.value == next) return
+        if (status.value == next) {
+            // v0.0.87: a state card that was swiped away or cleared comes back on the next look, even when the state
+            // itself did not change (a new task, screen on/off, the microphone freed).
+            if (!statusPosted()) pushNotification()
+            return
+        }
         status.value = next
         pushNotification()
     }
 
     /**
-     * v0.0.86: re-post the same foreground-service notification with the new line. `NotificationManager.notify()` was
-     * not enough on the owner's Galaxy — the shade kept showing the first line ("켜는 중…") and its 17:25 timestamp
-     * while [status] had already moved on. Calling `startForeground` again is the documented way to update an FGS
-     * notification (same id), so that is the first choice; `notify()` stays as the fallback.
+     * v0.0.87: the foreground notification keeps ONE fixed line (see [buildForeground]) and is never reposted; the live
+     * state line is an ordinary notification on [Notifier.Channel.LISTENING_STATUS] (IMPORTANCE_LOW, silent) with its own
+     * id. The v0.0.85/v0.0.86 device checks showed the owner's Galaxy never refreshed the FGS notification's text —
+     * neither `notify()` nor a second `startForeground()` — while ordinary notifications refreshed fine (the Digital
+     * Wellbeing card moved every few minutes). So the live line is replaced with cancel + notify, the way every other
+     * ordinary notification on this phone updates.
      */
     private fun pushNotification() {
         if (!foreground || !running) return
-        val n = runCatching { build() }.getOrNull() ?: return
-        val reposted = runCatching {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            true
-        }.getOrDefault(false)
-        if (!reposted) runCatching { notifications?.notify(NOTIFICATION_ID, n) }
+        val n = runCatching { buildStatus() }.getOrNull() ?: return
+        val nm = notifications ?: return
+        // Cancel first, then notify: replacing a posted notification outright is what moved the timestamp and text on
+        // this OneUI build; setOnlyAlertOnce + the silent LOW channel keep it quiet either way.
+        runCatching { nm.cancel(STATUS_NOTIFICATION_TAG, STATUS_NOTIFICATION_ID) }
+        runCatching { nm.notify(STATUS_NOTIFICATION_TAG, STATUS_NOTIFICATION_ID, n) }
     }
+
+    /** Whether the live state card is still in the shade (false after a swipe or a clear-all). */
+    private fun statusPosted(): Boolean = runCatching {
+        notifications?.activeNotifications?.any { it.tag == STATUS_NOTIFICATION_TAG && it.id == STATUS_NOTIFICATION_ID } == true
+    }.getOrDefault(false)
 
     /** The engine's name and its error, short enough for a Settings line and a notification. */
     private fun engineError(engine: VoiceEngine): String = when (engine) {
@@ -807,39 +821,57 @@ class HotwordService : Service() {
 
     // ---- the notification -------------------------------------------------------------------------
 
-    /** The notification the foreground service must show: what it is doing, and the way out of it. */
-    private fun build(): Notification {
-        val open = PendingIntent.getActivity(
-            this, REQUEST_OPEN, MainActivity.screenIntent(this, AppScreen.HOME),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val off = PendingIntent.getService(
+    private fun openIntent(): PendingIntent = PendingIntent.getActivity(
+        this, REQUEST_OPEN, MainActivity.screenIntent(this, AppScreen.HOME),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun turnOffAction(): Notification.Action = Notification.Action.Builder(
+        Icon.createWithResource(this, R.drawable.ic_stat_phoneuse),
+        tr("Turn off", "끄기"),
+        PendingIntent.getService(
             this, REQUEST_OFF,
             Intent(this, HotwordService::class.java).setAction(ACTION_TURN_OFF),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        ),
+    ).build()
+
+    /**
+     * The foreground service's notification (v0.0.87): one fixed line, posted once by [startInForeground] and never
+     * reposted — Android only requires an FGS to have one, and this phone does not refresh an FGS notification's text.
+     */
+    private fun buildForeground(): Notification {
         val builder = Notifier.builder(this, Notifier.Channel.LISTENING)
-            .setContentTitle(tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""))
-            .setContentText(status.value.text())
+            .setContentTitle(tr("Wake word \"${Hotword.SPOKEN_EN}\" standby", "호출어 \"${Hotword.SPOKEN}\" 대기"))
+            .setContentText(tr("Wake word service is running", "호출어 서비스가 켜져 있어요"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setContentIntent(open)
-            .addAction(
-                Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_stat_phoneuse),
-                    tr("Turn off", "끄기"),
-                    off,
-                ).build(),
-            )
+            .setContentIntent(openIntent())
+            .addAction(turnOffAction())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         return builder.build()
     }
 
+    /**
+     * v0.0.87: the live state card — an ordinary (non-FGS) notification on the silent LOW channel, so the shade shows
+     * what the wake word is doing right now ("앱 화면을 보는 동안은 쉬어요" ↔ "…를 듣고 있어요") and updates with the state.
+     */
+    private fun buildStatus(): Notification {
+        val builder = Notifier.builder(this, Notifier.Channel.LISTENING_STATUS)
+            .setContentTitle(tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""))
+            .setContentText(status.value.text())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent())
+            .addAction(turnOffAction())
+        return builder.build()
+    }
+
     /** False when the system refuses to make this a foreground service (the app is being torn down). */
     private fun startInForeground(): Boolean = try {
-        startForeground(NOTIFICATION_ID, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        startForeground(NOTIFICATION_ID, buildForeground(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         foreground = true
         true
     } catch (e: RuntimeException) {
@@ -855,6 +887,10 @@ class HotwordService : Service() {
         const val ACTION_TURN_OFF = "com.phoneuse.hotword.TURN_OFF"
 
         private const val NOTIFICATION_ID = 4016
+
+        /** v0.0.87: the live state card, a separate ordinary notification (not the FGS one). */
+        private const val STATUS_NOTIFICATION_ID = 4020
+        private const val STATUS_NOTIFICATION_TAG = "hotword_status"
         private const val REQUEST_OPEN = 4016
         private const val REQUEST_OFF = 4017
 

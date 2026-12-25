@@ -932,10 +932,15 @@ private fun AppRoot(
     val bgCaptureFailed by com.phoneuse.virtual.BackgroundDisplay.captureFailed.collectAsState()
     val bgApp by com.phoneuse.virtual.BackgroundDisplay.runningApp.collectAsState()
     val bgFrame by com.phoneuse.service.WorkFrameStore.background.collectAsState()
+    val mainFrameNow by com.phoneuse.service.WorkFrameStore.main.collectAsState()
+    val deviceActiveNow by AppGraph.runner.deviceActive.collectAsState()
     val pcFrame by com.phoneuse.service.WorkFrameStore.pc.collectAsState()
     val pcFreshNow = pcFrame != null && com.phoneuse.service.WorkFrameStore.pcFresh()
     val bgShowsNow = bgActive && !bgCaptureFailed && ((runnerRunning && bgUsed) || bgApp != null)
-    val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow, pipDismissed)
+    // v0.0.87 steering: a phone-operation task (any tap/get_screen/background_* tool) opens the task screen viewer by
+    // itself — the background virtual display when it is used, else the live main-screen frame from TaskScreenStream.
+    val taskShowsNow = runnerRunning && deviceActiveNow && mainFrameNow != null
+    val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow, pipDismissed, taskShowsNow)
     LaunchedEffect(Unit) { com.phoneuse.overlay.SystemPip.start(context) }
     // Configuration-aware read (lint LocalContextConfigurationRead): LocalConfiguration, not context.resources.
     val wideNow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP

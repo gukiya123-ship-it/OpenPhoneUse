@@ -190,6 +190,15 @@ class AgentRunner(
     /** elapsedRealtime when the current run started (v0.0.84: the task viewer's elapsed clock), null when idle. */
     val runStartedAt: StateFlow<Long?> = _runStartedAt.asStateFlow()
 
+    private val _deviceActive = MutableStateFlow(false)
+
+    /**
+     * v0.0.87: the current run has started operating the phone (the first AgentEvent.DeviceUse — any tap, swipe, type,
+     * open_app, get_screen, screenshot or background_* tool). Cleared when a run starts or ends, so the PIP / task
+     * viewer opens by itself for exactly the runs that drive the phone.
+     */
+    val deviceActive: StateFlow<Boolean> = _deviceActive.asStateFlow()
+
     private val _activeConversation = MutableStateFlow<Long?>(null)
 
     /** The conversation of the current run, or of the last run once it ended. */
@@ -267,7 +276,11 @@ class AgentRunner(
         scope.launch { running.collect { if (!it) awake.release() } }
         // The task viewer's elapsed clock: one start time per run.
         scope.launch {
-            running.collect { on -> _runStartedAt.value = if (on) android.os.SystemClock.elapsedRealtime() else null }
+            running.collect { on ->
+                _runStartedAt.value = if (on) android.os.SystemClock.elapsedRealtime() else null
+                // v0.0.87: a finished run leaves no phone flag behind (a new run clears it as it claims the slot).
+                if (!on) _deviceActive.value = false
+            }
         }
     }
 
@@ -367,6 +380,8 @@ class AgentRunner(
             runSource = source
             _paused.value = false
             heldByPhone = false
+            // v0.0.87: each run starts as a chat run; the phone flag is raised on its first device tool.
+            _deviceActive.value = false
             _currentTask.value = text.trim()
             // The steering mailbox is here from the first moment of the run: an instruction typed while the model and
             // the tools are still being set up waits in it and is read at the first step, instead of being refused.
@@ -686,6 +701,7 @@ class AgentRunner(
             finishing = false
             runSource = Source.APP
             _paused.value = false
+            _deviceActive.value = false
             _currentTask.value = said
             // The mailbox is closed on purpose: a sentence that arrives mid-turn waits for the slot and goes on as
             // the conversation's next message, instead of being read into a turn that cannot act on it.
@@ -1007,6 +1023,9 @@ class AgentRunner(
                 screenshots = screenshotMode,
                 customRules = settings.customRules.first(),
                 pc = pcConfig.usable,
+                // v0.0.87: background display preferred and Shizuku ready → background display is the first route.
+                backgroundFirst = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
+                    com.phoneuse.virtual.ShizukuLink.isReady(),
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             // What is still in the air (v0.0.74) goes in front of the memories: the first line can be the job that
@@ -1257,6 +1276,8 @@ class AgentRunner(
                     // Handled before the loop touches the device, so touches are blocked in time.
                     AgentEvent.DeviceUse -> {
                         st.deviceUsed = true
+                        // v0.0.87: a phone-operation run → the task screen PIP / viewer opens by itself.
+                        _deviceActive.value = true
                         if (!engage()) throw NoServiceException()
                         // Settings › 잠금 자동 해제 (v0.0.55): a locked phone is woken and its PIN typed before the first
                         // step touches anything. Off, without a saved PIN, or on a keypad Android will not let this

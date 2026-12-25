@@ -2,6 +2,15 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.87] - 2026-12-25
+
+**백그라운드 화면을 1순위 기본으로 · 폰 조작 작업은 전부 백그라운드 화면에서 실시간으로 · 호출어 알림 문구 실시간 갱신.**
+
+- **백그라운드 가상화면을 1순위 기본 경로로 (`AgentPrompt`·`AgentRunner`).** 설정에서 백그라운드 화면이 켜져 있고(`BackgroundDisplay.preferBackground(context)`) Shizuku가 준비돼 있으면(`ShizukuLink.isReady()`), 시스템 프롬프트가 일반 앱 작업의 첫 경로로 `background_mode(on=true)` → `background_open_app`·`background_tap`·`background_long_press`·`background_swipe`·`background_text`·`background_key`·`background_screenshot` (끝나면 `finish(stay_in_app=true)`)을 지시해요(`BACKGROUND_HINT_FIRST`). "백그라운드"라고 말하지 않아도 일반 앱 작업이 백그라운드 가상화면에서 먼저 돌아요. 폴백은 세 경우뿐이에요 — ① 사용자가 "내 화면에서 / 현재 화면에서 / 직접 열어"라고 명시, ② 지금 보고 있는 화면 자체가 대상("지금 화면 봐줘"), ③ 가상화면이 실패하거나 그 앱이 VirtualDisplay에서 안 뜰 때. 백그라운드 화면이 꺼져 있거나 Shizuku가 준비되지 않았으면 기존처럼 일반 화면 도구를 써요.
+- **폰 조작 작업은 전부 작업 화면 PIP/뷰어에 자동으로 (`SystemPip`·`WorkViewer`·`AgentRunner`).** 데이지가 폰 조작 툴(`background_*`뿐 아니라 `tap`·`swipe`·`type`·`open_app`·`get_screen`·`screenshot` 등)을 처음 호출하는 순간(`AgentRunner.deviceActive`)부터, 사용자가 수동으로 닫지(`userDismissed`) 않았으면 시스템 오버레이 미니 PIP·인앱 미니 카드·태블릿 작업 화면 뷰어가 **저절로** 떠요. 프레임은 백그라운드 가상화면을 쓰는 작업이면 기존처럼 `WorkFrameStore.background`(VirtualDisplay 실시간 프레임), 일반 접근성 화면 조작으로 폴백한 작업이면 `TaskScreenStream`이 찍어 `WorkFrameStore.main`에 올리는 실시간 화면 프레임을 그려서, 사용자가 보는 화면에서 데이지가 무엇을 누르고 있는지 PIP로 바로 보여요. 새 작업이 시작되면 수동 닫힘은 기존처럼 풀려요.
+- **호출어 `"데이지야"` 상시 알림 문구 고착 수정 (`HotwordService`·`Notifier`).** v0.0.86 실측에서 이 갤럭시(Android 17 / OneUI)는 포그라운드 서비스 알림의 글자 갱신을 받지 않아 알림이 첫 게시 문구(`켜는 중…`)에 멈췄고, 호출어 채널은 `IMPORTANCE_MIN`이라 앱 알림 설정에 카테고리도 안 보였어요. 이제 ① 포그라운드 알림은 고정 문구(`호출어 "데이지야" 대기`·`호출어 서비스가 켜져 있어요`)로 한 번만 게시하고 ② 실시간 상태 문구(`앱 화면을 보는 동안은 쉬어요` ↔ `"데이지야"를 듣고 있어요` 등)는 새 채널 `호출어 상태`(`phoneuse_listening_status`, `IMPORTANCE_LOW`·무음·무진동)의 별도 일반 알림으로 `cancel` 후 `notify` 게시해 실제로 갱신돼요. 상태 카드를 스와이프로 지워도 다음 상태 확인에서 다시 떠요.
+- 단위 테스트: `V087IntegrityTest`(프롬프트 분기·백그라운드 1순위 전달·작업 화면 자동 표시·프레임 소스·호출어 상태 알림 채널/별도 ID·버전 핀), `SystemPipPolicyTest`(작업 화면 자동 표시·수동 닫힘), 버전 핀 87로 갱신.
+
 ## [0.0.86] - 2026-12-25
 
 **v0.0.85 실기기 검증에서 잡힌 버그 2개 수정 — 상단 `[화면]` 토글 OFF·아이콘 전환, 호출어 알림 `"켜는 중…"` 고착.**
