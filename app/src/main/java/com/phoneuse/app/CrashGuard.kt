@@ -144,7 +144,7 @@ object CrashGuard {
 
     /**
      * SAFE MODE: the preview toggle off and the background display not auto-restored at the next launch. The
-     * preference to use the background display for tasks ([prefer_background]) and everything else (keys,
+     * preference to use the background display for tasks (kept under its own key) and everything else (keys,
      * conversations, memories, settings) stay as they are.
      */
     internal fun applySafeMode(context: Context) {

@@ -384,7 +384,8 @@ class V090IntegrityTest {
         val resize = display.substringAfter("suspend fun resize(width: Int, height: Int, dpi: Int): Boolean").substringBefore("suspend fun settleAfterTask()")
         assertTrue(resize.contains("ImageReader.newInstance(bw, bh, PixelFormat.RGBA_8888, 2)"))
         assertTrue(resize.contains("BackgroundDisplayPolicy.resized("))
-        assertTrue(resize.contains("ShizukuLink.resizeDisplay(id, next.surface, bw, bh, dpi) == true"))
+        // v0.0.92: the dpi handed to the shell is the clamped value.
+        assertTrue(resize.contains("ShizukuLink.resizeDisplay(id, next.surface, bw, bh, safeDpi) == true"))
         assertTrue(resize.contains("old.setOnImageAvailableListener(null, null)"))
         // Refused by the shell: the new reader is closed and the old display keeps running (safe fallback).
         assertTrue(resize.contains("the shell refused"))
