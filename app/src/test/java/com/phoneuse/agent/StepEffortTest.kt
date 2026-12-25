@@ -55,10 +55,13 @@ class StepEffortTest {
 
     @Test fun aSimpleStepIsNoneNeverMinimal() {
         // v0.0.78: `minimal` measured 8.38 s against 2.46 s with no reasoning field — it is never sent again.
-        for (setting in listOf(StepEffort.NONE, StepEffort.LOW, StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.MAX)) {
+        for (setting in listOf(StepEffort.NONE, StepEffort.MEDIUM, StepEffort.HIGH, StepEffort.MAX)) {
             assertEquals(setting, StepEffort.NONE, StepEffort.of(setting, simple = true))
             assertEquals(setting, StepEffort.NONE, StepEffort.of(setting, simple = true, trivial = true))
         }
+        // v0.0.94: 추론 강도를 '낮음'으로 고르면 간단한 단계에서도 낮음이 유지된다(gpt-6-luna 탭 정확도 설정).
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, simple = true))
+        assertEquals(StepEffort.LOW, StepEffort.of(StepEffort.LOW, simple = true, trivial = true))
         // MINIMAL is never returned for any combination, even a blocked or risky simple step.
         assertFalse(StepEffort.of(StepEffort.MAX, simple = true, blocked = true) == StepEffort.MINIMAL)
     }

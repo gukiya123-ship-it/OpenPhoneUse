@@ -109,6 +109,7 @@ import com.phoneuse.ui.chat.DrawerContent
 import com.phoneuse.ui.chat.ModelChoices
 import com.phoneuse.ui.chat.EffortSheet
 import com.phoneuse.ui.chat.ModelSheet
+import com.phoneuse.ui.chat.recommendedEffortFor
 import com.phoneuse.ui.chat.asChatRunner
 import com.phoneuse.ui.settings.AccountInfo
 import com.phoneuse.ui.settings.SettingsScreen
@@ -1652,7 +1653,13 @@ private fun AppRoot(
             model = model,
             fast = fast,
             effort = effort,
-            onModel = { scope.launch { settings.setModel(it) } },
+            onModel = { id ->
+                scope.launch {
+                    settings.setModel(id)
+                    // v0.0.94: gpt-6-luna 추천 추론 강도(낮음) — 끄기에서만 올린다(사용자가 고른 다른 단계는 그대로).
+                    recommendedEffortFor(id)?.let { rec -> if (effort == ReasoningEffort.NONE) settings.setReasoningEffort(rec) }
+                }
+            },
             auto = modelAuto,
             onAuto = if (modelChoices.autoSupported) ({ scope.launch { settings.setModelAuto() } }) else null,
             onFast = { scope.launch { settings.setFastMode(it) } },

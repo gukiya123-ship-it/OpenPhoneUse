@@ -11,7 +11,8 @@ package com.phoneuse.agent
  *
  * - the default setting is [NONE]; an ordinary step runs at exactly what the user chose, with no floor raising it;
  * - a step whose next move is plainly simple ([SimpleStep]) runs at [NONE] as well (never [MINIMAL]), whatever the
- *   setting;
+ *   setting — except when the user chose [LOW]: then a simple step keeps [LOW] (v0.0.94, so the 낮음 setting the
+ *   gpt-6-luna quick tabs rely on is really sent on those steps);
  * - a run that is really blocked ([blocked]: two failures or two unchanged screens in a row) goes one level up from
  *   its setting — [NONE] → [LOW], [LOW] → [MEDIUM], [MEDIUM] → [HIGH] — and drops straight back to its setting on the
  *   next step that moved on (no raise lasts for the rest of the run);
@@ -118,7 +119,10 @@ object StepEffort {
             blocked -> if (base == NONE || base == MINIMAL) LOW else if (base == LOW) MEDIUM else harder(HIGH)
             // v0.0.78: a plainly simple step thinks NOT AT ALL — NONE leaves reasoning out of the request. It never
             // sends MINIMAL, which measured 8.38 s against 2.46 s for no reasoning on muse-ember-1.1.
-            simple -> NONE
+            // v0.0.94: 다만 사용자가 '낮음(LOW)'을 골랐으면 간단한 단계에서도 그 단계를 유지한다 — gpt-6-luna를
+            // 낮음으로 쓰기로 한 설정(추론 미사용에서 계산기 키를 잘못 눌렀다는 v0.0.93 실기기 관측)이 탭 단계에서
+            // 조용히 끄기로 덮이지 않도록. 끄기(기본)와 MEDIUM 이상은 예전처럼 간단한 단계가 NONE이다.
+            simple -> if (base == LOW) LOW else NONE
             // The user's fastest settings stay fastest: no recovery/plan floor raises a NONE or LOW run.
             low -> base
             // Recovery, a planned start and a long request: MEDIUM, not HIGH, unless the user already chose higher.

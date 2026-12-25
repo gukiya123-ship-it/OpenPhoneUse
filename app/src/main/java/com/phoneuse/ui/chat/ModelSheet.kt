@@ -156,6 +156,15 @@ fun EffortSheet(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, on
 /** v0.0.88: the fast screen-control models the picker keeps at the top (gpt-6-luna, vision + tool calls measured PASS). */
 val FAST_SCREEN_MODELS = listOf("gpt-6-luna")
 
+/**
+ * v0.0.94: the reasoning effort recommended for a model. gpt-6-luna — the fast screen-control pick — tapped the wrong
+ * keys at 추론 끄기 in the v0.0.93 device run, so its recommended level is 낮음 (low): a little thought before each
+ * tap. Picking the model while the effort is still 끄기 moves to it (see MainActivity's onModel); another level the
+ * user chose is left alone.
+ */
+fun recommendedEffortFor(model: String): ReasoningEffort? =
+    if (model.trim().lowercase() in FAST_SCREEN_MODELS) ReasoningEffort.LOW else null
+
 /** The names of these two settings, shared by this sheet and Settings so the two screens cannot drift apart. */
 val FAST_MODE_LABEL get() = tr("Fast mode", "빠른 모드")
 val REASONING_EFFORT_LABEL get() = tr("Reasoning effort", "추론 강도")
@@ -268,7 +277,8 @@ fun ModelSettingsContent(
             )
             EffortSegmented(effort, onEffort, Modifier.padding(top = 6.dp, bottom = 2.dp))
             Text(
-                effortLabel(effort) + " · " + effortHint(effort),
+                effortLabel(effort) + " · " + effortHint(effort) +
+                    (recommendedEffortFor(model)?.takeIf { it != effort }?.let { " · " + tr("recommended: ", "이 모델 추천: ") + effortLabel(it) } ?: ""),
                 Modifier.padding(start = 4.dp, bottom = 4.dp),
                 fontSize = 12.5.sp,
                 color = c.textSub,

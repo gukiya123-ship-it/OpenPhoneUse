@@ -2,6 +2,15 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.94] - 2026-12-26
+
+**PIP `[직접 조작]`이 가상화면에 정말 닿게 고치고, 주입이 실패하면 카드 위에 바로 보이게 했어요 — v0.0.90에서 "단순화"해 옮겼던 터치 파이프라인을 Mika의 검증된 포커스-안전 방식(빠른 탭은 포커스가 가라앉은 뒤 DOWN → 45ms 누름 → UP, 95ms 누르고 있으면 그때 DOWN, 슬롭 전엔 손가락을 흔들지 않음)으로 되돌리고, 셸 서비스가 거부 이유를 돌려주고, 거부되면 탭·스와이프로 대체 주입해요. 그리고 gpt-6-luna(빠른 화면조작 추천 모델)의 추천 추론 강도를 `낮음`으로 올렸어요.**
+
+- **`[직접 조작]` 포커스-안전 터치 파이프라인 (`virtual/PipTouch.kt`·`overlay/PipCard.kt`).** v0.0.90의 `PipTouchTracker`는 손가락이 닿는 즉시 `ACTION_DOWN`, 떼는 즉시 `ACTION_UP`을 보내는 단순화된 버전이었어요 — v0.0.93 실기기 검증에서 카드 안 계산기 키 탭·스와이프가 모두 화면에 닿지 않았어요. 이제 Mika `VirtualScreenTouch`/`StreamTouchTracker`를 그대로 옮겨 ① 빠른 탭은 DOWN을 잠시 보류(포커스 전환 안정화 65~110ms 대기)했다가 깨끗한 DOWN → 45ms → UP으로 보내고, ② 95ms 동안 누르고 있으면 그때 DOWN(길게 누르기), ③ 터치 슬롭을 넘기 전에는 MOVE를 보내지 않고, ④ 손가락이 여러 개면 POINTER_DOWN/UP 인덱스를 그대로 전달하고, ⑤ 패킷은 채널 하나로 차례로 소비하며 MOVE는 합치고(가장 최신 위치만), ⑥ 제스처가 중단되면 가상화면에 CANCEL을 보내 눌린 상태를 풀어요. 카드가 있는 창의 포커스 변화도 추적해(WindowFocusChange) 보류한 탭이 포커스가 가라앉은 다음에 들어가게 했어요.
+- **실패는 더 이상 삼키지 않아요 (`PipTouch`·`BackgroundDisplay`·`ShizukuLink`·`ShizukuShellService`).** 주입 결과를 `TouchOutcome(ok, detail)`/`TouchReply(ok, reason)`으로 받아 셸 서비스(`sendTouchEvent` → `injectError`)가 거부 이유(디스플레이 없음·포인터 인자 오류·`injectInputEvent`가 false·예외…)를 문자열로 돌려줘요. `PipTouch.stats`가 시도/성공/실패 횟수, 좌표를 환산한 화면 크기, 마지막 결과를 세고, `[직접 조작]`이 켜져 있는 동안 카드 아래 작은 줄로 바로 보여요(`터치 3회 OK · 720×1600 · UP 359,799 OK` / 실패면 빨간 글씨로 이유). 실패는 logcat(`PhoneUse`)에도 남겨요. 스트리밍 주입이 거부되면 그 탭/스와이프는 `BackgroundDisplay.tap`/`swipe`(셸 `input -d` 폴백 포함)로 대체 주입해요.
+- **gpt-6-luna 추천 추론 강도 `낮음` (`ModelSheet`·`MainActivity`·`StepEffort`).** v0.0.93 실기기에서 `gpt-6-luna`를 추론 끄기로 쓸 때 계산기 키를 잘못 누르는 일이 잦았어요. 모델 목록에 `빠른 화면조작 추천 · 낮음 추천`으로 표시하고, `gpt-6-luna`를 고를 때 추론 강도가 아직 `끄기`면 `낮음`으로 올려요(사용자가 고른 다른 단계는 그대로). 그리고 추론 강도를 `낮음`으로 고른 경우엔 '간단한 단계'에서도 `none`으로 덮지 않고 `low`를 그대로 보내요(끄기·보통 이상은 예전과 같아요 — v0.0.78의 빠른 길은 유지).
+- 단위 테스트: `V094IntegrityTest`(지연 DOWN·빠른 탭·슬롭 데드존·멀티터치·cancel·실패 사유 전달·대체 주입·gpt-6-luna 추천 강도·낮음 유지, 버전 핀 94) 추가, `V090` 직접 조작 기대값을 새 파이프라인에 맞게 갱신, `V086`~`V093`·`ShizukuShellTest` 핀 94, `StepEffortTest`의 `낮음` 간단 단계 기대값 갱신.
+
 ## [0.0.93] - 2026-12-26
 
 **v0.0.91 시작 크래시의 진범을 잡았어요 — `[화면]` 미리보기(시스템 오버레이 PIP)를 켜 둔 채로 데이지를 벗어나거나 다시 열면, 창의 루트 뷰(`PipTouchRoot`)에서 `ViewTreeLifecycleOwner`를 찾지 못해 `IllegalStateException`으로 죽었어요. v0.0.92의 `CrashGuard`가 실기기에서 기록한 스택으로 바로 확인했고, 루트 뷰에 라이프사이클 오너를 세우도록 고쳤어요.**

@@ -401,13 +401,13 @@ class ShizukuShellService : Binder() {
                 data.enforceInterface(ShizukuShellProtocol.DESCRIPTOR)
                 val id = data.readInt()
                 val op = data.readInt()
-                val ok = when (op) {
-                    ShizukuShellProtocol.INPUT_TAP -> sendTap(id, data.readInt(), data.readInt())
+                val (ok, reason) = when (op) {
+                    ShizukuShellProtocol.INPUT_TAP -> sendTap(id, data.readInt(), data.readInt()) to ""
                     ShizukuShellProtocol.INPUT_STROKE -> sendStroke(
                         id, data.readInt(), data.readInt(), data.readInt(), data.readInt(), data.readLong(),
-                    )
-                    ShizukuShellProtocol.INPUT_KEY -> sendKey(id, data.readInt())
-                    ShizukuShellProtocol.INPUT_TEXT -> sendText(id, data.readString().orEmpty())
+                    ) to ""
+                    ShizukuShellProtocol.INPUT_KEY -> sendKey(id, data.readInt()) to ""
+                    ShizukuShellProtocol.INPUT_TEXT -> sendText(id, data.readString().orEmpty()) to ""
                     ShizukuShellProtocol.INPUT_TOUCH -> {
                         val action = data.readInt()
                         val downTime = data.readLong()
@@ -418,10 +418,12 @@ class ShizukuShellService : Binder() {
                         val ys = FloatArray(n) { data.readFloat() }
                         sendTouchEvent(id, action, downTime, eventTime, ids, xs, ys)
                     }
-                    else -> false
+                    else -> false to "unknown input op $op"
                 }
                 reply?.writeNoException()
                 reply?.writeInt(if (ok) ShizukuShellProtocol.INJECT_OK else ShizukuShellProtocol.INJECT_FAILED)
+                // v0.0.94: the reason travels after the status int (empty when it worked) — see ShizukuLink.touch.
+                reply?.writeString(reason)
                 return true
             }
             ShizukuShellProtocol.TRANSACTION_SETTLE_AFTER_TASK -> {
@@ -620,20 +622,30 @@ class ShizukuShellService : Binder() {
 
     private fun ownDisplay(id: Int): Boolean = synchronized(lock) { id in displays }
 
-    private fun inject(event: android.view.InputEvent, displayId: Int, waitForFinish: Boolean = false): Boolean = try {
+    private fun inject(event: android.view.InputEvent, displayId: Int, waitForFinish: Boolean = false): Boolean =
+        injectError(event, displayId, waitForFinish) == null
+
+    /**
+     * v0.0.94: the same injection as [inject], but says why it failed (null when it went through): a missing
+     * InputManager, an injectInputEvent that answered false, or the exception it threw. The direct-touch stream
+     * carries this back to the card so a refused touch is visible instead of disappearing.
+     */
+    private fun injectError(event: android.view.InputEvent, displayId: Int, waitForFinish: Boolean = false): String? = try {
         awakeBeforeUse(displayId)
         event.javaClass.getMethod("setDisplayId", Int::class.java).invoke(event, displayId)
-        val manager = inputManagerInstance ?: return false
+        val manager = inputManagerInstance ?: return "no InputManager"
         val mode = when {
             waitForFinish -> ShizukuShellProtocol.INJECT_MODE_WAIT_FOR_FINISH
             event is android.view.KeyEvent -> ShizukuShellProtocol.INJECT_MODE_WAIT_FOR_RESULT
             else -> ShizukuShellProtocol.INJECT_MODE_ASYNC
         }
-        manager.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType)
+        val ok = manager.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType)
             .invoke(manager, event, mode) as Boolean
+        if (ok) null else "injectInputEvent=false mode=$mode"
     } catch (t: Throwable) {
-        Log.w(TAG, "injectInputEvent failed: ${(t.cause ?: t).javaClass.simpleName}")
-        false
+        val cause = t.cause ?: t
+        Log.w(TAG, "injectInputEvent failed: ${cause.javaClass.simpleName} ${cause.message.orEmpty().take(80)}")
+        "inject ${cause.javaClass.simpleName}: ${cause.message.orEmpty().take(70)}"
     }
 
     /** Targeted injection to the top task's own uid (Android 13+): keys follow the input focus, not the displayId. */
@@ -725,27 +737,31 @@ class ShizukuShellService : Binder() {
         pointerIds: IntArray,
         xs: FloatArray,
         ys: FloatArray,
-    ): Boolean {
-        if (!ownDisplay(displayId)) return false
+    ): Pair<Boolean, String> {
+        if (!ownDisplay(displayId)) return false to "display $displayId not ours"
         val n = pointerIds.size
-        if (n !in 1..ShizukuShellProtocol.TOUCH_MAX_POINTERS || xs.size != n || ys.size != n) return false
-        if (pointerIds.any { it !in 0..31 } || pointerIds.toSet().size != n) return false
-        if (xs.any { !it.isFinite() } || ys.any { !it.isFinite() }) return false
+        if (n !in 1..ShizukuShellProtocol.TOUCH_MAX_POINTERS || xs.size != n || ys.size != n) {
+            return false to "bad pointer arrays n=$n xs=${xs.size} ys=${ys.size}"
+        }
+        if (pointerIds.any { it !in 0..31 } || pointerIds.toSet().size != n) return false to "bad pointer ids ${pointerIds.toList()}"
+        if (xs.any { !it.isFinite() } || ys.any { !it.isFinite() }) return false to "non-finite coordinates"
         val masked = action and android.view.MotionEvent.ACTION_MASK
         val allowed = setOf(
             android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP,
             android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_CANCEL,
             android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_POINTER_UP,
         )
-        if (masked !in allowed) return false
-        if (action and (android.view.MotionEvent.ACTION_MASK or android.view.MotionEvent.ACTION_POINTER_INDEX_MASK).inv() != 0) return false
+        if (masked !in allowed) return false to "bad action $action"
+        if (action and (android.view.MotionEvent.ACTION_MASK or android.view.MotionEvent.ACTION_POINTER_INDEX_MASK).inv() != 0) {
+            return false to "bad action bits $action"
+        }
         val actionIndex = (action and android.view.MotionEvent.ACTION_POINTER_INDEX_MASK) ushr android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT
         val validPointers = when (masked) {
             android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP -> n == 1 && actionIndex == 0
             android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_POINTER_UP -> n >= 2 && actionIndex < n
             else -> actionIndex == 0
         }
-        if (!validPointers) return false
+        if (!validPointers) return false to "bad pointer count n=$n index=$actionIndex action=$masked"
         val now = android.os.SystemClock.uptimeMillis()
         val safeEventTime = if (eventTime > 0L) eventTime.coerceAtMost(now) else now
         val safeDownTime = if (downTime > 0L) downTime.coerceAtMost(safeEventTime) else safeEventTime
@@ -768,10 +784,11 @@ class ShizukuShellService : Binder() {
         val ev = android.view.MotionEvent.obtain(
             safeDownTime, safeEventTime, action, n, props, coords, 0, 0, 1f, 1f, 0, 0,
             android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
-        ) ?: return false
+        ) ?: return false to "MotionEvent.obtain returned null"
         return try {
             // Lifting and cancel are handled before control returns; moves keep going asynchronously.
-            inject(ev, displayId, waitForFinish = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL)
+            val error = injectError(ev, displayId, waitForFinish = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL)
+            if (error == null) true to "" else false to error
         } finally {
             ev.recycle()
         }

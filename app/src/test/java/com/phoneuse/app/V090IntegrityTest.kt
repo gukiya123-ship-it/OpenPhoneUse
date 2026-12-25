@@ -55,15 +55,17 @@ class V090IntegrityTest {
         assertTrue(service.contains("ShizukuShellProtocol.INPUT_TOUCH -> {"))
         assertTrue(service.contains("ACTION_POINTER_DOWN"))
         assertTrue(service.contains("ACTION_POINTER_UP"))
-        assertTrue(service.contains("inject(ev, displayId, waitForFinish = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL)"))
+        // v0.0.94: the refusal reason rides back with the inject answer (injectError → Pair<Boolean, String>).
+        assertTrue(service.contains("injectError(ev, displayId, waitForFinish = masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL)"))
 
         val link = main("virtual/ShizukuLink.kt")
         assertTrue(link.contains("suspend fun touch("))
         assertTrue(link.contains("ShizukuShellProtocol.INPUT_TOUCH"))
+        assertTrue(link.contains("data class TouchReply("))
 
         val display = main("virtual/BackgroundDisplay.kt")
-        assertTrue(display.contains("suspend fun touchEvent(action: Int, downTime: Long, eventTime: Long, ids: IntArray, xs: FloatArray, ys: FloatArray): Boolean"))
-        assertTrue(display.contains("return ShizukuLink.touch(id, action, downTime, eventTime, ids, xs, ys) == true"))
+        assertTrue(display.contains("suspend fun touchEvent(action: Int, downTime: Long, eventTime: Long, ids: IntArray, xs: FloatArray, ys: FloatArray): TouchOutcome"))
+        assertTrue(display.contains("val reply = ShizukuLink.touch(id, action, downTime, eventTime, ids, xs, ys)"))
 
         // The shared full-bleed card: the chip, the switch and the touch modifier that replaces the drag gestures.
         val card = main("overlay/PipCard.kt")
@@ -74,7 +76,10 @@ class V090IntegrityTest {
         assertTrue(card.contains("PipModeChip("))
         assertTrue(card.contains("internal fun rememberDirectTouchModifier(enabled: Boolean): Modifier"))
         assertTrue(card.contains("if (down.isConsumed) return@awaitEachGesture"))
-        assertTrue(card.contains("tracker.cancel(SystemClock.uptimeMillis())"))
+        // v0.0.94: Mika's focus-safe pipeline — hold flush, channel + single consumer, fingerprint cancel.
+        assertTrue(card.contains("tracker.cancelRemaining(SystemClock.uptimeMillis())"))
+        assertTrue(card.contains("PipTouch.consume(channel, lastHostFocusGain::get)"))
+        assertTrue(card.contains("PipTouch.stats.collectAsState()"))
         // No floating controls / resize handle over the picture the user operates.
         assertTrue(card.contains("if (controls && !directTouch) {"))
         assertTrue(card.contains("if (!directTouch) {"))
@@ -112,66 +117,111 @@ class V090IntegrityTest {
         val pointerDown = 5
         val pointerUp = 6
 
-        val tracker = PipTouchTracker { 720 to 1600 }
-        // A swipe: DOWN → MOVE → MOVE → UP, one pointer slot, the same downTime, display pixels.
-        val c1 = tracker.process(listOf(PipTouchTracker.Change(7, 0.5f, 0.25f, pressed = true, wasPressed = false, uptimeMs = 1000)))
-        assertEquals(1, c1.size)
-        assertEquals(down, c1[0].action)
-        assertEquals(1000L, c1[0].downTime)
-        assertEquals(1000L, c1[0].eventTime)
-        assertEquals(listOf(0), c1[0].ids.toList())
-        assertEquals(359.5f, c1[0].xs[0], 0.0001f)
-        assertEquals(399.75f, c1[0].ys[0], 0.0001f)
+        val tracker = PipTouchTracker(touchSlop = 8f) { 720 to 1600 }
+        // v0.0.94 (Mika's focus-safe tracker): a quick tap sends nothing at once — the DOWN is held back while the
+        // host window's focus settles — and one deferred-tap packet goes out on lift.
+        tracker.onDown(id = 7, x = 360f, y = 800f, width = 720, height = 1600, downTimeMs = 1000)
+        assertTrue(tracker.hasActivePointers)
+        assertFalse(tracker.isDownFlushed)
+        assertTrue(tracker.onPointerEvent(listOf(PipTouchTracker.Sample(7, 360f, 800f, pressed = false)), 720, 1600, 1040).let {
+            it.size == 1 && it[0].action == up && it[0].isDeferredTap && it[0].downTime == 1000L && it[0].eventTime == 1040L &&
+                it[0].pointerIds.toList() == listOf(0) && kotlin.math.abs(it[0].xs[0] - 359.5f) < 0.0001f &&
+                kotlin.math.abs(it[0].ys[0] - 799.5f) < 0.0001f
+        })
+        assertFalse(tracker.hasActivePointers)
 
-        val c2 = tracker.process(listOf(PipTouchTracker.Change(7, 0.5f, 0.5f, pressed = true, wasPressed = true, uptimeMs = 1016)))
-        assertEquals(1, c2.size)
-        assertEquals(move, c2[0].action)
-        assertEquals(1000L, c2[0].downTime)
-        assertEquals(1016L, c2[0].eventTime)
-        assertEquals(799.5f, c2[0].ys[0], 0.0001f)
+        // A hold: the deferred DOWN is flushed at the hold time (downTime moved to the flush so the long-press clock
+        // starts when the display sees the press), then the UP.
+        val hold = PipTouchTracker(touchSlop = 8f) { 720 to 1600 }
+        hold.onDown(1, 360f, 800f, 720, 1600, 2000)
+        val flushed = hold.flushPendingDown(2095)
+        assertNotNull(flushed)
+        assertEquals(down, flushed!!.action)
+        assertEquals(2095L, flushed.downTime)
+        assertEquals(2095L, flushed.eventTime)
+        assertEquals(359.5f, flushed.xs[0], 0.0001f)
+        val holdUp = hold.onPointerEvent(listOf(PipTouchTracker.Sample(1, 360f, 800f, pressed = false)), 720, 1600, 2200)
+        assertEquals(1, holdUp.size)
+        assertEquals(up, holdUp[0].action)
+        assertFalse(holdUp[0].isDeferredTap)
+        assertEquals(2095L, holdUp[0].downTime)
+        assertFalse(hold.hasActivePointers)
 
-        val c3 = tracker.process(listOf(PipTouchTracker.Change(7, 0.5f, 0.5f, pressed = false, wasPressed = true, uptimeMs = 1032)))
-        assertEquals(1, c3.size)
-        assertEquals(up, c3[0].action)
-        assertFalse(tracker.active)
+        // Inside the slop deadzone nothing is sent; past it the DOWN flushes at the press point and MOVEs follow.
+        val swipe = PipTouchTracker(touchSlop = 12f) { 720 to 1600 }
+        swipe.onDown(3, 200f, 400f, 720, 1600, 3000)
+        assertTrue(swipe.onPointerEvent(listOf(PipTouchTracker.Sample(3, 200f, 408f, pressed = true)), 720, 1600, 3016).isEmpty())
+        val s1 = swipe.onPointerEvent(listOf(PipTouchTracker.Sample(3, 200f, 420f, pressed = true)), 720, 1600, 3020)
+        assertEquals(listOf(down, move), s1.map { it.action })
+        assertEquals(3000L, s1[0].downTime)
+        assertTrue(s1[0].movedBeyondSlop)
+        assertEquals(3000L, s1[1].downTime)
+        assertEquals(3020L, s1[1].eventTime)
+        assertEquals(419.7375f, s1[1].ys[0], 0.01f)
+        val s2 = swipe.onPointerEvent(listOf(PipTouchTracker.Sample(3, 200f, 800f, pressed = true)), 720, 1600, 3032)
+        assertEquals(1, s2.size)
+        assertEquals(move, s2[0].action)
+        val s3 = swipe.onPointerEvent(listOf(PipTouchTracker.Sample(3, 200f, 800f, pressed = false)), 720, 1600, 3040)
+        assertEquals(1, s3.size)
+        assertEquals(up, s3[0].action)
+        assertFalse(s3[0].isDeferredTap)
+        assertFalse(swipe.hasActivePointers)
 
         // Two fingers: the second one is a POINTER_DOWN with index 1; lifting it is POINTER_UP index 1.
-        tracker.process(listOf(PipTouchTracker.Change(1, 0.2f, 0.2f, pressed = true, wasPressed = false, uptimeMs = 2000)))
-        val two = tracker.process(
+        val two = PipTouchTracker(touchSlop = 8f) { 720 to 1600 }
+        two.onDown(1, 100f, 100f, 720, 1600, 4000)
+        assertNotNull(two.flushPendingDown(4095))
+        val pd = two.onPointerEvent(
             listOf(
-                PipTouchTracker.Change(1, 0.2f, 0.2f, pressed = true, wasPressed = true, uptimeMs = 2010),
-                PipTouchTracker.Change(2, 0.8f, 0.8f, pressed = true, wasPressed = false, uptimeMs = 2010),
+                PipTouchTracker.Sample(1, 100f, 100f, pressed = true),
+                PipTouchTracker.Sample(2, 300f, 500f, pressed = true),
             ),
+            720, 1600, 4100,
         )
-        val pd = two.first { (it.action and 0xff) == pointerDown }
-        assertEquals(pointerDown or (1 shl 8), pd.action)
-        assertEquals(listOf(0, 1), pd.ids.toList())
-        val lift = tracker.process(
+        assertEquals(1, pd.size)
+        assertEquals(pointerDown or (1 shl 8), pd[0].action)
+        assertEquals(listOf(0, 1), pd[0].pointerIds.toList())
+        val lift = two.onPointerEvent(
             listOf(
-                PipTouchTracker.Change(1, 0.2f, 0.2f, pressed = true, wasPressed = true, uptimeMs = 2020),
-                PipTouchTracker.Change(2, 0.8f, 0.8f, pressed = false, wasPressed = true, uptimeMs = 2020),
+                PipTouchTracker.Sample(1, 100f, 100f, pressed = true),
+                PipTouchTracker.Sample(2, 300f, 500f, pressed = false),
             ),
+            720, 1600, 4120,
         )
-        val pu = lift.first { (it.action and 0xff) == pointerUp }
-        assertEquals(pointerUp or (1 shl 8), pu.action)
+        assertEquals(1, lift.size)
+        assertEquals(pointerUp or (1 shl 8), lift[0].action)
         // ACTION_POINTER_UP carries every pointer still in the event (the lifting one at its index), as Android expects.
-        assertEquals(listOf(0, 1), pu.ids.toList())
+        assertEquals(listOf(0, 1), lift[0].pointerIds.toList())
         // Last finger up is a plain UP and ends the gesture.
-        val last = tracker.process(listOf(PipTouchTracker.Change(1, 0.2f, 0.2f, pressed = false, wasPressed = true, uptimeMs = 2030)))
-        assertEquals(up, last.last().action)
-        assertFalse(tracker.active)
+        val last = two.onPointerEvent(listOf(PipTouchTracker.Sample(1, 100f, 100f, pressed = false)), 720, 1600, 4130)
+        assertEquals(1, last.size)
+        assertEquals(up, last[0].action)
+        assertFalse(two.hasActivePointers)
 
-        // Cancel when the toggle goes off mid-gesture.
-        tracker.process(listOf(PipTouchTracker.Change(9, 0.5f, 0.5f, pressed = true, wasPressed = false, uptimeMs = 3000)))
-        val ca = tracker.cancel(3050)
+        // Cancel when the toggle goes off mid-gesture (only after a DOWN went out); a tap that never flushed needs none.
+        val c = PipTouchTracker(touchSlop = 8f) { 720 to 1600 }
+        c.onDown(9, 360f, 800f, 720, 1600, 5000)
+        assertNull(c.cancelRemaining(5050))
+        assertFalse(c.hasActivePointers)
+        c.onDown(9, 360f, 800f, 720, 1600, 6000)
+        assertNotNull(c.flushPendingDown(6095))
+        val ca = c.cancelRemaining(6100)
         assertNotNull(ca)
         assertEquals(cancel, ca!!.action)
-        assertEquals(3000L, ca.downTime)
-        assertFalse(tracker.active)
-        assertNull(tracker.cancel(3060))
+        assertEquals(6095L, ca.downTime)
+        assertFalse(c.hasActivePointers)
+        assertNull(c.cancelRemaining(6200))
 
-        // A stray up without our down produces nothing.
-        assertTrue(tracker.process(listOf(PipTouchTracker.Change(5, 0.1f, 0.1f, pressed = false, wasPressed = true, uptimeMs = 4000))).isEmpty())
+        // A child taking the pointer (canceled sample) cancels the streamed fingers.
+        val taken = PipTouchTracker(touchSlop = 8f) { 720 to 1600 }
+        taken.onDown(4, 360f, 800f, 720, 1600, 7000)
+        assertNotNull(taken.flushPendingDown(7095))
+        val tc = taken.onPointerEvent(listOf(PipTouchTracker.Sample(4, 360f, 800f, pressed = true, canceled = true)), 720, 1600, 7100)
+        assertEquals(1, tc.size)
+        assertEquals(cancel, tc[0].action)
+
+        // A stray event after the gesture ended produces nothing.
+        assertTrue(taken.onPointerEvent(listOf(PipTouchTracker.Sample(5, 10f, 10f, pressed = false)), 720, 1600, 8000).isEmpty())
     }
 
     // ---------------------------------------------------------------- 2. orientation watch
@@ -540,8 +590,8 @@ class V090IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 93"))
-        assertTrue(build.contains("versionName = \"0.0.93\""))
+        assertTrue(build.contains("versionCode = 94"))
+        assertTrue(build.contains("versionName = \"0.0.94\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.90] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.89] - 2026-12-25"))

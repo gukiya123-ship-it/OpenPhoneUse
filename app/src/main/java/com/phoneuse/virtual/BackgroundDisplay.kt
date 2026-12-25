@@ -694,14 +694,24 @@ object BackgroundDisplay {
     // ------------------------------------------------------------------------------------------------
 
     /**
+     * v0.0.94: what one streamed touch injection did — the shell's answer, or why it never got there.
+     */
+    data class TouchOutcome(val ok: Boolean, val detail: String = "")
+
+    /**
      * v0.0.90 (Mika's PipInput.injectTouch): one live touch event streamed from the PIP's direct-touch mode goes
      * straight into our own virtual display (InputManager.injectInputEvent). Only the virtual-display route can take
      * it; false otherwise.
+     *
+     * v0.0.94: the answer is a [TouchOutcome] with the reason (no display, wrong route, Shizuku link lost, or the
+     * shell service's own refusal text) so the caller can show and log it instead of swallowing it.
      */
-    suspend fun touchEvent(action: Int, downTime: Long, eventTime: Long, ids: IntArray, xs: FloatArray, ys: FloatArray): Boolean {
-        val id = displayId ?: return false
-        if (route != Route.VIRTUAL_DISPLAY) return false
-        return ShizukuLink.touch(id, action, downTime, eventTime, ids, xs, ys) == true
+    suspend fun touchEvent(action: Int, downTime: Long, eventTime: Long, ids: IntArray, xs: FloatArray, ys: FloatArray): TouchOutcome {
+        val id = displayId ?: return TouchOutcome(false, "no display")
+        if (route != Route.VIRTUAL_DISPLAY) return TouchOutcome(false, "route ${route?.name ?: "null"}")
+        val reply = ShizukuLink.touch(id, action, downTime, eventTime, ids, xs, ys)
+            ?: return TouchOutcome(false, tr("Shizuku link lost", "시주쿠 링크 끊김"))
+        return TouchOutcome(reply.ok, reply.reason.ifBlank { if (reply.ok) "ok" else "refused" })
     }
 
     private val resizeScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)

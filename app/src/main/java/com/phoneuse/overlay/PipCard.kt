@@ -23,6 +23,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,7 +52,16 @@ import com.phoneuse.ui.theme.pu
 import com.phoneuse.virtual.PipTouch
 import com.phoneuse.virtual.PipTouchPolicy
 import com.phoneuse.virtual.PipTouchTracker
+import com.phoneuse.virtual.DIRECT_HOLD_FLUSH_MS
 import android.os.SystemClock
+import android.view.ViewTreeObserver
+import androidx.compose.ui.input.pointer.PointerEventPass
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * v0.0.89: the one full-bleed background-screen card that both places draw — the system-overlay PIP over other apps
@@ -193,6 +206,23 @@ internal fun PipFullCard(
                     .semantics { contentDescription = tr("Task running", "작업 중") },
             )
         }
+        // v0.0.94: direct-touch diagnostics — what the injections have done so far (counts · display size · last
+        // result), so a refused or lost touch is visible on the phone instead of disappearing silently.
+        if (directTouch) {
+            val touchStats by PipTouch.stats.collectAsState()
+            Text(
+                touchStats.line(),
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.5f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                fontSize = 9.5.sp,
+                color = if (touchStats.failed > 0) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.92f),
+                maxLines = 1,
+            )
+        }
         // 4. Bottom-right handle: drag diagonally to resize (aspect kept). Not in direct-touch mode (the corner
         //    would eat the app's touches there).
         if (!directTouch) {
@@ -249,47 +279,93 @@ private fun PipModeChip(text: String, active: Boolean, label: String, onClick: (
  * v0.0.90 (Mika's `VirtualScreenTouch`): the PIP card's direct-touch modifier. While [enabled], the fingers on the
  * card become Android touch events on the virtual display — tap, scroll, swipe, pinch — through [PipTouch], so the
  * user can press a captcha, type a password or log in inside the PIP. The card's own corner chips still take their
- * taps (a change a child consumed is not forwarded); the gesture is cancelled on the display when the input stops.
+ * taps (a down a child consumed is not forwarded).
+ *
+ * v0.0.94: the full Mika pipeline — the tracker holds the DOWN back for a quick tap (the focus-safe deferred tap of
+ * [PipTouchTracker]), flushes it after [DIRECT_HOLD_FLUSH_MS] for a hold or at once past touchSlop, and the packets
+ * stream through one channel to [PipTouch.consume]. The host window's focus gains are noted so a deferred tap can
+ * wait for the focus change to settle before it is injected.
  */
 @Composable
-internal fun rememberDirectTouchModifier(enabled: Boolean): Modifier = Modifier.pointerInput(enabled) {
-    if (!enabled) return@pointerInput
-    val tracker = PipTouchTracker()
-    try {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.isConsumed) return@awaitEachGesture // a corner chip or a button took it
-            val w = size.width.toFloat()
-            val h = size.height.toFloat()
-            if (w <= 0f || h <= 0f) return@awaitEachGesture
-            down.consume()
-            fun change(c: androidx.compose.ui.input.pointer.PointerInputChange, wasPressed: Boolean) = PipTouchTracker.Change(
-                id = c.id.value,
-                nx = PipTouchPolicy.normalize(c.position.x, w),
-                ny = PipTouchPolicy.normalize(c.position.y, h),
-                pressed = c.pressed,
-                wasPressed = wasPressed,
-                uptimeMs = c.uptimeMillis,
-            )
-            tracker.process(listOf(change(down, wasPressed = false))).forEach { PipTouch.send(it) }
-            var takenByChild = false
-            while (true) {
-                val event = awaitPointerEvent()
-                if (event.changes.isEmpty()) break
-                // A child (chip button) took the gesture part-way: stop forwarding and cancel the fingers we pressed.
-                if (event.changes.any { it.isConsumed }) {
-                    takenByChild = true
-                    break
-                }
-                tracker.process(event.changes.map { change(it, it.previousPressed) }).forEach { PipTouch.send(it) }
-                event.changes.forEach { it.consume() }
-                if (event.changes.none { it.pressed }) break
-            }
-            if (takenByChild) tracker.cancel(SystemClock.uptimeMillis())?.let { PipTouch.send(it) }
+internal fun rememberDirectTouchModifier(enabled: Boolean): Modifier {
+    val hostView = LocalView.current
+    val lastHostFocusGain = remember { AtomicLong(0L) }
+    DisposableEffect(hostView) {
+        val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (hasFocus) lastHostFocusGain.set(SystemClock.uptimeMillis())
         }
-    } finally {
-        // The toggle went off or the card disappeared mid-gesture: lift the fingers on the display.
-        tracker.cancel(SystemClock.uptimeMillis())?.let { PipTouch.send(it) }
+        hostView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose { hostView.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+    }
+    return Modifier.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
+        coroutineScope {
+            val channel = Channel<PipTouchTracker.Packet>(Channel.UNLIMITED)
+            val worker = launch(Dispatchers.Default) { PipTouch.consume(channel, lastHostFocusGain::get) }
+            try {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) return@awaitEachGesture // a corner chip or a button took it
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0 || h <= 0) return@awaitEachGesture
+                    down.consume()
+                    val tracker = PipTouchTracker(viewConfiguration.touchSlop)
+                    val holdStartedAt = SystemClock.uptimeMillis()
+                    tracker.onDown(down.id.value, down.position.x, down.position.y, w, h, down.uptimeMillis)
+                    var finishedCleanly = false
+                    try {
+                        while (tracker.hasActivePointers) {
+                            // A finger held still: the deferred DOWN is flushed when the hold time is up.
+                            val event = if (!tracker.isDownFlushed) {
+                                val elapsed = (SystemClock.uptimeMillis() - holdStartedAt).coerceAtLeast(0L)
+                                val remainMs = (DIRECT_HOLD_FLUSH_MS - elapsed).coerceAtLeast(1L)
+                                withTimeoutOrNull(remainMs) { awaitPointerEvent(PointerEventPass.Main) }
+                            } else {
+                                awaitPointerEvent(PointerEventPass.Main)
+                            }
+                            if (event == null) {
+                                tracker.flushPendingDown(SystemClock.uptimeMillis())?.let { channel.trySend(it) }
+                                continue
+                            }
+                            if (size.width <= 0 || size.height <= 0) break
+                            val changes = event.changes
+                            val samples = changes.map { c ->
+                                PipTouchTracker.Sample(
+                                    id = c.id.value,
+                                    x = c.position.x,
+                                    y = c.position.y,
+                                    pressed = c.pressed,
+                                    canceled = c.isConsumed, // a child (chip button) took this pointer
+                                )
+                            }
+                            changes.forEach { if (!it.isConsumed) it.consume() }
+                            val eventTime = changes.maxOfOrNull { it.uptimeMillis } ?: SystemClock.uptimeMillis()
+                            val packets = tracker.onPointerEvent(samples, size.width, size.height, eventTime)
+                            for (pkt in packets) {
+                                channel.trySend(pkt)
+                                val masked = pkt.action and android.view.MotionEvent.ACTION_MASK
+                                if (masked == android.view.MotionEvent.ACTION_UP || masked == android.view.MotionEvent.ACTION_CANCEL) {
+                                    finishedCleanly = true
+                                }
+                            }
+                            if (samples.any { it.canceled }) {
+                                finishedCleanly = true
+                                break
+                            }
+                        }
+                    } finally {
+                        // The gesture was taken away mid-way (toggle off, card gone): lift the fingers on the display.
+                        if (!finishedCleanly && tracker.hasActivePointers) {
+                            tracker.cancelRemaining(SystemClock.uptimeMillis())?.let { channel.trySend(it) }
+                        }
+                    }
+                }
+            } finally {
+                channel.close()
+                worker.cancel()
+            }
+        }
     }
 }
 

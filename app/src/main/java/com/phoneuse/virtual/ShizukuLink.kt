@@ -45,6 +45,9 @@ internal fun shizukuState(installed: Boolean, running: Boolean, permitted: Boole
 /** What the shell service answered to a display request: the id (below 0 on refusal) and why. */
 data class DisplayCreate(val id: Int, val message: String)
 
+/** v0.0.94: the shell's answer to one INPUT_TOUCH call — injected or not, and why not. */
+data class TouchReply(val ok: Boolean, val reason: String = "")
+
 /** What the one-tap Shizuku row should do for a state (v0.0.80): the permission request flow in one pure place. */
 enum class ShizukuStep { INSTALL, OPEN_APP, REQUEST_PERMISSION, READY }
 
@@ -365,6 +368,10 @@ object ShizukuLink {
      * v0.0.90: one live touch event of the PIP's direct-touch mode (Mika's PipInput.injectTouch): the Android action,
      * the gesture's downTime / this event's eventTime, and the ids / xs / ys of every pointer down. True when the
      * shell service injected it; false when it refused; null when the binder call failed.
+     *
+     * v0.0.94: returns a [TouchReply] — whether the shell injected it and, when not, its reason (the shell service
+     * writes the reason after the status int). A failed binder call is a reply too (`ok=false`, detail in `reason`),
+     * so the caller can show why instead of losing it; never throws.
      */
     suspend fun touch(
         displayId: Int,
@@ -374,14 +381,41 @@ object ShizukuLink {
         pointerIds: IntArray,
         xs: FloatArray,
         ys: FloatArray,
-    ): Boolean? = input(displayId, ShizukuShellProtocol.INPUT_TOUCH) {
-        it.writeInt(action)
-        it.writeLong(downTime)
-        it.writeLong(eventTime)
-        it.writeInt(pointerIds.size)
-        for (v in pointerIds) it.writeInt(v)
-        for (v in xs) it.writeFloat(v)
-        for (v in ys) it.writeFloat(v)
+    ): TouchReply? = withContext(Dispatchers.IO) {
+        if (!isReady()) return@withContext TouchReply(false, "Shizuku not ready")
+        val remote = bind() ?: return@withContext TouchReply(false, "Shizuku service not bound")
+        try {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(ShizukuShellProtocol.DESCRIPTOR)
+                data.writeInt(displayId)
+                data.writeInt(ShizukuShellProtocol.INPUT_TOUCH)
+                data.writeInt(action)
+                data.writeLong(downTime)
+                data.writeLong(eventTime)
+                data.writeInt(pointerIds.size)
+                for (v in pointerIds) data.writeInt(v)
+                for (v in xs) data.writeFloat(v)
+                for (v in ys) data.writeFloat(v)
+                if (!remote.transact(ShizukuShellProtocol.TRANSACTION_INPUT, data, reply, 0)) {
+                    return@withContext TouchReply(false, "binder transact returned false")
+                }
+                reply.readException()
+                val ok = reply.readInt() == ShizukuShellProtocol.INJECT_OK
+                val reason = reply.readString().orEmpty()
+                TouchReply(ok, reason)
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("PhoneUse", "ShizukuLink.touch failed: ${t.javaClass.simpleName} ${t.message.orEmpty()}")
+            binder = null
+            connection = null
+            invalidate()
+            TouchReply(false, "binder ${t.javaClass.simpleName}: ${(t.message ?: "").take(60)}")
+        }
     }
 
     /**
