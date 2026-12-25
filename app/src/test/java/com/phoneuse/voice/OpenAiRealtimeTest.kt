@@ -37,7 +37,9 @@ class OpenAiRealtimeTest {
         // An explicit choice whose key is missing takes the next engine with a key rather than the slow voice.
         assertEquals(LiveEngine.OPENAI, chooseLiveEngine(LiveBackend.GEMINI, "", "sk-key", compat = false))
         assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.OPENAI, "AIza-key", "", compat = false))
-        assertEquals(LiveEngine.COMPAT, chooseLiveEngine(LiveBackend.GEMINI, "AIza-key", "sk-key"))
+        // An explicit choice with its key present stays on that engine (COMPAT is only the fallback when it is missing).
+        assertEquals(LiveEngine.GEMINI, chooseLiveEngine(LiveBackend.GEMINI, "AIza-key", "sk-key"))
+        assertEquals(LiveEngine.COMPAT, chooseLiveEngine(LiveBackend.GEMINI, "", "sk-key"))
         assertNull(chooseLiveEngine(LiveBackend.OPENAI, "", "", compat = false))
         assertEquals(LiveBackend.AUTO, LiveBackend.parse(null))
         assertEquals(LiveBackend.OPENAI, LiveBackend.parse("openai"))
