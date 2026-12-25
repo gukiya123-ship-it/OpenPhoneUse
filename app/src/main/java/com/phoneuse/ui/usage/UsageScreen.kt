@@ -273,7 +273,7 @@ private fun DayBars(days: List<DayUsage>) {
 
 @Composable
 private fun SwitchGroup(content: @Composable () -> Unit) {
-    DaisyCard(padded = false, radius = 20.dp) { Column { content() } }
+    DaisyCard(padded = false) { Column { content() } }
 }
 
 @Composable

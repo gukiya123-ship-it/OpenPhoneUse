@@ -183,7 +183,7 @@ fun VaultScreen(
 @Composable
 private fun GroupCard(content: @Composable () -> Unit) {
     val c = pu
-    DaisyCard(padded = false, radius = 20.dp) {
+    DaisyCard(padded = false) {
         Column { content() }
     }
 }

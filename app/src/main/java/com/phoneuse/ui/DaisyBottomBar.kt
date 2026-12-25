@@ -1,8 +1,8 @@
 package com.phoneuse.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,9 +49,9 @@ fun tabIcon(tab: MainTab): ImageVector = when (tab) {
 }
 
 /**
- * The bottom navigation: one clean band across the page, the open tab's mark in a soft aqua lozenge with its name
- * under it and the other three quiet, a hairline over the whole band so it reads as the page's floor rather than a
- * floating object. Four places, one weight each, so the bar is the map of the app at a glance.
+ * The bottom navigation (v0.0.83): a floating capsule dock that hovers over the page — white, hairline, a soft lift —
+ * with the open tab in a pastel aqua lozenge (icon and name in the deep aqua ink) and the other three quiet.
+ * Four places, one weight each, so the bar is the map of the app at a glance and never cuts the page with a hard band.
  */
 @Composable
 fun DaisyBottomBar(
@@ -59,31 +60,43 @@ fun DaisyBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val c = pu
-    Column(
+    val dock = RoundedCornerShape(30.dp)
+    Box(
         modifier
             .fillMaxWidth()
-            .background(c.surface)
+            .background(c.bg)
             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
+        contentAlignment = Alignment.Center,
     ) {
-        // The hairline that separates the page from the bar (drawn as a 1dp band, so it survives a rounded screen).
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.line))
         Row(
-            Modifier.fillMaxWidth().height(62.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+            Modifier
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                .fillMaxWidth()
+                .height(64.dp)
+                .shadow(
+                    18.dp,
+                    dock,
+                    ambientColor = c.text.copy(alpha = if (c.dark) 0.40f else 0.08f),
+                    spotColor = c.text.copy(alpha = if (c.dark) 0.46f else 0.12f),
+                )
+                .clip(dock)
+                .background(c.surface)
+                .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.8f), dock)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (tab in DaisyTabs.order) {
                 val on = tab == selected
                 val label = DaisyTabs.label(tab)
-                val pill = RoundedCornerShape(18.dp)
                 val tint by animateColorAsState(if (on) c.accentText else c.textSub, label = "tabTint")
-                val lift by animateDpAsState(if (on) 0.dp else 1.dp, label = "tabLift")
+                val fill by animateColorAsState(if (on) c.accentSoft else c.surface.copy(alpha = 0f), label = "tabFill")
                 Column(
                     Modifier
                         .weight(1f)
-                        .height(50.dp)
-                        .clip(pill)
-                        .background(if (on) c.accentSoft else c.surface)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(23.dp))
+                        .background(fill)
                         .selectable(selected = on, role = Role.Tab, onClick = { onSelect(tab) })
                         .semantics {
                             contentDescription = label
@@ -92,25 +105,14 @@ fun DaisyBottomBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(tabIcon(tab), contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
-                        if (on) {
-                            // A small aqua dot at the mark's shoulder: the tab that is open, without a second colour.
-                            Box(
-                                Modifier
-                                    .padding(start = 20.dp, bottom = 16.dp)
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(c.accent),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(if (lift == 0.dp) 3.dp else 2.dp))
+                    Icon(tabIcon(tab), contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         label,
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                        letterSpacing = (-0.1).sp,
                         color = tint,
                         maxLines = 1,
                     )

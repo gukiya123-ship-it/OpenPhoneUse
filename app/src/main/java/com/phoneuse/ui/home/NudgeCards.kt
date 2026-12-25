@@ -73,7 +73,7 @@ fun NudgeCards(nudges: List<SentNudge>, now: Long, onAction: (SentNudge, NudgeAc
 private fun NudgeCard(sent: SentNudge, now: Long, onAction: (SentNudge, NudgeAction) -> Unit, onClose: (SentNudge) -> Unit) {
     val c = pu
     val n = sent.nudge
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     val marked = n.kind == NudgeKind.ANNIVERSARY
     Row(
         Modifier

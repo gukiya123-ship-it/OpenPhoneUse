@@ -28,8 +28,8 @@ import com.phoneuse.update.AutoUpdater
 import com.phoneuse.update.UpdateText
 
 /** The aqua the overlay work uses (#00CEC8), so the banner reads as part of the same app. */
-private val BannerAqua = Color(0xFF00CEC8)
-private val BannerInk = Color(0xFF04302F)
+private val BannerAqua = Color(0xFF2FD8CC)
+private val BannerInk = Color(0xFF06211F)
 
 /**
  * The one line the app shows while [AutoUpdater] works: the download's progress, the install permission it needs, or

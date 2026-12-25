@@ -250,7 +250,11 @@ fun ChatScreen(
         if (progress) {
             ProgressHeader(onStop = { vm.stop() })
         } else {
-            TopBar(model, fast, showMenuButton, onMenu, onModelChip, onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive, effort = effort)
+            TopBar(
+                model, fast, showMenuButton, onMenu, onModelChip,
+                onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive, effort = effort,
+                busy = runningHere && !home,
+            )
         }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -329,7 +333,7 @@ fun ChatScreen(
                         WindowInsets.ime.only(WindowInsetsSides.Bottom)
                     },
                 )
-                .padding(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AnimatedVisibility(
@@ -405,6 +409,7 @@ private fun TopBar(
     onCall: () -> Unit = {},
     callActive: Boolean = false,
     effort: com.phoneuse.app.ReasoningEffort = com.phoneuse.app.ReasoningEffort.DEFAULT,
+    busy: Boolean = false,
 ) {
     val c = pu
     DaisyTopBar(
@@ -413,10 +418,12 @@ private fun TopBar(
         leftIcon = PuIcons.Menu,
         // The pill is the app's identity and, on the chat, the way to the model and reasoning-level sheet
         // (v0.0.77): it shows the step now set, and one tap opens the sheet with the five steps at the top.
+        // v0.0.83: the daisy on the pill turns its petals while a task works, the same breath as the floating button.
         onCenter = onModelChip,
         centerLabel = tr("Daisy", "데이지") + " · " + com.phoneuse.ui.chat.effortLabel(effort),
+        centerBusy = busy,
         right = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
                 RoundGlassButton(
                     PuIcons.Phone,
@@ -435,24 +442,30 @@ private fun TopBar(
 private fun ProgressHeader(onStop: () -> Unit) {
     val c = pu
     Row(
-        Modifier.fillMaxWidth().height(56.dp).padding(start = 18.dp, end = 12.dp, top = 8.dp),
+        Modifier.fillMaxWidth().height(60.dp).padding(start = 18.dp, end = 14.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        com.phoneuse.ui.theme.DaisyLogo(size = 22.dp, description = null)
-        Spacer(Modifier.width(10.dp))
-        Text(tr("Operating another app", "다른 앱 조작 중"), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
+        Box(
+            Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(c.liveBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            com.phoneuse.ui.theme.DaisyLogo(size = 22.dp, description = null, spinning = true)
+        }
+        Spacer(Modifier.width(11.dp))
+        Text(tr("Operating another app", "다른 앱 조작 중"), Modifier.weight(1f), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp, color = c.text, maxLines = 1)
         Row(
             Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .background(c.dangerSoft)
+                .border(1.dp, c.dangerBorder, RoundedCornerShape(22.dp))
                 .clickable(role = Role.Button, onClickLabel = tr("Stop task", "작업 중단"), onClick = onStop)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c.danger))
-            Text(tr("Stop", "중단"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.danger)
+            Box(Modifier.size(9.dp).clip(RoundedCornerShape(2.5.dp)).background(c.danger))
+            Text(tr("Stop", "중단"), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = c.danger)
         }
     }
 }
@@ -461,14 +474,15 @@ private fun ProgressHeader(onStop: () -> Unit) {
 @Composable
 private fun OtherRunBanner(asking: Boolean, onShow: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(c.liveBg)
+            .border(1.dp, c.liveBorder, shape)
             .clickable(role = Role.Button, onClick = onShow)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AgentDot()

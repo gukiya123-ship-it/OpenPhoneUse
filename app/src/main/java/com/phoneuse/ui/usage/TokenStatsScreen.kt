@@ -179,7 +179,7 @@ fun TokenStatsScreen(
 @Composable
 private fun TotalsCard(label: String, calls: Int, input: Long, cached: Long, output: Long, share: Double? = null) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier
             .fillMaxWidth()
@@ -224,7 +224,7 @@ private fun BreakdownCard(
     showModel: Boolean = false,
 ) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     val top = valueOf(rows.firstOrNull() ?: return)
     Column(
         Modifier

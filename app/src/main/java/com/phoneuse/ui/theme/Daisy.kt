@@ -38,9 +38,8 @@ import kotlin.math.sin
  * name from here, so one place renames the app instead of a hunt through the strings.
  */
 object DaisyBrand {
-    /** The brand aqua (#00CEC8) the app keeps for its buttons, switches and the working light. */
-    // The pastel aqua of this design: the point colour of the whole app (#45C4C0).
-    val AQUA = Color(0xFF45C4C0)
+    /** The brand aqua (v0.0.83 "Bloom"): the daisy's petal glow, a touch deeper than the petal so it reads on white. */
+    val AQUA = Color(0xFF2FD8CC)
 
     /** The name the app shows for itself, in the launcher's language. */
     fun name(): String = tr("Daisy", "데이지")

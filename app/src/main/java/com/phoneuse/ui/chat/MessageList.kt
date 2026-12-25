@@ -180,15 +180,20 @@ private fun AnswerText(text: String) {
     Box(Modifier.fillMaxWidth()) {
         // Daisy's answer is a soft white card on the page, the same radius and hairline as every other card, so a
         // reply and the cards under it read as one product rather than plain text floating between the user's bubbles.
-        val answerShape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
+        val answerShape = RoundedCornerShape(topStart = 8.dp, topEnd = 24.dp, bottomEnd = 24.dp, bottomStart = 24.dp)
         Column(
             Modifier
                 .fillMaxWidth()
-                .shadow(8.dp, answerShape, ambientColor = c.text.copy(alpha = 0.04f), spotColor = c.text.copy(alpha = 0.05f))
+                .shadow(
+                    12.dp,
+                    answerShape,
+                    ambientColor = c.text.copy(alpha = if (c.dark) 0.26f else 0.035f),
+                    spotColor = c.text.copy(alpha = if (c.dark) 0.32f else 0.06f),
+                )
                 .clip(answerShape)
                 .background(c.surface)
-                .border(1.dp, c.lineSoft, answerShape)
-                .padding(horizontal = 15.dp, vertical = 13.dp),
+                .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.8f), answerShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
         MarkdownText(
             text,
@@ -219,7 +224,7 @@ private fun AnswerText(text: String) {
     }
 }
 
-private val BubbleShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
+private val BubbleShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 8.dp, bottomStart = 22.dp)
 
 /** A user message: its photos and files (if any) above the text bubble. */
 @Composable
@@ -242,9 +247,9 @@ fun UserBubble(text: String) {
                 .widthIn(max = maxWidth * 0.8f)
                 .clip(BubbleShape)
                 .background(c.bubble)
-                .border(1.dp, c.accentBorder.copy(alpha = if (c.dark) 0.55f else 0.7f), BubbleShape)
+                .border(1.dp, c.bubbleBorder, BubbleShape)
                 .copyOnLongPress(text)
-                .padding(horizontal = 15.dp, vertical = 11.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             fontSize = 15.5.sp,
             lineHeight = 23.sp,
             color = c.text,
@@ -323,9 +328,9 @@ private fun UsedMemoryChips(used: List<MemoryRef>, onOpen: () -> Unit) {
         for (m in used.take(MAX_MEMORY_CHIPS)) {
             Box(
                 Modifier
-                    .height(26.dp)
+                    .height(28.dp)
                     .widthIn(max = 220.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(pu.memorySoft)
                     .clickable(role = Role.Button, onClickLabel = tr("Open memory", "메모리 열기"), onClick = onOpen)
                     .padding(horizontal = 9.dp),
@@ -346,7 +351,7 @@ private fun RememberedLine(memory: MemoryRef, kept: Boolean, onUndo: () -> Unit)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
@@ -386,7 +391,7 @@ private fun ForgottenLine(memory: ForgottenMemory, restored: Boolean, onRestore:
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
@@ -481,18 +486,23 @@ private fun StepsPanel(steps: List<StepLog>) {
             .fillMaxWidth()
             .clip(shape)
             .background(pu.surface)
-            .border(1.dp, pu.line, shape),
+            .border(1.dp, pu.line.copy(alpha = 0.85f), shape),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(44.dp)
                 .clickable(onClickLabel = if (open) tr("Collapse steps", "단계 접기") else tr("Expand steps", "단계 펼치기")) { open = !open }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(PuIcons.Check, null, tint = pu.success, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(24.dp).clip(RoundedCornerShape(9.dp)).background(pu.sageSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PuIcons.Check, null, tint = pu.sage, modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.width(9.dp))
             Text(
                 if (open) tr("${steps.size} step${if (steps.size == 1) "" else "s"}", "작업 ${steps.size}단계") else tr("${steps.size} step${if (steps.size == 1) "" else "s"} · ${steps.last().text}", "작업 ${steps.size}단계 · ${steps.last().text}"),
                 modifier = Modifier.weight(1f),
@@ -567,7 +577,7 @@ private fun LiveStepsRow(steps: List<StepLog>, shots: Map<Int, ImageBitmap> = em
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(46.dp)
                 .clickable(onClickLabel = if (open) tr("Collapse steps", "단계 접기") else tr("Expand steps", "단계 펼치기")) { open = !open }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,

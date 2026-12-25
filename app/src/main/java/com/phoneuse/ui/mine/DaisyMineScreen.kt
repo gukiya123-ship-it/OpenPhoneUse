@@ -1,6 +1,7 @@
 package com.phoneuse.ui.mine
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -204,10 +207,10 @@ fun DaisyMineScreen(
             Text(
                 tr("Me", "마이"),
                 Modifier.padding(start = 4.dp, top = 2.dp),
-                fontSize = 24.sp,
-                lineHeight = 30.sp,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.4).sp,
+                letterSpacing = (-0.5).sp,
                 color = c.text,
             )
         }
@@ -219,9 +222,13 @@ fun DaisyMineScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             tr("Today", "오늘"),
-                            fontSize = 12.5.sp,
+                            Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(c.peachSoft)
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = c.textSub,
+                            color = c.peach,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -253,19 +260,38 @@ fun DaisyMineScreen(
             }
         }
 
-        // Who answers, in what voice, with which model: the one card that changes the daisy itself.
+        // Who answers, in what voice, with which model: a pastel hero card that changes the daisy itself.
         item(key = "profile") {
-            DaisyCard(onClick = onOpenModel) {
+            val shape = RoundedCornerShape(28.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        14.dp,
+                        shape,
+                        ambientColor = c.lavender.copy(alpha = if (c.dark) 0.22f else 0.10f),
+                        spotColor = c.accent.copy(alpha = if (c.dark) 0.2f else 0.10f),
+                    )
+                    .clip(shape)
+                    .background(Brush.linearGradient(listOf(c.lavenderSoft, c.accentSoft)))
+                    .border(1.dp, c.lavenderBorder.copy(alpha = if (c.dark) 0.8f else 0.6f), shape)
+                    .clickable(role = Role.Button, onClick = onOpenModel)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DaisyAvatar(size = 54.dp)
+                    Box(
+                        Modifier.size(68.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.surface.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center,
+                    ) { DaisyAvatar(size = 58.dp) }
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 DaisyBrand.name(),
-                                fontSize = 20.sp,
-                                lineHeight = 26.sp,
+                                fontSize = 22.sp,
+                                lineHeight = 28.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp,
+                                letterSpacing = (-0.45).sp,
                                 color = c.text,
                             )
                             if (fast) {
@@ -273,16 +299,30 @@ fun DaisyMineScreen(
                                 FastTag()
                             }
                         }
-                        Text(DaisyBrand.tagline(), fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub)
-                        Text(
-                            DaisyStatus.modelLine(model, fast),
-                            fontSize = 12.sp,
-                            color = c.accentText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(DaisyBrand.tagline(), fontSize = 12.5.sp, lineHeight = 17.sp, color = c.text2)
                     }
-                    Text(tr("Change", "변경"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+                }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(c.surface.copy(alpha = if (c.dark) 0.55f else 0.7f))
+                        .padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.accent))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        DaisyStatus.modelLine(model, fast),
+                        Modifier.weight(1f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(tr("Change", "변경"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+                    Icon(PuIcons.ChevronRight, null, tint = c.accentText, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -314,7 +354,7 @@ fun DaisyMineScreen(
                     ) {
                         Box(
                             Modifier.size(9.dp).clip(CircleShape)
-                                .background(if (check.on) c.primary else c.switchOff),
+                                .background(if (check.on) c.sage else c.switchOff),
                         )
                         Column(Modifier.weight(1f).padding(start = 10.dp)) {
                             Text(check.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.text)
@@ -370,7 +410,7 @@ fun DaisyMineScreen(
 
         item(key = "account-label") { DaisySectionLabel(tr("My account", "내 정보")) }
         item(key = "account") {
-            DaisyCard(padded = false, radius = 18.dp) {
+            DaisyCard(padded = false) {
                 DaisyRow(
                     tr("Daisy profile", "데이지 프로필"),
                     tr("Name, look, tone, voice and model", "이름·외형·말투·음성·모델"),
@@ -396,7 +436,7 @@ fun DaisyMineScreen(
 
         item(key = "connect-label") { DaisySectionLabel(tr("Connections", "연결")) }
         item(key = "connect") {
-            DaisyCard(padded = false, radius = 18.dp) {
+            DaisyCard(padded = false) {
                 DaisyRow(
                     tr("Connectors", "커넥터"),
                     DaisyStatus.connectorsLine(connectorsSummary),
@@ -424,7 +464,7 @@ fun DaisyMineScreen(
 
         item(key = "keeps-label") { DaisySectionLabel(tr("What Daisy keeps", "데이지가 기억하는 것")) }
         item(key = "keeps") {
-            DaisyCard(padded = false, radius = 18.dp) {
+            DaisyCard(padded = false) {
                 DaisyRow(
                     tr("Memory", "기억"),
                     DaisyStatus.count(counts.memories, "saved", "개"),
@@ -450,7 +490,7 @@ fun DaisyMineScreen(
 
         item(key = "app-label") { DaisySectionLabel(tr("App", "앱")) }
         item(key = "app") {
-            DaisyCard(padded = false, radius = 18.dp) {
+            DaisyCard(padded = false) {
                 if (onOpenNudges != null) {
                     DaisyRow(
                         tr("Notifications", "알림 설정"),

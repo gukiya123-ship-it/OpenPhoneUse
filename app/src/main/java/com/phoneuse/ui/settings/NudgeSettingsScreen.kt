@@ -211,7 +211,7 @@ private fun LocationHint(onOpen: () -> Unit, onClose: () -> Unit) {
 
 @Composable
 private fun Group(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(pu.surface).border(1.dp, pu.line, shape)) { content() }
 }
 

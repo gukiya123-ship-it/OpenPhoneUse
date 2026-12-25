@@ -13,6 +13,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -30,6 +32,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
@@ -354,22 +361,28 @@ private fun PillHudBar(
     onEnd: () -> Unit,
 ) {
     val c = pu
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(28.dp)
     val edge = when {
-        model.paused -> c.inputBorder
+        model.paused -> c.line
         model.mode == PillMode.CALL && model.speaking -> c.accent
         model.mode == PillMode.TASK -> c.accentBorder
         else -> c.accentBorder
     }
     Row(
         Modifier
-            .widthIn(max = 370.dp)
+            .widthIn(max = 380.dp)
+            .shadow(
+                14.dp,
+                shape,
+                ambientColor = c.text.copy(alpha = if (c.dark) 0.45f else 0.12f),
+                spotColor = c.text.copy(alpha = if (c.dark) 0.45f else 0.16f),
+            )
             .clip(shape)
-            .background(c.surface.copy(alpha = 0.96f))
-            .border(1.dp, edge, shape)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .background(c.surface.copy(alpha = 0.97f))
+            .border(1.5.dp, edge, shape)
+            .padding(horizontal = 7.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         // The drag handle: the status area (buttons keep their own taps).
         Row(
@@ -385,54 +398,52 @@ private fun PillHudBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (model.mode == PillMode.CALL) {
-                VoiceWave(
-                    level = if (model.speaking) 0.7f else if (model.listening) 0.45f else 0f,
-                    color = if (model.muted) c.textSub else c.accent,
-                    modifier = Modifier.size(26.dp, 16.dp),
-                    bars = 6,
-                )
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).background(if (model.muted) c.sunken else c.accentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    VoiceWave(
+                        level = if (model.speaking) 0.7f else if (model.listening) 0.45f else 0f,
+                        color = if (model.muted) c.textSub else c.accentText,
+                        modifier = Modifier.size(22.dp, 14.dp),
+                        bars = 5,
+                    )
+                }
             } else {
                 Box(
-                    Modifier
-                        .padding(horizontal = 6.dp)
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(if (model.paused) c.textSub else c.accent),
-                )
+                    Modifier.size(32.dp).clip(CircleShape).background(c.accentSoft),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.phoneuse.ui.theme.DaisyLogo(size = 21.dp, description = null, spinning = !model.paused)
+                }
             }
-            Column(Modifier.padding(start = 6.dp, end = 2.dp)) {
+            Column(Modifier.padding(start = 5.dp, end = 2.dp)) {
                 Text(
                     model.status,
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
                     fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.1).sp,
                     color = if (model.muted || model.paused) c.textSub else c.accentText,
                     maxLines = 1,
                 )
                 if (model.detail.isNotEmpty()) {
                     Text(
                         model.detail,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
                         color = c.text2,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 170.dp),
+                        modifier = Modifier.widthIn(max = 165.dp),
                     )
                 }
             }
         }
         if (model.mode == PillMode.TASK) {
-            IconBtn(
-                icon = PuIcons.Send,
-                label = tr("Cut in with words", "끼어들기"),
-                onClick = onSteer,
-                tint = c.accent,
-                iconSize = 16.dp,
-                size = 32.dp,
-            )
+            HudButton(PuIcons.Send, tr("Cut in with words", "끼어들기"), onSteer, tint = c.accentText, fill = c.accentSoft)
         }
-        IconBtn(
+        HudButton(
             icon = PuIcons.Mic,
             label = when {
                 model.mode == PillMode.CALL && model.muted -> tr("Unmute the call", "통화 마이크 켜기")
@@ -442,42 +453,43 @@ private fun PillHudBar(
             onClick = onMic,
             tint = when {
                 model.mode == PillMode.CALL && model.muted -> c.textSub
-                model.mode == PillMode.TASK -> c.accent
+                model.mode == PillMode.CALL -> c.accentText
+                model.mode == PillMode.TASK -> c.accentText
                 model.muted -> c.textSub
-                else -> c.accent
+                else -> c.accentText
             },
-            iconSize = 16.dp,
-            size = 32.dp,
+            fill = if (model.muted) c.sunken else c.accentSoft,
         )
         if (model.showInterrupt) {
-            IconBtn(
-                icon = PuIcons.Pause,
-                label = tr("Interrupt the reply", "답변 끊기"),
-                onClick = onInterrupt,
-                tint = c.accent,
-                iconSize = 16.dp,
-                size = 32.dp,
-            )
+            HudButton(PuIcons.Pause, tr("Interrupt the reply", "답변 끊기"), onInterrupt, tint = c.accentText, fill = c.accentSoft)
         }
         if (model.showStopTask) {
-            IconBtn(
-                icon = PuIcons.Close,
-                label = tr("Stop the task", "작업 중단"),
-                onClick = onStopTask,
-                tint = c.danger,
-                iconSize = 16.dp,
-                size = 32.dp,
-            )
+            HudButton(PuIcons.Close, tr("Stop the task", "작업 중단"), onStopTask, tint = c.danger, fill = c.dangerSoft)
         }
         if (model.showEndCall) {
-            IconBtn(
-                icon = PuIcons.Phone,
-                label = tr("End the call", "통화 끄기"),
-                onClick = onEnd,
-                tint = c.danger,
-                iconSize = 16.dp,
-                size = 32.dp,
-            )
+            HudButton(PuIcons.Phone, tr("End the call", "통화 끄기"), onEnd, tint = c.danger, fill = c.dangerSoft)
         }
+    }
+}
+
+/** One round button of the pill: a pastel disc (aqua for steering and voice, pink for stop and end) with its icon. */
+@Composable
+private fun HudButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    tint: Color,
+    fill: Color,
+) {
+    Box(
+        Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
     }
 }

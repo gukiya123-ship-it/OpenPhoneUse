@@ -1082,9 +1082,9 @@ private fun StatusRow(title: String, value: String, dot: Color?, onClick: () -> 
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dot != null) {
@@ -1092,8 +1092,8 @@ private fun StatusRow(title: String, value: String, dot: Color?, onClick: () -> 
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
-            Text(value, fontSize = 12.5.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, color = c.text)
+            Text(value, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1212,17 +1212,17 @@ private fun SubRow(title: String, sub: String, onClick: () -> Unit, first: Boole
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
-            Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, color = c.text)
+            Text(sub, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        Text("›", fontSize = 13.5.sp, color = c.textSub)
+        Icon(PuIcons.ChevronRight, null, tint = c.textSub.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
     }
 }
 
@@ -2076,10 +2076,11 @@ private fun AiChoiceSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
 private fun Section(title: String) {
     Text(
         title,
-        Modifier.padding(start = 6.dp, end = 6.dp, top = 22.dp, bottom = 8.dp),
-        fontSize = 12.sp,
+        Modifier.padding(start = 6.dp, end = 6.dp, top = 24.dp, bottom = 8.dp),
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 0.6.sp,
+        letterSpacing = (-0.1).sp,
         color = pu.textSub,
     )
 }
@@ -2087,14 +2088,19 @@ private fun Section(title: String) {
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
+            .shadow(
+                12.dp,
+                shape,
+                ambientColor = c.text.copy(alpha = if (c.dark) 0.28f else 0.04f),
+                spotColor = c.text.copy(alpha = if (c.dark) 0.32f else 0.065f),
+            )
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.line, shape),
+            .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.75f), shape),
         content = content,
     )
 }
@@ -2122,14 +2128,14 @@ private fun ValueRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = if (enabled) c.text else c.textSub)
-            if (sub != null) Text(sub, fontSize = 12.5.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
+            if (sub != null) Text(sub, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         if (dot != null) {
@@ -2145,7 +2151,8 @@ private fun ValueRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(" ›", fontSize = 13.5.sp, color = c.textSub)
+        Spacer(Modifier.width(2.dp))
+        Icon(PuIcons.ChevronRight, null, tint = c.textSub.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
     }
 }
 
@@ -2557,12 +2564,12 @@ private fun SwitchRow(
     val c = pu
     RowDivider(first)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp, color = c.text)
-            Text(sub, fontSize = 12.5.sp, color = c.textSub)
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
+            Text(sub, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub)
         }
         PuSwitch(checked, onChange, title, enabled = enabled)
     }
@@ -2573,16 +2580,17 @@ private fun LockRow(title: String, first: Boolean = false, badge: String = "") {
     val c = pu
     RowDivider(first)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f), fontSize = 15.sp, color = c.text)
+        Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, color = c.text)
+        Spacer(Modifier.width(8.dp))
         Text(
             badge.ifBlank { tr("Always", "항상") },
-            Modifier.clip(RoundedCornerShape(6.dp)).background(c.sunken).padding(horizontal = 7.dp, vertical = 2.dp),
+            Modifier.clip(RoundedCornerShape(999.dp)).background(c.accentSoft).padding(horizontal = 9.dp, vertical = 3.dp),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = c.textSub,
+            color = c.accentText,
         )
     }
 }

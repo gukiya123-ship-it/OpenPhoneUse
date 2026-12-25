@@ -58,10 +58,10 @@ import okhttp3.OkHttpClient
 import java.io.File
 
 /** The aqua the overlay work uses (#00CEC8), so the update button reads as part of the same app. */
-private val Aqua = Color(0xFF00CEC8)
-private val AquaInk = Color(0xFF04302F)
-private val AquaTextLight = Color(0xFF00706C)
-private val AquaTextDark = Color(0xFF63E8E2)
+private val Aqua = Color(0xFF2FD8CC)
+private val AquaInk = Color(0xFF06211F)
+private val AquaTextLight = Color(0xFF04726D)
+private val AquaTextDark = Color(0xFF7BF1E7)
 
 /**
  * Settings › About › the update block: the current version, one button, and whatever the button is doing.

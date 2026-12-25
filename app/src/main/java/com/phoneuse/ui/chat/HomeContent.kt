@@ -7,11 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,10 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.chat.Conversation
@@ -75,8 +75,8 @@ val QUICK_ACTIONS get() = listOf(
 private val WIDE_HOME = 520.dp
 
 /**
- * Board Main (and UnfoldedHome when wide): date line, title, the nudge cards, the "오늘 챙길 것" tiles, 바로 해보기, and
- * the latest conversation. Without nudges and tiles it is the plain home.
+ * The home of a new chat (v0.0.83 "Bloom"): a warm greeting with the daisy, the nudge cards, "오늘 챙길 것" tiles, a
+ * two-column grid of things to try (each with its example sentence), and the latest conversation.
  */
 @Composable
 fun HomeContent(
@@ -106,37 +106,51 @@ fun HomeContent(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 22.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (wide) 20.dp else 24.dp),
         ) {
-            Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // The daisy welcomes first: the character is the app's face on its home screen.
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    DaisyAvatar(size = 46.dp)
-                    Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            // The hero: the daisy, a large friendly greeting, the promise in one line and today's date as a quiet pill.
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                    DaisyAvatar(size = 54.dp)
+                    Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             DaisyBrand.greeting(),
-                            fontSize = 16.sp,
-                            lineHeight = 21.sp,
+                            fontSize = 21.sp,
+                            lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.45).sp,
                             color = c.text,
                         )
                         Text(
                             DaisyBrand.homeLine(),
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.sp,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
                             color = c.textSub,
                         )
                     }
                 }
-                Text(
-                    homeDateLine(now, zone),
-                    Modifier.padding(top = 4.dp),
-                    style = MonoStyle,
-                    fontSize = 12.5.sp,
-                    color = c.textSub,
-                )
-                Text(tr("Today", "오늘 챙길 것"), fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, color = c.text)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        homeDateLine(now, zone),
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.line, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MonoStyle,
+                        fontSize = 12.sp,
+                        color = c.textSub,
+                    )
+                    Text(
+                        tr("Today", "오늘 챙길 것"),
+                        fontSize = 24.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp,
+                        color = c.text,
+                    )
+                }
             }
 
             val nudges = remember(nudgeLog, now) { NudgeLog.active(nudgeLog, now) }
@@ -146,98 +160,125 @@ fun HomeContent(
                 if (wide) TodayTilesWide(tiles, tileActions) else TodayTiles(tiles, tileActions)
             }
 
-            if (wide) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (qa in QUICK_ACTIONS) QuickTile(qa, Modifier.weight(1f).fillMaxHeight(), label = qa.short) { onQuickAction(qa) }
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        tr("Try it now", "바로 해보기"),
-                        Modifier.padding(horizontal = 4.dp),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.3.sp,
-                        color = c.textSub,
-                    )
-                    for (row in QUICK_ACTIONS.chunked(3)) {
-                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (qa in row) QuickTile(qa, Modifier.weight(1f).fillMaxHeight()) { onQuickAction(qa) }
+            // "무엇이든 말해 주세요": the things to try, each tile carrying its example sentence so a tap is never a guess.
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    tr("What shall we do?", "무엇을 도와드릴까요?"),
+                    Modifier.padding(horizontal = 4.dp),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.1).sp,
+                    color = c.textSub,
+                )
+                val columns = if (wide) 3 else 2
+                for ((ri, row) in QUICK_ACTIONS.chunked(columns).withIndex()) {
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for ((ci, qa) in row.withIndex()) {
+                            QuickTile(
+                                qa,
+                                tone = ri * columns + ci,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                label = if (wide) qa.short else qa.label,
+                            ) { onQuickAction(qa) }
                         }
+                        repeat(columns - row.size) { Box(Modifier.weight(1f)) }
                     }
                 }
             }
 
             if (latest != null) {
-                val rowShape = RoundedCornerShape(16.dp)
-                Box {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .clip(rowShape)
-                            .background(c.surface)
-                            .border(1.dp, c.line, rowShape)
-                            .clickable(role = Role.Button) { onContinue(latest.id) }
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                val rowShape = RoundedCornerShape(22.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 60.dp)
+                        .shadow(10.dp, rowShape, ambientColor = c.text.copy(alpha = 0.04f), spotColor = c.text.copy(alpha = 0.06f))
+                        .clip(rowShape)
+                        .background(c.surface)
+                        .border(1.dp, c.line, rowShape)
+                        .clickable(role = Role.Button) { onContinue(latest.id) }
+                        .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(c.lavenderSoft),
+                        contentAlignment = Alignment.Center,
                     ) {
+                        Icon(PuIcons.Chat, null, tint = c.lavender, modifier = Modifier.size(18.dp))
+                    }
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(tr("Continue", "이어서"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSub)
                         Text(
-                            buildAnnotatedString {
-                                withStyle(androidx.compose.ui.text.SpanStyle(color = c.textSub)) { append(tr("Continue · ", "이어서 · ")) }
-                                append(latest.title.ifBlank { tr("New chat", "새 대화") })
-                            },
-                            Modifier.weight(1f),
-                            fontSize = 14.sp,
+                            latest.title.ifBlank { tr("New chat", "새 대화") },
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
                             color = c.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(relativeDay(latest.updatedAt, now, zone), style = MonoStyle, fontSize = 12.5.sp, color = c.textSub)
                     }
+                    Text(relativeDay(latest.updatedAt, now, zone), style = MonoStyle, fontSize = 12.sp, color = c.textSub)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(18.dp))
                 }
             }
         }
     }
 }
 
-/** 78dp tall while its label fits on one line; a label that does not fit wraps and the tile grows, never clips. */
+/** One of the things to try: a pastel icon tile, a short label and the example sentence in a quiet second line. */
 @Composable
-private fun QuickTile(qa: QuickAction, modifier: Modifier, label: String = qa.label, onClick: () -> Unit) {
+private fun QuickTile(qa: QuickAction, tone: Int, modifier: Modifier, label: String = qa.label, onClick: () -> Unit) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
+    val (bg, ink) = when (tone % 6) {
+        0 -> c.accentSoft to c.accentText
+        1 -> c.lavenderSoft to c.lavender
+        2 -> c.peachSoft to c.peach
+        3 -> c.sageSoft to c.sage
+        4 -> c.pinkSoft to c.pink
+        else -> c.accentSoft to c.accentText
+    }
     Column(
         modifier
-            .heightIn(min = 84.dp)
-            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.10f))
+            .heightIn(min = 98.dp)
+            .shadow(10.dp, shape, ambientColor = c.text.copy(alpha = if (c.dark) 0.25f else 0.04f), spotColor = c.text.copy(alpha = if (c.dark) 0.3f else 0.07f))
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape)
             .clickable(role = Role.Button, onClickLabel = tr("Put an example in the input", "입력창에 예시 넣기"), onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Box(
             Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (qa.accent) c.accentSoft else c.sunken),
+                .size(38.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(bg),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                qa.icon(),
-                null,
-                tint = if (qa.accent) c.accentText else c.text2,
-                modifier = Modifier.size(18.dp),
+            Icon(qa.icon(), null, tint = ink, modifier = Modifier.size(20.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                label,
+                fontSize = 14.5.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.15).sp,
+                color = c.text,
+            )
+            Text(
+                qa.prompt,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = c.textSub,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            label,
-            Modifier.padding(top = 6.dp),
-            fontSize = 13.5.sp,
-            lineHeight = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = c.text,
-        )
     }
 }

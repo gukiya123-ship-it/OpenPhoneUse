@@ -254,8 +254,8 @@ fun ExploreScreen(
                 Column(Modifier.weight(1f)) {
                     Text(
                         tr("Explore", "둘러보기"),
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
+                        fontSize = 26.sp,
+                        lineHeight = 32.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp,
                         color = c.text,

@@ -50,34 +50,34 @@ import java.util.Locale
  * Light and dark follow the system.
  */
 object WidgetTheme {
-    private val ACCENT = Color(0xFF45C4C0)
+    private val ACCENT = Color(0xFF2FD8CC)
 
     private val light = lightColorScheme(
-        primary = ACCENT, onPrimary = Color(0xFF04302F),
-        primaryContainer = Color(0xFFE8F8F7), onPrimaryContainer = Color(0xFF1B8A86),
-        secondary = Color(0xFF5E6B74), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFEDF2F4), onSecondaryContainer = Color(0xFF0C1418),
+        primary = ACCENT, onPrimary = Color(0xFF06211F),
+        primaryContainer = Color(0xFFE3F8F6), onPrimaryContainer = Color(0xFF04726D),
+        secondary = Color(0xFF66736F), onSecondary = Color.White,
+        secondaryContainer = Color(0xFFF4F1EB), onSecondaryContainer = Color(0xFF13201F),
         // One accent only: tertiary repeats it so nothing falls back to Material's default purple.
-        tertiary = ACCENT, onTertiary = Color(0xFF04302F),
-        tertiaryContainer = Color(0xFFE8F8F7), onTertiaryContainer = Color(0xFF1B8A86),
-        background = Color(0xFFFFFFFF), onBackground = Color(0xFF171816),
-        surface = Color(0xFFFFFFFF), onSurface = Color(0xFF171816),
-        surfaceVariant = Color(0xFFF2F6F7), onSurfaceVariant = Color(0xFF5E6B74),
-        inverseSurface = Color(0xFF171816), inverseOnSurface = Color(0xFFFFFFFF), inversePrimary = ACCENT, surfaceTint = ACCENT,
-        outline = Color(0xFFE3E9EC), error = Color(0xFFC63030),
+        tertiary = ACCENT, onTertiary = Color(0xFF06211F),
+        tertiaryContainer = Color(0xFFE3F8F6), onTertiaryContainer = Color(0xFF04726D),
+        background = Color(0xFFFFFFFF), onBackground = Color(0xFF13201F),
+        surface = Color(0xFFFFFFFF), onSurface = Color(0xFF13201F),
+        surfaceVariant = Color(0xFFF4F1EB), onSurfaceVariant = Color(0xFF66736F),
+        inverseSurface = Color(0xFF13201F), inverseOnSurface = Color(0xFFFFFFFF), inversePrimary = ACCENT, surfaceTint = ACCENT,
+        outline = Color(0xFFEFE9E0), error = Color(0xFFBF3B50),
     )
     private val dark = darkColorScheme(
-        primary = ACCENT, onPrimary = Color(0xFF04302F),
-        primaryContainer = Color(0xFF0A2A29), onPrimaryContainer = Color(0xFF6FE7E1),
-        secondary = Color(0xFF9BA3AF), onSecondary = Color(0xFF0E1013),
-        secondaryContainer = Color(0xFF22262D), onSecondaryContainer = Color(0xFFECEEF2),
-        tertiary = ACCENT, onTertiary = Color(0xFF04302F),
-        tertiaryContainer = Color(0xFF0A2A29), onTertiaryContainer = Color(0xFF6FE7E1),
-        background = Color(0xFF171A1F), onBackground = Color(0xFFECEEF2),
-        surface = Color(0xFF171A1F), onSurface = Color(0xFFECEEF2),
-        surfaceVariant = Color(0xFF1E2228), onSurfaceVariant = Color(0xFF9BA3AF),
-        inverseSurface = Color(0xFFECEEF2), inverseOnSurface = Color(0xFF171A1F), inversePrimary = ACCENT, surfaceTint = ACCENT,
-        outline = Color(0xFF2A2F37), error = Color(0xFFFF8A7A),
+        primary = ACCENT, onPrimary = Color(0xFF06211F),
+        primaryContainer = Color(0xFF0E2C2A), onPrimaryContainer = Color(0xFF7BF1E7),
+        secondary = Color(0xFF9C958C), onSecondary = Color(0xFF100F0D),
+        secondaryContainer = Color(0xFF23211D), onSecondaryContainer = Color(0xFFF6F2EC),
+        tertiary = ACCENT, onTertiary = Color(0xFF06211F),
+        tertiaryContainer = Color(0xFF0E2C2A), onTertiaryContainer = Color(0xFF7BF1E7),
+        background = Color(0xFF100F0D), onBackground = Color(0xFFF6F2EC),
+        surface = Color(0xFF1A1916), onSurface = Color(0xFFF6F2EC),
+        surfaceVariant = Color(0xFF23211D), onSurfaceVariant = Color(0xFF9C958C),
+        inverseSurface = Color(0xFFF6F2EC), inverseOnSurface = Color(0xFF100F0D), inversePrimary = ACCENT, surfaceTint = ACCENT,
+        outline = Color(0xFF2D2925), error = Color(0xFFFF8E9B),
     )
 
     val fallback: ColorProviders = androidx.glance.material3.ColorProviders(light = light, dark = dark)

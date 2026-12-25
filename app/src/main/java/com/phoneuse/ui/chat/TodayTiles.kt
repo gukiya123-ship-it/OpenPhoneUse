@@ -104,8 +104,8 @@ private fun ParcelTile(t: TodayTile.Parcels, onClick: () -> Unit, modifier: Modi
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 BAR_STAGES.indices.forEach { i ->
                     val color = when {
-                        i < current -> c.primary
-                        i == current -> if (i == BAR_STAGES.lastIndex) c.primary else c.accent
+                        i < current -> c.lavender
+                        i == current -> if (i == BAR_STAGES.lastIndex) c.sage else c.accent
                         else -> c.line
                     }
                     Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(color))
@@ -208,15 +208,15 @@ private fun Tile(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = pu
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
-            .shadow(6.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.08f))
+            .shadow(10.dp, shape, ambientColor = c.text.copy(alpha = if (c.dark) 0.25f else 0.04f), spotColor = c.text.copy(alpha = if (c.dark) 0.3f else 0.07f))
             .clip(shape)
             .background(c.surface)
             .border(1.dp, c.line, shape)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = clickLabel, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalArrangement = Arrangement.spacedBy(gap.dp),
         content = content,
     )

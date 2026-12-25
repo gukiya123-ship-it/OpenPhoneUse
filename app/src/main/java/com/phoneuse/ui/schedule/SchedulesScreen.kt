@@ -1,6 +1,7 @@
 package com.phoneuse.ui.schedule
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -94,12 +96,20 @@ fun SchedulesScreen(onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
                 }
             }
             items(schedules, key = { it.id }) { s ->
+                val rowShape = RoundedCornerShape(24.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .shadow(
+                            12.dp,
+                            rowShape,
+                            ambientColor = c.text.copy(alpha = if (c.dark) 0.28f else 0.04f),
+                            spotColor = c.text.copy(alpha = if (c.dark) 0.32f else 0.065f),
+                        )
+                        .clip(rowShape)
                         .background(c.surface)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.75f), rowShape)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {

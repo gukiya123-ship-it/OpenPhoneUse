@@ -234,33 +234,44 @@ fun AttachSheet(actions: AttachActions, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(c.surface)
-            .border(1.dp, c.line, RoundedCornerShape(20.dp))
+            .border(1.dp, c.line, RoundedCornerShape(24.dp))
             .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        AttachTile(PuIcons.Camera, tr("Camera", "카메라"), actions.camera, Modifier.weight(1f))
-        AttachTile(PuIcons.Photo, tr("Album", "앨범"), actions.album, Modifier.weight(1f))
-        AttachTile(PuIcons.Screen, tr("Last screen", "방금 화면"), actions.screen, Modifier.weight(1f))
-        AttachTile(PuIcons.File, tr("File", "파일"), actions.file, Modifier.weight(1f))
+        AttachTile(PuIcons.Camera, tr("Camera", "카메라"), actions.camera, Modifier.weight(1f), tone = 0)
+        AttachTile(PuIcons.Photo, tr("Album", "앨범"), actions.album, Modifier.weight(1f), tone = 1)
+        AttachTile(PuIcons.Screen, tr("Last screen", "방금 화면"), actions.screen, Modifier.weight(1f), tone = 2)
+        AttachTile(PuIcons.File, tr("File", "파일"), actions.file, Modifier.weight(1f), tone = 3)
     }
 }
 
 @Composable
-private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier) {
+private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier, tone: Int = 0) {
     val c = pu
+    val (bg, ink) = when (tone % 4) {
+        0 -> c.accentSoft to c.accentText
+        1 -> c.lavenderSoft to c.lavender
+        2 -> c.peachSoft to c.peach
+        else -> c.sageSoft to c.sage
+    }
     Column(
         modifier
-            .height(72.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(c.bg)
+            .height(76.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.sunken)
             .clickable(role = Role.Button, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, contentDescription = null, tint = c.text, modifier = Modifier.size(20.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1)
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(19.dp))
+        }
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1)
     }
 }
 

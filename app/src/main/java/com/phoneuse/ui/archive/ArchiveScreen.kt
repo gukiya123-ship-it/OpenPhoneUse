@@ -111,8 +111,8 @@ fun ArchiveScreen(
                 Column(Modifier.padding(start = 4.dp, top = 2.dp)) {
                     Text(
                         tr("Archive", "보관함"),
-                        fontSize = 24.sp,
-                        lineHeight = 30.sp,
+                        fontSize = 26.sp,
+                        lineHeight = 32.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.4).sp,
                         color = c.text,

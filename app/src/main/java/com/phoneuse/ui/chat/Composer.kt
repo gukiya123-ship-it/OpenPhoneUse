@@ -103,27 +103,27 @@ fun Composer(
     // The brand shows up where the user is about to commit something: a dictation, a running task, or words typed.
     val border by animateColorAsState(
         when {
-            listening -> c.accentBorder
-            running -> c.accentBorder.copy(alpha = 0.8f)
-            hasText -> c.accentBorder.copy(alpha = 0.75f)
-            else -> c.inputBorder
+            listening -> c.accent
+            running -> c.accentBorder
+            hasText -> c.accentBorder
+            else -> if (c.dark) c.inputBorder else c.line
         },
         label = "composerBorder",
     )
     // A soft lift instead of a hard shadow: the composer floats over the conversation in both modes.
-    val lift = if (c.dark) 0.55f else 0.28f
+    val lift = if (c.dark) 0.5f else 0.16f
     Box(
         modifier
             .fillMaxWidth()
             .shadow(
-                10.dp,
+                14.dp,
                 shape,
                 ambientColor = c.text.copy(alpha = lift * 0.5f),
                 spotColor = c.text.copy(alpha = lift),
             )
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, border, shape)
+            .border(1.5.dp, border, shape)
             .padding(ComposerMetrics.Frame),
     ) {
         AnimatedContent(
@@ -223,7 +223,7 @@ fun Composer(
                                 PuIcons.Mic,
                                 tr("Voice input", "음성 입력"),
                                 onClick = voice::toggle,
-                                tint = c.textSub,
+                                tint = c.accentText,
                                 iconSize = 20.dp,
                                 size = ComposerMetrics.IconButton,
                             )
@@ -252,8 +252,8 @@ private fun AttachButton(open: Boolean, onClick: () -> Unit) {
         Icon(
             if (open) PuIcons.Close else PuIcons.Plus,
             contentDescription = null,
-            tint = if (open) c.onPrimary else c.text,
-            modifier = Modifier.size(if (open) 18.dp else 20.dp),
+            tint = if (open) c.onPrimary else c.text2,
+            modifier = Modifier.size(if (open) 18.dp else 21.dp),
         )
     }
 }

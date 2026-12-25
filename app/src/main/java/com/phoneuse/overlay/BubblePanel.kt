@@ -237,7 +237,7 @@ internal fun BubbleSheet(
     }
 
 
-    val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
     Box(
         Modifier
             .fillMaxSize()
@@ -259,19 +259,19 @@ internal fun BubbleSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (running && !paused) c.agentDot else if (paused) c.accentText else c.line),
-                )
-                Spacer(Modifier.width(7.dp))
+                    Modifier.size(32.dp).clip(CircleShape).background(if (running && !paused) c.accentSoft else c.sunken),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.phoneuse.ui.theme.DaisyLogo(size = 21.dp, description = null, spinning = running && !paused)
+                }
+                Spacer(Modifier.width(9.dp))
                 Text(
                     if (running) {
                         if (paused) tr("Paused", "일시정지됨") else tr("Working", "작업 중")
                     } else {
                         tr("Daisy", "데이지")
                     },
-                    color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp,
                 )
                 Spacer(Modifier.weight(1f))
                 // The button itself, for someone who has had enough of it: a quiet line next to the one that

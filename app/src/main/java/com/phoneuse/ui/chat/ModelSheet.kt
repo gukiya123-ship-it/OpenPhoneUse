@@ -142,11 +142,11 @@ fun EffortSheet(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit, on
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         containerColor = pu.surface,
         scrimColor = pu.scrim,
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(pu.inputBorder))
+            Box(Modifier.padding(top = 12.dp, bottom = 10.dp).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(pu.line))
         },
     ) {
         EffortContent(effort, onEffort, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp))
@@ -192,11 +192,11 @@ fun ModelSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
         containerColor = pu.surface,
         scrimColor = pu.scrim,
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(pu.inputBorder))
+            Box(Modifier.padding(top = 12.dp, bottom = 10.dp).size(40.dp, 5.dp).clip(RoundedCornerShape(3.dp)).background(pu.line))
         },
     ) {
         ModelSettingsContent(model, fast, effort, onModel, onFast, onEffort, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp), choices, auto, onAuto, showEffort)
@@ -437,9 +437,9 @@ fun EffortSegmented(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(c.segmentBg)
-            .padding(3.dp),
+            .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for ((step, label) in EFFORT_OPTIONS) {
@@ -448,8 +448,8 @@ fun EffortSegmented(effort: ReasoningEffort, onEffort: (ReasoningEffort) -> Unit
                 Modifier
                     .weight(1f)
                     .height(38.dp)
-                    .then(if (on) Modifier.shadow(2.dp, RoundedCornerShape(10.dp)).border(1.dp, c.accentBorder, RoundedCornerShape(10.dp)) else Modifier)
-                    .clip(RoundedCornerShape(10.dp))
+                    .then(if (on) Modifier.shadow(3.dp, RoundedCornerShape(11.dp), ambientColor = c.text.copy(alpha = 0.10f), spotColor = c.text.copy(alpha = 0.12f)) else Modifier)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(if (on) c.segmentOn else Color.Transparent)
                     .selectable(selected = on, role = Role.RadioButton) { onEffort(step) },
                 contentAlignment = Alignment.Center,

@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,33 +42,37 @@ import androidx.core.graphics.drawable.toBitmap
 import com.phoneuse.i18n.tr
 
 /**
- * The one design language of the app: a warm porcelain page, soft white cards with a hairline and a faint shadow,
- * pastel aqua for what matters, deep charcoal for the one action that commits, and generous inner spacing.
+ * The one design language of the app — "Daisy Bloom" (v0.0.83): a warm cream page, white cards with a soft lift
+ * and a hairline, deep teal ink for the one action that commits, the daisy's aqua as the brand glow and pastel
+ * lavender / peach / sage / pink to tell kinds of things apart.
  *
- * Every screen draws its cards with [DaisyCard] and its header with [DaisyTopBar], so the chat, the ideas, the hub and
- * the settings read as one finished product rather than four screens that happen to share colours.
+ * Every screen draws its cards with [DaisyCard] and its header with [DaisyTopBar] or [DaisySubBar], so the chat, the
+ * ideas, the hub and the settings read as one finished product rather than four screens that happen to share colours.
  */
 object DaisyStyle {
     /** The radius every card shares. */
-    val CardRadius = 20.dp
+    val CardRadius = 24.dp
 
     /** Inside a card: wide enough that the content never touches the edge. */
     val CardPadding = 18.dp
 
     /** Between two cards on a page. */
-    val PageGap = 12.dp
+    val PageGap = 14.dp
 
     /** Between rows inside a card. */
     val RowGap = 12.dp
 
     /** A page's side margin. */
-    val PagePad = 16.dp
+    val PagePad = 18.dp
 
     /** The pill of a call-to-action, and of a tab. */
     val Pill = 999.dp
+
+    /** The soft lift under a floating control. */
+    val Lift = 12.dp
 }
 
-/** A soft white card: 20dp round, hairline border, faint shadow, content already padded unless [padded] is false. */
+/** A soft white card: 24dp round, hairline border, faint shadow, content already padded unless [padded] is false. */
 @Composable
 fun DaisyCard(
     modifier: Modifier = Modifier,
@@ -84,10 +89,15 @@ fun DaisyCard(
     Column(
         modifier
             .fillMaxWidth()
-            .shadow(10.dp, shape, ambientColor = c.text.copy(alpha = 0.04f), spotColor = c.text.copy(alpha = 0.06f))
+            .shadow(
+                14.dp,
+                shape,
+                ambientColor = c.text.copy(alpha = if (c.dark) 0.30f else 0.045f),
+                spotColor = c.text.copy(alpha = if (c.dark) 0.34f else 0.07f),
+            )
             .clip(shape)
             .background(fill)
-            .border(1.dp, c.line, shape)
+            .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.75f), shape)
             .then(click)
             .then(if (padded) Modifier.padding(padding) else Modifier),
         content = content,
@@ -107,17 +117,19 @@ fun DaisyTopBar(
     centerLabel: String? = null,
     right: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** The daisy turns its petals while a task runs (the same breath as the floating button). */
+    centerBusy: Boolean = false,
 ) {
     val c = pu
     Row(
-        modifier.fillMaxWidth().height(64.dp).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        modifier.fillMaxWidth().height(62.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(92.dp), contentAlignment = Alignment.CenterStart) {
             RoundGlassButton(leftIcon, leftLabel, onLeft)
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
-            DaisyLogoPill(onClick = onCenter, label = centerLabel)
+            DaisyLogoPill(onClick = onCenter, label = centerLabel, spinning = centerBusy)
         }
         Box(Modifier.width(92.dp), contentAlignment = Alignment.CenterEnd) {
             right?.invoke()
@@ -139,25 +151,25 @@ fun DaisySubBar(
 ) {
     val c = pu
     Row(
-        modifier.fillMaxWidth().height(64.dp).padding(start = 12.dp, end = 12.dp, top = 8.dp),
+        modifier.fillMaxWidth().height(62.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(56.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterStart) {
             RoundGlassButton(PuIcons.Back, tr("Back", "뒤로"), onBack)
         }
         Text(
             title,
             Modifier.weight(1f),
-            fontSize = 16.sp,
-            lineHeight = 21.sp,
+            fontSize = 17.sp,
+            lineHeight = 23.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp,
+            letterSpacing = (-0.3).sp,
             color = c.text,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Box(Modifier.width(56.dp), contentAlignment = Alignment.CenterEnd) { right?.invoke() }
+        Box(Modifier.width(52.dp), contentAlignment = Alignment.CenterEnd) { right?.invoke() }
     }
 }
 
@@ -167,14 +179,17 @@ fun DaisySubBar(
  */
 @Composable
 fun DaisySectionLabel(text: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             text,
             Modifier.weight(1f),
-            fontSize = 12.5.sp,
-            lineHeight = 16.sp,
+            fontSize = 13.5.sp,
+            lineHeight = 18.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.2.sp,
+            letterSpacing = (-0.1).sp,
             color = pu.textSub,
         )
         action?.invoke()
@@ -197,34 +212,44 @@ fun DaisyRow(
     danger: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    /** Pastel of the icon tile: "accent" (aqua), "lavender", "peach", "sage", "pink". */
+    tone: String = "accent",
 ) {
     val c = pu
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
+    val (tileBg, tileInk) = when {
+        danger -> c.dangerSoft to c.danger
+        tone == "lavender" -> c.lavenderSoft to c.lavender
+        tone == "peach" -> c.peachSoft to c.peach
+        tone == "sage" -> c.sageSoft to c.sage
+        tone == "pink" -> c.pinkSoft to c.pink
+        else -> c.accentSoft to c.accentText
+    }
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 60.dp)
             .then(click)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
-                    .background(if (danger) c.dangerSoft else c.accentSoft),
+                Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(tileBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, tint = if (danger) c.danger else c.accentText, modifier = Modifier.size(18.dp))
+                Icon(icon, null, tint = tileInk, modifier = Modifier.size(19.dp))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(13.dp))
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
-                    fontSize = 14.5.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
+                    letterSpacing = (-0.15).sp,
                     color = if (danger) c.danger else c.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -237,8 +262,8 @@ fun DaisyRow(
             if (detail != null) {
                 Text(
                     detail,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
                     color = c.textSub,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -249,7 +274,7 @@ fun DaisyRow(
             Text(
                 value,
                 Modifier.padding(start = 8.dp),
-                fontSize = 12.5.sp,
+                fontSize = 13.sp,
                 color = c.textSub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -260,24 +285,21 @@ fun DaisyRow(
             trailing()
         } else if (onClick != null) {
             Spacer(Modifier.width(4.dp))
-            Icon(PuIcons.ChevronRight, null, tint = c.textSub, modifier = Modifier.size(16.dp))
+            Icon(PuIcons.ChevronRight, null, tint = c.textSub.copy(alpha = 0.7f), modifier = Modifier.size(17.dp))
         }
     }
 }
 
-/** A small aqua badge: "연결됨", "새 기능", a count. */
+/** A small pastel badge: "연결됨", "새 기능", a count. Tones: accent, lavender, peach, sage, pink, money, danger. */
 @Composable
 fun DaisyBadge(text: String, tone: String = "accent") {
     val c = pu
-    val fill = when (tone) {
-        "danger" -> c.dangerSoft
-        "money" -> c.moneySoft
-        else -> c.accentSoft
-    }
-    val ink = when (tone) {
-        "danger" -> c.danger
-        "money" -> c.money
-        else -> c.accentText
+    val (fill, ink) = when (tone) {
+        "danger", "pink" -> c.dangerSoft to c.danger
+        "money", "peach" -> c.moneySoft to c.money
+        "sage" -> c.sageSoft to c.sage
+        "lavender" -> c.lavenderSoft to c.lavender
+        else -> c.accentSoft to c.accentText
     }
     Text(
         text,
@@ -285,8 +307,8 @@ fun DaisyBadge(text: String, tone: String = "accent") {
             .clip(RoundedCornerShape(DaisyStyle.Pill))
             .background(fill)
             .padding(horizontal = 8.dp, vertical = 3.dp),
-        fontSize = 10.5.sp,
-        lineHeight = 13.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
         fontWeight = FontWeight.SemiBold,
         color = ink,
         maxLines = 1,
@@ -307,30 +329,30 @@ fun DaisyToggleRow(
     val c = pu
     val toggle = { onChange(!checked) }
     Column {
-        if (!first) Box(Modifier.fillMaxWidth().padding(start = if (icon != null) 62.dp else 16.dp).height(1.dp).background(c.lineSoft))
+        if (!first) Box(Modifier.fillMaxWidth().padding(start = if (icon != null) 67.dp else 16.dp).height(1.dp).background(c.lineSoft))
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 54.dp)
+                .heightIn(min = 58.dp)
                 .clickable(enabled = enabled, role = Role.Switch, onClick = toggle)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
                 Box(
-                    Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(c.accentSoft),
+                    Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(c.accentSoft),
                     contentAlignment = Alignment.Center,
-                ) { Icon(icon, null, tint = c.accentText, modifier = Modifier.size(18.dp)) }
-                Spacer(Modifier.width(12.dp))
+                ) { Icon(icon, null, tint = c.accentText, modifier = Modifier.size(19.dp)) }
+                Spacer(Modifier.width(13.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 14.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium, color = c.text)
+                Text(title, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.15).sp, color = c.text)
                 if (detail != null) {
-                    Text(detail, fontSize = 12.sp, lineHeight = 16.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(detail, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.width(10.dp))
-            PuSwitch(checked = checked, onCheckedChange = { if (enabled) onChange(it) }, label = title)
+            PuSwitch(checked = checked, onCheckedChange = { if (enabled) onChange(it) }, label = title, enabled = enabled)
         }
     }
 }
@@ -345,14 +367,14 @@ fun DaisyEmpty(icon: ImageVector?, title: String, body: String, modifier: Modifi
     ) {
         if (icon != null) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(c.accentSoft),
+                Modifier.size(64.dp).clip(CircleShape).background(c.accentSoft),
                 contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, tint = c.accentText, modifier = Modifier.size(24.dp)) }
-            Spacer(Modifier.height(14.dp))
+            ) { Icon(icon, null, tint = c.accentText, modifier = Modifier.size(28.dp)) }
+            Spacer(Modifier.height(16.dp))
         }
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
-        Text(body, fontSize = 13.sp, lineHeight = 19.sp, color = c.textSub, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(body, fontSize = 13.5.sp, lineHeight = 20.sp, color = c.textSub, textAlign = TextAlign.Center)
     }
 }
 
@@ -362,15 +384,15 @@ fun RoundGlassButton(icon: ImageVector, label: String, onClick: () -> Unit, tint
     val c = pu
     Box(
         Modifier
-            .size(40.dp)
-            .shadow(8.dp, CircleShape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.07f))
+            .size(42.dp)
+            .shadow(8.dp, CircleShape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.08f))
             .clip(CircleShape)
             .background(c.surface)
-            .border(1.dp, c.line, CircleShape)
+            .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.8f), CircleShape)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(19.dp))
+        Icon(icon, label, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -379,40 +401,44 @@ fun RoundGlassButton(icon: ImageVector, label: String, onClick: () -> Unit, tint
  * opens the model sheet on the chat and does nothing elsewhere.
  */
 @Composable
-fun DaisyLogoPill(onClick: (() -> Unit)? = null, label: String? = null) {
+fun DaisyLogoPill(onClick: (() -> Unit)? = null, label: String? = null, spinning: Boolean = false) {
     val c = pu
     val shape = RoundedCornerShape(DaisyStyle.Pill)
     val click = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick)
     Row(
         Modifier
-            .height(42.dp)
-            .shadow(10.dp, shape, ambientColor = c.text.copy(alpha = 0.05f), spotColor = c.text.copy(alpha = 0.06f))
+            .height(44.dp)
+            .shadow(10.dp, shape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.08f))
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.line, shape)
+            .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.8f), shape)
             .then(click)
-            .padding(start = 5.dp, end = 14.dp),
+            .padding(start = 5.dp, end = if (onClick != null) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape).background(c.accentSoft),
+            Modifier.size(34.dp).clip(CircleShape).background(c.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
-            DaisyLogo(size = 23.dp, description = null)
+            DaisyLogo(size = 24.dp, description = null, spinning = spinning)
         }
         Spacer(Modifier.width(8.dp))
         Text(
             label ?: DaisyBrand.name(),
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp,
+            letterSpacing = (-0.25).sp,
             color = c.text,
             maxLines = 1,
         )
+        if (onClick != null) {
+            Spacer(Modifier.width(2.dp))
+            Icon(PuIcons.ChevronDown, null, tint = c.textSub, modifier = Modifier.size(15.dp))
+        }
     }
 }
 
-/** A rounded category chip: quiet grey when off, mint tint and a deeper aqua label when on. */
+/** A rounded category chip: quiet white when off, deep ink with white text when on. */
 @Composable
 fun DaisyChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     val c = pu
@@ -421,14 +447,15 @@ fun DaisyChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
         text,
         Modifier
             .clip(shape)
-            .background(if (selected) c.accentSoft else c.surface)
-            .border(1.dp, if (selected) c.accentBorder else c.line, shape)
+            .background(if (selected) c.primary else c.surface)
+            .border(1.dp, if (selected) c.primary else c.line, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        fontSize = 13.5.sp,
-        lineHeight = 17.sp,
+            .padding(horizontal = 15.dp, vertical = 9.dp),
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (selected) c.accentText else c.text2,
+        letterSpacing = (-0.1).sp,
+        color = if (selected) c.onPrimary else c.text2,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

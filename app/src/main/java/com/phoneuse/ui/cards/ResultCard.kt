@@ -36,6 +36,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -257,22 +258,29 @@ private fun start(context: Context, intent: Intent) {
     if (!tryStart(context, intent)) Toast.makeText(context, tr("No app can open this", "열 수 있는 앱이 없어요"), Toast.LENGTH_SHORT).show()
 }
 
-internal val CardShape = RoundedCornerShape(20.dp)
+internal val CardShape = RoundedCornerShape(24.dp)
 
-/** The boards' result card surface: white, 1dp line, 18dp corners. */
+/** The result card surface (v0.0.83): white, 24dp corners, a hairline and the soft lift every card shares. */
 @Composable
 internal fun CardBox(
     modifier: Modifier = Modifier,
-    padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    padding: PaddingValues = PaddingValues(horizontal = 17.dp, vertical = 15.dp),
     label: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val c = pu
     Column(
         modifier
             .fillMaxWidth()
+            .shadow(
+                12.dp,
+                CardShape,
+                ambientColor = c.text.copy(alpha = if (c.dark) 0.26f else 0.035f),
+                spotColor = c.text.copy(alpha = if (c.dark) 0.32f else 0.06f),
+            )
             .clip(CardShape)
-            .background(pu.surface)
-            .border(1.dp, pu.line, CardShape)
+            .background(c.surface)
+            .border(1.dp, if (c.dark) c.line else c.line.copy(alpha = 0.8f), CardShape)
             .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
             .padding(padding),
         content = content,
@@ -306,7 +314,7 @@ internal fun CardButton(
         modifier,
         kind = if (primary) ButtonKind.PRIMARY else ButtonKind.OUTLINE,
         height = height,
-        radius = 12.dp,
+        radius = 14.dp,
         fontSize = 14,
     )
 }

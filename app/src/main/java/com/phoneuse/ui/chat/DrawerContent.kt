@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -111,27 +112,39 @@ fun DrawerContent(
             Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            DaisyAvatar(size = 40.dp)
-            Spacer(Modifier.width(10.dp))
+            DaisyAvatar(size = 44.dp)
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     DaisyBrand.name(),
-                    fontSize = 16.5.sp,
-                    lineHeight = 20.sp,
+                    fontSize = 17.5.sp,
+                    lineHeight = 21.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.3).sp,
                     color = c.text,
                 )
                 Text(
                     DaisyBrand.tagline(),
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     color = c.textSub,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconBtn(PuIcons.Plus, tr("New chat", "새 대화"), onNewChat, tint = c.accentText)
+            Row(
+                Modifier
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(c.primary)
+                    .clickable(role = Role.Button, onClickLabel = tr("New chat", "새 대화"), onClick = onNewChat)
+                    .padding(horizontal = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(PuIcons.Plus, null, tint = c.onPrimary, modifier = Modifier.size(16.dp))
+                Text(tr("New", "새 대화"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
+            }
         }
 
         // 대화 검색: the field filters the list under it as it is typed.
@@ -139,10 +152,10 @@ fun DrawerContent(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 6.dp)
-                .height(42.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(44.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(c.sunken)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(PuIcons.Search, null, tint = c.textSub, modifier = Modifier.size(17.dp))
@@ -182,7 +195,7 @@ fun DrawerContent(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 44.dp)
-                            .clip(RoundedCornerShape(13.dp))
+                            .clip(RoundedCornerShape(15.dp))
                             .background(if (on) c.accentSoft else Color.Transparent)
                             .clickable(role = Role.Button) { onTab(tab) }
                             .padding(horizontal = 12.dp),
@@ -261,20 +274,20 @@ fun DrawerContent(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val shape = RoundedCornerShape(14.dp)
+            val shape = RoundedCornerShape(16.dp)
             Row(
                 Modifier
-                    .height(44.dp)
+                    .height(46.dp)
+                    .shadow(8.dp, shape, ambientColor = c.primary.copy(alpha = 0.22f), spotColor = c.primary.copy(alpha = 0.18f))
                     .clip(shape)
-                    .background(c.accentSoft)
-                    .border(1.dp, c.accentBorder, shape)
+                    .background(c.primary)
                     .clickable(role = Role.Button, onClickLabel = tr("Settings", "설정"), onClick = onSettings)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(PuIcons.Gear, null, tint = c.accentText, modifier = Modifier.size(18.dp))
+                Icon(PuIcons.Gear, null, tint = c.onPrimary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(tr("Settings", "설정"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentText)
+                Text(tr("Settings", "설정"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.onPrimary)
             }
             Text(
                 accountLine,

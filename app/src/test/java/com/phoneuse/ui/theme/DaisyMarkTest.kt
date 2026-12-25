@@ -36,9 +36,10 @@ class DaisyMarkTest {
         assertEquals(Color(0xFFFCECAE), DaisyMark.FACE)
         assertEquals(Color(0xFF033241), DaisyMark.INK)
         assertEquals(DaisyMark.INK, DaisyMark.BACKDROP)
-        // The app's buttons and switches keep the brand aqua they had.
+        // The brand aqua is the light theme's accent (v0.0.83 "Bloom").
         assertEquals(DaisyBrand.AQUA, LightPu.accent)
-        assertEquals(Color(0xFF45C4C0), DaisyBrand.AQUA)
+        assertEquals(Color(0xFF2FD8CC), DaisyBrand.AQUA)
+        assertEquals(DarkPu.primary, Color(0xFF4FE3D6))
     }
 
     @Test fun thePetalsCarryNoOutline() {

@@ -318,7 +318,7 @@ fun DockContent(
         null -> if (c.dark) c.line else c.accentBorder.copy(alpha = 0.6f)
         else -> c.line
     }
-    val shape = RoundedCornerShape(26.dp)
+    val shape = RoundedCornerShape(30.dp)
 
     // One card stack in the dock's window: the keyboard at the bottom of the screen, then the 🎤 panel, then the
     // working card above it. Everything the run needs to show stays up while the user talks.
@@ -511,10 +511,15 @@ private fun WorkCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .shadow(16.dp, shape, ambientColor = Color(0x2E14161A), spotColor = Color(0x2E14161A))
+            .shadow(
+                18.dp,
+                shape,
+                ambientColor = c.text.copy(alpha = if (c.dark) 0.5f else 0.14f),
+                spotColor = c.text.copy(alpha = if (c.dark) 0.5f else 0.18f),
+            )
             .clip(shape)
-            .background(if (card == null) c.surface.copy(alpha = 0.96f) else c.surface)
-            .border(1.dp, border, shape)
+            .background(if (card == null) c.surface.copy(alpha = 0.97f) else c.surface)
+            .border(1.5.dp, border, shape)
             .padding(
                 start = if (card == null) 12.dp else 16.dp,
                 end = if (card == null) 12.dp else 16.dp,

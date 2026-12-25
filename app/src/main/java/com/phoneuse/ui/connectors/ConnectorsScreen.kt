@@ -449,7 +449,7 @@ private fun SectionLabel(title: String, top: Int = 6) {
 
 @Composable
 private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    DaisyCard(padded = false, radius = 20.dp) { Column { content() } }
+    DaisyCard(padded = false) { Column { content() } }
 }
 
 @Composable
