@@ -504,7 +504,10 @@ object BackgroundDisplay {
             IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
         )
         WorkFrameStore.background.value?.let { frame ->
-            if (SystemClock.uptimeMillis() - frame.at < 5_000L) return@withContext Result.success(frame.jpeg)
+            // v0.0.84 fix: a Shizuku VirtualDisplay only delivers a frame when its screen changes, so a static
+            // screen's last frame is still the current picture — keep serving it instead of saying "no picture".
+            val fresh = SystemClock.uptimeMillis() - frame.at < (if (route == Route.VIRTUAL_DISPLAY) 120_000L else 5_000L)
+            if (fresh) return@withContext Result.success(frame.jpeg)
         }
         if (route == Route.VIRTUAL_DISPLAY) {
             return@withContext Result.failure(IllegalStateException(tr("No picture yet", "아직 화면이 없어요")))
