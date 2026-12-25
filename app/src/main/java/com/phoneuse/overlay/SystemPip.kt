@@ -2,36 +2,40 @@ package com.phoneuse.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Build
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,11 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +78,7 @@ import com.phoneuse.virtual.BackgroundDisplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,6 +98,11 @@ object SystemPipPolicy {
      * v0.0.87 steering ("폰조작 필요한 작업들은 전부 백그라운드 화면에서 볼 수 있게"): [taskShows] is a phone-operation run
      * on the ordinary screen (accessibility fallback) whose live frames are in WorkFrameStore.main — the viewer opens
      * by itself for it too, unless the user closed it.
+     *
+     * v0.0.89 steering ("백그라운드 화면 꺼도 최소화 상태로 작업은 진행되게"): a close is a MINIMISE — it only hides
+     * this preview window (and drops the frame quality back to the low-power cadence). It never stops the run and never
+     * releases the background display: [backgroundShows] is an input taken as is, so dismissing changes nothing about
+     * the task, and [화면] on shows the very same live screen again.
      */
     fun shouldShow(
         appInFront: Boolean,
@@ -121,6 +132,66 @@ object SystemPipPolicy {
         val h = (w / a).toInt().coerceAtLeast(1)
         return w to h
     }
+
+    /** v0.0.89 (Mika's full-bleed PIP): the card's corner rounding — no padding, no header; the screen fills it. */
+    const val CORNER_DP = 16f
+
+    /** v0.0.89: how long the floating controls stay after a tap before they fade away by themselves. */
+    const val CONTROLS_SHOW_MS = 3_500L
+
+    /** v0.0.89: whether the raw finger moved past the touch slop since it went down (then the gesture is a drag). */
+    fun pastSlop(startX: Float, startY: Float, x: Float, y: Float, slop: Float): Boolean {
+        if (startX.isNaN() || startY.isNaN() || x.isNaN() || y.isNaN()) return false
+        val dx = x - startX
+        val dy = y - startY
+        return dx * dx + dy * dy > slop * slop
+    }
+
+    /** v0.0.89: where a window of [w] x [h] may sit on a [roomW] x [roomH] screen — never past an edge. */
+    fun clampWindow(x: Int, y: Int, w: Int, h: Int, roomW: Int, roomH: Int): Pair<Int, Int> =
+        x.coerceIn(0, (roomW - w).coerceAtLeast(0)) to y.coerceIn(0, (roomH - h).coerceAtLeast(0))
+}
+
+/** Whole pixels to move a dragged window by now. */
+data class PipDelta(val x: Int, val y: Int)
+
+/**
+ * v0.0.89: turns the raw finger deltas of a moving window into whole-pixel moves. The old `dx.toInt()` threw the
+ * fraction below a pixel away on every event, so a slow drag moved nothing; here the remainder is kept for the next
+ * event and slow drags move the window one pixel at a time.
+ */
+class PipDragAccumulator {
+    private var restX = 0f
+    private var restY = 0f
+
+    fun reset() {
+        restX = 0f
+        restY = 0f
+    }
+
+    fun step(dx: Float, dy: Float): PipDelta {
+        restX += dx
+        restY += dy
+        val ix = restX.toInt()
+        val iy = restY.toInt()
+        if (ix == 0 && iy == 0) return PipDelta(0, 0)
+        restX -= ix
+        restY -= iy
+        return PipDelta(ix, iy)
+    }
+}
+
+/**
+ * v0.0.89: the window's root view, which notes each touch's raw (screen) positions before Compose sees them.
+ * Compose's own pointer positions are relative to the moving window, so following the finger with local coordinates
+ * stalls and jitters; the raw positions from [MotionEvent] stay the finger's own screen travel. (ComposeView is
+ * final, so the Compose view sits inside this frame whose dispatchTouchEvent runs first.)
+ */
+private class PipTouchRoot(context: Context) : android.widget.FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        SystemPip.observeTouch(ev)
+        return super.dispatchTouchEvent(ev)
+    }
 }
 
 /**
@@ -128,16 +199,27 @@ object SystemPipPolicy {
  * (`WindowManager` + `TYPE_APPLICATION_OVERLAY`) so it stays on top of KakaoTalk, YouTube, the home screen — any app —
  * and can still be dragged, resized and closed there. Inside Daisy the same picture is the in-app mini card (phone) or
  * the right pane of the tablet split view (v0.0.84), so the window only shows while another app is in front.
+ *
+ * v0.0.89 ("백그라운드 화면 꽉차게 만들어줘 미카처럼", "이동이 안된다", "드래그가 안되"):
+ * - The card is the screen, edge to edge (no padding, no header bar, no size presets): the window's aspect is the
+ *   frame's own, the picture fills it with `ContentScale.Crop`, corners rounded 16 dp.
+ * - The controls (status dot + title, pause/stop) are small translucent pills floating over the picture. A tap
+ *   anywhere toggles them; they hide by themselves after 3.5 s. The corner chip (⌄ / ×) always stays, tiny.
+ * - A one-finger drag moves it from anywhere on the picture, with the raw finger travel and a sub-pixel remainder.
+ *   Two fingers pinch the size, the bottom-right handle resizes diagonally. The position and size are saved.
+ * - × (or [화면] off) only MINIMISES the preview: the run and the background display keep going, and [화면] / the
+ *   floating button's [화면] row brings the same live screen back.
  */
 object SystemPip {
     private const val TAG = "PhoneUse"
+    private const val MATCH = android.view.ViewGroup.LayoutParams.MATCH_PARENT
     private const val PREFS = "daisy_pip"
     private const val KEY_WANTED = "wanted"
     private const val KEY_DISMISSED = "dismissed"
 
     private val main = android.os.Handler(Looper.getMainLooper())
     private var appContext: Context? = null
-    private var view: ComposeView? = null
+    private var view: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var wm: WindowManager? = null
     private val owner = OverlayLifecycleOwner()
@@ -162,6 +244,15 @@ object SystemPip {
 
     /** The live picture inputs, refreshed by [recompute]. */
     @Volatile private var inputs = Inputs()
+
+    /** v0.0.89: the sub-pixel remainder of the current drag. */
+    private val dragAcc = PipDragAccumulator()
+
+    /** v0.0.89: raw (screen) positions of the pointers in the last touch event (see [observeTouch]). */
+    private val rawIds = LongArray(10)
+    private val rawXs = FloatArray(10)
+    private val rawYs = FloatArray(10)
+    private var rawCount = 0
 
     private data class Inputs(
         val appInFront: Boolean = false,
@@ -194,6 +285,9 @@ object SystemPip {
      * The one toggle behind the top-bar [화면] button, the floating button's [화면] row and the window's close button.
      * On: wanted, not dismissed. Off: wanted cleared AND dismissed, so a background screen or a fresh PC frame cannot
      * bring it back right away (the v0.0.85 "못 끄는" bug).
+     *
+     * v0.0.89 steering: this is the MINIMISE switch only — it hides or shows the preview. It never stops the run and
+     * never releases the background display (see [SystemPipPolicy.shouldShow]).
      */
     fun setWanted(context: Context, on: Boolean) {
         val app = context.applicationContext
@@ -291,6 +385,7 @@ object SystemPip {
         val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh, _dismissed.value, taskShows(i))
         // v0.0.88: while the overlay draws the background display, its frames come at ~30 fps / 720 px (Mika's
         // interactive quality); the rest cadence stays at 10 fps / 360 px.
+        // v0.0.89: a minimised preview only drops back to that low-power cadence — the display and the run go on.
         BackgroundDisplay.setViewerVisible(VIEWER_KEY, show && backgroundShows(i))
         if (show) {
             showWindow()
@@ -338,8 +433,7 @@ object SystemPip {
         val widthDp = WorkspacePrefs.miniWidthDp(ctx)
         val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
         val (w, h) = SystemPipPolicy.windowSize(widthDp, density, aspect)
-        val metrics = runCatching { manager.currentWindowMetrics }.getOrNull()
-        val bounds = metrics?.bounds ?: android.graphics.Rect(0, 0, 1080, 2400)
+        val bounds = screenBounds(manager) ?: Rect(0, 0, 1080, 2400)
         val saved = WorkspacePrefs.miniPosition(ctx)
         val p = WindowManager.LayoutParams(
             w,
@@ -363,7 +457,7 @@ object SystemPip {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             title = "Daisy PIP"
         }
-        val v = ComposeView(ctx).apply {
+        val compose = ComposeView(ctx).apply {
             setViewTreeLifecycleOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setViewTreeViewModelStoreOwner(owner)
@@ -372,19 +466,22 @@ object SystemPip {
                 val font by AppGraph.fontSize.collectAsState()
                 PhoneUseTheme(isDark(mode ?: ThemeMode.SYSTEM), (font ?: FontSize.DEFAULT).scale) {
                     SystemPipContent(
-                        onDrag = { dx, dy -> drag(dx, dy) },
+                        onDragStart = { dragAcc.reset() },
+                        onDragBy = { dx, dy -> dragBy(dx, dy) },
                         onDragEnd = { persistPosition() },
                         onResize = { deltaDp -> resizeBy(deltaDp) },
                         onResizeEnd = { persistWidth() },
                         onPinch = { scale -> pinchBy(scale) },
-                        onPreset = { dp -> setWidth(dp) },
+                        onPinchEnd = { persistWidth() },
                         onClose = {
+                            // v0.0.89: MINIMISE only — the task and the background display keep running.
                             appContext?.let { setWanted(it, false) }
                         },
                     )
                 }
             }
         }
+        val v = PipTouchRoot(ctx).apply { addView(compose, android.widget.FrameLayout.LayoutParams(MATCH, MATCH)) }
         try {
             manager.addView(v, p)
         } catch (e: RuntimeException) {
@@ -399,10 +496,8 @@ object SystemPip {
         _showing.value = true
         v.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
             if (r - l <= 0 || b - t <= 0) return@addOnLayoutChangeListener
-            val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return@addOnLayoutChangeListener
-            val bb = m.bounds
-            val nx = p.x.coerceIn(0, (bb.width() - (r - l)).coerceAtLeast(0))
-            val ny = p.y.coerceIn(0, (bb.height() - (b - t)).coerceAtLeast(0))
+            val bb = screenBounds(manager) ?: return@addOnLayoutChangeListener
+            val (nx, ny) = SystemPipPolicy.clampWindow(p.x, p.y, r - l, b - t, bb.width(), bb.height())
             if (nx != p.x || ny != p.y) {
                 p.x = nx
                 p.y = ny
@@ -423,8 +518,12 @@ object SystemPip {
         wm = null
         _showing.value = false
         passiveShowing = false
+        dragAcc.reset()
         owner.pause()
     }
+
+    private fun screenBounds(manager: WindowManager): Rect? =
+        runCatching { manager.currentWindowMetrics.bounds }.getOrNull()
 
     private fun aspectOf(background: Boolean, pcFresh: Boolean): Float {
         val frame = when {
@@ -439,15 +538,44 @@ object SystemPip {
         }
     }
 
-    private fun drag(dx: Float, dy: Float) {
+    /**
+     * v0.0.89: the raw (screen) pointer positions noted from the window's own touch stream (see [PipComposeView]).
+     * Compose's local pointer positions are relative to the window, which moves with the finger, so the raw ones are
+     * what the drag follows.
+     */
+    fun observeTouch(event: MotionEvent) {
+        val n = minOf(event.pointerCount, rawIds.size)
+        synchronized(rawIds) {
+            rawCount = n
+            for (i in 0 until n) {
+                rawIds[i] = event.getPointerId(i).toLong()
+                rawXs[i] = event.getRawX(i)
+                rawYs[i] = event.getRawY(i)
+            }
+        }
+    }
+
+    /** The raw X on screen of pointer [id] (NaN when unknown). */
+    fun rawXOf(id: Long): Float = synchronized(rawIds) {
+        for (i in 0 until rawCount) if (rawIds[i] == id) return rawXs[i]
+        Float.NaN
+    }
+
+    /** The raw Y on screen of pointer [id] (NaN when unknown). */
+    fun rawYOf(id: Long): Float = synchronized(rawIds) {
+        for (i in 0 until rawCount) if (rawIds[i] == id) return rawYs[i]
+        Float.NaN
+    }
+
+    /** v0.0.89: moves the window by the raw finger travel — the sub-pixel rest is kept, the window stays on screen. */
+    private fun dragBy(dx: Float, dy: Float) {
         val v = view ?: return
         val p = params ?: return
         val manager = wm ?: return
-        val ctx = appContext ?: return
-        val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return
-        val bb = m.bounds
-        val nx = (p.x + dx.toInt()).coerceIn(0, (bb.width() - v.width).coerceAtLeast(0))
-        val ny = (p.y + dy.toInt()).coerceIn(0, (bb.height() - v.height).coerceAtLeast(0))
+        val d = dragAcc.step(dx, dy)
+        if (d.x == 0 && d.y == 0) return
+        val bb = screenBounds(manager) ?: return
+        val (nx, ny) = SystemPipPolicy.clampWindow(p.x + d.x, p.y + d.y, p.width, p.height, bb.width(), bb.height())
         if (nx == p.x && ny == p.y) return
         p.x = nx
         p.y = ny
@@ -455,16 +583,14 @@ object SystemPip {
     }
 
     private fun persistPosition() {
-        val v = view ?: return
         val p = params ?: return
         val manager = wm ?: return
         val ctx = appContext ?: return
-        val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return
-        val bb = m.bounds
+        val bb = screenBounds(manager) ?: return
         WorkspacePrefs.setMiniPosition(
             ctx,
-            WorkspacePrefs.fractionOf(p.x.toFloat(), bb.width().toFloat(), v.width.toFloat()),
-            WorkspacePrefs.fractionOf(p.y.toFloat(), bb.height().toFloat(), v.height.toFloat()),
+            WorkspacePrefs.fractionOf(p.x.toFloat(), bb.width().toFloat(), p.width.toFloat()),
+            WorkspacePrefs.fractionOf(p.y.toFloat(), bb.height().toFloat(), p.height.toFloat()),
         )
     }
 
@@ -527,15 +653,23 @@ object SystemPip {
     }
 }
 
-/** The window's content: the background picture (or the waiting line), header with close, presets and resize handle. */
+/**
+ * v0.0.89: the window's content — the picture edge to edge, with small translucent controls floating over it.
+ *
+ * - One finger dragging anywhere on the picture moves the window (the raw finger travel comes from [SystemPip]).
+ * - Two fingers pinch the size; the bottom-right handle resizes diagonally; both keep the frame's aspect.
+ * - A tap toggles the floating controls (status dot + title at the top, pause/stop at the bottom); they hide by
+ *   themselves after [SystemPipPolicy.CONTROLS_SHOW_MS]. The corner chip (⌄ / ×) always stays tiny.
+ */
 @Composable
 private fun SystemPipContent(
-    onDrag: (Float, Float) -> Unit,
+    onDragStart: () -> Unit,
+    onDragBy: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
     onResize: (Float) -> Unit,
     onResizeEnd: () -> Unit,
     onPinch: (Float) -> Unit,
-    onPreset: (Float) -> Unit,
+    onPinchEnd: () -> Unit,
     onClose: () -> Unit,
 ) {
     val c = pu
@@ -562,14 +696,10 @@ private fun SystemPipContent(
         taskLive -> mainFrame
         else -> null
     }
-    val bmp = rememberFrameBitmap(frame)
-    // v0.0.85: the picture's shape — a diagonal handle drag turns vertical movement into width through it.
+    // The picture's shape — a diagonal handle drag turns vertical movement into width through it.
     val aspect = if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
         frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
     } else 720f / 1600f
-    val pinchMod = Modifier.pointerInput(Unit) {
-        detectTransformGestures { _, _, zoom, _ -> if (zoom != 1f) onPinch(zoom) }
-    }
     val title = when {
         pcActive -> tr("PC screen", "PC 화면")
         bgLive -> {
@@ -585,162 +715,78 @@ private fun SystemPipContent(
     }
     val running by AppGraph.runner.running.collectAsState()
     val paused by AppGraph.runner.paused.collectAsState()
-    var expanded by remember { mutableStateOf(true) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val shape = RoundedCornerShape(if (expanded) 22.dp else 16.dp)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .shadow(12.dp, shape, ambientColor = c.text.copy(alpha = 0.2f), spotColor = c.text.copy(alpha = 0.25f))
-            .clip(shape)
-            .background(c.surface)
-            .border(1.dp, if (expanded) c.line else c.accentBorder, shape),
-    ) {
-        if (!expanded) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures(onTap = { expanded = true }) }
-                    .pointerInput(Unit) {
-                        detectDragGestures(onDragEnd = { onDragEnd() }, onDragCancel = { onDragEnd() }) { change, drag ->
-                            change.consume(); onDrag(drag.x, drag.y)
-                        }
-                    }
-                    .then(pinchMod),
-            ) {
-                if (bmp != null) {
-                    Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
-                    Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        DaisyLogo(size = 22.dp, description = null, spinning = running)
-                        Spacer(Modifier.height(4.dp))
-                        Text(SystemPipPolicy.waitingText(), fontSize = 9.5.sp, color = c.textSub, textAlign = TextAlign.Center, maxLines = 2)
-                    }
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize().padding(8.dp)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(26.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(onDragEnd = { onDragEnd() }, onDragCancel = { onDragEnd() }) { change, drag ->
-                                change.consume(); onDrag(drag.x, drag.y)
-                            }
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (running) c.agentDot else c.accent))
-                    Spacer(Modifier.width(6.dp))
-                    Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    PipIconBtn(PuIcons.ChevronDown, tr("Fold the window", "접기"), { expanded = false })
-                    Spacer(Modifier.width(2.dp))
-                    PipIconBtn(PuIcons.Close, tr("Close the background screen viewer", "백그라운드 화면 닫기"), onClose)
-                }
-                Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val widthDp = WorkspacePrefs.miniWidthDp(context)
-                    for ((label, w) in listOf(
-                        tr("Small", "작게") to WorkspacePrefs.MINI_SMALL_W_DP,
-                        tr("Medium", "보통") to WorkspacePrefs.MINI_W_DP,
-                        tr("Large", "크게") to WorkspacePrefs.MINI_LARGE_W_DP,
-                    )) {
-                        val selected = kotlin.math.abs(widthDp - w) < 1f
-                        Text(
-                            label,
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (selected) c.accentSoft else c.chip)
-                                .border(1.dp, if (selected) c.accentBorder else c.line, RoundedCornerShape(10.dp))
-                                .clickable(role = Role.Button) { onPreset(w) }
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) c.accentText else c.text2,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(tr("Drag to move", "끌어서 이동"), fontSize = 10.sp, color = c.textSub, maxLines = 1)
-                }
-                Spacer(Modifier.height(4.dp))
-                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sunken).then(pinchMod), contentAlignment = Alignment.Center) {
-                    if (bmp != null) {
-                        Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            if (running) CircularProgressIndicator(Modifier.size(20.dp), color = c.accentText, strokeWidth = 2.dp)
-                            else DaisyLogo(size = 26.dp, description = null)
-                            Spacer(Modifier.height(6.dp))
-                            Text(SystemPipPolicy.waitingText(), fontSize = 11.5.sp, color = c.textSub, textAlign = TextAlign.Center)
-                        }
-                    }
-                }
-                if (running) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PipAction(if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"), Modifier.weight(1f), primary = true) {
-                            if (paused) AppGraph.runner.resume() else AppGraph.runner.pause()
-                        }
-                        PipAction(tr("Stop", "중단"), Modifier.weight(1f), danger = true) { AppGraph.runner.stop() }
-                    }
-                }
-            }
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(24.dp)
-                    .pointerInput(Unit) {
-                        detectDragGestures(onDragEnd = { onResizeEnd() }, onDragCancel = { onResizeEnd() }) { change, drag ->
-                            change.consume()
-                            // v0.0.85: diagonal drag — right widens, down lengthens the portrait window (its height is
-                            // width / aspect, so a vertical move of dy widens it by dy * aspect).
-                            val deltaDp = with(density) { drag.x.toDp().value + drag.y.toDp().value * aspect }
-                            onResize(deltaDp)
-                        }
-                    }
-                    .semantics { contentDescription = tr("Drag to resize", "끌어서 크기 조절") },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(PuIcons.Expand, null, tint = c.accentText, modifier = Modifier.size(13.dp))
-            }
+    var controls by remember { mutableStateOf(true) }
+    LaunchedEffect(controls) {
+        if (controls) {
+            delay(SystemPipPolicy.CONTROLS_SHOW_MS)
+            controls = false
         }
     }
-}
-
-@Composable
-private fun PipIconBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    val c = pu
-    Box(
-        Modifier.size(26.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, tint = c.textSub, modifier = Modifier.size(15.dp)) }
-}
-
-@Composable
-private fun PipAction(label: String, modifier: Modifier = Modifier, primary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
-    val c = pu
-    val bg = when {
-        danger -> c.dangerSoft
-        primary -> c.primary
-        else -> c.chip
+    val gestureMod = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val startX = SystemPip.rawXOf(down.id.value)
+            val startY = SystemPip.rawYOf(down.id.value)
+            var prevX = startX
+            var prevY = startY
+            var dragging = false
+            var multi = false
+            var childTap = down.isConsumed
+            while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.isEmpty()) break
+                if (!dragging && !multi && pressed.any { it.isConsumed }) childTap = true
+                if (pressed.size >= 2) {
+                    multi = true
+                    if (!dragging) {
+                        val zoom = event.calculateZoom()
+                        if (zoom != 1f) onPinch(zoom)
+                    }
+                    pressed.forEach { it.consume() }
+                    continue
+                }
+                if (multi) continue
+                val ch = pressed.first()
+                val rx = SystemPip.rawXOf(ch.id.value)
+                val ry = SystemPip.rawYOf(ch.id.value)
+                if (rx.isNaN() || ry.isNaN()) continue
+                if (!dragging) {
+                    if (!ch.isConsumed && SystemPipPolicy.pastSlop(startX, startY, rx, ry, viewConfiguration.touchSlop)) {
+                        dragging = true
+                        onDragStart()
+                        prevX = rx
+                        prevY = ry
+                    }
+                }
+                if (dragging) {
+                    ch.consume()
+                    onDragBy(rx - prevX, ry - prevY)
+                    prevX = rx
+                    prevY = ry
+                }
+            }
+            if (dragging) onDragEnd()
+            if (multi) onPinchEnd()
+            if (!dragging && !multi && !childTap) controls = !controls
+        }
     }
-    val fg = when {
-        danger -> c.danger
-        primary -> c.onPrimary
-        else -> c.text
-    }
-    Text(
-        label,
-        modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 8.dp),
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = fg,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
+    // v0.0.89: the same full-bleed card the in-app mini card draws (PipFullCard) — same picture, controls, corner chip
+    // and resize handle on both sides of the app switch.
+    PipFullCard(
+        frame = frame,
+        title = title,
+        running = running,
+        paused = paused,
+        controls = controls,
+        aspect = aspect,
+        gestureModifier = gestureMod,
+        foldLabel = tr("Show or hide the controls", "조작 버튼 보기/숨기기"),
+        onFold = { controls = !controls },
+        onClose = onClose,
+        onResize = onResize,
+        onResizeEnd = onResizeEnd,
+        onPauseToggle = { if (paused) AppGraph.runner.resume() else AppGraph.runner.pause() },
+        onStop = { AppGraph.runner.stop() },
     )
 }

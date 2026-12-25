@@ -44,3 +44,36 @@ internal object FieldSend {
     /** True when the field has to be emptied (and the text field rebuilt) after [outcome]. */
     fun empties(outcome: Outcome): Boolean = outcome == Outcome.CLEARED
 }
+
+/**
+ * v0.0.89 ("아직도 데이지 보내고 입력창 글자 안사라져"): drops the Korean keyboard's late echo of the words a send just
+ * cleared. Samsung Keyboard can commit the composing syllable it held into the rebuilt field a moment after the clear
+ * (`onValueChange` with exactly the sent words), which would put them straight back in the empty box. For a short
+ * window after a send ([windowMs]) that one value is ignored; anything else the user types goes through at once.
+ */
+internal class FieldEchoGuard(private val windowMs: Long = 600L) {
+    private var text = ""
+    private var at = 0L
+
+    /** A send just emptied the field after taking [sent]. */
+    fun arm(sent: String, now: Long) {
+        text = sent.trim()
+        at = now
+    }
+
+    /** Whether a value coming back from the field should be kept (false = it is the echo of a just-sent message). */
+    fun allow(value: TextFieldValue, now: Long): Boolean {
+        if (text.isEmpty()) return true
+        if (now - at >= windowMs) {
+            text = ""
+            return true
+        }
+        if (value.text.trim() == text) return false
+        text = ""
+        return true
+    }
+
+    fun disarm() {
+        text = ""
+    }
+}

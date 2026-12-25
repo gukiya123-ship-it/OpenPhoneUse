@@ -136,9 +136,11 @@ class V085IntegrityTest {
         assertTrue(!pip.contains("440f"))
         assertTrue(pip.contains("maxWidthDp()"))
         assertTrue(pip.contains("sw - 8f"))
-        assertTrue(pip.contains("detectTransformGestures"))
+        // v0.0.89: the pinch is read inside the one raw-coordinate gesture loop (calculateZoom) instead of a separate
+        // detectTransformGestures modifier.
+        assertTrue(pip.contains("calculateZoom()"))
         assertTrue(pip.contains("onPinch"))
-        assertTrue(pip.contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+        assertTrue(main("overlay/PipCard.kt").contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
         // The size is saved (dp) and read back when the window opens again.
         val prefs = main("ui/split/WorkspacePrefs.kt")
         assertTrue(prefs.contains("const val MINI_MIN_W_DP = 96f"))
@@ -146,8 +148,9 @@ class V085IntegrityTest {
         assertTrue(prefs.contains("widthPixels / dm.density - 8f"))
         assertTrue(pip.contains("WorkspacePrefs.setMiniWidthDp(ctx, clamped)"))
         assertTrue(pip.contains("WorkspacePrefs.miniWidthDp(ctx)"))
-        // The in-app mini card's corner handle follows the diagonal drag too.
-        assertTrue(main("ui/split/WorkViewer.kt").contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+        // The in-app mini card's corner handle follows the diagonal drag too (v0.0.89: the one shared PipFullCard).
+        assertTrue(main("overlay/PipCard.kt").contains("drag.x.toDp().value + drag.y.toDp().value * aspect"))
+        assertTrue(main("ui/split/WorkViewer.kt").contains("PipFullCard("))
     }
 
     @Test fun theFloatingBubbleHasTheScreenRow() {

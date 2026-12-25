@@ -63,6 +63,18 @@ internal object ShizukuShellProtocol {
     const val TAP_MS = 50L
     const val STROKE_MAX_MS = 10_000L
 
+    /** v0.0.89: KEYCODE_PASTE (279) — the clipboard paste key sent into the background display for Korean / emoji text. */
+    const val KEYCODE_PASTE = 279
+
+    /** v0.0.89: how long the pasted text gets on the clipboard before the shell user puts the old clipboard back. */
+    const val PASTE_SETTLE_MS = 150L
+
+    /**
+     * v0.0.89: whether [text] needs the clipboard path. KeyCharacterMap (and `input text`) only type ASCII — Korean,
+     * emoji and other non-ASCII text have no key events, so the text goes on the clipboard and KEYCODE_PASTE is sent.
+     */
+    fun needsClipboard(text: String): Boolean = text.any { it.code > 0x7F }
+
     /** PowerManager.WAKE_REASON_APPLICATION (hidden constant) */
     const val WAKE_REASON_APPLICATION = 2
 
@@ -580,9 +592,14 @@ class ShizukuShellService : Binder() {
     /**
      * ASCII text as keyboard events (KeyCharacterMap.VIRTUAL_KEYBOARD) into the display's top task; false when the
      * text has a character the map cannot type (Korean and other IME text) so the caller keeps the shell command.
+     *
+     * v0.0.89 ("백그라운드 입력 오류로 이름을 입력하지 못해"): Korean / emoji / other non-ASCII text cannot be typed by a
+     * key map — nor by `input text`, which uses the same map — so that text goes on the clipboard as the shell user
+     * and KEYCODE_PASTE (279) is sent into the display instead ([pasteText]).
      */
     private fun sendText(displayId: Int, text: String): Boolean {
         if (!ownDisplay(displayId) || text.isEmpty()) return false
+        if (ShizukuShellProtocol.needsClipboard(text)) return pasteText(displayId, text)
         val events = try {
             android.view.KeyCharacterMap.load(ShizukuShellProtocol.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
         } catch (t: Throwable) {
@@ -596,6 +613,75 @@ class ShizukuShellService : Binder() {
             if (!sent) return false
         }
         return true
+    }
+
+    /**
+     * v0.0.89: the Korean / emoji text path — the clipboard gets [text] as the shell user, KEYCODE_PASTE (279) is
+     * injected into the display's focused field, and the old clipboard text is put back after 150 ms.
+     */
+    private fun pasteText(displayId: Int, text: String): Boolean {
+        val saved = shellClipboardText()
+        if (!shellSetClipboard(text)) return false
+        var ok = sendKey(displayId, ShizukuShellProtocol.KEYCODE_PASTE)
+        // The paste key through the shell command when the direct injection did not take, and then Ctrl+V.
+        if (!ok) runCatching { ok = exec("input -d $displayId keyevent ${ShizukuShellProtocol.KEYCODE_PASTE}") == 0 }
+        if (!ok) runCatching { ok = exec("input -d $displayId keycombination 113 50") == 0 }
+        runCatching { Thread.sleep(ShizukuShellProtocol.PASTE_SETTLE_MS) }
+        if (saved != null) shellSetClipboard(saved)
+        return ok
+    }
+
+    /**
+     * v0.0.89: the clipboard service called directly as the shell user. The context's own ClipboardManager would use
+     * the base context's "android" package and be refused by checkPackage(uid 2000, "android").
+     */
+    @get:SuppressLint("PrivateApi")
+    private val clipboardService: Any? by lazy {
+        runCatching {
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "clipboard")
+                ?: return@runCatching null
+            Class.forName("android.content.IClipboard\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)
+        }.onFailure { Log.w(TAG, "clipboard service unavailable: ${it.message}") }.getOrNull()
+    }
+
+    /** v0.0.89: IClipboard.setPrimaryClip(text) as com.android.shell — the arguments fitted to this Android's overload. */
+    private fun shellSetClipboard(text: String): Boolean {
+        val service = clipboardService ?: return false
+        val clip = android.content.ClipData.newPlainText("daisy", text)
+        val methods = service.javaClass.methods
+            .filter { it.name == "setPrimaryClip" && it.parameterTypes.firstOrNull() == android.content.ClipData::class.java }
+            .sortedBy { it.parameterCount }
+        for (m in methods) {
+            if (runCatching { m.invoke(service, *clipboardArgs(m, clip)) }.isSuccess) return true
+        }
+        return false
+    }
+
+    /** v0.0.89: the text on the clipboard now (as the shell user), to put back after the paste; null when unreadable. */
+    private fun shellClipboardText(): String? {
+        val service = clipboardService ?: return null
+        val m = service.javaClass.methods.firstOrNull {
+            it.name == "getPrimaryClip" && it.parameterTypes.firstOrNull() == String::class.java
+        } ?: return null
+        val clip = runCatching { m.invoke(service, *clipboardArgs(m, null)) as? android.content.ClipData }.getOrNull() ?: return null
+        val item = runCatching { clip.getItemAt(0) }.getOrNull() ?: return null
+        return runCatching { item.text?.toString() ?: item.coerceToText(context)?.toString() }.getOrNull()
+    }
+
+    /** Fits the call's argument list to the hidden interface's overload: ClipData, (package, attribution), userId, deviceId. */
+    private fun clipboardArgs(m: Method, clip: android.content.ClipData?): Array<Any?> {
+        val out = ArrayList<Any?>()
+        var strings = 0
+        for (t in m.parameterTypes) {
+            out += when (t) {
+                android.content.ClipData::class.java -> clip
+                String::class.java -> if (strings++ == 0) ShellContext.SHELL_PACKAGE else null
+                Int::class.javaPrimitiveType, Integer::class.java -> 0
+                Boolean::class.javaPrimitiveType -> false
+                else -> null
+            }
+        }
+        return out.toTypedArray()
     }
 
     private fun releaseDisplay(id: Int): Boolean {

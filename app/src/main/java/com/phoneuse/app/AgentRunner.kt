@@ -1032,6 +1032,7 @@ class AgentRunner(
                 customRules = settings.customRules.first(),
                 pc = pcConfig.usable,
                 backgroundFirst = backgroundFirst,
+                backgroundOnly = backgroundFirst,
             )
             val memoryNote = AgentPrompt.memoryNote(chosen, policy.inject)
             // What is still in the air (v0.0.74) goes in front of the memories: the first line can be the job that
@@ -1187,6 +1188,15 @@ class AgentRunner(
                     learnLive = settings.learnLive.first(),
                     pc = pcRemote,
                     vault = AppGraph.vault,
+                    // v0.0.89 (strict BACKGROUND-ONLY): read at every tool call — while the background display is up
+                    // the user's-screen tools are refused here (BackgroundOnly); if it dropped mid-run, the model is
+                    // told to say so to the user instead of quietly using the user's screen.
+                    backgroundOnly = {
+                        com.phoneuse.agent.BackgroundOnly.mode(
+                            backgroundPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context),
+                            displayUp = com.phoneuse.virtual.BackgroundDisplay.displayId != null,
+                        )
+                    },
                     // A step that did nothing or failed here is a hint for the next run in this app (see NegativeMemory).
                     onAvoid = if (policy.appTips) {
                         { lesson -> avoidNotes.add(lesson) }

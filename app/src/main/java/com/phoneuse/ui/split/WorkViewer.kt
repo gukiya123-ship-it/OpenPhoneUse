@@ -7,10 +7,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableFloatStateOf
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -517,12 +520,18 @@ private fun ViewerLive(
  * v0.0.84: the phone-layout floating background window (Mika-style). When the background display is on and a task is
  * working there (or an app is still open on it) a small picture of that screen floats over the chat.
  *
- * - **Drag anywhere** on the card (the header in the expanded card, the whole card when collapsed) to move it smoothly;
- *   it is clamped to the room it sits in, so it never leaves the screen.
- * - **Tap** opens it larger; **pinch** on the picture or drag the **bottom-right resize handle** changes its size live
- *   (aspect kept, clamped to a minimum / maximum and to the room), with presets 작게 / 보통 / 크게 in the header.
+ * - **Drag anywhere** on the card (the whole card, collapsed or expanded) to move it smoothly; it is clamped to the
+ *   room it sits in, so it never leaves the screen.
+ * - **Tap** on the small card opens it larger; **pinch**, or dragging the **bottom-right resize handle**, changes its
+ *   size live (aspect kept, clamped to a minimum / maximum and to the room).
  * - The position and width are saved in [WorkspacePrefs] (SharedPreferences) and restored on the next launch.
  * - Expanded, it also carries pause/resume and stop while a task runs.
+ *
+ * v0.0.89 ("백그라운드 화면 꽉차게 만들어줘 미카처럼"): the expanded card is the screen edge to edge — the old
+ * header bar and 작게 / 보통 / 크게 row (about a third of the card) are gone, the picture fills the card with
+ * `ContentScale.Crop`, and the controls are small translucent pills floating over it (revealed by a tap, hidden by
+ * themselves after a few seconds; the corner chip ⌄ / × always stays). **× only minimises** — the run and the
+ * background display keep going.
  */
 @Composable
 fun PhoneMiniViewer(
@@ -568,6 +577,14 @@ fun PhoneMiniViewer(
     }
     val density = LocalDensity.current
     var expanded by rememberSaveable { mutableStateOf(false) }
+    // v0.0.89: the floating controls — shown on tap, hidden by themselves after a few seconds.
+    var controls by remember { mutableStateOf(true) }
+    LaunchedEffect(expanded, controls) {
+        if (expanded && controls) {
+            delay(3_500L)
+            controls = false
+        }
+    }
     var widthDp by remember { mutableFloatStateOf(WorkspacePrefs.miniWidthDp(context)) }
     val saved = remember { WorkspacePrefs.miniPosition(context) }
     var anchorX by remember { mutableStateOf<Float?>(null) }
@@ -590,18 +607,15 @@ fun PhoneMiniViewer(
         val collapsedW = with(density) { WorkspacePrefs.MINI_COLLAPSED_W_DP.dp.toPx() }
         val expandedW = with(density) { WorkspacePrefs.clampMiniWidth(widthDp, availDp - 16f).dp.toPx() }
         val cardW = if (expanded) expandedW else collapsedW
-        val headerH = with(density) { 28.dp.toPx() }
-        val presetsH = with(density) { 26.dp.toPx() }
-        val controlsH = with(density) { if (running) 48.dp.toPx() else 0f }
-        val padPx = with(density) { 8.dp.toPx() }
+        // v0.0.89: the whole card is the picture (no header, no presets row, no padding) — its height is the frame's own.
         val maxCardH = roomH * 0.9f
         val minImgH = with(density) { 110.dp.toPx() }
         val imgH = if (expanded) {
-            minOf(cardW / aspect, (maxCardH - headerH - presetsH - controlsH - padPx * 2f).coerceAtLeast(minImgH))
+            minOf(cardW / aspect, maxCardH.coerceAtLeast(minImgH))
         } else {
             cardW / aspect
         }
-        val cardH = if (expanded) imgH + headerH + presetsH + controlsH + padPx * 2f else imgH
+        val cardH = imgH
         val maxX = (roomW - cardW).coerceAtLeast(0f)
         val maxY = (roomH - cardH).coerceAtLeast(0f)
         val x = (anchorX ?: WorkspacePrefs.placeIn(saved.first, roomW, cardW)).coerceIn(0f, maxX)
@@ -623,23 +637,24 @@ fun PhoneMiniViewer(
                 anchorY = ((anchorY ?: y) + drag.y).coerceIn(0f, maxY)
             }
         }
-        val resizeMod = Modifier.pointerInput(Unit) {
-            detectDragGestures(
-                onDragEnd = { WorkspacePrefs.setMiniWidthDp(context, widthDp) },
-                onDragCancel = { WorkspacePrefs.setMiniWidthDp(context, widthDp) },
-            ) { change, drag ->
-                change.consume()
-                // v0.0.85: diagonal drag — moving down lengthens the portrait card, which widens it by dy * aspect.
-                val deltaDp = with(density) { drag.x.toDp().value + drag.y.toDp().value * aspect }
-                widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f)
-            }
-        }
         val pinchMod = Modifier.pointerInput(Unit) {
-            detectTransformGestures { _, _, zoom, _ ->
-                widthDp = WorkspacePrefs.clampMiniWidth(widthDp * zoom, availDp - 16f)
+            // v0.0.89: pinch only (two fingers) — a one-finger drag anywhere moves the card (dragMod), so the pinch is
+            // read inside its own gesture loop instead of detectTransformGestures, which would consume the drag too.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) break
+                    if (pressed.size >= 2) {
+                        val zoom = event.calculateZoom()
+                        if (zoom != 1f) widthDp = WorkspacePrefs.clampMiniWidth(widthDp * zoom, availDp - 16f)
+                        pressed.forEach { it.consume() }
+                    }
+                }
             }
         }
-        val corner = if (expanded) 22.dp else 16.dp
+        val corner = if (expanded) com.phoneuse.overlay.SystemPipPolicy.CORNER_DP.dp else 16.dp
         val shape = RoundedCornerShape(corner)
         Box(
             Modifier
@@ -680,100 +695,26 @@ fun PhoneMiniViewer(
                     }
                 }
             } else {
-                Column(Modifier.fillMaxSize().padding(8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().height(28.dp).then(dragMod),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(c.agentDot))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            title,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = c.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconBtn(PuIcons.ChevronDown, tr("Fold the window", "접기"), { expanded = false }, size = 28.dp, iconSize = 16.dp, tint = c.textSub)
-                        // v0.0.85 fix ("데이지 앱에서는 백그라운드 화면 못끄는데?"): close from inside the app — sets
-                        // the manual-close flag, so the card stays gone until [화면] is turned on again.
-                        IconBtn(PuIcons.Close, tr("Close the background screen viewer", "백그라운드 화면 닫기"), { com.phoneuse.overlay.SystemPip.setWanted(context, false) }, size = 28.dp, iconSize = 16.dp, tint = c.textSub)
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().height(26.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        for ((label, w) in listOf(
-                            tr("Small", "작게") to WorkspacePrefs.MINI_SMALL_W_DP,
-                            tr("Medium", "보통") to WorkspacePrefs.MINI_W_DP,
-                            tr("Large", "크게") to WorkspacePrefs.MINI_LARGE_W_DP,
-                        )) {
-                            val selected = kotlin.math.abs(widthDp - w) < 1f
-                            Text(
-                                label,
-                                Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) c.accentSoft else c.chip)
-                                    .border(1.dp, if (selected) c.accentBorder else c.line, RoundedCornerShape(10.dp))
-                                    .clickable(role = Role.Button) {
-                                        widthDp = WorkspacePrefs.clampMiniWidth(w, availDp - 16f)
-                                        WorkspacePrefs.setMiniWidthDp(context, widthDp)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) c.accentText else c.text2,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text(tr("Drag to move", "끌어서 이동"), fontSize = 10.sp, color = c.textSub, maxLines = 1)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sunken).then(pinchMod),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (bmp != null) {
-                            Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                        } else {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                if (running) CircularProgressIndicator(Modifier.size(22.dp), color = c.accentText, strokeWidth = 2.dp)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    com.phoneuse.overlay.SystemPipPolicy.waitingText(),
-                                    fontSize = 12.sp,
-                                    color = c.textSub,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
-                    if (running) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PuButton(
-                                if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"),
-                                if (paused) onResume else onPause,
-                                Modifier.weight(1f), height = 38.dp, radius = 12.dp, fontSize = 13, kind = ButtonKind.OUTLINE,
-                            )
-                            PuButton(tr("Stop", "중단"), onStop, Modifier.weight(1f), height = 38.dp, radius = 12.dp, fontSize = 13, kind = ButtonKind.DANGER)
-                        }
-                    }
-                }
-                // Bottom-right resize handle: drag to change the size (the aspect ratio stays).
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(24.dp)
-                        .then(resizeMod)
-                        .semantics { contentDescription = tr("Drag to resize", "끌어서 크기 조절") },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(PuIcons.Expand, null, tint = c.accentText, modifier = Modifier.size(13.dp))
-                }
+                // v0.0.89: the same full-bleed card as the system-overlay PIP (PipFullCard) — same picture, floating
+                // controls, corner chip and resize handle on both sides of the app switch.
+                com.phoneuse.overlay.PipFullCard(
+                    frame = shownFrame,
+                    title = title,
+                    running = running,
+                    paused = paused,
+                    controls = controls,
+                    aspect = aspect,
+                    gestureModifier = pinchMod
+                        .pointerInput(Unit) { detectTapGestures(onTap = { controls = !controls }) }
+                        .then(dragMod),
+                    foldLabel = tr("Fold the window", "접기"),
+                    onFold = { expanded = false },
+                    onClose = { com.phoneuse.overlay.SystemPip.setWanted(context, false) },
+                    onResize = { deltaDp -> widthDp = WorkspacePrefs.clampMiniWidth(widthDp + deltaDp, availDp - 16f) },
+                    onResizeEnd = { WorkspacePrefs.setMiniWidthDp(context, widthDp) },
+                    onPauseToggle = { if (paused) onResume() else onPause() },
+                    onStop = onStop,
+                )
             }
         }
     }

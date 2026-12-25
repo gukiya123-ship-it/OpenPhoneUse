@@ -65,6 +65,19 @@ object PersonalUpdates {
         },
     ): String = configured.trim().takeIf { it.startsWith("https://") }.orEmpty()
 
+    /**
+     * v0.0.89: the settings card's answer from the owner's own latest.json. A newer entry is an Available release;
+     * the same or an older one is UpToDate of the app's own [current] version (not the file's or the GitHub
+     * release's number — that is what showed "최신 버전이에요 (v0.0.84)" on a v0.0.88 build); an unreadable file is
+     * null so the GitHub check answers instead.
+     */
+    fun outcome(body: String, installedCode: Long, current: SemVer): UpdateChecker.Outcome? {
+        val entry = parse(body) ?: return null
+        val release = newer(entry, installedCode)
+        if (release != null) return UpdateChecker.Outcome.Available(release)
+        return UpdateChecker.Outcome.UpToDate(current)
+    }
+
     /** The file's own name in the shared folder, so the owner knows what to replace. */
     const val FILE = "latest.json"
 }

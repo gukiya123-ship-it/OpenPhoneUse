@@ -168,13 +168,21 @@ fun ChatScreen(
     // v0.0.77: restarts the IME connection when a send empties the field — a Korean keyboard's composing syllable
     // must not be pushed back into the rebuilt field.
     val imeReset = rememberImeReset()
+    // v0.0.89 ("아직도 데이지 보내고 입력창 글자 안사라져"): drops the Korean keyboard's late echo of the sent words.
+    val echoGuard = remember { FieldEchoGuard() }
     var focusRequest by remember { mutableStateOf(0) }
     // v0.0.63: bumped every time a send emptied the field, so the text field itself is new. The keyboard can still
     // hold half a Korean syllable when 보내기/추가/우선 is pressed; a rebuilt field has nothing to put the sent words
     // back into (the owner: "작업 중 입력창 보내기 눌러도 글씨가 안 사라진다").
     var fieldEpoch by remember { mutableStateOf(0) }
     LaunchedEffect(focusRequest) {
-        if (focusRequest > 0) runCatching { focus.requestFocus() }
+        if (focusRequest > 0) {
+            runCatching { focus.requestFocus() }
+            // v0.0.89: restart the IME once more AFTER the rebuilt field has taken focus — Samsung Keyboard's leftover
+            // composing syllable is dropped on the new connection instead of landing back in the empty field.
+            delay(60)
+            imeReset()
+        }
     }
     // The wake word ("오픈폰") opens the app for an order: the cursor goes in the composer with the keyboard up,
     // so saying the phrase and then typing (or tapping the mic) is all it takes. Taken once, so a chat opened later
@@ -208,11 +216,18 @@ fun ChatScreen(
 
     /** The words left the field: it is emptied, rebuilt, and keeps the caret (and the keyboard) where they were. */
     fun clearSent() {
+        // v0.0.89: a value that comes back as exactly the words just sent is the keyboard's echo — ignored for a moment.
+        echoGuard.arm(input.text, android.os.SystemClock.uptimeMillis())
         onInput(FieldSend.CLEARED_FIELD)
         fieldEpoch++
         imeReset()
         attachOpen = false
         focusRequest++
+    }
+
+    /** v0.0.89: every change the field reports passes the echo guard (a sent message must not come back). */
+    val onFieldChange: (TextFieldValue) -> Unit = { v ->
+        if (echoGuard.allow(v, android.os.SystemClock.uptimeMillis())) onInput(v)
     }
 
     fun submit() {
@@ -393,7 +408,7 @@ fun ChatScreen(
                 conversationId = current,
                 value = input,
                 fieldEpoch = fieldEpoch,
-                onValueChange = onInput,
+                onValueChange = onFieldChange,
                 onAppendSpeech = onAppendSpeech,
                 placeholder = when {
                     card is ChatCard.Confirm -> tr("Say here if you want it different", "다르게 하려면 여기에 말해요")

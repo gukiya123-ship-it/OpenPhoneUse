@@ -644,10 +644,47 @@ object BackgroundDisplay {
         injectOrInput("swipe $x $y $x $y 700") { id -> ShizukuLink.stroke(id, x, y, x, y, 700) }
             .onSuccess { WorkFrameStore.publishTouch(x, y, null, null, true) }
 
-    /** Types [text] into whatever has focus on the background display. */
+    /**
+     * Types [text] into whatever has focus on the background display.
+     *
+     * v0.0.89 ("백그라운드 입력 오류로 이름을 입력하지 못해"): Korean, emoji and other non-ASCII text have no key events
+     * (KeyCharacterMap — and `input text`, which uses the same map — only type ASCII), so it goes through the
+     * clipboard and KEYCODE_PASTE (279) instead: the shell service puts the text on the clipboard and sends the paste
+     * key in one call; when that is not available the app sets the clipboard itself and sends the key.
+     */
     suspend fun text(value: String): Result<Unit> {
+        val id = displayId ?: return Result.failure(
+            IllegalStateException(tr("Background mode is off.", "백그라운드 모드가 꺼져 있어요.")),
+        )
+        if (ShizukuShellProtocol.needsClipboard(value)) {
+            noteRunUse()
+            if (route == Route.VIRTUAL_DISPLAY && ShizukuLink.text(id, value) == true) return Result.success(Unit)
+            return pasteViaClipboard(id, value)
+        }
         val escaped = value.replace("%", "%%").replace(" ", "%s").replace("'", "")
-        return injectOrInput("text '$escaped'") { id -> ShizukuLink.text(id, value) }
+        return injectOrInput("text '$escaped'") { display -> ShizukuLink.text(display, value) }
+    }
+
+    /** v0.0.89: puts [value] on the clipboard from this app (when it may) and sends KEYCODE_PASTE into the display. */
+    private suspend fun pasteViaClipboard(id: Int, value: String): Result<Unit> {
+        val ctx = appContext
+        val cm = ctx?.let { runCatching { it.getSystemService(android.content.ClipboardManager::class.java) }.getOrNull() }
+        val saved = runCatching { cm?.primaryClip }.getOrNull()
+        val put = runCatching {
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("daisy", value))
+            cm != null
+        }.getOrDefault(false)
+        if (!put) return Result.failure(
+            IllegalStateException(tr("Couldn't put the text on the clipboard", "글자를 클립보드에 올리지 못했어요")),
+        )
+        val direct = ShizukuLink.key(id, ShizukuShellProtocol.KEYCODE_PASTE)
+        var ok = direct == true
+        if (!ok) ok = ShellAccess.exec("input -d $id keyevent ${ShizukuShellProtocol.KEYCODE_PASTE}", 15_000).ok
+        if (ok) delay(ShizukuShellProtocol.PASTE_SETTLE_MS)
+        if (saved != null) runCatching { cm?.setPrimaryClip(saved!!) }
+        return if (ok) Result.success(Unit) else Result.failure(
+            IllegalStateException(tr("Couldn't type the text on the background display", "백그라운드 화면에 글자를 입력하지 못했어요")),
+        )
     }
 
     suspend fun key(code: Int): Result<Unit> = injectOrInput("keyevent $code") { id -> ShizukuLink.key(id, code) }

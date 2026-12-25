@@ -116,6 +116,11 @@ class ToolExecutor(
      * [NegativeMemory]); null = not kept.
      */
     private val onAvoid: (suspend (NegativeMemory.Lesson) -> Unit)? = null,
+    /**
+     * v0.0.89 (strict BACKGROUND-ONLY): the screen rule at this moment. While the background display is the run's
+     * screen, every user's-screen tool is refused here instead of being run ([BackgroundOnly]); null/OFF = as before.
+     */
+    private val backgroundOnly: () -> BackgroundOnly.Mode = { BackgroundOnly.Mode.OFF },
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -367,6 +372,15 @@ class ToolExecutor(
 
     suspend fun execute(call: InputItem.FunctionCall, current: CompressedScreen?, fromHelper: Boolean = false): ToolResult {
         helperCall = fromHelper
+        // v0.0.89 (the owner: "데이지에 치는 모든 입력은 다 가상화면 작동에만 쓰이게 할거야"): strict BACKGROUND-ONLY.
+        // While the background display is the screen of this run, a user's-screen tool (open_app, tap, swipe, type,
+        // press_key, get_screen, screenshot, batch …) is refused before anything touches the phone, with the error
+        // telling the model to use the background_* tools only. If the display is gone (Shizuku disconnected), the
+        // same refusal tells the model to say so to the user instead of quietly using the user's own screen.
+        val bgMode = backgroundOnly()
+        if (BackgroundOnly.blocked(bgMode, call.name, call.argumentsJson)) {
+            return ToolResult(BackgroundOnly.refusal(bgMode), null, null, null)
+        }
         // The same step chosen again and again is a run going round in a circle: say so instead of doing it a fourth
         // time, and after a few tries turn repeated risk decisions (`tap` the same button) into a plain refusal too.
         // Only a step that touches the phone is judged: finish, a plan update or a memory write may legitimately repeat.

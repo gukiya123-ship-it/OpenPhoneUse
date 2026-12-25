@@ -76,8 +76,23 @@ object AgentPrompt {
             "on the ordinary screen. In every other case the user's-screen tools are not the first move.\n" +
             "- background_mode(on=false) takes it down; background_status says whether it is up."
 
-    const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
+    /**
+     * v0.0.89 (the owner: "데이지에 치는 모든 입력은 다 가상화면 작동에만 쓰이게 할거야"): strict BACKGROUND-ONLY. The
+     * app refuses every user's-screen tool while the background display is the run's screen ([BackgroundOnly]), so the
+     * prompt says so up front — and what to do if the display is gone instead of quietly using the user's screen.
+     */
+    const val BACKGROUND_ONLY_RULES =
+        "- STRICT BACKGROUND-ONLY mode (v0.0.89): every phone action this run takes goes to the background display and " +
+            "nowhere else. The user's own screen tools (open_app, tap, long_press, swipe, scroll, type_text, press_key, " +
+            "get_screen, screenshot, batch, open_uri, system_shortcut, guide_screen …) are refused by the app with an " +
+            "error telling you to use the background_* tools only — do not call them, not even to peek: look with " +
+            "background_screenshot, open with background_open_app, act with background_tap / background_long_press / " +
+            "background_swipe / background_text / background_key, and end with finish(stay_in_app=true). Do not call " +
+            "background_mode(on=false). If the background display is unavailable (Shizuku disconnected, the display " +
+            "could not be created), stop and tell the user in one line to check Shizuku — never fall back to the " +
+            "user's own screen."
 
+    const val MEMORY_HEADER = "Memories (saved about the user, most relevant to this message first):"
     /** Settings "모델에 보내는 화면 내용: 자동": the picture comes with every screen read (v0.0.58). */
     const val AUTO_SCREENSHOT =
         "- Screenshots (Auto): every step carries the picture of the screen beside the numbered element list, so judge from " +
@@ -368,6 +383,8 @@ What this phone already knows (use it, don't ask):
         pc: Boolean = false,
         /** v0.0.87: background display preferred AND Shizuku ready — the background display is the first route. */
         backgroundFirst: Boolean = false,
+        /** v0.0.89: strict BACKGROUND-ONLY — the user's-screen tools are refused by the app, and the prompt says so. */
+        backgroundOnly: Boolean = false,
     ): String = buildString {
         append(personal(personalization)).append("\n\n")
         append(INSTRUCTIONS)
@@ -394,6 +411,7 @@ What this phone already knows (use it, don't ask):
         // The second screen: a fixed line, so the prompt cache keeps hitting. v0.0.87: when background mode is
         // preferred and Shizuku is ready, the prompt names it as the first route (BACKGROUND_HINT_FIRST).
         append("\n\nBackground display:\n").append(if (backgroundFirst) BACKGROUND_HINT_FIRST else BACKGROUND_HINT)
+        if (backgroundOnly) append("\n").append(BACKGROUND_ONLY_RULES)
         // The user's PC, only while its agent is set up on this phone.
         if (pc) append("\n\nThe user's PC (direct control):\n").append(PC_RULES)
         // AUTO sends the picture with every screen read since v0.0.58; OFF needs the opposite. ALWAYS is what the

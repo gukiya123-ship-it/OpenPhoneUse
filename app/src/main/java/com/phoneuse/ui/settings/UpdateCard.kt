@@ -96,6 +96,29 @@ fun UpdateCard(
         if (!quiet) AutoUpdater.forgetOffer(context)
         state = UpdateState.Checking
         scope.launch {
+            // v0.0.89: the owner's own channel (latest.json) answers first on a personal build — the same file the
+            // automatic updater reads. GitHub's newest release is still v0.0.84, so asking GitHub first showed
+            // "최신 버전이에요 (v0.0.84)" on a v0.0.88 build. An unreadable file falls through to the GitHub check.
+            val personalUrl = com.phoneuse.update.PersonalUpdates.url()
+            if (personalUrl.isNotBlank()) {
+                val body = fetchPersonal(http, personalUrl)
+                if (body != null) {
+                    val installed = runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+                    }.getOrDefault(0L)
+                    when (val personal = com.phoneuse.update.PersonalUpdates.outcome(body, installed, current)) {
+                        is UpdateChecker.Outcome.Available -> {
+                            state = UpdateState.Available(personal.release)
+                            return@launch
+                        }
+                        is UpdateChecker.Outcome.UpToDate -> {
+                            state = UpdateState.UpToDate(personal.latest)
+                            return@launch
+                        }
+                        else -> Unit
+                    }
+                }
+            }
             state = when (val outcome = UpdateChecker(http, current).check()) {
                 is UpdateChecker.Outcome.Available -> UpdateState.Available(outcome.release)
                 is UpdateChecker.Outcome.UpToDate -> UpdateState.UpToDate(outcome.latest)
@@ -375,6 +398,17 @@ fun UpdateCard(
     }
 }
 
+/** v0.0.89: one GET of the personal latest.json; null when it could not be read (then GitHub answers). */
+private suspend fun fetchPersonal(http: OkHttpClient, url: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching {
+        val request = okhttp3.Request.Builder()
+            .url(url)
+            .header("User-Agent", UpdateChecker.USER_AGENT)
+            .build()
+        http.newCall(request).execute().use { response -> if (response.isSuccessful) response.body?.string() else null }
+    }.getOrNull()
+}
+
 /** The card's one line under the title. */
 private fun statusLine(state: UpdateState, download: Download?, current: SemVer): String = when (state) {
     UpdateState.Idle -> tr("Gets the newest build from GitHub", "GitHub에서 새 빌드를 받아 설치해요")
@@ -383,7 +417,7 @@ private fun statusLine(state: UpdateState, download: Download?, current: SemVer)
         val size = state.release.apk?.size ?: 0L
         if (size > 0) "v${state.release.version} · ${UpdateText.size(size)}" else "v${state.release.version}"
     }
-    is UpdateState.UpToDate -> tr("You're on the newest version (v${state.latest})", "최신 버전이에요 (v${state.latest})")
+    is UpdateState.UpToDate -> tr("You're on the newest version (v${current})", "최신 버전이에요 (v${current})")
     is UpdateState.Downloading -> download?.let { UpdateText.progress(it.done, if (it.total > 0) it.total else it.declared) }
         ?: tr("Downloading…", "내려받는 중…")
     is UpdateState.Installing -> tr("Tap “Install” on the system screen", "시스템 설치 화면에서 ‘설치’를 눌러 주세요")
