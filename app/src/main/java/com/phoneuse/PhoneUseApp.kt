@@ -31,6 +31,9 @@ class PhoneUseApp : Application() {
         com.phoneuse.overlay.OverlayInk.init(this)
         // v0.0.81: the draggable pill HUD (call and plain task) and the task's real-time screen stream.
         com.phoneuse.overlay.PillHud.init(this)
+        // v0.0.85: the background screen PIP as a system overlay (stays above any app) and its visibility rule.
+        com.phoneuse.overlay.SystemPip.init(this)
+        com.phoneuse.overlay.SystemPip.start(this)
         com.phoneuse.service.TaskScreenStream.init(this)
         hudScope.launch {
             AppGraph.runner.running.collect { on ->
@@ -83,6 +86,13 @@ class PhoneUseApp : Application() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         updateLanguage(newConfig)
+    }
+
+    /** v0.0.85: the OOM guard of the parallel web sessions (mini-aside's onTrimMemory rule): under memory pressure
+     * the oldest finished background sessions are released first; nothing running is touched. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runCatching { AppGraph.parallelWeb.onTrimMemory(level) }
     }
 
     /** A per-app language (Android 13+) wins: a configuration change can carry the system's languages instead. */

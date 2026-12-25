@@ -1,0 +1,565 @@
+package com.phoneuse.overlay
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.FontSize
+import com.phoneuse.app.ThemeMode
+import com.phoneuse.i18n.tr
+import com.phoneuse.service.WorkFrameStore
+import com.phoneuse.ui.split.WorkspacePrefs
+import com.phoneuse.ui.split.rememberFrameBitmap
+import com.phoneuse.ui.theme.DaisyLogo
+import com.phoneuse.ui.theme.PhoneUseTheme
+import com.phoneuse.ui.theme.PuIcons
+import com.phoneuse.ui.theme.isDark
+import com.phoneuse.ui.theme.pu
+import com.phoneuse.virtual.BackgroundDisplay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/** Pure visibility rule of the system-overlay mini PIP (v0.0.85: "다른 앱 위에서도 계속 보여"). */
+object SystemPipPolicy {
+    /**
+     * The overlay window shows while Daisy is NOT in front and either the user switched the screen preview on ([wanted])
+     * or a background screen / fresh PC screenshot is already there. Inside Daisy the in-app mini card / tablet split
+     * pane draws the same picture, so the window steps aside (no double card).
+     */
+    fun shouldShow(appInFront: Boolean, wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean): Boolean =
+        !appInFront && (wanted || backgroundShows || pcFresh)
+
+    /** Whether the in-app mini card / split viewer has something to draw: the user's toggle or a live picture. */
+    fun inAppVisible(wanted: Boolean, backgroundShows: Boolean, pcFresh: Boolean): Boolean =
+        wanted || backgroundShows || pcFresh
+
+    /** The line shown when nothing has been drawn on the background screen yet. */
+    fun waitingText(): String = tr("Waiting for the background screen", "백그라운드 화면 대기 중")
+
+    /** The overlay window's size in pixels from the chosen card width in dp and the frame's aspect. */
+    fun windowSize(widthDp: Float, density: Float, aspect: Float): Pair<Int, Int> {
+        val w = (widthDp * density).toInt().coerceAtLeast(1)
+        val a = if (aspect in 0.2f..3f) aspect else 720f / 1600f
+        val h = (w / a).toInt().coerceAtLeast(1)
+        return w to h
+    }
+}
+
+/**
+ * v0.0.85: the background screen mini PIP, lifted out of the Daisy window into a system overlay
+ * (`WindowManager` + `TYPE_APPLICATION_OVERLAY`) so it stays on top of KakaoTalk, YouTube, the home screen — any app —
+ * and can still be dragged, resized and closed there. Inside Daisy the same picture is the in-app mini card (phone) or
+ * the right pane of the tablet split view (v0.0.84), so the window only shows while another app is in front.
+ */
+object SystemPip {
+    private const val TAG = "PhoneUse"
+    private const val PREFS = "daisy_pip"
+    private const val KEY_WANTED = "wanted"
+
+    private val main = android.os.Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private var view: ComposeView? = null
+    private var params: WindowManager.LayoutParams? = null
+    private var wm: WindowManager? = null
+    private val owner = OverlayLifecycleOwner()
+    private var scope: CoroutineScope? = null
+    private var started = false
+
+    private val _wanted = MutableStateFlow(false)
+    /** The user switched the preview on (the top-bar [화면] button): keep the PIP up even with no app yet. */
+    val wanted: StateFlow<Boolean> = _wanted.asStateFlow()
+
+    private val _showing = MutableStateFlow(false)
+    /** True while the system overlay window is on screen. */
+    val showing: StateFlow<Boolean> = _showing.asStateFlow()
+
+    /** The live picture inputs, refreshed by [recompute]. */
+    @Volatile private var inputs = Inputs()
+
+    private data class Inputs(
+        val appInFront: Boolean = false,
+        val bgActive: Boolean = false,
+        val bgRunning: Boolean = false,
+        val bgUsed: Boolean = false,
+        val bgCaptureFailed: Boolean = false,
+        val bgApp: String? = null,
+        val pcFresh: Boolean = false,
+    )
+
+    fun canDraw(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+
+    /** Reads the persisted toggle once; safe to call many times. */
+    fun init(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        if (_wanted.value) return
+        _wanted.value = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_WANTED, false)
+    }
+
+    /** The top-bar [화면] toggle and the window's close button. */
+    fun setWanted(context: Context, on: Boolean) {
+        val app = context.applicationContext
+        init(app)
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_WANTED, on).apply()
+        _wanted.value = on
+        recompute()
+    }
+
+    /** Starts observing the screen sources (idempotent). */
+    fun start(context: Context) {
+        val app = context.applicationContext
+        init(app)
+        if (started) return
+        started = true
+        val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { scope = it }
+        s.launch {
+            AppGraph.appInFront.collect { inFront -> update { it.copy(appInFront = inFront) } }
+        }
+        s.launch { BackgroundDisplay.active.collect { v -> update { it.copy(bgActive = v) } } }
+        s.launch { BackgroundDisplay.runningApp.collect { v -> update { it.copy(bgApp = v) } } }
+        s.launch { BackgroundDisplay.usedByRun.collect { v -> update { it.copy(bgUsed = v) } } }
+        s.launch { BackgroundDisplay.captureFailed.collect { v -> update { it.copy(bgCaptureFailed = v) } } }
+        s.launch { AppGraph.runner.running.collect { v -> update { it.copy(bgRunning = v) } } }
+        s.launch {
+            WorkFrameStore.pc.collect { frame ->
+                update { it.copy(pcFresh = frame != null && WorkFrameStore.pcFresh()) }
+                if (frame != null) {
+                    // A PC screenshot goes stale after 90 s.
+                    kotlinx.coroutines.delay(WorkFrameStore.PC_FRAME_FRESH_MS + 500)
+                    update { it.copy(pcFresh = WorkFrameStore.pcFresh()) }
+                }
+            }
+        }
+        s.launch {
+            WorkFrameStore.background.collect { update { it } }
+        }
+    }
+
+    private fun update(change: (Inputs) -> Inputs) {
+        inputs = change(inputs)
+        recompute()
+    }
+
+    /** The background screen has something to show (a running app or the task using it). */
+    private fun backgroundShows(i: Inputs): Boolean =
+        i.bgActive && !i.bgCaptureFailed && ((i.bgRunning && i.bgUsed) || i.bgApp != null)
+
+    private fun recompute() {
+        val i = inputs
+        val show = SystemPipPolicy.shouldShow(i.appInFront, _wanted.value, backgroundShows(i), i.pcFresh)
+        if (show) showWindow() else hideWindow()
+    }
+
+    private fun showWindow() {
+        val ctx = appContext ?: return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { showWindow() }
+            return
+        }
+        if (!canDraw(ctx)) {
+            // The permission was revoked: nothing to draw over other apps.
+            if (_showing.value) hideWindow()
+            return
+        }
+        if (view != null) return
+        val manager = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val density = ctx.resources.displayMetrics.density
+        val widthDp = WorkspacePrefs.miniWidthDp(ctx)
+        val aspect = aspectOf(backgroundShows(inputs), inputs.pcFresh)
+        val (w, h) = SystemPipPolicy.windowSize(widthDp, density, aspect)
+        val metrics = runCatching { manager.currentWindowMetrics }.getOrNull()
+        val bounds = metrics?.bounds ?: android.graphics.Rect(0, 0, 1080, 2400)
+        val saved = WorkspacePrefs.miniPosition(ctx)
+        val p = WindowManager.LayoutParams(
+            w,
+            h,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            },
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = WorkspacePrefs.placeIn(saved.first, bounds.width().toFloat(), w.toFloat()).toInt()
+            y = WorkspacePrefs.placeIn(saved.second, bounds.height().toFloat(), h.toFloat()).toInt()
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            title = "Daisy PIP"
+        }
+        val v = ComposeView(ctx).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setViewTreeViewModelStoreOwner(owner)
+            setContent {
+                val mode by AppGraph.themeMode.collectAsState()
+                val font by AppGraph.fontSize.collectAsState()
+                PhoneUseTheme(isDark(mode ?: ThemeMode.SYSTEM), (font ?: FontSize.DEFAULT).scale) {
+                    SystemPipContent(
+                        onDrag = { dx, dy -> drag(dx, dy) },
+                        onDragEnd = { persistPosition() },
+                        onResize = { deltaDp -> resizeBy(deltaDp) },
+                        onResizeEnd = { persistWidth() },
+                        onPreset = { dp -> setWidth(dp) },
+                        onClose = {
+                            appContext?.let { setWanted(it, false) }
+                        },
+                    )
+                }
+            }
+        }
+        try {
+            manager.addView(v, p)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the system PIP could not be added", e)
+            return
+        }
+        owner.resume()
+        view = v
+        params = p
+        wm = manager
+        _showing.value = true
+        v.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            if (r - l <= 0 || b - t <= 0) return@addOnLayoutChangeListener
+            val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return@addOnLayoutChangeListener
+            val bb = m.bounds
+            val nx = p.x.coerceIn(0, (bb.width() - (r - l)).coerceAtLeast(0))
+            val ny = p.y.coerceIn(0, (bb.height() - (b - t)).coerceAtLeast(0))
+            if (nx != p.x || ny != p.y) {
+                p.x = nx
+                p.y = ny
+                runCatching { manager.updateViewLayout(v, p) }
+            }
+        }
+    }
+
+    private fun hideWindow() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { hideWindow() }
+            return
+        }
+        val v = view ?: return
+        runCatching { wm?.removeView(v) }
+        view = null
+        params = null
+        wm = null
+        _showing.value = false
+        owner.pause()
+    }
+
+    private fun aspectOf(background: Boolean, pcFresh: Boolean): Float {
+        val frame = if (pcFresh) WorkFrameStore.pc.value else if (background) WorkFrameStore.background.value else null
+        return if (frame != null && frame.displayWidth > 0 && frame.displayHeight > 0) {
+            frame.displayWidth.toFloat() / frame.displayHeight.toFloat()
+        } else {
+            720f / 1600f
+        }
+    }
+
+    private fun drag(dx: Float, dy: Float) {
+        val v = view ?: return
+        val p = params ?: return
+        val manager = wm ?: return
+        val ctx = appContext ?: return
+        val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return
+        val bb = m.bounds
+        val nx = (p.x + dx.toInt()).coerceIn(0, (bb.width() - v.width).coerceAtLeast(0))
+        val ny = (p.y + dy.toInt()).coerceIn(0, (bb.height() - v.height).coerceAtLeast(0))
+        if (nx == p.x && ny == p.y) return
+        p.x = nx
+        p.y = ny
+        runCatching { manager.updateViewLayout(v, p) }
+    }
+
+    private fun persistPosition() {
+        val v = view ?: return
+        val p = params ?: return
+        val manager = wm ?: return
+        val ctx = appContext ?: return
+        val m = runCatching { manager.currentWindowMetrics }.getOrNull() ?: return
+        val bb = m.bounds
+        WorkspacePrefs.setMiniPosition(
+            ctx,
+            WorkspacePrefs.fractionOf(p.x.toFloat(), bb.width().toFloat(), v.width.toFloat()),
+            WorkspacePrefs.fractionOf(p.y.toFloat(), bb.height().toFloat(), v.height.toFloat()),
+        )
+    }
+
+    private fun resizeBy(deltaDp: Float) {
+        val ctx = appContext ?: return
+        val widthDp = WorkspacePrefs.miniWidthDp(ctx)
+        setWidth(widthDp + deltaDp)
+    }
+
+    private fun setWidth(widthDp: Float) {
+        val ctx = appContext ?: return
+        val density = ctx.resources.displayMetrics.density
+        val clamped = WorkspacePrefs.clampMiniWidth(widthDp, 440f)
+        WorkspacePrefs.setMiniWidthDp(ctx, clamped)
+        applySize()
+    }
+
+    private fun persistWidth() = applySize()
+
+    private fun applySize() {
+        val ctx = appContext ?: return
+        val v = view ?: return
+        val p = params ?: return
+        val manager = wm ?: return
+        val density = ctx.resources.displayMetrics.density
+        val (w, h) = SystemPipPolicy.windowSize(WorkspacePrefs.miniWidthDp(ctx), density, aspectOf(backgroundShows(inputs), inputs.pcFresh))
+        if (p.width == w && p.height == h) return
+        p.width = w
+        p.height = h
+        runCatching { manager.updateViewLayout(v, p) }
+    }
+}
+
+/** The window's content: the background picture (or the waiting line), header with close, presets and resize handle. */
+@Composable
+private fun SystemPipContent(
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onResize: (Float) -> Unit,
+    onResizeEnd: () -> Unit,
+    onPreset: (Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    val c = pu
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val active by BackgroundDisplay.active.collectAsState()
+    val app by BackgroundDisplay.runningApp.collectAsState()
+    val captureFailed by BackgroundDisplay.captureFailed.collectAsState()
+    val bgFrame by WorkFrameStore.background.collectAsState()
+    val pcFrame by WorkFrameStore.pc.collectAsState()
+    val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
+    val frame = if (pcActive) pcFrame else bgFrame.takeIf { active && !captureFailed }
+    val bmp = rememberFrameBitmap(if (pcActive || (active && !captureFailed)) frame else null)
+    val title = if (pcActive) {
+        tr("PC screen", "PC 화면")
+    } else {
+        val pkg = app
+        val label = if (pkg != null) runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg) else null
+        label ?: tr("Background screen", "백그라운드 화면")
+    }
+    val running by AppGraph.runner.running.collectAsState()
+    val paused by AppGraph.runner.paused.collectAsState()
+    var expanded by remember { mutableStateOf(true) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val shape = RoundedCornerShape(if (expanded) 22.dp else 16.dp)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .shadow(12.dp, shape, ambientColor = c.text.copy(alpha = 0.2f), spotColor = c.text.copy(alpha = 0.25f))
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, if (expanded) c.line else c.accentBorder, shape),
+    ) {
+        if (!expanded) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures(onTap = { expanded = true }) }
+                    .pointerInput(Unit) {
+                        detectDragGestures(onDragEnd = { onDragEnd() }, onDragCancel = { onDragEnd() }) { change, drag ->
+                            change.consume(); onDrag(drag.x, drag.y)
+                        }
+                    },
+            ) {
+                if (bmp != null) {
+                    Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Column(Modifier.fillMaxSize().padding(4.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        DaisyLogo(size = 22.dp, description = null, spinning = running)
+                        Spacer(Modifier.height(4.dp))
+                        Text(SystemPipPolicy.waitingText(), fontSize = 9.5.sp, color = c.textSub, textAlign = TextAlign.Center, maxLines = 2)
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(8.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(onDragEnd = { onDragEnd() }, onDragCancel = { onDragEnd() }) { change, drag ->
+                                change.consume(); onDrag(drag.x, drag.y)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(if (running) c.agentDot else c.accent))
+                    Spacer(Modifier.width(6.dp))
+                    Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    PipIconBtn(PuIcons.ChevronDown, tr("Fold the window", "접기"), { expanded = false })
+                    Spacer(Modifier.width(2.dp))
+                    PipIconBtn(PuIcons.Close, tr("Close the background screen viewer", "백그라운드 화면 닫기"), onClose)
+                }
+                Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val widthDp = WorkspacePrefs.miniWidthDp(context)
+                    for ((label, w) in listOf(
+                        tr("Small", "작게") to WorkspacePrefs.MINI_SMALL_W_DP,
+                        tr("Medium", "보통") to WorkspacePrefs.MINI_W_DP,
+                        tr("Large", "크게") to WorkspacePrefs.MINI_LARGE_W_DP,
+                    )) {
+                        val selected = kotlin.math.abs(widthDp - w) < 1f
+                        Text(
+                            label,
+                            Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) c.accentSoft else c.chip)
+                                .border(1.dp, if (selected) c.accentBorder else c.line, RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) { onPreset(w) }
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) c.accentText else c.text2,
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(tr("Drag to move", "끌어서 이동"), fontSize = 10.sp, color = c.textSub, maxLines = 1)
+                }
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.sunken), contentAlignment = Alignment.Center) {
+                    if (bmp != null) {
+                        Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            if (running) CircularProgressIndicator(Modifier.size(20.dp), color = c.accentText, strokeWidth = 2.dp)
+                            else DaisyLogo(size = 26.dp, description = null)
+                            Spacer(Modifier.height(6.dp))
+                            Text(SystemPipPolicy.waitingText(), fontSize = 11.5.sp, color = c.textSub, textAlign = TextAlign.Center)
+                        }
+                    }
+                }
+                if (running) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PipAction(if (paused) tr("Resume", "계속") else tr("Pause", "일시정지"), Modifier.weight(1f), primary = true) {
+                            if (paused) AppGraph.runner.resume() else AppGraph.runner.pause()
+                        }
+                        PipAction(tr("Stop", "중단"), Modifier.weight(1f), danger = true) { AppGraph.runner.stop() }
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(24.dp)
+                    .pointerInput(Unit) {
+                        detectDragGestures(onDragEnd = { onResizeEnd() }, onDragCancel = { onResizeEnd() }) { change, drag ->
+                            change.consume()
+                            val deltaDp = with(density) { drag.x.toDp().value }
+                            onResize(deltaDp)
+                        }
+                    }
+                    .semantics { contentDescription = tr("Drag to resize", "끌어서 크기 조절") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PuIcons.Expand, null, tint = c.accentText, modifier = Modifier.size(13.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PipIconBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier.size(26.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = c.textSub, modifier = Modifier.size(15.dp)) }
+}
+
+@Composable
+private fun PipAction(label: String, modifier: Modifier = Modifier, primary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+    val c = pu
+    val bg = when {
+        danger -> c.dangerSoft
+        primary -> c.primary
+        else -> c.chip
+    }
+    val fg = when {
+        danger -> c.danger
+        primary -> c.onPrimary
+        else -> c.text
+    }
+    Text(
+        label,
+        modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 8.dp),
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = fg,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+    )
+}

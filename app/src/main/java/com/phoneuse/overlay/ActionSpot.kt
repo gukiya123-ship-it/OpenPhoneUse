@@ -5,17 +5,23 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -91,6 +97,20 @@ fun ActionSpotLayer(spot: ActionSpot?) {
                     .padding(horizontal = 9.dp, vertical = 5.dp),
             ) {
                 Text(text.take(40), color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+            // v0.0.85 (Joyride-style): a clean live caption at the bottom of the screen says what Daisy is doing now,
+            // beside the pointer and the element outline.
+            Row(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 104.dp)
+                    .background(SpotChip.copy(alpha = 0.88f), RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(SpotEdge))
+                Spacer(Modifier.width(7.dp))
+                Text("${com.phoneuse.i18n.tr("Daisy", "데이지")} · ${text.take(60)}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
     }

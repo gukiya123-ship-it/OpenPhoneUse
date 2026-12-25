@@ -2,6 +2,20 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.85] - 2026-12-25
+
+**"api 마스터로 싹다 바꿔놔" · "백그라운드 화면인데 왜 데이지 앱에서만 보여?" · "화면 / 음성호출 버튼 추가" · "호출어 기본 ON, 빅스비 대신 데이지" · "병렬 웹 작업" · Joyride식 보강.**
+
+- **기본 API를 APIMaster로 전면 전환 (`ApiMasterSeed`).** OpenLux 잔액이 `-$0.01`로 바닥나 v0.0.84 검증에서 모델 호출이 실패하던 것을 계기로, 기본 프로바이더를 **APIMaster**(`https://apimaster.ai/v1/`)로 옮겼어요. 기본 모델 `gpt-6.2-sol`, 보조/단순 호출 모델 `gpt-6-luna`, 추론 단계 `none`. 개인 빌드는 `personal.properties`의 `apimaster.apiKey`(금고 `APIMASTER_API_KEY`)를 첫 실행에 한 번만 기록하고, OpenLux·옛 CheaperInference 기본 위에 있던 폰도 한 번 옮겨요(사용자가 직접 고른 서버·키는 건드리지 않음). `openlux`/`cheaperinference`는 기본값에서 빠지고 수동 프리셋으로만 남아요. APIMaster는 음성 전사 모델이 없어 STT는 휴대폰 자체 인식기를 쓰도록 `hasNoTranscription`으로 판별해요.
+- **미니 PIP를 시스템 오버레이로 승격 (`SystemPip`).** 배경 화면의 작은 화면을 `WindowManager` + `TYPE_APPLICATION_OVERLAY` 창으로 띄워 카톡·유튜브·홈 화면 등 **어느 앱 위에서도** 계속 보이고, 그 창에서 그대로 끌기·크기 조절(핸들·작게/보통/크게)·접기·닫기·일시정지/중단이 돼요. 데이지 앱 안에서는 v0.0.84의 인앱 미니 카드(폰)와 오른쪽 2분할 패널(태블릿 ≥840dp)이 같은 그림을 그려요(중복 방지). 다른 앱이 앞에 있으면 자동으로 오버레이로 넘어가요.
+- **채팅 상단 바 원탭 `[화면]` 토글.** `데이지와 통화` / `+` 옆에 모니터 아이콘 토글을 추가했어요. 누르면 배경 화면 미리보기가 바로 열리고(폰: 시스템 오버레이 PIP + 인앱 미니 카드, 태블릿: 오른쪽 패널) 다시 누르면 닫혀요. 배경 화면에 앱이 아직 없으면 `백그라운드 화면 대기 중`을 보여 줘요. '다른 앱 위에 표시' 권한이 없으면 한 번에 안내해요.
+- **채팅 상단 바 원탭 `[음성호출]` 토글 + 호출어 기본 ON.** `"데이지야"` 호출어(`HotwordService`)가 이제 **기본 켜짐**이에요(사용자가 직접 끈 값은 유지). 상단 마이크 토글의 아쿠아 링·점으로 ON/OFF가 보이고, 누르면 마이크 권한 → 호출어 시작, 다시 누르면 종료. '다른 앱 위에 표시'가 없으면 알려요.
+- **빅스비 대신 데이지 기본 디지털 어시스턴트.** 설정 › 폰 조작에 **`기본 디지털 어시스턴트 (빅스비 대신)`** 행을 추가해 한 번 누르면 시스템 역할 설정(`RoleManager.ROLE_ASSISTANT`)이나 음성 입력 설정이 열려요. `ACTION_ASSIST`로 불려오면 기존 `AssistLaunchActivity`가 곧바로 음성 시트(`AssistVoiceActivity`)를 열어 음성/명령 입력으로 시작해요.
+- **병렬 웹 작업 (`parallel/ParallelSessionManager`·`ParallelWeb`).** mini-aside의 `SessionManager` 구조를 데이지 웹 에이전트에 그대로 옮겼어요 — **동시 실행 기본 5 · 최대 8**, 열린 세션 최대 **12**, `onTrimMemory` OOM 가드(`TRIM_LOW` 1개·`TRIM_CRITICAL` 전부, 완료된 배경 세션만), 백그라운드 완료 시 Attention 배너. 각 세션은 자기 대화에서 `web_search`/`web_read`만으로 웹 조사를 하고, 끝나면 그 대화에 답변을 저장해요. 화면을 조작하지 않아 폰 작업·통화와 동시에 돌 수 있어요. 채팅에서 작업 중 입력창의 **`병렬 웹`** 칩으로 시작하고, 진행 중인 세션은 배너에서 제목·단계·중지를 볼 수 있어요.
+- **Joyride 참고 보강.** ① **빠른 설정 타일 `SessionTileService`** 한 번으로 데이지 음성 세션 시작/중지 + 설정의 `빠른 설정에 추가` 버튼(`requestAddTileService`). ② **홈 화면 한 번 부르기 위젯 `OneTapWidget`**(탭하면 음성 세션 시작, 세션 중이면 중지) + `홈 화면에 위젯 추가` 버튼(`requestPinAppWidget`). ③ 통화 중 **마이크 음소거/해제**는 화면 공유·작업을 유지한 채 마이크만 꺼요(기존 `CallSession.toggleMute` + HUD·통화 알약). ④ Android 14+ 화면 공유 동의를 **`MediaProjectionConfig.createConfigForDefaultDisplay()`**로 전체 화면 기본 선택. ⑤ **`ControlsWait`** — 접근성 서비스 연결이 잠깐 끊겼을 때 최대 5초 자동 대기 후 복구(꺼져 있으면 즉시 안내). ⑥ 동작 중 **깔끔한 포인터 + 하단 실시간 캡션 바**(Joyride 스타일)를 액션 오버레이에 추가.
+- **자동 업데이트: 앱만 열면 즉시.** `RECHECK_MS`·`OFFER_COOLDOWN_MS`를 0으로 낮춰 앱 실행/복귀마다 `latest.json`을 바로 확인하고 새 버전이면 곧장 내려받아 설치 화면을 열어요(6시간 주기 검사·SHA-256 검증은 유지).
+- 단위 테스트: `ApiMasterSeedTest`, `ParallelSessionManagerTest`, `SystemPipPolicyTest`, `V085IntegrityTest` 추가, `JevSettingsTest`·`VoiceSettingsDefaultsTest`·`AutoUpdaterTest` 새 기본값으로 갱신.
+
 ## [0.0.84] - 2026-12-25
 
 **"태블릿 큰 화면에서는 화면 분할해서 작업하는 화면을 따로 보고, 백그라운드 화면은 미카처럼 움직이고 크기 조절" — 작업 화면 워크스페이스.**

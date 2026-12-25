@@ -365,10 +365,11 @@ class SettingsStore internal constructor(
     val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: DEFAULT_FLOATING_BUTTON }
 
     /**
-     * Settings "호출어": the app listens for "오픈폰" while it is closed and opens for the order
-     * (voice/HotwordService). Off by default: it keeps the microphone and a notification up while it runs.
+     * Settings "호출어": the app listens for "데이지야" while it is closed and opens for the order
+     * (voice/HotwordService). On by default (v0.0.85, the owner: "호출어도 잘 작동되는지 그리고 그렇게 세팅되게
+     * 만들어줘"); an explicit switch-off is kept.
      */
-    val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: false }
+    val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: DEFAULT_HOTWORD }
 
     suspend fun setHotword(v: Boolean) {
         store.edit { it[HOTWORD] = v }
@@ -702,6 +703,17 @@ class SettingsStore internal constructor(
 
     suspend fun markOpenLuxSeeded() {
         store.edit { it[OPENLUX_SEEDED] = true }
+    }
+
+    /**
+     * Whether this build has already moved the app to APIMaster once (v0.0.85). A personal build ships with the
+     * owner's APIMaster key, so the first start sets the server, the model and the helper model itself; after that
+     * a server, model or key the user chooses is never overridden again (see [ApiMasterSeed]).
+     */
+    val apimasterSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[APIMASTER_SEEDED] == true }
+
+    suspend fun markApiMasterSeeded() {
+        store.edit { it[APIMASTER_SEEDED] = true }
     }
 
     suspend fun setReasoningEffort(v: ReasoningEffort) {
@@ -1066,6 +1078,9 @@ class SettingsStore internal constructor(
         /** Set once this build has moved the app to OpenLux (v0.0.68). After that the user's own choice stands. */
         private val OPENLUX_SEEDED = booleanPreferencesKey("openlux_seeded_v68")
 
+        /** Set once this build has moved the app to APIMaster (v0.0.85). After that the user's own choice stands. */
+        private val APIMASTER_SEEDED = booleanPreferencesKey("apimaster_seeded_v85")
+
         /** Set once v0.0.77 has put the old high/max reasoning step down to low (see migrateSpeedV77). */
         private val SPEED_V77 = booleanPreferencesKey("speed_v77")
         private val SPEED_V78 = booleanPreferencesKey("speed_v78")
@@ -1157,6 +1172,9 @@ class SettingsStore internal constructor(
 
         /** The floating button is part of the phone control the app exists for: it starts switched on. */
         const val DEFAULT_FLOATING_BUTTON = true
+
+        /** v0.0.85: the wake word "데이지야" starts switched on. */
+        const val DEFAULT_HOTWORD = true
 
         /** Both volume keys open the voice sheet: off unless the user turns it on (see [volumeChord]). */
         const val DEFAULT_VOLUME_CHORD = false

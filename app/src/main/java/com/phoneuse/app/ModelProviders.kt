@@ -74,6 +74,8 @@ object ModelProviders {
         if (mode == AuthMode.COMPATIBLE) {
             // The default server's own model; another server keeps its list (blank = pick from what it lists).
             val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
+            // APIMaster has its own starting model (v0.0.85): gpt-6.2-sol, which thinks, sees and calls tools.
+            if (CompatibleEndpoints.isApiMaster(base)) return CompatibleEndpoints.APIMASTER_MODEL
             // OpenLux has its own starting model (v0.0.68): the terra that thinks, sees and calls tools.
             if (CompatibleEndpoints.isOpenLux(base)) return CompatibleEndpoints.OPENLUX_MODEL
             return if (CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/').lowercase() == base.trimEnd('/')) {
@@ -93,8 +95,16 @@ object ModelProviders {
     }
 
     /** [lightModel], or the newer one of its family the provider's own list showed last. */
-    fun lightModel(prefs: Preferences, mode: AuthMode): String? =
-        lightModel(mode)?.let { prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: it }
+    fun lightModel(prefs: Preferences, mode: AuthMode): String? {
+        // v0.0.85: APIMaster's cheap helper — gpt-6-luna — for the helper, routines and side calls.
+        if (mode == AuthMode.COMPATIBLE) {
+            val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
+            if (CompatibleEndpoints.isApiMaster(base)) {
+                return prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: CompatibleEndpoints.APIMASTER_LIGHT_MODEL
+            }
+        }
+        return lightModel(mode)?.let { prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: it }
+    }
 
     /** Preferred automatic and light models, selected from [mode]'s own catalog. */
     fun upgrades(mode: AuthMode, listed: List<String>): Pair<String?, String?> {

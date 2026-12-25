@@ -29,6 +29,7 @@ import com.phoneuse.agent.SmoothScroll
 import com.phoneuse.agent.ScrollUntil
 import com.phoneuse.agent.TwoFingerGesture
 import com.phoneuse.agent.ServiceUnavailableException
+import com.phoneuse.app.AppGraph
 import com.phoneuse.overlay.HandoffControls
 import com.phoneuse.overlay.HandoffWindows
 import com.phoneuse.screen.ScreenSnapshot
@@ -78,6 +79,31 @@ class AccessibilityDeviceController(
 
     private fun service(): PhoneUseAccessibilityService =
         PhoneUseAccessibilityService.instance ?: throw ServiceUnavailableException()
+
+    /**
+     * v0.0.85 (Joyride ControlsWait): the service for a step. When the accessibility service is switched on but its
+     * connection is momentarily down (the system reconnecting it), waits up to [ControlsWait.RECONNECT_MS] for it to
+     * come back instead of failing the step; switched off means no wait at all.
+     */
+    private suspend fun awaitService(): PhoneUseAccessibilityService {
+        PhoneUseAccessibilityService.instance?.takeIf { PhoneUseAccessibilityService.connected.value }?.let { return it }
+        val enabled = runCatching {
+            val ctx = AppGraph.appContext
+            com.phoneuse.ui.settings.Permissions.accessibilityOn(ctx)
+        }.getOrDefault(true)
+        val wait = ControlsWait()
+        wait.begin(android.os.SystemClock.uptimeMillis())
+        while (true) {
+            val s = PhoneUseAccessibilityService.instance
+            val connected = s != null && PhoneUseAccessibilityService.connected.value
+            when (wait.advance(android.os.SystemClock.uptimeMillis(), connected, enabled)) {
+                ControlsWait.Result.READY -> if (s != null) return s
+                ControlsWait.Result.WAIT -> kotlinx.coroutines.delay(ControlsWait.POLL_MS)
+                ControlsWait.Result.ENABLE, ControlsWait.Result.TIMEOUT, ControlsWait.Result.IDLE ->
+                    throw ServiceUnavailableException()
+            }
+        }
+    }
 
     /** Whether the accessibility service is connected right now (v0.0.78, see DeviceController.deviceReady). */
     override fun deviceReady(): Boolean = PhoneUseAccessibilityService.connected.value
@@ -136,7 +162,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun snapshot(): ScreenSnapshot {
-        val s = service()
+        val s = awaitService()
         val kept = settledSample
         settledSample = null
         val lastEvent = s.idleWaiter.lastEventAt
@@ -241,7 +267,7 @@ class AccessibilityDeviceController(
      * capture [TaskScreenStream] runs in the background for a plain task.
      */
     internal suspend fun rawFrame(maxWidth: Int, quality: Int): ByteArray? {
-        val s = service()
+        val s = awaitService()
         val maxEdge = maxWidth.coerceIn(160, 2400)
         // v0.0.80, Skydive's flicker-free route: on Android 14+ the app's own window is photographed, so our
         // click-through ink and the dock are not in the picture and nothing has to be hidden for it.
@@ -436,7 +462,7 @@ class AccessibilityDeviceController(
     }
 
     private suspend fun capture(copyPixels: Boolean): ShotResult {
-        val s = service()
+        val s = awaitService()
         val run: suspend () -> ShotResult = {
             val first = takeScreenshotOnce(s, copyPixels)
             if (first is ShotResult.Error && first.code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
@@ -536,7 +562,7 @@ class AccessibilityDeviceController(
      * where it was.
      */
     override suspend fun reveal(node: UiNode): Boolean {
-        val s = service()
+        val s = awaitService()
         val display = displayBox(s)
         repeat(SmoothScroll.MAX_REVEAL_SWIPES) {
             val live = AccessibilityTreeReader(s).resolve(node) ?: return false
@@ -556,7 +582,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
-        val s = service()
+        val s = awaitService()
         // The click this sends makes the app report TYPE_VIEW_CLICKED: that event is the agent's own, and without this
         // mark it looked like a hand on the phone, which held the run at its next step for the whole touch grace
         // (1.8 s) after every tap the agent made.
@@ -594,7 +620,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
-        val g = keepOffEdges(service(), EdgeGuard.Stroke(x1, y1, x2, y2))
+        val g = keepOffEdges(awaitService(), EdgeGuard.Stroke(x1, y1, x2, y2))
         announceTarget(
             listOf(
                 com.phoneuse.overlay.GuideItem.arrow(g.x1, g.y1, g.x2, g.y2, tr("swipe", "밀기"), ttlMs = TARGET_TTL_MS),
@@ -639,7 +665,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun pinch(x: Int, y: Int, zoomIn: Boolean, durationMs: Long): Boolean {
-        val e = edges(service())
+        val e = edges(awaitService())
         val (a, b) = EdgeGuard.pinch(x, y, zoomIn, e.width, e.height, e.side, e.top, e.bottom)
         overlay?.showTouch(a.x1, a.y1, a.x2, a.y2)
         overlay?.showTouch(b.x1, b.y1, b.x2, b.y2)
@@ -786,7 +812,7 @@ class AccessibilityDeviceController(
      * with the blocker letting touches through.
      */
     private suspend fun dispatch(gesture: GestureDescription, ms: Long): Boolean {
-        val s = service()
+        val s = awaitService()
         val limit = ms.coerceIn(MIN_GESTURE_MS, MAX_GESTURE_MS) + GESTURE_SLACK_MS
         return withTimeoutOrNull(limit) { dispatchUnbounded(s, gesture) } ?: false
     }
@@ -811,7 +837,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun setText(node: UiNode, text: String): Boolean {
-        val s = service()
+        val s = awaitService()
         // Its text-changed event is the agent's own, not a finger on the screen (see OverlayManager.onUserInteraction).
         overlay?.markAgentAction()
         // A field below the fold is brought up smoothly first; typing into an off-screen field lands nowhere.
@@ -860,14 +886,14 @@ class AccessibilityDeviceController(
 
     override suspend fun imeEnter(node: UiNode): Boolean {
         overlay?.markAgentAction()
-        val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
+        val live = AccessibilityTreeReader(awaitService()).resolve(node) ?: return false
         val ok = live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
         TaskScreenStream.requestNow()
         return ok
     }
 
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
-        val s = service()
+        val s = awaitService()
         if (direction !in DIRECTIONS) return false
         // A scroll it does itself (a gesture or the accessibility action below) is not the user scrolling.
         overlay?.markAgentAction()
@@ -1021,7 +1047,7 @@ class AccessibilityDeviceController(
         direction: String,
         maxSwipes: Int,
     ): ScrollUntil.Result {
-        val s = service()
+        val s = awaitService()
         val display = displayBounds(s)
         val box = Bounds(0, 0, display.width(), display.height())
         if (direction !in DIRECTIONS) {
@@ -1088,7 +1114,7 @@ class AccessibilityDeviceController(
             GlobalAction.NOTIFICATIONS -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
             GlobalAction.QUICK_SETTINGS -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
         }
-        val s = service()
+        val s = awaitService()
         // BACK and friends must reach the app, not a focused dock text field.
         overlay?.releaseInputFocus()
         val ok = s.performGlobalAction(code)
@@ -1103,7 +1129,7 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun launchApp(packageName: String, fresh: Boolean): Boolean {
-        val s = service()
+        val s = awaitService()
         val intent = s.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Clears the app's back stack, so a finished booking or an old search from last time is not the first screen.
@@ -1119,7 +1145,7 @@ class AccessibilityDeviceController(
      * FLAG_GRANT_* that would hand our files to another app).
      */
     override suspend fun openUri(uri: String): Boolean {
-        val s = service()
+        val s = awaitService()
         if (OpenUriPolicy.refusal(uri, s.packageName) != null) return false
         // v0.0.80: a local file (file:///…/zafiro-release.apk) goes through the app's FileProvider — the installer
         // for an APK, a content URI with a one-file read grant for anything else. Never as a file:// URI.
@@ -1165,7 +1191,7 @@ class AccessibilityDeviceController(
         }
 
     override suspend fun installedApps(): List<AppInfo> {
-        val pm = service().packageManager
+        val pm = awaitService().packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return withContext(Dispatchers.Default) {
             pm.queryIntentActivities(intent, 0)
@@ -1180,7 +1206,7 @@ class AccessibilityDeviceController(
         val policy = scaled.copy(capMs = minOf(scaled.capMs, timeoutMs))
         settledSample = null
         minStart = SystemClock.uptimeMillis()
-        lastSettled = service().idleWaiter.settle(policy, waitForChange = false, sample = ::sample)
+        lastSettled = awaitService().idleWaiter.settle(policy, waitForChange = false, sample = ::sample)
     }
 
     override suspend fun settleAfterAction(baseline: String?, kind: SettleKind): String {
@@ -1243,7 +1269,7 @@ class AccessibilityDeviceController(
     private suspend fun awaitAppWindow(): String {
         val kept = settledSample
         if (kept != null && !kept.snap.truncated && hasWindow(kept.snap)) return ""
-        val s = service()
+        val s = awaitService()
         val start = SystemClock.uptimeMillis()
         var polls = 0
         while (true) {
@@ -1269,7 +1295,7 @@ class AccessibilityDeviceController(
      * not finish in time (the watch then stops).
      */
     override suspend fun screenHash(): Int? {
-        val s = service()
+        val s = awaitService()
         val live = read(s, SystemClock.uptimeMillis() + SCREEN_HASH_BUDGET_MS)
         if (live.snap.truncated) return null
         val last = synchronized(shown) { shown.firstOrNull() }
@@ -1283,7 +1309,7 @@ class AccessibilityDeviceController(
      * finish in time.
      */
     override suspend fun liveFingerprint(): Int? {
-        val s = service()
+        val s = awaitService()
         val live = read(s, SystemClock.uptimeMillis() + SCREEN_HASH_BUDGET_MS)
         if (live.snap.truncated) return null
         return com.phoneuse.agent.ScreenJournal.fingerprint(TreeCompressor.compress(live.snap))
@@ -1291,7 +1317,7 @@ class AccessibilityDeviceController(
 
     /** A settle sample, read by [deadline]: the structural hash of the app windows and whether it is loading. */
     private suspend fun sample(deadline: Long): ScreenSample {
-        val s = service()
+        val s = awaitService()
         val r = read(s, deadline, notBefore = minStart)
         val snap = r.snap
         return ScreenSample(if (snap.truncated) 0 else r.stability, ScreenBusy.isBusy(snap), snap.truncated)

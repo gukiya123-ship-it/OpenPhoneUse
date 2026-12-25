@@ -83,6 +83,8 @@ fun Composer(
     onStop: () -> Unit,
     /** The 우선 button while a task runs: the words go in front of it, and the run comes back after them. */
     onPriority: (() -> Unit)? = null,
+    /** v0.0.85: 병렬 — start the words as a parallel web task beside the run in progress (default 5 at once, max 8). */
+    onParallel: (() -> Unit)? = null,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
     attachOpen: Boolean = false,
@@ -166,6 +168,9 @@ fun Composer(
                             RunChoice(tr("Add", "추가"), tr("Add to the task in progress", "진행 중인 작업에 추가"), primary = false, onClick = onSend)
                             if (onPriority != null) {
                                 RunChoice(tr("Priority", "우선"), tr("Do this first; the task in progress is held and comes back after it", "이 일을 먼저 해요. 하던 작업은 잠시 멈췄다가 이어서 해요"), primary = true, onClick = onPriority)
+                            }
+                            if (onParallel != null) {
+                                RunChoice(tr("Parallel web", "병렬 웹"), tr("Run this as a parallel web task beside the task in progress (up to 5 at once)", "진행 중인 작업과 따로 병렬로 웹 검색·읽기를 해요 (동시에 최대 5개)"), primary = false, onClick = onParallel)
                             }
                         }
                     }

@@ -47,6 +47,10 @@ object AppGraph {
         private set
     lateinit var runner: AgentRunner
         private set
+
+    /** v0.0.85: the parallel web tasks — several web research sessions side by side (기본 5 · 최대 8 · 열린 세션 12). */
+    lateinit var parallelWeb: com.phoneuse.parallel.ParallelWeb
+        private set
     lateinit var usage: UsageStore
         private set
 
@@ -173,34 +177,32 @@ object AppGraph {
         // A personal build's keys can also arrive as assets/personal.properties (see [PersonalSeed]): read once here,
         // before the seeding below asks for them.
         runCatching { PersonalSeed.load(app) }
-        // A personal build carries the owner's CheaperInference key as a starting value: it fills the field once, and
-        // only when nothing is saved yet, so a key the user later changes is never overwritten. A public build has
-        // none (the field is empty), and the app waits for the user's own key. The OpenLux move below follows it in
-        // the same breath, so the two never race over the field (v0.0.68).
+        // A personal build carries the owner's APIMaster key (v0.0.85, "api 마스터로 싹다 바꿔놔"): the first start
+        // puts the app on APIMaster's gpt-6.2-sol (helper gpt-6-luna) once — including a phone that was on OpenLux or
+        // the old CheaperInference default. A server, model or key the user later chooses is never touched again
+        // (see ApiMasterSeed). A public build has no key here and nothing moves. The old CheaperInference/OpenLux
+        // seeding is gone from the defaults; those servers stay as manual presets.
         scope.launch {
             try {
-                val seeded = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
+                val apimaster = PersonalSeed.get("apimaster.apiKey").ifBlank {
+                    com.phoneuse.BuildConfig.APIMASTER_KEY
+                }
+                val cheaper = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
                 }
-                if (seeded.isNotBlank() && settings.providerKey(AuthMode.COMPATIBLE).first().isBlank()) {
-                    settings.setProviderKey(AuthMode.COMPATIBLE, seeded)
-                }
-                // The owner's OpenLux key (v0.0.68): the build starts on OpenLux's gpt-6.1-terra at `high` effort, with
-                // the key inside the build, once. A server, model or key the user later chooses is never touched
-                // again (see OpenLuxSeed).
                 val openlux = PersonalSeed.get("openlux.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.OPENLUX_KEY
                 }
-                val plan = OpenLuxSeed.plan(
-                    seeded = settings.openluxSeeded.first(),
+                val plan = ApiMasterSeed.plan(
+                    seeded = settings.apimasterSeeded.first(),
                     baseUrl = settings.compatibleBaseUrl.first(),
                     storedKey = settings.providerKey(AuthMode.COMPATIBLE).first(),
-                    seededCheaperKey = seeded,
-                    openluxKey = openlux,
+                    buildKeys = listOf(cheaper, openlux, apimaster).filter { it.isNotBlank() }.toSet(),
+                    apimasterKey = apimaster,
                 )
-                if (plan != null) settings.applyOpenLux(plan, openlux)
+                if (plan != null) settings.applyApiMaster(plan, apimaster)
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "seeding the default key failed", e)
+                android.util.Log.w("AppGraph", "seeding the APIMaster key failed", e)
             }
         }
         // A personal build carries the owner's Gemini keys the same way: a key the field does not have yet is added,
@@ -300,6 +302,9 @@ object AppGraph {
             context = app,
         )
         runner = AgentRunner(app, settings, http, chats, uiVisible, usage, memories, memories, SqliteConversationSearch(app), connectors)
+        // v0.0.85: parallel web tasks (parallel/ParallelWeb.kt) — the mini-aside session structure on Daisy's own web
+        // agent (web_search / web_read), using the same model provider the chat runner resolves.
+        parallelWeb = com.phoneuse.parallel.ParallelWeb(app, settings, http, chats) { runner.resolveBackend() }
         // A run the previous process died in left its question unanswered: say so in that conversation.
         val startedAt = System.currentTimeMillis()
         scope.launch {
@@ -404,7 +409,7 @@ suspend fun AppGraph.sttConfigNow(): com.phoneuse.voice.SttConfig = run {
     val base = settings.compatibleBaseUrl.first()
     // A server without a transcription model (OpenLux, v0.0.68) would refuse every take: the phone's own recognizer
     // answers from the first word instead of after a failed round trip.
-    val transcribes = !CompatibleEndpoints.isOpenLux(base)
+    val transcribes = !CompatibleEndpoints.hasNoTranscription(base)
     com.phoneuse.voice.SttConfig(
         enabled = settings.sttEnabled.first() && transcribes,
         model = com.phoneuse.voice.SttModels.of(settings.sttModel.first()),

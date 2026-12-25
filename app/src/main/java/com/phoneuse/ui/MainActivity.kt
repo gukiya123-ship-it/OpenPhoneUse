@@ -226,6 +226,9 @@ class MainActivity : ComponentActivity() {
     /** What another app just shared into Daisy, waiting for the one tap that says what to do with it. */
     private var shareRequest by mutableStateOf<SharedContent?>(null)
 
+    /** v0.0.85: the one-tap widget / Quick Settings tile asked for a voice session right away. */
+    private var sessionStartRequest by mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -253,6 +256,10 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) promptRequest = WidgetLinks.promptOf(this, intent)
         // Share into Daisy: the sheet asks what to do with what came in (never guesses), then starts a typed request.
         if (savedInstanceState == null) shareRequest = ShareIntents.read(intent)
+        if (savedInstanceState == null && WidgetLinks.sessionStartOf(this, intent)) sessionStartRequest = true
+        // v0.0.85 ("앱 열기만 해도 자동업뎃"): opening the app checks the update channel at once (zero cooldown);
+        // onResume runs the same check again.
+        runCatching { AutoUpdater.start(this, AppGraph.http) }
         // The theme is read off the main thread (AppGraph); hold the first frame until it is known, so the
         // screen never flashes the other theme. The window background (values/values-night) shows meanwhile.
         val content = findViewById<View>(android.R.id.content)
@@ -318,6 +325,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                // v0.0.85: the one-tap widget / Quick Settings tile's signed session start.
+                LaunchedEffect(sessionStartRequest) {
+                    if (sessionStartRequest) {
+                        sessionStartRequest = false
+                        startCall()
+                    }
+                }
                 Box(Modifier.fillMaxSize()) {
                     // Card state by card, above every layout: a card keeps its selection when it moves between
                     // the chat, the unfolded result pane and flex mode.
@@ -375,6 +389,7 @@ class MainActivity : ComponentActivity() {
         nudgeOf(intent)?.let { nudgeRequest = it }
         screenOf(intent)?.let { screenRequest = it }
         WidgetLinks.promptOf(this, intent)?.let { promptRequest = it }
+        if (WidgetLinks.sessionStartOf(this, intent)) sessionStartRequest = true
         ShareIntents.read(intent)?.let { shareRequest = it }
     }
 
@@ -608,6 +623,7 @@ private fun AppRoot(
                 ConversationDrafts.forget(it)
                 ProactiveSystem.get(context).conversationsGone(it)
             },
+            parallel = AppGraph.parallelWeb,
         )
     }
 
@@ -906,6 +922,76 @@ private fun AppRoot(
             }
         }
     }
+
+    // v0.0.85: the top bar [화면] toggle. Phone: the background screen preview as a system overlay PIP while another
+    // app is in front (and the in-app mini card inside Daisy). Large screen: the right split pane. With no app on the
+    // background screen yet it still opens and says "백그라운드 화면 대기 중".
+    val pipWanted by com.phoneuse.overlay.SystemPip.wanted.collectAsState()
+    val bgUsed by com.phoneuse.virtual.BackgroundDisplay.usedByRun.collectAsState()
+    val bgCaptureFailed by com.phoneuse.virtual.BackgroundDisplay.captureFailed.collectAsState()
+    val bgApp by com.phoneuse.virtual.BackgroundDisplay.runningApp.collectAsState()
+    val bgFrame by com.phoneuse.service.WorkFrameStore.background.collectAsState()
+    val pcFrame by com.phoneuse.service.WorkFrameStore.pc.collectAsState()
+    val pcFreshNow = pcFrame != null && com.phoneuse.service.WorkFrameStore.pcFresh()
+    val bgShowsNow = bgActive && !bgCaptureFailed && ((runnerRunning && bgUsed) || bgApp != null)
+    val pipVisible = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, bgShowsNow, pcFreshNow)
+    LaunchedEffect(Unit) { com.phoneuse.overlay.SystemPip.start(context) }
+    val wideNow = context.resources.configuration.screenWidthDp >= com.phoneuse.ui.split.SplitLayoutPolicy.EXPANDED_WIDTH_DP
+    val togglePip: () -> Unit = {
+        if (wideNow) {
+            // Tablet / large window: the right split pane is the screen viewer.
+            if (splitCollapsed) {
+                splitCollapsed = false
+                com.phoneuse.overlay.SystemPip.setWanted(context, true)
+                if (!bgActive && !bgBusy && shizukuReady) scope.launch { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(context) }
+            } else {
+                splitCollapsed = true
+                com.phoneuse.overlay.SystemPip.setWanted(context, false)
+            }
+        } else if (pipVisible) {
+            com.phoneuse.overlay.SystemPip.setWanted(context, false)
+        } else {
+            if (!com.phoneuse.overlay.SystemPip.canDraw(context)) {
+                Toast.makeText(context, tr("Allow \"Display over other apps\" to keep the screen preview above other apps", "다른 앱 위에 화면을 계속 보이려면 '다른 앱 위에 표시'를 허용해 주세요"), Toast.LENGTH_LONG).show()
+                com.phoneuse.ui.settings.Permissions.openOverlay(context)
+            } else {
+                com.phoneuse.overlay.SystemPip.setWanted(context, true)
+                if (!bgActive && !bgBusy && shizukuReady) scope.launch { com.phoneuse.virtual.BackgroundDisplay.ensureViewerDefault(context) }
+            }
+        }
+    }
+
+    // v0.0.85: the top bar [음성호출] toggle — the "데이지야" wake word, on by default since this version.
+    val hotwordOn by settings.hotword.collectAsState(SettingsStore.DEFAULT_HOTWORD)
+    val hotwordMicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            scope.launch {
+                settings.setHotword(true)
+                HotwordService.start(context)
+            }
+        } else {
+            Toast.makeText(context, tr("The wake word needs the microphone", "호출어를 쓰려면 마이크 권한을 허용해 주세요"), Toast.LENGTH_LONG).show()
+        }
+    }
+    val toggleHotword: () -> Unit = {
+        when {
+            hotwordOn -> {
+                scope.launch { settings.setHotword(false) }
+                HotwordService.stop(context)
+            }
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ->
+                hotwordMicPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            else -> {
+                scope.launch {
+                    settings.setHotword(true)
+                    HotwordService.start(context)
+                }
+                if (!HotwordService.overlayAllowed(context)) {
+                    Toast.makeText(context, tr("Allow \"Display over other apps\" so the wake word sheet can open by itself", "호출어 창이 스스로 열리도록 '다른 앱 위에 표시'를 허용해 주세요"), Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     // The board's "보관함" is the same list the archive tab reads.
 
     // The read is a single join, off the main thread; a repository that does not index attachments opens empty.
@@ -998,6 +1084,10 @@ private fun AppRoot(
                 reserveNavBar = reserveNavBar,
                 onCall = onCall,
                 callActive = callActive,
+                pipOn = pipVisible,
+                onTogglePip = togglePip,
+                hotwordOn = hotwordOn,
+                onToggleHotword = toggleHotword,
             )
         }
     }
@@ -1494,8 +1584,7 @@ private fun AppRoot(
                                         onStop = { AppGraph.runner.stop() },
                                         modifier = Modifier.fillMaxSize(),
                                     )
-                                }
-                            }
+                                }                            }
                             if (barShown) {
                                 DaisyBottomBar(
                                     selected = MainTab.CHAT,

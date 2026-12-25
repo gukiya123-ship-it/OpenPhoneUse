@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -125,13 +126,15 @@ fun DaisyTopBar(
         modifier.fillMaxWidth().height(62.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(92.dp), contentAlignment = Alignment.CenterStart) {
+        // v0.0.85: the right side carries up to four one-tap buttons (화면 · 음성호출 · 통화 · 새 대화), so the left
+        // box shrinks to the round button and the right box wraps its content instead of a fixed 92dp.
+        Box(Modifier.width(50.dp), contentAlignment = Alignment.CenterStart) {
             RoundGlassButton(leftIcon, leftLabel, onLeft)
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
             DaisyLogoPill(onClick = onCenter, label = centerLabel, spinning = centerBusy)
         }
-        Box(Modifier.width(92.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.wrapContentWidth(), contentAlignment = Alignment.CenterEnd) {
             right?.invoke()
         }
     }

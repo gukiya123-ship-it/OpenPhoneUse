@@ -43,12 +43,25 @@ object WidgetActions {
 
     fun runRoutine(context: Context, id: Long): Action = actionRunCallback<RunRoutine>(signed(context, "routine:$id", ROUTINE to id))
 
+    /** v0.0.85: the one-tap widget's stop — ends a call or stops the running task right from the home screen. */
+    fun stopSession(context: Context): Action = actionRunCallback<StopSession>(signed(context, SESSION_STOP))
+
     internal fun routineId(p: ActionParameters): Long? = p[ROUTINE]
 
     const val STOP = "stop"
     const val PAUSE = "pause"
     const val RESUME = "resume"
     const val REFRESH = "refresh-brief"
+    const val SESSION_STOP = "session-stop"
+
+    /** v0.0.85: ends the call or the running task (the one-tap widget when a session is on). */
+    class StopSession : ActionCallback {
+        override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+            if (!verified(context, parameters, SESSION_STOP)) return
+            runCatching { com.phoneuse.voice.CallSession.stop() }
+            runCatching { AppGraph.runner.stop() }
+        }
+    }
 
     /** The live-task widget's Stop: the same as the overlay's and the chat's stop. */
     class StopTask : ActionCallback {

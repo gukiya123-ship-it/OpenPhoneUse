@@ -71,6 +71,23 @@ object WidgetLinks {
     }
 
     fun quickAskAction(mode: QuickAskMode, conversationId: Long?) = "quick-ask:${mode.wire}:${conversationId ?: -1}"
+
+    // v0.0.85 (Joyride-style one-tap start): the one-tap home-screen widget and Quick Settings tile ask MainActivity
+    // to start a Daisy voice session at once. Signed like every other widget intent.
+    const val EXTRA_SESSION = "com.phoneuse.extra.WIDGET_SESSION"
+    const val SESSION_START = "session-start"
+
+    /** Opens the app and starts a voice session (call) straight away: the one-tap widget's tap. */
+    fun sessionStart(context: Context): Intent = Intent(context, MainActivity::class.java)
+        .setData(Uri.parse(LaunchTargets.uri(LaunchTargets.Kind.WIDGET, "session/start")))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .putExtra(EXTRA_SESSION, SESSION_START)
+        .putExtra(LaunchToken.EXTRA, LaunchToken.of(context).sign(LaunchToken.widgetAction(SESSION_START)))
+
+    /** True when the intent is a signed one-tap session start. */
+    fun sessionStartOf(context: Context, intent: Intent?): Boolean =
+        intent?.getStringExtra(EXTRA_SESSION) == SESSION_START &&
+            LaunchToken.of(context).verify(LaunchToken.widgetAction(SESSION_START), intent.getStringExtra(LaunchToken.EXTRA))
 }
 
 /** What the quick-ask window is for. */

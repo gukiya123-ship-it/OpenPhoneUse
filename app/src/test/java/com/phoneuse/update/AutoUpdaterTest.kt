@@ -37,11 +37,13 @@ class AutoUpdaterTest {
     }
 
     @Test fun theCooldownFollowsAReleaseThatWasOffered() {
+        // v0.0.85: zero cooldown — a later resume asks again at once; the same release is still handled once.
         val session = AutoUpdateSession()
+        assertEquals(0L, AutoUpdater.RECHECK_MS)
         assertTrue(session.begin(auto = true, at = 1_000))
         assertTrue(session.claim("0.0.38", at = 1_000))
-        assertFalse(session.begin(auto = true, at = 61_000))
-        assertTrue(session.begin(auto = true, at = 1_000 + AutoUpdater.RECHECK_MS))
+        assertTrue(session.begin(auto = true, at = 61_000))
+        assertFalse(session.claim("0.0.38", at = 61_000))
     }
 
     @Test fun theSettingOffMeansNoCheckAtAll() {
@@ -68,14 +70,14 @@ class AutoUpdaterTest {
         assertFalse(AutoUpdater.due(auto = false, lastCheckAt = 0, now = 1_000))
     }
 
-    /** A build offered once is not downloaded and shown again on every launch: the device remembers it for 12 hours. */
-    @Test fun anOfferedBuildStaysQuietAcrossRestarts() {
+    /** v0.0.85: "앱 열기만 해도 자동업뎃" — a build is offered on every app open (no 12-hour quiet period). */
+    @Test fun anOfferedBuildIsOfferedAgainOnTheNextOpen() {
         val now = 1_700_000_000_000L
+        assertEquals(0L, AutoUpdater.OFFER_COOLDOWN_MS)
         assertTrue(AutoUpdater.shouldOffer("0.0.46", null, 0L, now))
         assertTrue(AutoUpdater.shouldOffer("0.0.46", "", 0L, now))
-        assertFalse(AutoUpdater.shouldOffer("0.0.46", "0.0.46", now, now + 60_000))
-        // Twelve hours later, or with a newer build, it is offered again; a manual check forgets it outright.
-        assertTrue(AutoUpdater.shouldOffer("0.0.46", "0.0.46", now, now + AutoUpdater.OFFER_COOLDOWN_MS))
+        // The same build is offered again at the next open (a cancelled install screen does not hide it).
+        assertTrue(AutoUpdater.shouldOffer("0.0.46", "0.0.46", now, now + 60_000))
         assertTrue(AutoUpdater.shouldOffer("0.0.47", "0.0.46", now, now + 1_000))
     }
 

@@ -44,12 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -130,6 +132,12 @@ fun ChatScreen(
     /** Starts a call with the assistant (the 📞 beside 새 대화); [callActive] marks the one already on. */
     onCall: () -> Unit = {},
     callActive: Boolean = false,
+    /** v0.0.85: the top bar [화면] toggle — the background screen preview (system overlay PIP outside Daisy). */
+    pipOn: Boolean = false,
+    onTogglePip: () -> Unit = {},
+    /** v0.0.85: the top bar [음성호출] toggle — the "데이지야" wake word (HotwordService). */
+    hotwordOn: Boolean = false,
+    onToggleHotword: () -> Unit = {},
     /** A long dictation's tidied sentence, replacing the words the composer already holds when untouched. */
     onRefineSpeech: (spoken: String, polished: String) -> Unit = { _, _ -> },
 ) {
@@ -148,6 +156,9 @@ fun ChatScreen(
     val card by vm.cardHere.collectAsState()
     val anyCard by vm.card.collectAsState()
     val pending by vm.pending.collectAsState()
+    // v0.0.85: the parallel web tasks (병렬 웹) running beside this chat.
+    val parallelSessions by vm.parallelSessions.collectAsState()
+    val parallelAttention by vm.parallelAttention.collectAsState()
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -254,6 +265,7 @@ fun ChatScreen(
                 model, fast, showMenuButton, onMenu, onModelChip,
                 onNewChat = { vm.newChat() }, onCall = onCall, callActive = callActive, effort = effort,
                 busy = runningHere && !home,
+                pipOn = pipOn, onTogglePip = onTogglePip, hotwordOn = hotwordOn, onToggleHotword = onToggleHotword,
             )
         }
 
@@ -349,6 +361,17 @@ fun ChatScreen(
             if (running && !runningHere) {
                 OtherRunBanner(asking = anyCard != null && card == null, onShow = { active?.let { vm.select(it) } })
             }
+            // v0.0.85: parallel web tasks (기본 5 · 최대 8) running beside the phone run.
+            val activeParallel = parallelSessions.filter { it.active }
+            if (activeParallel.isNotEmpty() || parallelAttention != null) {
+                ParallelBanner(
+                    sessions = activeParallel,
+                    attention = parallelAttention,
+                    onSelect = { cid -> vm.select(cid); vm.clearParallelAttention() },
+                    onDismissAttention = { vm.clearParallelAttention() },
+                    onCancel = { id -> vm.cancelParallel(id) },
+                )
+            }
             if (pending.isNotEmpty() || attach.busy()) {
                 PendingAttachments(
                     pending,
@@ -393,6 +416,11 @@ fun ChatScreen(
                 onAttach = { attachOpen = !attachOpen },
                 hasAttachments = pending.isNotEmpty(),
                 onRefineSpeech = onRefineSpeech,
+                onParallel = {
+                    val t = input.text
+                    if (vm.parallelWeb(t)) clearSent()
+                    else Toast.makeText(context, tr("Couldn't start a parallel web task", "병렬 웹 작업을 시작하지 못했어요"), Toast.LENGTH_SHORT).show()
+                },
             )
         }
     }
@@ -410,6 +438,10 @@ private fun TopBar(
     callActive: Boolean = false,
     effort: com.phoneuse.app.ReasoningEffort = com.phoneuse.app.ReasoningEffort.DEFAULT,
     busy: Boolean = false,
+    pipOn: Boolean = false,
+    onTogglePip: () -> Unit = {},
+    hotwordOn: Boolean = false,
+    onToggleHotword: () -> Unit = {},
 ) {
     val c = pu
     DaisyTopBar(
@@ -423,7 +455,21 @@ private fun TopBar(
         centerLabel = tr("Daisy", "데이지") + " · " + com.phoneuse.ui.chat.effortLabel(effort),
         centerBusy = busy,
         right = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // v0.0.85: one tap [화면] — open/close the background screen preview (system overlay PIP outside Daisy).
+                TopToggleButton(
+                    PuIcons.Screen,
+                    if (pipOn) tr("Hide the background screen", "화면 미리보기 끄기") else tr("Show the background screen", "화면 미리보기"),
+                    on = pipOn,
+                    onClick = onTogglePip,
+                )
+                // v0.0.85: one tap [음성호출] — the "데이지야" wake word on/off (ON state shown with the aqua ring + dot).
+                TopToggleButton(
+                    PuIcons.Mic,
+                    if (hotwordOn) tr("Turn off the \"Daisy\" wake word", "음성호출 끄기 (${com.phoneuse.voice.Hotword.SPOKEN})") else tr("Turn on the \"Daisy\" wake word", "음성호출 켜기 (${com.phoneuse.voice.Hotword.SPOKEN})"),
+                    on = hotwordOn,
+                    onClick = onToggleHotword,
+                )
                 // A call is one tap from the conversation itself: the same agent, spoken instead of typed.
                 RoundGlassButton(
                     PuIcons.Phone,
@@ -435,6 +481,114 @@ private fun TopBar(
             }
         },
     )
+}
+
+/** A top-bar one-tap toggle (v0.0.85): aqua ring, tinted fill and a corner dot while on. */
+@Composable
+private fun TopToggleButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val c = pu
+    Box(
+        Modifier
+            .size(36.dp)
+            .shadow(6.dp, androidx.compose.foundation.shape.CircleShape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.08f))
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (on) c.accentSoft else c.surface)
+            .border(1.dp, if (on) c.accent else if (c.dark) c.line else c.line.copy(alpha = 0.8f), androidx.compose.foundation.shape.CircleShape)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                stateDescription = if (on) tr("On", "켜짐") else tr("Off", "꺼짐")
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = if (on) c.accentText else c.text, modifier = Modifier.size(18.dp))
+        if (on) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 4.dp)
+                    .size(6.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(c.accent),
+            )
+        }
+    }
+}
+
+/** v0.0.85: the parallel web tasks banner — one line per running session, a tap opens its chat, ✕ stops it. */
+@Composable
+private fun ParallelBanner(
+    sessions: List<com.phoneuse.parallel.ParallelSession>,
+    attention: com.phoneuse.parallel.ParallelSessionManager.Attention?,
+    onSelect: (Long) -> Unit,
+    onDismissAttention: () -> Unit,
+    onCancel: (Long) -> Unit,
+) {
+    val c = pu
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.accentSoft)
+            .border(1.dp, c.accentBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.accent))
+            Text(
+                tr("Parallel web · ${sessions.size} running", "병렬 웹 작업 · ${sessions.size}개 진행 중"),
+                Modifier.weight(1f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = c.accentText,
+                maxLines = 1,
+            )
+            if (attention != null) {
+                Text(
+                    tr("Clear", "지움"),
+                    Modifier.clickable(role = Role.Button, onClick = onDismissAttention).padding(horizontal = 6.dp, vertical = 2.dp),
+                    fontSize = 11.sp,
+                    color = c.textSub,
+                )
+            }
+        }
+        if (attention != null && sessions.isEmpty()) {
+            Text(
+                attention.bannerText(),
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { onDismissAttention() },
+                fontSize = 11.5.sp,
+                color = c.text2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        for (s in sessions.take(3)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    s.title,
+                    Modifier.weight(1f).clickable(role = Role.Button) { s.conversationId?.let(onSelect) },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    s.step.ifBlank { if (s.state == com.phoneuse.parallel.ParallelState.QUEUED) tr("Waiting", "대기 중") else tr("Working", "작업 중") },
+                    fontSize = 10.5.sp,
+                    color = c.textSub,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(110.dp),
+                )
+                IconBtn(PuIcons.Close, tr("Stop this web task", "이 웹 작업 중지"), { onCancel(s.id) }, size = 26.dp, iconSize = 13.dp, tint = c.textSub)
+            }
+        }
+        if (sessions.size > 3) {
+            Text(tr("+${sessions.size - 3} more", "+${sessions.size - 3}개 더"), fontSize = 10.5.sp, color = c.textSub)
+        }
+    }
 }
 
 /** Board UnfoldedSplit: "● 다른 앱 조작 중 [■ 중단]" in place of the top bar. */

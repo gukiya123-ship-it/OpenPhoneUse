@@ -12,6 +12,8 @@ object CompatibleEndpoints {
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
     val PRESETS = listOf(
+        // v0.0.85: APIMaster is the server this build starts on (the owner's "api 마스터로 싹다 바꿔놔").
+        Preset("APIMaster", "https://apimaster.ai/v1/"),
         Preset("OpenLux", "https://api.openlux.ai/v1/"),
         Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
         Preset("OpenRouter", "https://openrouter.ai/api/v1/"),
@@ -28,6 +30,10 @@ object CompatibleEndpoints {
      * the API key is always the user's own, entered in Settings, never shipped with the app.
      */
     val MODEL_PRESETS = mapOf(
+        // v0.0.85: APIMaster's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
+        "apimaster.ai" to listOf(
+            "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
+        ),
         // muse-ember-1.1 is free, holds 1M tokens of context and answers a step fastest on the phone; gemini-3-flash
         // and the terra models are the alternatives (faster on paper, heavier in a run; see DEFAULT_MODEL).
         "api.cheaperinference.com" to listOf(
@@ -64,15 +70,27 @@ object CompatibleEndpoints {
     fun isOpenLux(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals(OPENLUX_BASE_URL.trimEnd('/'), ignoreCase = true)
 
-    /** The server this build defaults to: CheaperInference, whose free muse-ember-1.1 needs only its own key. */
-    const val DEFAULT_BASE_URL = "https://api.cheaperinference.com/v1/"
-
     /**
-     * The model a new install starts on for [DEFAULT_BASE_URL]. Back to muse-ember-1.1 in 0.0.51: 0.0.49 and 0.0.50
-     * started on gemini-3-flash and a run on it felt slower on the phone (each step took noticeably longer to come
-     * back), so the starting model is the one 0.0.48 and earlier used.
+     * APIMaster (v0.0.85): the server every owner app moved to ("api 마스터로 싹다 바꿔놔"). It speaks the OpenAI
+     * shape at `/v1`; the main model is `gpt-6.2-sol`, the cheap helper is `gpt-6-luna`.
      */
-    const val DEFAULT_MODEL = "muse-ember-1.1"
+    const val APIMASTER_BASE_URL = "https://apimaster.ai/v1/"
+    const val APIMASTER_MODEL = "gpt-6.2-sol"
+    const val APIMASTER_LIGHT_MODEL = "gpt-6-luna"
+    const val APIMASTER_EFFORT = "none"
+
+    /** Whether [baseUrl] is APIMaster's own server. */
+    fun isApiMaster(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(APIMASTER_BASE_URL.trimEnd('/'), ignoreCase = true)
+
+    /** Whether the server has no transcription model, so the phone's own recognizer is used instead (OpenLux, APIMaster). */
+    fun hasNoTranscription(baseUrl: String): Boolean = isOpenLux(baseUrl) || isApiMaster(baseUrl)
+
+    /** The server this build defaults to: APIMaster (v0.0.85; CheaperInference before it). */
+    const val DEFAULT_BASE_URL = APIMASTER_BASE_URL
+
+    /** The model a new install starts on for [DEFAULT_BASE_URL]: APIMaster's gpt-6.2-sol (v0.0.85). */
+    const val DEFAULT_MODEL = APIMASTER_MODEL
 
     /**
      * The model 0.0.49 and 0.0.50 started on; a saved choice of it goes back to [DEFAULT_MODEL] once (see

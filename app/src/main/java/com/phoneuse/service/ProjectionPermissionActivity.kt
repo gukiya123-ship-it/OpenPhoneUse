@@ -21,7 +21,14 @@ class ProjectionPermissionActivity : Activity() {
             return
         }
         @Suppress("DEPRECATION")
-        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST)
+        val prompt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // v0.0.85 (Joyride): Android 14+ can ask for the whole default display up front, instead of the dialog's
+            // "single app" default choice.
+            manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        startActivityForResult(prompt, REQUEST)
     }
 
     @Deprecated("The consent dialog only answers through this callback.")

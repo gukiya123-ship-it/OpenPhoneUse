@@ -536,7 +536,10 @@ fun PhoneMiniViewer(
     val pcFrame by WorkFrameStore.pc.collectAsState()
     val pcActive = pcFrame != null && remember(pcFrame) { WorkFrameStore.pcFresh() }
     val showBg = active && !captureFailed && ((running && used) || app != null)
-    val show = showBg || pcActive
+    val pipWanted by com.phoneuse.overlay.SystemPip.wanted.collectAsState()
+    // v0.0.85: the top bar [화면] toggle opens this card even before an app sits on the background screen
+    // ("백그라운드 화면 대기 중").
+    val show = com.phoneuse.overlay.SystemPipPolicy.inAppVisible(pipWanted, showBg, pcActive)
     if (!show) return
     val shownFrame = if (pcActive) pcFrame else frame
     val density = LocalDensity.current
@@ -629,17 +632,23 @@ fun PhoneMiniViewer(
                     if (bmp != null) {
                         Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        CircularProgressIndicator(Modifier.size(20.dp).align(Alignment.Center), color = c.accentText, strokeWidth = 2.dp)
+                        Column(
+                            Modifier.fillMaxSize().padding(4.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            if (running) CircularProgressIndicator(Modifier.size(18.dp), color = c.accentText, strokeWidth = 2.dp)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                com.phoneuse.overlay.SystemPipPolicy.waitingText(),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = c.accentText,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                            )
+                        }
                     }
-                    Text(
-                        if (pcActive) tr("PC", "PC") else tr("Background", "백그라운드"),
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(c.surface.copy(alpha = 0.88f)).padding(vertical = 4.dp),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.accentText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                    )
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(8.dp)) {
@@ -698,7 +707,16 @@ fun PhoneMiniViewer(
                         if (bmp != null) {
                             Image(bmp, contentDescription = tr("Background screen", "백그라운드 화면"), contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                         } else {
-                            CircularProgressIndicator(Modifier.size(22.dp), color = c.accentText, strokeWidth = 2.dp)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                if (running) CircularProgressIndicator(Modifier.size(22.dp), color = c.accentText, strokeWidth = 2.dp)
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    com.phoneuse.overlay.SystemPipPolicy.waitingText(),
+                                    fontSize = 12.sp,
+                                    color = c.textSub,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     }
                     if (running) {

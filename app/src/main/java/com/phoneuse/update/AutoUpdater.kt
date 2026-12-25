@@ -45,14 +45,21 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object AutoUpdater {
 
-    /** How long after a check that found nothing (or failed) the next resume may ask GitHub again. */
-    const val RECHECK_MS = 120_000L
+    /**
+     * v0.0.85 (the owner: "앱 열기만 해도 자동업뎃되게 데이지는 지금 그런 상태잖아"): zero cooldown — every app open /
+     * resume asks the channel at once instead of waiting two minutes (v0.0.84). A stale guard only keeps flicking
+     * between apps from firing many requests in the same instant.
+     */
+    const val RECHECK_MS = 0L
 
     /** v0.0.84: while the app stays open, the update check runs again by itself every 6 hours. */
     const val PERIODIC_MS = 6 * 60 * 60 * 1000L
 
-    /** How long a build that was already offered stays quiet, so a restart does not download and show it again. */
-    const val OFFER_COOLDOWN_MS = 12 * 60 * 60 * 1000L
+    /**
+     * v0.0.85: zero too — a newer build is offered whenever the app is opened, even if the same build was offered
+     * before (a cancelled install screen no longer hides the update for 12 hours).
+     */
+    const val OFFER_COOLDOWN_MS = 0L
 
     private const val PREFS = "auto_updates"
     private const val KEY_OFFERED_VERSION = "offered_version"
@@ -242,8 +249,7 @@ object AutoUpdater {
      * come back every launch.
      */
     fun shouldOffer(version: String, offeredVersion: String?, offeredAt: Long, now: Long): Boolean =
-        offeredAt <= 0L || offeredVersion.isNullOrBlank() || offeredVersion != version.trim() ||
-            now - offeredAt >= OFFER_COOLDOWN_MS
+        offeredVersion.isNullOrBlank() || offeredVersion != version.trim() || now - offeredAt >= OFFER_COOLDOWN_MS
 
     /** A manual "업데이트 확인" forgets the cooldown, so the next check may offer the build again. */
     fun forgetOffer(context: Context) {

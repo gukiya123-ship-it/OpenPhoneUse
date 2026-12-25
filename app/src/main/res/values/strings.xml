@@ -5,6 +5,7 @@
     <!-- Home-screen widgets: picker label, description and preview text. -->
     <string name="widget_ask_label">Ask bar</string>
     <string name="widget_ask_description">Type or say a task; chips suggest what to ask right now</string>
+    <string name="widget_onetap_description">One tap to call Daisy (and one tap to stop)</string>
     <string name="widget_ask_preview">Ask me anything</string>
     <string name="widget_live_label">Live task</string>
     <string name="widget_live_description">Follow the current task step by step and stop it from the home screen</string>
@@ -45,4 +46,6 @@
     <string name="tile_voice_label">Daisy voice</string>
     <string name="tile_otp_label">Latest code</string>
     <string name="tile_call_label">Call Daisy</string>
+    <string name="tile_session_label">Daisy session</string>
+    <string name="widget_onetap_label">Call Daisy</string>
 </resources>

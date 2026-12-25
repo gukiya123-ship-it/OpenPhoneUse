@@ -41,11 +41,13 @@ class JevSettingsTest {
     }
 
     @Test fun aNewInstallStartsOnTheFreeModelOfTheDefaultServer() = runBlocking {
-        // v0.0.61: CheaperInference's free `muse-ember-1.1` answers again (about two seconds), so a fresh install is
-        // back on it; the Gemini lane v0.0.60 started on ran into its free quota.
+        // v0.0.85: the defaults moved to APIMaster (gpt-6.2-sol; the helper is gpt-6-luna).
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
-        assertEquals("https://api.cheaperinference.com/v1/", settings.compatibleBaseUrl.first())
-        assertEquals("muse-ember-1.1", settings.model.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, settings.model.first())
+        assertEquals("gpt-6.2-sol", settings.model.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_LIGHT_MODEL, settings.lightModel.first())
+        assertEquals("gpt-6-luna", settings.lightModel.first())
         // v0.0.78: a fresh install starts on NONE (reasoning field left out; v0.0.77 was LOW) so every step answers fastest.
         assertEquals(ReasoningEffort.NONE, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
@@ -58,7 +60,7 @@ class JevSettingsTest {
         phone.setAuthMode(AuthMode.COMPATIBLE)
         phone.setModel(CompatibleEndpoints.DEFAULT_MODEL)
         assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
-        assertEquals("muse-ember-1.1", phone.model.first())
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, phone.model.first())
         // A model of his own picked afterwards is left alone too.
         phone.setModel("minimax-m4")
         assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
@@ -74,7 +76,7 @@ class JevSettingsTest {
         // v0.0.61 puts it back on the default server's free model, once.
         val phone = SettingsStore(moved, PlainBox())
         assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
-        assertEquals("muse-ember-1.1", phone.model.first())
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, phone.model.first())
         // A model the owner picked himself in Gemini is not touched.
         val picked = MemoryPrefs()
         val his = SettingsStore(picked, PlainBox())
@@ -95,7 +97,7 @@ class JevSettingsTest {
         }
         val back = SettingsStore(auto, PlainBox())
         assertEquals(AuthMode.COMPATIBLE, back.authMode.first())
-        assertEquals("muse-ember-1.1", back.model.first())
+        assertEquals(CompatibleEndpoints.DEFAULT_MODEL, back.model.first())
     }
 
     @Test fun aPaidCompatibleModelIsNotMovedOffTheServer() = runBlocking {

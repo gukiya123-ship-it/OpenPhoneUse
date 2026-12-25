@@ -264,7 +264,7 @@ fun SettingsScreen(
     val screenshotMode by settings.screenshotMode.collectAsState(ScreenshotMode.DEFAULT)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
-    val hotword by settings.hotword.collectAsState(false)
+    val hotword by settings.hotword.collectAsState(SettingsStore.DEFAULT_HOTWORD)
     var hotwordGuide by remember { mutableStateOf(false) }
     // v0.0.55: back to the chat after a task, the fast scroll, and the run that unlocks the phone with its PIN.
     val returnChat by settings.returnToChat.collectAsState(true)
@@ -415,6 +415,28 @@ fun SettingsScreen(
                     onClick = { jevDialog = true },
                 )
                 ValueRow(tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST })
+                // v0.0.85: 빅스비 대신 데이지를 기본 디지털 어시스턴트로 — one tap opens the system's role dialog.
+                val assistantGranted = permissions.firstOrNull { it.key == PermissionKey.ASSISTANT }?.granted == true
+                ValueRow(
+                    tr("Default digital assistant (instead of Bixby)", "기본 디지털 어시스턴트 (빅스비 대신)"),
+                    if (assistantGranted) tr("Daisy is set — call it with the side button", "데이지로 설정됨 — 측면 버튼으로 불러요") else tr("Set Daisy as the assistant", "데이지로 설정하기"),
+                    onClick = { Permissions.open(context, PermissionKey.ASSISTANT) },
+                    sub = tr(
+                        "Long-press the side button (Galaxy: Settings › Advanced features › Side key › Wake digital assistant) and Daisy opens straight into voice input",
+                        "측면 버튼 길게 누르기(갤럭시: 설정 › 유용한 기능 › 측면 버튼 › 디지털 어시스턴트 깨우기)로 데이지 음성 입력이 바로 열려요",
+                    ),
+                )
+                // v0.0.85 (Joyride-style): one-tap Quick Settings tile and home-screen widget.
+                ValueRow(
+                    tr("Add to Quick Settings", "빠른 설정에 추가"),
+                    tr("One-tap tile: start · stop a Daisy voice session", "한 번 눌러 데이지 음성 세션 시작·중지 타일"),
+                    onClick = { com.phoneuse.assist.QuickAdd.addTile(context) },
+                )
+                ValueRow(
+                    tr("Add home-screen widget", "홈 화면에 위젯 추가"),
+                    tr("One-tap \"Call Daisy\" widget (tap again to stop)", "한 번 눌러 데이지 부르기 위젯 (다시 탭하면 끄기)"),
+                    onClick = { com.phoneuse.assist.QuickAdd.pinWidget(context) },
+                )
                 ValueRow(tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED })
                 // The user's own switch: keeps the process up between tasks, not only while one works.
                 val keepAliveOn by settings.backgroundKeepAlive.collectAsState(false)

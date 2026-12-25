@@ -108,8 +108,20 @@ class ChatViewModel(
     /** Conversations the user deleted (their asks.json entries go too). */
     private val onDeleted: (Set<Long>) -> Unit = {},
     private val onDraftMoved: (from: Long?, to: Long) -> Unit = { _, _ -> },
+    /** v0.0.85: parallel web tasks (기본 5 · 최대 8 · 열린 세션 12); null in tests that do not use them. */
+    private val parallel: com.phoneuse.parallel.ParallelWeb? = null,
 ) {
     private val _current = MutableStateFlow<Long?>(null)
+
+    /** The parallel web sessions shown in the chat's banner (v0.0.85). */
+    val parallelSessions: StateFlow<List<com.phoneuse.parallel.ParallelSession>> =
+        parallel?.sessions ?: MutableStateFlow(emptyList())
+
+    /** The latest attention event of a background parallel session. */
+    val parallelAttention: StateFlow<com.phoneuse.parallel.ParallelSessionManager.Attention?> =
+        parallel?.attention ?: MutableStateFlow(null)
+
+    @Volatile private var followingParallel = -1L
 
     /** The shown conversation; null is a new, not yet created chat (the home screen). */
     val current: StateFlow<Long?> = _current.asStateFlow()
@@ -256,6 +268,49 @@ class ChatViewModel(
                 }
             }
         }
+        // v0.0.85: the parallel web session follows its new conversation once the worker has created it, and the
+        // visible chat tells the manager so a finish here raises no attention banner.
+        scope.launch {
+            _current.collect { id -> parallel?.setVisible(id) }
+        }
+        if (parallel != null) {
+            scope.launch {
+                parallel.sessions.collect { list ->
+                    val fid = followingParallel
+                    if (fid < 0) return@collect
+                    val s = list.firstOrNull { it.id == fid } ?: return@collect
+                    val cid = s.conversationId
+                    if (cid != null) {
+                        followingParallel = -1L
+                        if (_current.value == null) _current.value = cid
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * v0.0.85: starts a parallel web task with [text] in the shown conversation (a new one when none is shown). The
+     * task searches and reads the web on its own while the phone run, a call or other web tasks carry on. False when
+     * nothing could start (empty text, the same chat already has one, or the caps are reached).
+     */
+    fun parallelWeb(text: String): Boolean {
+        val p = parallel ?: return false
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        val target = _current.value
+        val s = p.start(t, target) ?: return false
+        if (target == null) followingParallel = s.id
+        return true
+    }
+
+    /** Stops a parallel web session (the banner's cancel). */
+    fun cancelParallel(id: Long) {
+        parallel?.cancel(id)
+    }
+
+    fun clearParallelAttention() {
+        parallel?.clearAttention()
     }
 
     private fun moved(active: Long?) {
@@ -439,6 +494,7 @@ class ChatViewModel(
     /** Deletes a conversation; a run inside it is stopped, and the screen falls back to a new chat. */
     fun delete(id: Long) {
         if (runner.running.value && runner.activeConversation.value == id) runner.stop()
+        parallel?.cancelForConversation(id)
         if (_current.value == id) newChat()
         attachmentDrafts.remove(id)
         scope.launch {

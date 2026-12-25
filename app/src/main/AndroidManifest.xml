@@ -316,6 +316,17 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <!-- v0.0.85 (Joyride-style): one-tap start / stop of a Daisy voice session. -->
+        <service
+            android:name=".assist.SessionTileService"
+            android:exported="true"
+            android:label="@string/tile_session_label"
+            android:icon="@mipmap/ic_launcher"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Shizuku (v0.0.79): Shizuku's server sends its binder to this provider when the app starts. It must be
              exported (Shizuku runs as shell/root) and guarded by a permission only shell and the app itself hold. -->
@@ -461,6 +472,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_actions_info" />
+        </receiver>
+        <!-- v0.0.85 (Joyride-style): one-tap home-screen widget to call Daisy / stop the session. -->
+        <receiver
+            android:name=".widget.OneTapWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_onetap_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_onetap_info" />
         </receiver>
         <receiver
             android:name=".widget.RoutinesWidgetReceiver"

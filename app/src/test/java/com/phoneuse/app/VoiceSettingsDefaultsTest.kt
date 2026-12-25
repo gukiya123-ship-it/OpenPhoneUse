@@ -56,4 +56,15 @@ class VoiceSettingsDefaultsTest {
         settings.setVoicePolish(false)
         assertFalse(settings.voicePolish.first())
     }
+
+    /** v0.0.85 ("호출어도 잘 작동되는지 그리고 그렇게 세팅되게 만들어줘"): wake word "데이지야" is on by default; an
+     * explicit switch-off is kept. */
+    @Test fun wakeWordIsOnByDefaultAndAnOffIsKept() = runBlocking {
+        assertTrue(SettingsStore.DEFAULT_HOTWORD)
+        assertTrue(settings.hotword.first())
+        settings.setHotword(false)
+        assertFalse(settings.hotword.first())
+        settings.setHotword(true)
+        assertTrue(settings.hotword.first())
+    }
 }
