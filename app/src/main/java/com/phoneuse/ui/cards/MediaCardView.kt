@@ -145,12 +145,12 @@ internal fun MediaCardView(card: MediaCard, modifier: Modifier = Modifier) {
     }
 }
 
-/** "Pollinations Sana · 768×432 · 4.1초 · 탭해서 크게 보기" — the line under the picture. */
-private fun caption(card: MediaCard): String = buildList {
+/** "Pollinations Sana · 768×432 · 4.1초 · 탭하면 크게 보기" — the line under the picture (the hint is left out in the viewer). */
+private fun caption(card: MediaCard, viewer: Boolean = false): String = buildList {
     card.source?.takeIf { it.isNotBlank() }?.let { add(it) }
     if (card.width > 0 && card.height > 0) add("${card.width}×${card.height}")
     card.seconds?.let { add(tr("%.1fs".format(it), "%.1f초".format(it))) }
-    if (!card.isVideo) add(tr("Tap to view large", "탭하면 크게 보기"))
+    if (!card.isVideo && !viewer) add(tr("Tap to view large", "탭하면 크게 보기"))
 }.joinToString(" · ")
 
 /** The full-screen view: the picture large on black, with 갤러리 저장 / 공유 / 닫기 underneath. */
@@ -179,7 +179,7 @@ private fun MediaViewer(card: MediaCard, bitmap: ImageBitmap?, onDismiss: () -> 
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(caption(card), fontSize = 12.5.sp, color = Color(0xFFB9BEC9), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(caption(card, viewer = true), fontSize = 12.5.sp, color = Color(0xFFB9BEC9), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Box(
                     Modifier
