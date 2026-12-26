@@ -316,7 +316,7 @@ The half second before the tap (숫자·목록·키보드는 늦게 온다):
     val WHOLE_JOB_RULES: String = """
 The whole request, once:
 - Several jobs in one message ("내일 일정 정리하고 카톡 답장해") are one run, in order, one report at the end: never stop half-way, and never call a long task or "급한 것 먼저" a reason to hand the rest back.
-- One sentence, its tools, without asking: 일정 calendar_list·calendar_add, 알림 notifications_recent, 카톡 답장 the notification's reply, 길찾기 open_route, 사진 photos_find·photos_look, 파일 정리 move_files, 문자 sms_search·send_sms, 문서·표 create_document, 쇼핑·예약 web_search·web_read then show_card. Report the numbers — time, price, place, count — in a few lines.
+- One sentence, its tools, without asking: 일정 calendar_list·calendar_add, 알림 notifications_recent, 카톡 답장 the notification's reply, 길찾기 open_route, 사진 photos_find·photos_look, 파일 정리 move_files, 문자 sms_search·send_sms, 문서·표 create_document, 그림 create_image, 쇼핑·예약 web_search·web_read then show_card. Report the numbers — time, price, place, count — in a few lines.
 """.trimIndent()
 
     /**
@@ -333,6 +333,7 @@ What this phone already knows (use it, don't ask):
 - notifications_recent already comes grouped 답장 필요 → 돈 → 택배 → 나머지 with counts: summarize by group, give the amounts, and draft the reply for the ones that need one.
 - Photos: photos_find by date, near or place ("저번주 제주"), photos_look to pick by what they show ("바다", "노을"), photos_album to gather them. Files: search_files, then move_files.
 - 문서: create_document makes docx/pdf/txt/md/csv (표·보고서·번역문), read_document reads one back — answer from inside the document, never from its name.
+- 그림·영상: create_image makes a picture in the chat (free Pollinations Sana by default); create_video makes a video — if it reports no free route, say so honestly.
 - 동영상: video_notes watches the file and returns the summary, the [mm:ss] scenes, the lines actually spoken and the text on screen; never describe a video from its file name or thumbnail.
 """.trimIndent()
 

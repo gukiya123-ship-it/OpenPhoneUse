@@ -292,6 +292,36 @@ data class FileCard(
 }
 
 /**
+ * A picture or video the app made with its own generation tools (create_image / create_video, v0.0.96) — the file
+ * lives in `files/generated` and [file] is its name there (see com.phoneuse.files.GeneratedMedia). Drawn in the chat
+ * as the picture itself: tap it to view it large, save it to the gallery or share it. Made by the tools, never by
+ * show_card. [title] is the prompt it was made from and [source] the model that made it.
+ */
+@Serializable
+@SerialName("media")
+data class MediaCard(
+    val file: String,
+    val mime: String = "image/jpeg",
+    /** True for a video clip; false for a picture. (Not named `kind`: that is the card JSON's own discriminator.) */
+    val video: Boolean = false,
+    val width: Int = 0,
+    val height: Int = 0,
+    val title: String? = null,
+    val source: String? = null,
+    val seconds: Double? = null,
+) : CardSpec {
+    val isVideo: Boolean get() = video
+
+    override fun validate(): String? {
+        if (file.isBlank()) return "file이 비었어요"
+        if (file.contains('/') || file.contains('\\') || file.startsWith(".")) return "file은 파일 이름만이어야 해요"
+        if (width < 0 || height < 0) return "크기가 잘못됐어요"
+        if ((title?.length ?: 0) > 500) return "title이 너무 길어요"
+        return null
+    }
+}
+
+/**
  * Made by the app, never by the model (show_card does not accept the kind): a tool needed a runtime permission
  * the app does not have. [label] names it in Korean ("위치"); the button requests [permissions]. [settings] is
  * the settings page to open when they cannot be asked for (permanently denied, or nothing to request, such as

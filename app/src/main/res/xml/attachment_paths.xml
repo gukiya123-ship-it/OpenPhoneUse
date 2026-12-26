@@ -7,4 +7,5 @@
     <cache-path name="camera" path="camera/" />
     <cache-path name="shared" path="shared/" />
     <files-path name="documents" path="documents/" />
+    <files-path name="generated" path="generated/" />
 </paths>

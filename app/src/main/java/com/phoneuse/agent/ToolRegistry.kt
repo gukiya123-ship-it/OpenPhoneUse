@@ -94,6 +94,26 @@ internal object ToolRegistry {
             } else {
                 null
             },
+            // Pictures and videos made on request (v0.0.96): create_image / create_video. Free Pollinations Sana by
+            // default; the Gemini image models, gemini-omni video and APIMaster's paid models run only when chosen
+            // in Settings › 그림·영상 만들기. Needs the app context to save into files/generated, so a unit test
+            // without one keeps the same tool list as before.
+            d.context?.let {
+                MediaGenModule(
+                    it,
+                    http = AppGraph.http,
+                    liveKeys = { AppGraph.settings.liveKeys.first() },
+                    apiMasterKey = {
+                        if (AppGraph.settings.compatibleBaseUrl.first().contains("apimaster.ai", ignoreCase = true)) {
+                            AppGraph.settings.providerKey(AuthMode.COMPATIBLE).first()
+                        } else {
+                            ""
+                        }
+                    },
+                    imageModel = { AppGraph.settings.genImageModel.first() },
+                    videoModel = { AppGraph.settings.genVideoModel.first() },
+                )
+            },
             ConnectorModule(d.connectors, d.confirming),
         )
     }

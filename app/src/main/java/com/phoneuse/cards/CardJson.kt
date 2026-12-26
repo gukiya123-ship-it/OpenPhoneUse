@@ -141,6 +141,16 @@ object CardJson {
             "Document '${card.name}' (${com.phoneuse.files.DocumentFiles.sizeText(card.size)}) [Open]",
             "문서 '${card.name}' (${com.phoneuse.files.DocumentFiles.sizeText(card.size)}) [열기]",
         )
+        // A generated picture or video (v0.0.96): the prompt and the model that made it, so a later turn can say
+        // what "the picture you made" was without reading the file.
+        is MediaCard -> {
+            val what = if (card.isVideo) tr("video", "영상") else tr("image", "그림")
+            val size = if (card.width > 0 && card.height > 0) ", ${card.width}×${card.height}" else ""
+            tr(
+                "Generated $what '${(card.title ?: card.file).take(80)}' (${card.source ?: card.file}$size) [shown in the chat]",
+                "생성한 $what '${(card.title ?: card.file).take(80)}' (${card.source ?: card.file}$size) [채팅에 보임]",
+            )
+        }
         is RoutineCard -> card.parsed()?.let { r ->
             tr("Routine preview '${r.title}': ", "루틴 미리보기 '${r.title}': ") + "${com.phoneuse.routine.RoutineText.whenText(r.trigger)} → " +
                 com.phoneuse.routine.RoutineText.steps(r.action).joinToString(", ") { it.text } + " [${tr("Save routine", "루틴 저장")}]"

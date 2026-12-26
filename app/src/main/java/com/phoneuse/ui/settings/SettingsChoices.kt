@@ -13,7 +13,7 @@ import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
 /** The settings that open a choice dialog. */
-enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND, LIVE_MODEL, DAISY_VOICE }
+enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND, LIVE_MODEL, DAISY_VOICE, GEN_IMAGE_MODEL, GEN_VIDEO_MODEL }
 
 val RETENTION_LABELS get() = listOf(30 to tr("30 days", "30일"), 90 to tr("90 days", "90일"), 365 to tr("1 year", "1년"), 0 to tr("Forever", "무기한"))
 val ASSIST_LABELS get() = listOf(AssistAction.SUGGEST to tr("Ideas for this screen", "이 화면으로 할 일"), AssistAction.TYPE to tr("Talk right away", "바로 말하기"))
@@ -54,6 +54,15 @@ val LIVE_VOICE_LABELS get() = com.phoneuse.voice.LiveVoices.all.map { it.name to
 val DAISY_VOICE_LABELS get() = com.phoneuse.voice.DaisyVoicePlan.options.map {
     it to com.phoneuse.voice.DaisyVoicePlan.optionLabel(it)
 }
+
+/**
+ * "이미지 생성 모델" (v0.0.96): the free Pollinations Sana first, then the Gemini image models (need a paid key —
+ * the free tier answers 429 limit 0) and APIMaster's per-image models (need a key allowed for the model).
+ */
+val GEN_IMAGE_LABELS get() = com.phoneuse.media.ImageModels.all.map { it.id to it.label }
+
+/** "영상 생성 모델" (v0.0.96): auto (no free route — said honestly), then APIMaster's Seedance / Veo and gemini-omni. */
+val GEN_VIDEO_LABELS get() = com.phoneuse.media.VideoModels.all.map { it.id to it.label }
 
 /** "AI 음성 인식 모델": the models of the transcription endpoint, the default first. */
 val STT_LABELS get() = com.phoneuse.voice.SttModels.ALL.map { it to com.phoneuse.voice.SttModels.label(it) }

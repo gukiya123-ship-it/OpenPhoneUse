@@ -2,6 +2,17 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.96] - 2026-12-26
+
+**데이지가 그림을 그리고 영상도 만들어 달라고 받을 수 있어요 — 채팅에서 "고양이 그려줘"라고 하면 `create_image`가 그림을 만들어 말풍선 안에 그림 카드로 보여 주고, 탭하면 크게 보기 + `갤러리 저장` / `공유`가 돼요. 지금 폰의 키로 무료로 동작하는 건 Pollinations Sana(키 없음 · 45초에 1장 · 최대 768px)뿐이고, 영상은 무료 경로가 없어서 그 이유를 앱이 정직하게 알려 줘요. 설정 › 그림·영상 만들기에서 모델을 고르고 실측 상태를 볼 수 있어요.**
+
+- **그림·영상 도구 (`agent/MediaGenModule.kt` · `media/MediaGen.kt` · `media/MediaGenerator.kt`).** `create_image`(prompt, aspect_ratio)와 `create_video`(prompt, seconds, aspect_ratio)가 설정에서 고른 생성 모델을 호출해요. 기본 **이미지 모델은 무료 `pollinations-sana`** (키 없음, 네트워크당 45초에 1장, 768px 박스 안, 작은 pollinations.ai 워터마크, 실측 4.1초에 768×432 JPEG). 45초 한도에 걸리면(HTTP 402 FREE_LIMIT) 몇 초 뒤에 다시 말하라고 정확히 안내해요.
+- **Gemini 이미지 모델 · APIMaster 경로도 구조적으로 연결.** Gemini 이미지 모델(Nano Banana 2 / 2 Lite / Pro / 3 · `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, `gemini-3-pro-image`, `gemini-nano-banana-3`)은 앱에 저장된 Gemini Live API 키를 회전하며 `:generateContent`(x-goog-api-key 헤더, responseModalities TEXT+IMAGE, imageConfig.aspectRatio)로 부르고, 실측대로 무료 등급 한도 0(HTTP 429 Free Tier limit 0)이면 그 사실을 그대로 알려 줘요. APIMaster는 `/v1/images/generations`·`/v1/videos/generations`(폴링·내려받기 포함)를 지원하고, 현재 토큰은 모든 이미지·영상 모델에 권한이 없어(HTTP 403 This token has no access) 그 이유를 반환해요. 비용이 드는 모델은 설정에서 사용자가 고를 때만 쓰고 스스로 결제하지 않아요.
+- **영상은 무료 경로 없음을 정직하게.** 실측: Gemini 모델 목록에 Veo 없음(HTTP 404), `gemini-omni` 영상은 무료 등급 한도 0(HTTP 429), APIMaster 토큰은 Seedance·Veo 모두 403. `create_video`의 기본값 `auto`는 이 이유를 한두 문장으로 알려 주고, 유료 모델(Seedance 2.0 Mini $0.0378/초~, Veo 3.1 등)을 설정에서 고르면 실제로 호출해요.
+- **채팅 말풍선의 그림 카드 (`cards/MediaCard` · `ui/cards/MediaCardView.kt` · `files/GeneratedMedia.kt`).** 생성물은 `files/generated`에 저장되고(FileProvider `<패키지>.attachments`에 `generated/` 경로 추가) 답장의 카드로 그림이 그대로 그려져요. 그림을 탭하면 전체 화면으로 크게 보고, 카드와 큰 화면 모두에 **`갤러리 저장`**(MediaStore `Pictures/Daisy`·`Movies/Daisy`, 권한 불필요)과 **`공유`**(FileProvider content URI) 버튼이 있어요. 카드 아래 줄에 모델·해상도·걸린 시간이 표시돼요.
+- **설정 › 그림·영상 만들기 (`SettingsScreen`·`SettingsStore`).** `이미지 생성 모델`·`영상 생성 모델` 선택 다이얼로그(무료 Pollinations Sana / Gemini 유료 키 필요 / APIMaster 장당·초당 가격)와 `생성 상태` 실측 안내(무료 그림 사용 가능 · 이미지 Gemini 429 한도 0 · 영상 Veo 404/Omni 429/APIMaster 403)를 넣었어요. 설정은 `gen_image_model`·`gen_video_model`에 저장되고 기본값은 `pollinations-sana`·`auto`예요. 채팅 모델 목록(`ModelProviders`)의 비채팅 모델 필터는 그대로예요.
+- 단위 테스트: `MediaGenTest`(URL·요청 본문·응답 파싱·오류 문장·MockWebServer로 키 회전·45초 한도·403 안내), `V096IntegrityTest`(도구·카드·설정·버전 핀 96) 추가, `V086`~`V095`·`ShizukuShellTest` 버전 핀 96으로 갱신.
+
 ## [0.0.95] - 2026-12-26
 
 **답 읽기와 통화 목소리를 자연스러운 Gemini 뉴럴 음성으로 바꾸고, 목소리를 귀로 고를 수 있게 했어요 — 설정 › 화면과 음성에 `데이지 목소리`(Gemini 3.8 Flash TTS 12개 목소리 + `기기 기본 음성`)와 `목소리 미리 듣기`를 넣었어요. 고르면 한 문장을 바로 들려주고, 앱이 가진 Gemini 키가 없거나 한도가 차면 Supertonic 3 → 폰 TTS(엔진에서 가장 좋은 한국어 음성)로 이어서 말해요.**

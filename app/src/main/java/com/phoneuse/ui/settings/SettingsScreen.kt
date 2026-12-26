@@ -265,6 +265,11 @@ fun SettingsScreen(
     // v0.0.95: Settings › 화면과 음성 › 데이지 목소리 — the natural Gemini voice or the phone's own TTS, and the
     // "목소리 미리 듣기" line that reads one sentence in the chosen voice.
     val daisyVoice by settings.daisyVoice.collectAsState(com.phoneuse.voice.DaisyVoicePlan.DEFAULT)
+    // v0.0.96: Settings › 그림·영상 만들기 — the model create_image / create_video call (free Pollinations Sana by
+    // default) and the measured status dialog.
+    val genImageModel by settings.genImageModel.collectAsState(com.phoneuse.media.ImageModels.FREE)
+    val genVideoModel by settings.genVideoModel.collectAsState(com.phoneuse.media.VideoModels.AUTO)
+    var genStatusOpen by remember { mutableStateOf(false) }
     var voicePreviewing by remember { mutableStateOf(false) }
     var voiceNote by remember { mutableStateOf("") }
     fun previewVoice() {
@@ -737,6 +742,44 @@ fun SettingsScreen(
                 )
             }
 
+            Section(tr("Image & video", "그림·영상 만들기"))
+            Group {
+                val imgModel = com.phoneuse.media.ImageModels.of(genImageModel)
+                ValueRow(
+                    tr("Image model", "이미지 생성 모델"),
+                    imgModel.label,
+                    onClick = { choice = Choice.GEN_IMAGE_MODEL },
+                    first = true,
+                    sub = if (imgModel.free) {
+                        tr("Free · Sana · one per 45 s · up to 768 px · small watermark", "무료 · Sana · 45초에 1장 · 최대 768px · 작은 워터마크")
+                    } else if (imgModel.provider == com.phoneuse.media.GenProvider.GEMINI) {
+                        tr("Free tier limit 0 (HTTP 429) · needs a Gemini key with billing", "무료 등급 한도 0(HTTP 429) · 유료 결제를 켠 Gemini 키 필요")
+                    } else {
+                        tr("Paid per image · needs an APIMaster key allowed for this model (current token: 403)", "장당 유료 · 이 모델이 허용된 APIMaster 키 필요(지금 토큰 403)")
+                    },
+                    dot = if (imgModel.free) c.success else c.accentText,
+                )
+                val vidModel = com.phoneuse.media.VideoModels.of(genVideoModel)
+                ValueRow(
+                    tr("Video model", "영상 생성 모델"),
+                    vidModel.label,
+                    onClick = { choice = Choice.GEN_VIDEO_MODEL },
+                    sub = if (vidModel.id == com.phoneuse.media.VideoModels.AUTO) {
+                        tr("No free route — Veo 404 · omni 429 limit 0 · APIMaster 403", "무료 경로 없음 — Veo 404 · Omni 429 한도 0 · APIMaster 403")
+                    } else if (vidModel.provider == com.phoneuse.media.GenProvider.GEMINI) {
+                        tr("Free tier limit 0 (HTTP 429) · needs a Gemini key with billing", "무료 등급 한도 0(HTTP 429) · 유료 결제를 켠 Gemini 키 필요")
+                    } else {
+                        tr("Paid per second · needs an APIMaster key allowed for this model (current token: 403)", "초당 유료 · 이 모델이 허용된 APIMaster 키 필요(지금 토큰 403)")
+                    },
+                    dot = c.accentText,
+                )
+                SubRow(
+                    tr("Generation status", "생성 상태"),
+                    tr("Free image ready (Pollinations Sana) · video: no free route · tap for what was measured", "무료 그림 사용 가능(Pollinations Sana) · 영상 무료 경로 없음 · 탭하면 실측 내용"),
+                    onClick = { genStatusOpen = true },
+                )
+            }
+
             Section(tr("Privacy", "개인정보"))
             Group {
                 ValueRow(tr("Screen content sent to the model", "모델에 보내는 화면 내용"), label(SCREEN_LABELS, screenshotMode), onClick = { choice = Choice.SCREEN }, first = true)
@@ -950,6 +993,40 @@ fun SettingsScreen(
             },
         )
     }
+    if (genStatusOpen) {
+        AlertDialog(
+            onDismissRequest = { genStatusOpen = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text(tr("Generation status", "그림·영상 생성 상태"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = c.text) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        tr(
+                            "Measured with this phone's keys (2026-12-26):\n\n" +
+                                "• Free image — Pollinations Sana (no key): works. Up to 768 px, one picture per 45 seconds per network, small pollinations.ai watermark.\n" +
+                                "• Gemini image models (Nano Banana 2 / 2 Lite / Pro / 3) — all 3 Gemini keys answer HTTP 429 'Free Tier limit 0'. Needs a key with billing on.\n" +
+                                "• Gemini video — no Veo model is listed (HTTP 404); gemini-omni video answers HTTP 429 limit 0.\n" +
+                                "• APIMaster token — no access to any image (Nano Banana, GPT Image) or video (Seedance, Veo) model: HTTP 403.\n\n" +
+                                "So pictures can be made for free now; video needs a paid key picked above.",
+                            "이 폰의 키로 실측한 결과예요 (2026-12-26):\n\n" +
+                                "• 무료 그림 — Pollinations Sana(키 없음): 동작. 최대 768px, 네트워크당 45초에 1장, 작은 pollinations.ai 워터마크.\n" +
+                                "• Gemini 이미지 모델(Nano Banana 2 / 2 Lite / Pro / 3) — Gemini 키 3개 모두 HTTP 429 'Free Tier limit 0'. 유료 결제를 켠 키가 필요해요.\n" +
+                                "• Gemini 영상 — Veo 모델이 목록에 없음(HTTP 404), gemini-omni 영상은 HTTP 429 한도 0.\n" +
+                                "• APIMaster 토큰 — 이미지(Nano Banana, GPT Image)·영상(Seedance, Veo) 모두 권한 없음(HTTP 403).\n\n" +
+                                "정리: 그림은 지금 무료로 만들 수 있고, 영상은 위에서 유료 키를 골라야 해요.",
+                        ),
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                        color = c.text2,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { genStatusOpen = false }) { Text(tr("Close", "닫기"), color = c.accentText) }
+            },
+        )
+    }
     choice?.let { open ->
         val close = { choice = null }
         when (open) {
@@ -1001,6 +1078,32 @@ fun SettingsScreen(
                     voicePreviewing = false
                 }
             }
+            Choice.GEN_IMAGE_MODEL -> ChoiceDialog(
+                tr("Image model", "이미지 생성 모델"),
+                GEN_IMAGE_LABELS,
+                genImageModel,
+                close,
+                note = tr(
+                    "Free: Pollinations Sana — no key, one picture per 45 seconds per network, up to 768 px, a small watermark. " +
+                        "Gemini image models answer HTTP 429 'Free Tier limit 0' with the free keys, so they need a Gemini key with billing on. " +
+                        "APIMaster models are billed per image (Nano Banana 3 1K from \$0.0111) and the current token has no access (HTTP 403).",
+                    "무료는 Pollinations Sana예요 — 키 없음, 네트워크당 45초에 1장, 최대 768px, 작은 워터마크. " +
+                        "Gemini 이미지 모델은 무료 키로는 HTTP 429 'Free Tier limit 0'이라 유료 결제를 켠 Gemini 키가 필요해요. " +
+                        "APIMaster 모델은 장당 과금(Nano Banana 3 1K \$0.0111부터)이고 지금 토큰은 권한이 없어요(HTTP 403).",
+                ),
+            ) { v -> scope.launch { settings.setGenImageModel(v) } }
+            Choice.GEN_VIDEO_MODEL -> ChoiceDialog(
+                tr("Video model", "영상 생성 모델"),
+                GEN_VIDEO_LABELS,
+                genVideoModel,
+                close,
+                note = tr(
+                    "No free video route is open with the keys on this phone: Gemini lists no Veo (HTTP 404), gemini-omni answers 429 limit 0, and the APIMaster token has no access to Seedance or Veo (HTTP 403). " +
+                        "A paid model runs only after you pick it here — APIMaster bills per generated second (Seedance 2.0 Mini from \$0.0378/s).",
+                    "지금 폰의 키로는 무료 영상 경로가 열려 있지 않아요 — Gemini에 Veo 없음(HTTP 404), gemini-omni 429 한도 0, APIMaster 토큰은 Seedance·Veo 권한 없음(HTTP 403). " +
+                        "유료 모델은 여기서 고를 때만 써요 — APIMaster는 생성된 초당 과금(Seedance 2.0 Mini \$0.0378/초부터).",
+                ),
+            ) { v -> scope.launch { settings.setGenVideoModel(v) } }
             Choice.LIVE_BACKEND -> ChoiceDialog(
                 tr("Real-time call engine", "실시간 통화 엔진"),
                 LIVE_BACKEND_LABELS,

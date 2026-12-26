@@ -499,6 +499,30 @@ class SettingsStore internal constructor(
     }
 
     /**
+     * Settings › 그림·영상 만들기 › 이미지 생성 모델 (v0.0.96): the id of an [com.phoneuse.media.ImageModels] entry —
+     * default the free, keyless Pollinations Sana. create_image calls only this model.
+     */
+    val genImageModel: Flow<String> = store.data.map { prefs ->
+        com.phoneuse.media.ImageModels.coerce(prefs[GEN_IMAGE_MODEL])
+    }
+
+    suspend fun setGenImageModel(v: String) {
+        store.edit { it[GEN_IMAGE_MODEL] = com.phoneuse.media.ImageModels.coerce(v) }
+    }
+
+    /**
+     * Settings › 그림·영상 만들기 › 영상 생성 모델 (v0.0.96): the id of a [com.phoneuse.media.VideoModels] entry —
+     * default "auto", which honestly reports that no free video route exists with the keys on this phone.
+     */
+    val genVideoModel: Flow<String> = store.data.map { prefs ->
+        com.phoneuse.media.VideoModels.coerce(prefs[GEN_VIDEO_MODEL])
+    }
+
+    suspend fun setGenVideoModel(v: String) {
+        store.edit { it[GEN_VIDEO_MODEL] = com.phoneuse.media.VideoModels.coerce(v) }
+    }
+
+    /**
      * Settings "작업 끝나면 채팅으로": a finished device task brings Daisy's chat back to the front instead of leaving
      * the user on whatever app was worked in (see com.phoneuse.app.ReturnPolicy). On by default, as the owner asked:
      * a run that is over must not leave the phone on someone else's screen.
@@ -1169,6 +1193,9 @@ class SettingsStore internal constructor(
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         /** 데이지 목소리 (see [daisyVoice]): a Gemini TTS voice name or "device". */
         private val DAISY_VOICE = stringPreferencesKey("daisy_voice")
+        /** 그림·영상 만들기 (v0.0.96): the image model id and the video model id create_image / create_video use. */
+        private val GEN_IMAGE_MODEL = stringPreferencesKey("gen_image_model")
+        private val GEN_VIDEO_MODEL = stringPreferencesKey("gen_video_model")
         private val RETURN_TO_CHAT = booleanPreferencesKey("return_to_chat")
         private val FAST_SCROLL = booleanPreferencesKey("fast_scroll")
         private val AUTO_UNLOCK = booleanPreferencesKey("auto_unlock")
