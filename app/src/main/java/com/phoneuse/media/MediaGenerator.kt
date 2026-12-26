@@ -2,7 +2,7 @@ package com.phoneuse.media
 
 import com.phoneuse.i18n.tr
 import java.util.Base64
-import java.util.Random
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
