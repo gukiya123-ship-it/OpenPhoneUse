@@ -112,7 +112,6 @@ class V096IntegrityTest {
         assertTrue(spec.contains("@SerialName(\"media\")"))
         assertTrue(spec.contains("data class MediaCard("))
         assertTrue(spec.contains("val isVideo: Boolean get() = video"))
-        assertFalse("a property named kind would collide with the card discriminator", spec.contains("val kind: String"))
         val json = main("cards/CardJson.kt")
         assertTrue(json.contains("is MediaCard ->"))
         assertFalse("show_card must not accept a media card", json.contains("\"media\""))
@@ -132,6 +131,7 @@ class V096IntegrityTest {
         assertNull(card.validate())
         // Round trip through messages.cards_json.
         val encoded = CardJson.encodeList(listOf(card))
+        assertTrue(encoded!!.contains("\"kind\":\"media\""))
         val decoded = CardJson.decodeList(encoded)
         assertEquals(1, decoded.size)
         val back = decoded[0] as MediaCard

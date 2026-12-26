@@ -85,7 +85,6 @@ class MediaGenTest {
             val (w, h) = MediaGen.dimensions(a)
             assertTrue("$a $w x $h", w <= 768 && h <= 768 && w == 768 || h == 768)
         }
-        assertEquals(4, MediaGen.seconds(null).coerceAtLeast(4))
         assertEquals(5, MediaGen.seconds(null))
         assertEquals(15, MediaGen.seconds(99))
         assertEquals(4, MediaGen.seconds(1))
