@@ -2,6 +2,16 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.95] - 2026-12-26
+
+**답 읽기와 통화 목소리를 자연스러운 Gemini 뉴럴 음성으로 바꾸고, 목소리를 귀로 고를 수 있게 했어요 — 설정 › 화면과 음성에 `데이지 목소리`(Gemini 3.8 Flash TTS 12개 목소리 + `기기 기본 음성`)와 `목소리 미리 듣기`를 넣었어요. 고르면 한 문장을 바로 들려주고, 앱이 가진 Gemini 키가 없거나 한도가 차면 Supertonic 3 → 폰 TTS(엔진에서 가장 좋은 한국어 음성)로 이어서 말해요.**
+
+- **자연 음성: Gemini 3.8 Flash TTS (`voice/GeminiTts.kt`).** 앱이 이미 가진 Gemini Live API 키(최대 3개 회전)로 `gemini-3.8-flash-tts`의 `:streamGenerateContent` SSE를 호출해 24 kHz·16비트·모노 PCM을 받아, 첫 조각이 오는 대로(약 0.7초) 하나의 `AudioTrack`에 흘려 넣어 말해요. 한국어는 모델이 알아서 읽고, 30개 목소리 중 12개(여성 Kore·Aoede·Zephyr·Leda·Sulafat·Vindemiatrix, 남성 Puck·Charon·Orus·Fenrir·Iapetus·Achird)를 고를 수 있어요. 한 키가 429/403으로 거절하면 다음 키로 넘어가고, 다 실패하면 그 문장은 다음 음성으로 읽어요(무음 없음). APIMaster는 이 키로 TTS 모델 권한이 없어(403) 쓰지 않았어요.
+- **설정 › 화면과 음성 › `데이지 목소리`·`목소리 미리 듣기` (`SettingsScreen`·`DaisyVoicePlan`).** 목록에서 목소리를 고르면 그 자리에서 미리 듣기 한 문장을 읽고, 결과 줄(`Gemini · Kore · 4.1초 재생` / `Gemini 실패(HTTP 429) → 기기 음성으로 대신 재생 (ko-kr-x-kob-network)`)을 보여줘요. 기본값은 Kore(자연 음성)이고, `기기 기본 음성 · 오프라인`을 고르면 Gemini를 건너뛰고 폰 TTS로만 말해요.
+- **답 읽기·하이브리드 통화 모두 자연 음성 (`ReadAloud`·`CallVoice`·`CallSession`).** `답 소리 내어 읽기`와 메시지 `소리 내어 읽기`가 Gemini 음성으로 읽고, APIMaster 하이브리드 통화도 문장마다 Gemini 음성으로 말해요(통화 화면에 `Gemini 자연 음성 · Kore` 표시). Gemini 키가 없거나 실패하면 Supertonic 3 → 폰 TTS 순서로 그대로 이어져요.
+- **폰 TTS 대체 음성도 최선으로 (`AndroidVoices`).** 엔진이 가진 한국어 음성 중 품질(quality)·네트워크/뉴럴 음성(Google `ko-kr-x-…-network`)·낮은 지연 순으로 최고를 골라 `setVoice`로 적용하고, 언어를 바꿀 때마다 다시 적용해요(기본 합성 음성으로 되돌아가지 않게). 말하기 속도·음높이는 자연스러운 중립값(1.0/1.0).
+- 단위 테스트: `GeminiTtsTest`(요청 본문·실제 모양의 SSE 프레임 디코딩·목소리 강제·재시도 판정), `AndroidVoicesTest`(한국어만·미설치 제외·네트워크/품질 순), `V095IntegrityTest`(배선·기본값·버전 핀 95) 추가, `V086`~`V094`·`ShizukuShellTest` 버전 핀 95로 갱신.
+
 ## [0.0.94] - 2026-12-26
 
 **PIP `[직접 조작]`이 가상화면에 정말 닿게 고치고, 주입이 실패하면 카드 위에 바로 보이게 했어요 — v0.0.90에서 "단순화"해 옮겼던 터치 파이프라인을 Mika의 검증된 포커스-안전 방식(빠른 탭은 포커스가 가라앉은 뒤 DOWN → 45ms 누름 → UP, 95ms 누르고 있으면 그때 DOWN, 슬롭 전엔 손가락을 흔들지 않음)으로 되돌리고, 셸 서비스가 거부 이유를 돌려주고, 거부되면 탭·스와이프로 대체 주입해요. 그리고 gpt-6-luna(빠른 화면조작 추천 모델)의 추천 추론 강도를 `낮음`으로 올렸어요.**

@@ -500,11 +500,21 @@ class SystemSpeaker(private val context: Context) {
     private var done: CompletableDeferred<Unit>? = null
     private val stopped = AtomicBoolean(false)
 
+    /** The Korean voice this speaker was tuned to (v0.0.95, [AndroidVoices]): the best the engine has. */
+    @Volatile
+    var voiceName: String = ""
+        private set
+
     private fun engine(): TextToSpeech? {
         tts?.let { return it }
         val created = TextToSpeech(context.applicationContext) { status ->
             val ok = status == TextToSpeech.SUCCESS
-            tts?.let { if (ok) it.language = Locale.KOREAN }
+            if (ok) {
+                tts?.let { e ->
+                    runCatching { e.language = Locale.KOREAN }
+                    voiceName = runCatching { AndroidVoices.applyBest(e) }.getOrDefault("")
+                }
+            }
             ready.complete(ok)
         }
         created.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -545,6 +555,9 @@ class SystemSpeaker(private val context: Context) {
         done = finished
         return withContext(Dispatchers.Main) {
             engine.language = Locale.KOREAN
+            // `language =` may drop the chosen voice back to the engine default: put the best Korean voice back
+            // (v0.0.95 — Google's Korean network voice / the engine's highest-quality one, see AndroidVoices).
+            voiceName = runCatching { AndroidVoices.applyBest(engine) }.getOrDefault(voiceName)
             parts.forEachIndexed { index, part ->
                 engine.speak(
                     part,
@@ -579,37 +592,80 @@ class SystemSpeaker(private val context: Context) {
  * phone's own text-to-speech otherwise. [prepare] builds the neural engine once (off the main thread); until then
  * [speak] uses the phone's voice, and a call that starts while the model downloads simply keeps that voice.
  */
-class CallVoice(private val context: Context) {
+class CallVoice(
+    private val context: Context,
+    /** Settings › 화면과 음성 › 데이지 목소리: a Gemini TTS voice name, or [DaisyVoicePlan.DEVICE] for the phone. */
+    private val choice: String = DaisyVoicePlan.DEFAULT,
+    /** The Gemini keys (Settings › Gemini Live API 키 — the same three, rotating on a quota refusal). */
+    private val geminiKeys: List<String> = emptyList(),
+    private val http: OkHttpClient = com.phoneuse.app.AppGraph.http,
+) {
     private val supertonic = SupertonicSpeaker(context)
     private val system = SystemSpeaker(context)
+
+    /** The natural Gemini voice (v0.0.95), built only when the chosen voice is one and a key is saved. */
+    private val gemini: GeminiSpeaker by lazy {
+        GeminiSpeaker(context, AudioAttributes.USAGE_VOICE_COMMUNICATION)
+    }
+
+    /** True when the last piece was written to the Gemini track (so [drain] waits on that track). */
+    @Volatile
+    private var lastGemini = false
 
     /** Which voice the last sentence came out in, for the call screen's line. */
     @Volatile
     var engineLabel: String = ""
         private set
 
+    /** True when the natural Gemini voice carries the call: a Gemini voice is chosen and a key is saved. */
+    private val useGemini: Boolean
+        get() = DaisyVoicePlan.path(choice, geminiKeys) == DaisyVoicePlan.Path.GEMINI
+
+    /** The voice the call opens with, for the call screen's line: "Gemini 자연 음성 · Kore", or "". */
+    val label: String get() = if (useGemini) "$LABEL_GEMINI · ${DaisyVoicePlan.geminiName(choice)}" else ""
+
     /** Builds the neural engine if the model is here. Blocking (a few seconds); call off the main thread. */
     fun prepare() {
-        if (supertonic.ready) return
+        if (supertonic.ready || choice == DaisyVoicePlan.DEVICE) return
         if (supertonic.load()) engineLabel = LABEL_SUPERTONIC
     }
 
-    /** True while Supertonic is the voice (otherwise the phone's own TTS speaks). */
-    val neural: Boolean get() = supertonic.ready
+    /** True when a neural voice is ready to speak (the Gemini natural voice with a key, or Supertonic on disk). */
+    val neural: Boolean get() = useGemini || supertonic.ready
 
     /**
      * Speaks [text] and returns the label of the voice that read it, or null when nothing could. Blocking while the
      * sound is made and written; [flushAtEnd] also waits for the last of it to be heard. The caller runs it off the
      * main thread and stops it with [stop] for a barge-in.
+     *
+     * v0.0.95: the natural Gemini voice first when one is chosen and a key is saved (streamed straight into one
+     * track); a refusal (no quota, network) is logged and the next voice reads the same sentence — Supertonic 3
+     * on disk, then the phone's own TTS (its best Korean voice, see [AndroidVoices]).
      */
     suspend fun speak(text: String, language: String = "ko", flushAtEnd: Boolean = true): String? {
         if (text.isBlank()) return null
+        if (useGemini) {
+            val voice = DaisyVoicePlan.geminiName(choice)
+            val error = runCatching {
+                gemini.speak(text, voice, geminiKeys, http, flushAtEnd = flushAtEnd)
+            }.getOrElse { it.message ?: it.javaClass.simpleName }
+            if (error == null) {
+                lastGemini = true
+                engineLabel = "$LABEL_GEMINI · $voice"
+                return engineLabel
+            }
+            Log.w(GeminiTts.TAG, "call voice fell back ($error)")
+        }
         val module = language.substringBefore('-').lowercase(Locale.ROOT).ifEmpty { "ko" }
-        if (supertonic.ready && withContext(Dispatchers.Default) { supertonic.speak(text, module, flushAtEnd) }) {
+        if (choice != DaisyVoicePlan.DEVICE && supertonic.ready &&
+            withContext(Dispatchers.Default) { supertonic.speak(text, module, flushAtEnd) }
+        ) {
+            lastGemini = false
             engineLabel = LABEL_SUPERTONIC
             return LABEL_SUPERTONIC
         }
         if (system.speak(text)) {
+            lastGemini = false
             engineLabel = LABEL_SYSTEM
             return LABEL_SYSTEM
         }
@@ -618,21 +674,24 @@ class CallVoice(private val context: Context) {
 
     /** Lets the sound already written play out (the end of a reply); the phone's own voice has already waited. */
     fun drain() {
-        if (supertonic.ready) supertonic.drain()
+        if (lastGemini) gemini.drain() else if (supertonic.ready) supertonic.drain()
     }
 
     fun stop() {
+        if (useGemini) gemini.stop()
         supertonic.stop()
         system.stop()
     }
 
     fun release() {
+        if (useGemini) gemini.release()
         supertonic.release()
         system.release()
     }
 
     companion object {
         val LABEL_SUPERTONIC = "Supertonic 3"
+        val LABEL_GEMINI = tr("Gemini natural voice", "Gemini 자연 음성")
         val LABEL_SYSTEM = tr("Phone voice", "휴대폰 기본 음성")
     }
 }

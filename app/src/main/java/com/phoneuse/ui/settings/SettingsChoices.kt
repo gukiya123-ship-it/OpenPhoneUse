@@ -13,7 +13,7 @@ import com.phoneuse.app.UnfoldedLayout
 import com.phoneuse.app.VoiceLanguage
 
 /** The settings that open a choice dialog. */
-enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND, LIVE_MODEL }
+enum class Choice { RETENTION, ASSIST, SPEED, SUMMARY, QUIET, FONT, UNFOLDED, VOICE, STT_MODEL, SCREEN, SUPERVISOR, SUPERVISOR_EFFORT, LIVE_VOICE, LIVE_BACKEND, LIVE_MODEL, DAISY_VOICE }
 
 val RETENTION_LABELS get() = listOf(30 to tr("30 days", "30일"), 90 to tr("90 days", "90일"), 365 to tr("1 year", "1년"), 0 to tr("Forever", "무기한"))
 val ASSIST_LABELS get() = listOf(AssistAction.SUGGEST to tr("Ideas for this screen", "이 화면으로 할 일"), AssistAction.TYPE to tr("Talk right away", "바로 말하기"))
@@ -46,6 +46,14 @@ val LIVE_MODEL_LABELS get() = listOf(
 
 /** "실시간 통화 목소리": the Gemini Live voices, each with a word about how it sounds. */
 val LIVE_VOICE_LABELS get() = com.phoneuse.voice.LiveVoices.all.map { it.name to com.phoneuse.voice.LiveVoices.label(it.name) }
+
+/**
+ * "데이지 목소리" (v0.0.95): the natural Gemini TTS voices (each with how it sounds), then the phone's own TTS.
+ * Picking one speaks the preview sentence at once, so the choice is made by ear.
+ */
+val DAISY_VOICE_LABELS get() = com.phoneuse.voice.DaisyVoicePlan.options.map {
+    it to com.phoneuse.voice.DaisyVoicePlan.optionLabel(it)
+}
 
 /** "AI 음성 인식 모델": the models of the transcription endpoint, the default first. */
 val STT_LABELS get() = com.phoneuse.voice.SttModels.ALL.map { it to com.phoneuse.voice.SttModels.label(it) }

@@ -262,6 +262,25 @@ fun SettingsScreen(
     // Server speech recognition needs the model server's key; without one Android's recognizer runs.
     val sttKey by settings.providerKey(AuthMode.COMPATIBLE).collectAsState("")
     val readAloud by settings.readAloud.collectAsState(false)
+    // v0.0.95: Settings › 화면과 음성 › 데이지 목소리 — the natural Gemini voice or the phone's own TTS, and the
+    // "목소리 미리 듣기" line that reads one sentence in the chosen voice.
+    val daisyVoice by settings.daisyVoice.collectAsState(com.phoneuse.voice.DaisyVoicePlan.DEFAULT)
+    var voicePreviewing by remember { mutableStateOf(false) }
+    var voiceNote by remember { mutableStateOf("") }
+    fun previewVoice() {
+        if (voicePreviewing) {
+            com.phoneuse.app.ReadAloud.stop()
+            voicePreviewing = false
+            return
+        }
+        voicePreviewing = true
+        voiceNote = tr("Playing…", "재생 중…")
+        scope.launch {
+            voiceNote = runCatching { com.phoneuse.app.ReadAloud.preview(context) }
+                .getOrElse { tr("Could not play: ${it.message}", "재생하지 못했어요: ${it.message}") }
+            voicePreviewing = false
+        }
+    }
     val screenshotMode by settings.screenshotMode.collectAsState(ScreenshotMode.DEFAULT)
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
@@ -653,6 +672,25 @@ fun SettingsScreen(
                     voicePolish,
                 ) { v -> scope.launch { settings.setVoicePolish(v) } }
                 SwitchRow(tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud) { v -> scope.launch { settings.setReadAloud(v) } }
+                // v0.0.95: the robotic default voice replaced — natural Gemini TTS voices (or the phone's best
+                // Korean TTS), picked by ear: choosing a voice reads the preview sentence at once.
+                ValueRow(
+                    tr("Daisy voice", "데이지 목소리"),
+                    com.phoneuse.voice.DaisyVoicePlan.label(daisyVoice),
+                    onClick = { choice = Choice.DAISY_VOICE },
+                    sub = tr(
+                        "The natural Gemini voice for replies and calls · picking one plays it",
+                        "답 읽기·통화 목소리예요 · 고르면 바로 들려줘요",
+                    ),
+                )
+                ValueRow(
+                    tr("Preview voice", "목소리 미리 듣기"),
+                    if (voicePreviewing) tr("Playing…", "재생 중…") else tr("Play", "미리 듣기"),
+                    onClick = { previewVoice() },
+                    sub = voiceNote.ifBlank {
+                        tr("Plays one sentence in the chosen voice", "지금 고른 목소리로 한 문장 읽어 봐요")
+                    },
+                )
                 ValueRow(
                     tr("Real-time call engine", "실시간 통화 엔진"),
                     label(LIVE_BACKEND_LABELS, liveBackend),
@@ -944,6 +982,25 @@ fun SettingsScreen(
             Choice.FONT -> ChoiceDialog(tr("Text size", "글자 크기"), FONT_LABELS, fontSize, close) { v -> scope.launch { settings.setFontSize(v) } }
             Choice.UNFOLDED -> ChoiceDialog(tr("On the unfolded screen", "펼친 화면에서"), UNFOLDED_LABELS, unfolded, close) { v -> scope.launch { settings.setUnfoldedLayout(v) } }
             Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, close) { v -> scope.launch { settings.setVoiceLanguage(v) } }
+            Choice.DAISY_VOICE -> ChoiceDialog(
+                tr("Daisy voice", "데이지 목소리"),
+                DAISY_VOICE_LABELS,
+                daisyVoice,
+                close,
+                note = tr(
+                    "The natural Korean voices of Gemini 3.8 Flash TTS — picking one reads a sentence right away. Phone voice is the offline TTS of this phone (its best Korean voice is chosen for you).",
+                    "Gemini 3.8 Flash TTS의 자연스러운 한국어 목소리예요 · 고르면 한 문장을 바로 들려줘요. ‘기기 기본 음성’은 인터넷 없이 이 폰의 TTS로 말해요(엔진에서 가장 좋은 한국어 목소리를 골라요).",
+                ),
+            ) { v ->
+                scope.launch {
+                    settings.setDaisyVoice(v)
+                    voicePreviewing = true
+                    voiceNote = tr("Playing…", "재생 중…")
+                    voiceNote = runCatching { com.phoneuse.app.ReadAloud.preview(context) }
+                        .getOrElse { tr("Could not play: ${it.message}", "재생하지 못했어요: ${it.message}") }
+                    voicePreviewing = false
+                }
+            }
             Choice.LIVE_BACKEND -> ChoiceDialog(
                 tr("Real-time call engine", "실시간 통화 엔진"),
                 LIVE_BACKEND_LABELS,

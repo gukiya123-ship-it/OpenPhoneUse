@@ -413,7 +413,11 @@ object CallSession {
         }
         val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
         val client = CheaperSttClient(AppGraph.http)
-        val callVoice = CallVoice(context).also { voice = it }
+        // v0.0.95: the natural Gemini TTS voice (Settings › 화면과 음성 › 데이지 목소리) speaks the reply, with
+        // the same rotating Gemini keys the live engines use; an empty key list keeps the old Supertonic/phone voice.
+        val daisyVoice = runCatching { AppGraph.settings.daisyVoice.first() }.getOrDefault(DaisyVoicePlan.DEFAULT)
+        val geminiKeys = runCatching { AppGraph.settings.liveKeys.first() }.getOrDefault(emptyList())
+        val callVoice = CallVoice(context, daisyVoice, geminiKeys).also { voice = it }
         // The neural voice is built from the cached files right away; the download (first call only) carries on in
         // the background, and the phone's own voice speaks until the engine is ready.
         if (SupertonicModel.complete(context)) {
@@ -732,7 +736,11 @@ object CallSession {
      */
     private suspend fun runCompatCall(context: Context, scope: CoroutineScope): Boolean {
         val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
-        val callVoice = CallVoice(context).also { voice = it }
+        // v0.0.95: the natural Gemini TTS voice (Settings › 화면과 음성 › 데이지 목소리) speaks sentence by sentence;
+        // the same rotating Gemini keys the live engines use, and Supertonic 3 / the phone voice stay the fallback.
+        val daisyVoice = runCatching { AppGraph.settings.daisyVoice.first() }.getOrDefault(DaisyVoicePlan.DEFAULT)
+        val geminiKeys = runCatching { AppGraph.settings.liveKeys.first() }.getOrDefault(emptyList())
+        val callVoice = CallVoice(context, daisyVoice, geminiKeys).also { voice = it }
         if (SupertonicModel.complete(context)) {
             withContext(Dispatchers.Default) { callVoice.prepare() }
         }
@@ -768,6 +776,8 @@ object CallSession {
                 live = true,
                 engine = LiveEngine.COMPAT,
                 engineLabel = tr("APIMaster hybrid", "APIMaster 하이브리드"),
+                // The voice line on the call screen names the voice from the first second ("Gemini 자연 음성 · Kore").
+                tts = callVoice.label.ifBlank { it.tts },
                 note = tr(
                     "Listening → Daisy's agent works the phone in the background → speaks sentence by sentence",
                     "듣는 중 → 데이지가 백그라운드 가상화면에서 처리 → 문장 단위로 바로 말해요",

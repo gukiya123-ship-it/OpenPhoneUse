@@ -414,7 +414,10 @@ private fun phaseLine(state: CallState): String = when (state.phase) {
 }
 
 /** The voice being used, and what the first call is still fetching. */
-private fun modelLine(model: VoiceModel, tts: String): String = when (model) {
+private fun modelLine(model: VoiceModel, tts: String): String {
+    // v0.0.95: the call speaks with the natural Gemini voice — name it rather than the Supertonic download state.
+    if (tts.startsWith("Gemini")) return tts
+    return when (model) {
     is VoiceModel.Downloading -> tr(
         "Supertonic 3 voice downloading ${model.percent}% — the phone's voice speaks meanwhile",
         "Supertonic 3 음성 ${model.percent}% 받는 중 · 그동안은 휴대폰 기본 음성으로 말해요",
@@ -425,6 +428,7 @@ private fun modelLine(model: VoiceModel, tts: String): String = when (model) {
         "음성 내려받기 실패 (${model.reason}) · 휴대폰 기본 음성으로 말해요 · 눌러서 다시 받기",
     )
     VoiceModel.Missing -> tr("Supertonic 3 voice starts on the first call", "Supertonic 3 음성은 첫 통화에서 준비돼요")
+    }
 }
 
 /** One round control: 68dp, its icon, and its name under it — the same shape for every control on the call. */

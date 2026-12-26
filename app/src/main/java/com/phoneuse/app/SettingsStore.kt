@@ -486,6 +486,19 @@ class SettingsStore internal constructor(
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
 
     /**
+     * Settings "데이지 목소리" (v0.0.95): the voice that reads answers aloud and speaks the hybrid call — a Gemini
+     * TTS voice name (Kore, Aoede, …; the natural neural voice) or [com.phoneuse.voice.DaisyVoicePlan.DEVICE] for
+     * the phone's own TTS. Defaults to Kore: a fresh install, and this phone's update, speaks naturally at once.
+     */
+    val daisyVoice: Flow<String> = store.data.map { prefs ->
+        com.phoneuse.voice.DaisyVoicePlan.coerce(prefs[DAISY_VOICE])
+    }
+
+    suspend fun setDaisyVoice(v: String) {
+        store.edit { it[DAISY_VOICE] = com.phoneuse.voice.DaisyVoicePlan.coerce(v) }
+    }
+
+    /**
      * Settings "작업 끝나면 채팅으로": a finished device task brings Daisy's chat back to the front instead of leaving
      * the user on whatever app was worked in (see com.phoneuse.app.ReturnPolicy). On by default, as the owner asked:
      * a run that is over must not leave the phone on someone else's screen.
@@ -1154,6 +1167,8 @@ class SettingsStore internal constructor(
         private val STT_MODEL = stringPreferencesKey("stt_model")
         private val POLISH_ON = booleanPreferencesKey("voice_polish")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
+        /** 데이지 목소리 (see [daisyVoice]): a Gemini TTS voice name or "device". */
+        private val DAISY_VOICE = stringPreferencesKey("daisy_voice")
         private val RETURN_TO_CHAT = booleanPreferencesKey("return_to_chat")
         private val FAST_SCROLL = booleanPreferencesKey("fast_scroll")
         private val AUTO_UNLOCK = booleanPreferencesKey("auto_unlock")
