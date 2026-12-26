@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import com.phoneuse.i18n.tr
 import com.phoneuse.voice.AndroidVoices
@@ -59,7 +60,7 @@ object ReadAloud {
 
     /** The Korean voice the phone's TTS was set to at init — set again after every `language =` change. */
     @Volatile
-    private var koreanVoice: TextToSpeech.Voice? = null
+    private var koreanVoice: Voice? = null
 
     private val _speaking = MutableStateFlow(false)
 
