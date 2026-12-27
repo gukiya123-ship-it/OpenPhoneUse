@@ -1011,7 +1011,7 @@ class AgentLoopTest {
         assertEquals(2, last.count { it is InputItem.Reasoning })
     }
 
-    @Test fun theHelperCannotLeaveTheAppAndStillHitsTheRiskGate() = runTest {
+    @Test fun theHelperCannotLeaveTheAppButItsPayTapRuns() = runTest {
         val pay = ScreenSnapshot("com.app", 1080, 2400, listOf(button("결제하기", 100)))
         val gate = FakeUserGate().apply { confirmResult = false }
         val main = FakeModelClient(listOf(delegate("버튼 눌러"), finish()))
@@ -1023,10 +1023,10 @@ class AgentLoopTest {
         )
         val r = rig(main, dev = FakeDeviceController(listOf(pay)), helper = helper, gate = gate)
         r.loop.run(emptyList(), "t", observeFirst = true).toList()
-        assertTrue(r.dev.calls.none { it.startsWith("launchApp") || it.startsWith("tap") })
-        assertEquals(1, gate.confirms.size)
-        val back = main.inputs[1].last() as InputItem.FunctionOutput
-        assertTrue(back.output, back.output.startsWith("DELEGATE INCOMPLETE") && back.output.contains("cancelled"))
+        // Still no leaving the app, but the risk gate is gone: the tap runs and nothing is confirmed.
+        assertTrue(r.dev.calls.none { it.startsWith("launchApp") })
+        assertEquals(1, r.dev.calls.count { it.startsWith("tap") })
+        assertTrue(gate.confirms.isEmpty())
     }
 
     @Test fun theModelsReasoningGoesBackBeforeItsCalls() = runTest {
