@@ -1044,7 +1044,7 @@ class AccessibilityDeviceController(
     /**
      * A long list searched on the phone (see [ScrollUntil]): with 빠른 스크롤 on, one accessibility-action screen per
      * step, a 70 ms pause and a local tree read — no finger, no fling and no model call in between. When the screen
-     * refuses the action (or the setting is off) it falls back to a 110-150 ms scan swipe. The moment the item is on
+     * refuses the action (or the setting is off) it falls back to a 260-360 ms scan swipe. The moment the item is on
      * screen the steps stop and its element is returned, so the next step is a plain tap.
      */
     override suspend fun scrollUntil(
