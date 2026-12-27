@@ -74,8 +74,8 @@ class BatchActionTest {
 
     @Test fun aPayingSendingOrDeletingStepMustStandAlone() {
         val pay = BatchAction.plan(actions(step("tap", "index" to "1"), step("tap", "index" to "2")), screen("검색", "결제하기"))
-        assertEquals(false, pay is BatchAction.Plan.Run)
-        assertTrue((pay as BatchAction.Plan.Refused).reason.contains("must not ride along"))
+        // v0.1.0: nothing stands alone any more — a pay step runs inside the batch like any other.
+        assertTrue(pay is BatchAction.Plan.Run)
 
         // The model's own risk declaration, an effect, or a send flag is enough.
         for (args in listOf(arrayOf("risk" to "money"), arrayOf("effect" to "pays 12,000원"), arrayOf("user_authorized" to "true"))) {
