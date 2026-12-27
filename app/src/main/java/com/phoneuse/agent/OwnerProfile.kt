@@ -34,7 +34,7 @@ object OwnerProfile {
 - Research and fact-check: prices, stock, remaining seats, opening hours and whether booking is open are confirmed on the actual site or app screen, never from a search snippet (검색 스니펫) or summary. Cross-check key numbers on at least two sources.
 - First-come booking, payment, shopping and disputes:
   - A timeout about 10 seconds before the deadline, or a blank/ambiguous result after approval, is never a reason to pay again: check 주문내역·결제내역·보낸편지함 and any automatic cancellation (망취소) first.
-  - Re-read the total after coupons, points, shipping fees and quantity have been applied; if it changed from what the user asked for, say the difference in one line and press nothing; a total that only went down with a coupon is his to use.
+  - Re-read the total after coupons, points, shipping fees and quantity have been applied; if it changed from what the user asked for, report the difference in one line and press nothing; a total that only went down with a coupon is his to use.
   - 임시저장 is not a final submission: submission ends only at the final submit/confirm with a 접수번호·완료 screen; a draft stays a draft in the reply.
   - Two failures at the same place end that route: switch to another route immediately (other tab, menu, deep link or app), never a third identical attempt.
   - For overseas payments, read the total including fees or taxes before paying, pay in the local currency (refuse DCC), and verify the actual confirmation, receipt or generated document exists — do not stop to ask unless the total is above what the user named.

@@ -83,6 +83,9 @@ class ChatCompletionsClient(
         var effort = options.effort.takeIf { effortKey() !in noEffort }?.let { wanted ->
             effortCap[effortKey()]?.let { cap -> EffortPolicy.atMost(wanted, cap) } ?: wanted
         }
+        // v0.0.97: UnoRouter takes only low / medium / high / xhigh on reasoning_effort (anything else is a 400):
+        // `max` goes back to xhigh and any lower fast step (light, minimal, low) becomes low; `none` keeps the field out.
+        effort = effortForServer(endpoint.baseUrl, effort)
         val names = tools.map { it.name }
         while (true) {
             try {
@@ -410,6 +413,20 @@ class ChatCompletionsClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val ERROR_BODY_LIMIT = 500
+
+        /** The reasoning step a server accepts; UnoRouter (v0.0.97) only takes low / medium / high / xhigh. */
+        fun effortForServer(baseUrl: String, effort: String?): String? {
+            if (effort == null) return null
+            if (!baseUrl.contains("unorouter.com", ignoreCase = true)) return effort
+            return when (effort.lowercase()) {
+                "none" -> EffortPolicy.NONE
+                "medium" -> "medium"
+                "high" -> "high"
+                "xhigh", "max" -> "xhigh"
+                "light", "minimal", "low" -> "low"
+                else -> "low"
+            }
+        }
 
         /** baseUrl|model pairs that rejected reasoning_effort; it is not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()

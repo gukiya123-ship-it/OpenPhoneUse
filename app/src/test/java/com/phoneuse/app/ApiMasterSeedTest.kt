@@ -87,6 +87,7 @@ class ApiMasterSeedTest {
         assertEquals(ReasoningEffort.HIGH, plan.effort)
         assertEquals("gpt-6.2-sol", plan.model)
 
+        settings.setCompatibleBaseUrl(CompatibleEndpoints.APIMASTER_BASE_URL)
         settings.applyApiMaster(plan, "apimaster-key")
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())

@@ -315,6 +315,18 @@ class V097IntegrityTest {
         val prefs0 = androidx.datastore.preferences.core.mutablePreferencesOf()
         assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs0, AuthMode.COMPATIBLE))
         assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs0, AuthMode.COMPATIBLE))
+        // UnoRouter speaks only /v1/chat/completions (no Responses API) — COMPATIBLE always uses ChatCompletionsClient.
+        assertEquals("https://api.unorouter.com/v1/chat/completions", ModelProviders.compatibleEndpoint(CompatibleEndpoints.UNOROUTER_BASE_URL).baseUrl + "chat/completions")
+        // reasoning_effort: UnoRouter takes only low / medium / high / xhigh; light→low, max→xhigh, others untouched.
+        assertEquals("high", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "high"))
+        assertEquals("medium", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "medium"))
+        assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "xhigh"))
+        assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "max"))
+        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "light"))
+        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "minimal"))
+        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "low"))
+        assertEquals("none", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "none"))
+        assertEquals("max", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.APIMASTER_BASE_URL, "max"))
 
         // A phone on APIMaster holding the build's key moves to UnoRouter · gpt-6.2-sol · high, once.
         val plan = UnoRouterSeed.plan(
@@ -342,6 +354,7 @@ class V097IntegrityTest {
             it[booleanPreferencesKey("model_v97")] = true
             it[booleanPreferencesKey("gates_open_v77")] = true
             it[booleanPreferencesKey("gates_open_v97")] = true
+            it[booleanPreferencesKey("speed_v77")] = true
             it[booleanPreferencesKey("speed_v78")] = true
             it[stringPreferencesKey("reasoning_effort")] = ReasoningEffort.NONE.name
         }
