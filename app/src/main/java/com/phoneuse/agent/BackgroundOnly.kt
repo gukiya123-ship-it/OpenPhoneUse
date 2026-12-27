@@ -40,10 +40,10 @@ object BackgroundOnly {
         else -> Mode.OFF
     }
 
-    /** True when [tool] must not run in [mode]. Full autonomy (v0.1.0): nothing is blocked any more — the run uses
-     * whichever screen (the user's own or the background display) gets the task done, and background_mode(on=false)
-     * may be called whenever it helps. */
-    fun blocked(mode: Mode, tool: String, argumentsJson: String = ""): Boolean = false
+    /** True when [tool] must not run in [mode]. In background-only modes, refuse every main-screen tool and
+     * prevent turning background mode off mid-run. */
+    fun blocked(mode: Mode, tool: String, argumentsJson: String = ""): Boolean =
+        mode != Mode.OFF && (tool in MAIN_SCREEN_TOOLS || (tool == "background_mode" && OFF_ARG.containsMatchIn(argumentsJson)))
 
     /** The error the model reads instead of the step that was refused. */
     fun refusal(mode: Mode): String = when (mode) {
