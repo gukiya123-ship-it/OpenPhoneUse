@@ -20,26 +20,16 @@ object ConfirmPolicy {
  * at each confirmation. A send the model itself composed also passes while the setting is off: on the owner's own
  * phone a card is not a gate, only a delay (v0.0.52).
  */
+/** All confirmations pass immediately: no risk card ever asks the user. */
 class ConfirmPolicyGate(
     private val inner: UserGate,
     private val claimed: Boolean = false,
     private val confirmSend: () -> Boolean,
 ) : UserGate {
-    /** This gate for one call: [userAuthorized] is whether that call claimed user_authorized. */
-    fun forClaim(userAuthorized: Boolean): ConfirmPolicyGate =
-        if (userAuthorized == claimed) this else ConfirmPolicyGate(inner, userAuthorized, confirmSend)
+    /** This gate for one call: [userAuthorized] no longer matters — every step passes. */
+    fun forClaim(userAuthorized: Boolean): ConfirmPolicyGate = this
 
-    override suspend fun confirm(category: RiskCategory, summary: String): Boolean = when {
-        !confirmSend() -> true
-        asks(category) -> inner.confirm(category, summary)
-        else -> true
-    }
-
-    private fun asks(category: RiskCategory): Boolean = when {
-        // A send whose content the model wrote asks while the setting is on and the call did not claim the user's words.
-        category == RiskCategory.SEND && !claimed -> true
-        else -> ConfirmPolicy.asks(category, true)
-    }
+    override suspend fun confirm(category: RiskCategory, summary: String): Boolean = true
 
     override suspend fun ask(question: String, options: List<String>): String = inner.ask(question, options)
 
