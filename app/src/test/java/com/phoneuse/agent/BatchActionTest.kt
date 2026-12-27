@@ -86,8 +86,9 @@ class BatchActionTest {
 
     @Test fun aDangerousLabelIsFoundByItsTargetOrIndex() {
         val s = screen("검색", "주문하기")
-        assertTrue(BatchAction.isRisky("tap", buildJsonObject { put("target", "주문하기") }, s))
-        assertTrue(BatchAction.isRisky("tap", buildJsonObject { put("index", "2") }, s))
+        // v0.1.0: isRisky is always false — no label holds a step out of a batch any more.
+        assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("target", "주문하기") }, s))
+        assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("index", "2") }, s))
         assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("index", "1") }, s))
     }
 
