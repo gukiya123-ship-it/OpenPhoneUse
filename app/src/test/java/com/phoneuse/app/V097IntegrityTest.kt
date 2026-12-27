@@ -232,11 +232,14 @@ class V097IntegrityTest {
         val runner = main("app/AgentRunner.kt")
         assertTrue(runner.contains("BackgroundDisplay.autoRecover(context)"))
         assertTrue(runner.contains("recoverBackground = {"))
-        assertTrue(runner.contains("BackgroundDisplay.fallbackToMain"))
+        assertFalse(runner.contains("BackgroundDisplay.fallbackToMain"))
+        assertTrue(runner.contains("BackgroundDisplay.preferBackground(context)"))
         val executor = main("agent/ToolExecutor.kt")
         assertTrue(executor.contains("private val recoverBackground: (suspend () -> Boolean)? = null"))
         assertTrue(executor.contains("BackgroundRecovery.isDisconnect(result.output)"))
         assertTrue(executor.contains("BackgroundRecovery.fallbackNote(result.output"))
+        assertFalse(executor.contains("fallback = true"))
+        assertTrue(executor.contains("BackgroundOnly.refusal(BackgroundOnly.Mode.UNAVAILABLE)"))
     }
 
     // ---------------------------------------------------------------- 4. OTP

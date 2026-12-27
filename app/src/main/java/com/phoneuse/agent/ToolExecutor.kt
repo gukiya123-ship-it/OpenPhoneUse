@@ -384,10 +384,9 @@ class ToolExecutor(
         // same refusal tells the model to say so to the user instead of quietly using the user's own screen.
         val bgMode = backgroundOnly()
         if (BackgroundOnly.blocked(bgMode, call.name, call.argumentsJson)) {
-            // v0.0.97: the display went away mid-run — try one automatic recovery before refusing anything. Recovered:
-            // only the user's-screen tools stay refused (ACTIVE); failed: the run falls back to the user's own screen
-            // (OFF) instead of being stuck behind the strict guard.
-            var fallback = false
+            // The display went away mid-run — try one automatic recovery before refusing anything. Recovered:
+            // only the user's-screen tools stay refused (ACTIVE). If recovery fails there is no silent fallback to
+            // the user's own screen: always refuse as UNAVAILABLE so the agent stops and tells the user.
             if (bgMode == BackgroundOnly.Mode.UNAVAILABLE && recoverBackground != null) {
                 val back = try {
                     recoverBackground()
@@ -396,12 +395,12 @@ class ToolExecutor(
                 } catch (e: Exception) {
                     false
                 }
-                if (!back) fallback = true
-                else if (call.name in BackgroundOnly.MAIN_SCREEN_TOOLS) {
+                if (!back) return ToolResult(BackgroundOnly.refusal(BackgroundOnly.Mode.UNAVAILABLE), null, null, null)
+                if (call.name in BackgroundOnly.MAIN_SCREEN_TOOLS) {
                     return ToolResult(BackgroundOnly.refusal(BackgroundOnly.Mode.ACTIVE), null, null, null)
                 }
             }
-            if (!fallback) return ToolResult(BackgroundOnly.refusal(bgMode), null, null, null)
+            return ToolResult(BackgroundOnly.refusal(bgMode), null, null, null)
         }
         // The same step chosen again and again is a run going round in a circle: say so instead of doing it a fourth
         // time, and after a few tries turn repeated risk decisions (`tap` the same button) into a plain refusal too.

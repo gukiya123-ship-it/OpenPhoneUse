@@ -1207,19 +1207,15 @@ class AgentRunner(
                     // v0.0.89 (strict BACKGROUND-ONLY): read at every tool call — while the background display is up
                     // the user's-screen tools are refused here (BackgroundOnly); if it dropped mid-run, the model is
                     // told to say so to the user instead of quietly using the user's screen.
-                    // v0.0.97: when automatic recovery failed, fallbackToMain lets the ordinary screen tools through.
+                    // No silent fallback to the user's own screen: a dropped display reads UNAVAILABLE, never OFF.
                     backgroundOnly = {
-                        if (com.phoneuse.virtual.BackgroundDisplay.fallbackToMain) {
-                            com.phoneuse.agent.BackgroundOnly.Mode.OFF
-                        } else {
-                            com.phoneuse.agent.BackgroundOnly.mode(
-                                backgroundPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context),
-                                displayUp = com.phoneuse.virtual.BackgroundDisplay.displayId != null,
-                            )
-                        }
+                        com.phoneuse.agent.BackgroundOnly.mode(
+                            backgroundPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context),
+                            displayUp = com.phoneuse.virtual.BackgroundDisplay.displayId != null,
+                        )
                     },
                     // v0.0.97: one automatic recovery when a background tool fails because the display or its
-                    // Shizuku link went away (re-binds Shizuku and rebuilds the display; false = fell back).
+                    // Shizuku link went away (re-binds Shizuku and rebuilds the display; false = recovery failed).
                     recoverBackground = {
                         val r = runCatching {
                             com.phoneuse.virtual.BackgroundDisplay.autoRecover(context)
