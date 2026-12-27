@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The numbers behind a scroll: over half a screen per flick, 110-150 ms of ease-out, and no jump. */
+/** The numbers behind a scroll: over half a screen per flick, 260-360 ms of ease-out and settle, and no jump. */
 class SmoothScrollTest {
     private val viewport = Bounds(0, 0, 1080, 2400)
 
@@ -21,13 +21,16 @@ class SmoothScrollTest {
     }
 
     @Test
-    fun aFlickLastsBetween110And150Ms() {
-        assertEquals(110L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(130L, SmoothScroll.durationFor(0.63f))
-        assertEquals(150L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+    fun aFlickLastsBetween260And360Ms() {
+        assertEquals(260L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
+        assertEquals(300L, SmoothScroll.durationFor(0.63f))
+        assertEquals(360L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         // Outside the range it is clamped, so no caller can ask for a crawl or for an instant jump.
-        assertEquals(110L, SmoothScroll.durationFor(0.1f))
-        assertEquals(150L, SmoothScroll.durationFor(5f))
+        assertEquals(260L, SmoothScroll.durationFor(0.1f))
+        assertEquals(360L, SmoothScroll.durationFor(5f))
+        // Long enough for the controller's ease-out and settle: the straight, under-180 ms stroke is never used.
+        assertTrue("${SmoothScroll.SWIPE_MS_MIN}", SmoothScroll.SWIPE_MS_MIN >= 180L)
+        assertEquals(300L, SmoothScroll.SWIPE_MS)
     }
 
     @Test
@@ -42,12 +45,12 @@ class SmoothScrollTest {
     }
 
     @Test
-    fun aScanFlickMovesTheSameHalfScreenInAboutATenthOfASecond() {
+    fun aScanFlickMovesTheSameHalfScreenInAboutAThirdOfASecond() {
         val s = SmoothScroll.scanStroke(viewport, "down")
         assertTrue("${s.fraction}", s.fraction in SmoothScroll.SCAN_STEP_MIN..SmoothScroll.SCAN_STEP_MAX)
-        assertTrue("${s.ms}", s.ms in 110L..150L)
+        assertTrue("${s.ms}", s.ms in 260L..360L)
         assertEquals(0.63f, s.fraction, 0.001f)
-        assertEquals(130L, s.ms)
+        assertEquals(300L, s.ms)
         // "left" reveals content to the left: the finger travels right, as with one scroll.
         val left = SmoothScroll.scanStroke(viewport, "left")
         assertTrue("${left.x1} -> ${left.x2}", left.x2 > left.x1)
@@ -75,6 +78,7 @@ class SmoothScrollTest {
         assertTrue("$plan", plan.isNotEmpty() && plan.size <= SmoothScroll.MAX_REVEAL_SWIPES)
         assertTrue(plan.all { it.fraction in SmoothScroll.STEP_MIN..SmoothScroll.STEP_MAX })
         assertTrue(plan.all { it.ms in SmoothScroll.SWIPE_MS_MIN..SmoothScroll.SWIPE_MS_MAX })
+        assertTrue(plan.all { it.ms >= 180L })
     }
 
     @Test
