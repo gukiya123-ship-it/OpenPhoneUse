@@ -761,9 +761,14 @@ class AccessibilityDeviceController(
             .build()
     }
 
+    /**
+     * A moving swipe is always drawn as an ease-out curve and a short settle hold, never as one straight stroke: the
+     * old under-180 ms branch made every flick (110-150 ms at v0.0.70) a single linear move, which a list reads as a
+     * jump. Only a stroke with no travel at all (a tap's point) or one shorter than [EASE_MIN_MS] stays straight.
+     */
     private fun line(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): GestureDescription {
         val totalMs = ms.coerceIn(MIN_GESTURE_MS, MAX_GESTURE_MS)
-        if (totalMs < 180L || (x1 == x2 && y1 == y2)) {
+        if ((x1 == x2 && y1 == y2) || totalMs < EASE_MIN_MS) {
             val path = Path().apply {
                 moveTo(x1.toFloat(), y1.toFloat())
                 lineTo(x2.toFloat(), y2.toFloat())
