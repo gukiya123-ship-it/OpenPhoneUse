@@ -47,14 +47,15 @@ object SmoothScroll {
 
     /**
      * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): the same reach as a single scroll (50%-60% of the
-     * viewport) over 110-150 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
+     * viewport) over 260-360 ms, so a long feed moves between reads at a steady flick instead of a crawl, and each
+     * flick is long enough for the controller's ease-out and settle. Half the
      * screen still overlaps between two reads, so an item that was visible is never carried past unseen.
      */
     const val SCAN_STEP_MIN = 0.58f
     const val SCAN_STEP_MAX = 0.68f
     const val SCAN_STEP = 0.63f
-    const val SCAN_MS_MIN = 110L
-    const val SCAN_MS_MAX = 150L
+    const val SCAN_MS_MIN = 260L
+    const val SCAN_MS_MAX = 360L
 
     /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
     const val LANE_MIN = 0.30f
