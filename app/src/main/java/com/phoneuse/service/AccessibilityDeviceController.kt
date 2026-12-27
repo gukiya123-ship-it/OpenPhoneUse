@@ -928,9 +928,9 @@ class AccessibilityDeviceController(
             TaskScreenStream.requestNow()
             return true
         }
-        // Like a finger: 50%-60% of the box per swipe, ease-out over 220-280 ms, so the list moves a long way in
-        // one breath and a form's earlier choice stays put. (The controller draws it as three stroke segments; see
-        // line().)
+        // Like a finger: 50%-60% of the box per swipe, ease-out over 260-360 ms, so the list moves a long way in
+        // one breath and a form's earlier choice stays put. (The controller draws it as three stroke segments and a
+        // settle hold; see line().)
         val stroke = SmoothScroll.stroke(scrollBox(node, display, s), direction)
         if (swipe(stroke.x1, stroke.y1, stroke.x2, stroke.y2, stroke.ms)) {
             chain.scroll(SmoothScroll.Move(stroke.direction, stroke.fraction, stroke.ms))
