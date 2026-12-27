@@ -17,9 +17,9 @@ import kotlin.math.abs
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 300L
-    const val SWIPE_MS_MIN = 260L
-    const val SWIPE_MS_MAX = 360L
+    const val SWIPE_MS = 130L
+    const val SWIPE_MS_MIN = 110L
+    const val SWIPE_MS_MAX = 150L
 
     /**
      * Share of the scrollable box one swipe moves: a little over half the screen, so a long list crosses in one or
