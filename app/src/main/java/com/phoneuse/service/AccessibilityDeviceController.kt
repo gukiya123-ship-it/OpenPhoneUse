@@ -1349,6 +1349,9 @@ class AccessibilityDeviceController(
         const val MIN_GESTURE_MS = 1L
         const val MAX_GESTURE_MS = 10_000L
 
+        /** Under this a stroke is a tap's point, not a swipe: too short for an ease-out curve and a settle hold. */
+        const val EASE_MIN_MS = 60L
+
         /** The press held in place before a drag starts moving, so an app that wants a long press follows. */
         const val DRAG_HOLD_MS = 500L
         /** A swipe starting this close to an edge reads as 뒤로가기 / 알림창 / 홈 (Samsung's back strip can be wide). */
