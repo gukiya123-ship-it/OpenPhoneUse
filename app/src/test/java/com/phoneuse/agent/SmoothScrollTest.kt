@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The numbers behind a scroll: over half a screen per flick, 260-360 ms of ease-out and settle, and no jump. */
+/** The numbers behind a scroll: over half a screen per flick, 110-150 ms of ease-out, and no jump. */
 class SmoothScrollTest {
     private val viewport = Bounds(0, 0, 1080, 2400)
 
