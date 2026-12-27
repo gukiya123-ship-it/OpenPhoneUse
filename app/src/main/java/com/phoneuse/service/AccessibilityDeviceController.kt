@@ -557,7 +557,7 @@ class AccessibilityDeviceController(
     }
 
     /**
-     * Brings [node] into the middle of the screen with smooth swipes (50%-60% of the screen, 220-280 ms each) and
+     * Brings [node] into the middle of the screen with smooth swipes (50%-60% of the screen, 260-360 ms each) and
      * says whether it is there now. Nothing jumps: the model sees the list move, and a form's earlier choice stays
      * where it was.
      */
