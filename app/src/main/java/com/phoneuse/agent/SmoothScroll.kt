@@ -107,7 +107,7 @@ object SmoothScroll {
         return strokeAt(box, direction, f, durationFor(f))
     }
 
-    /** One swipe of a scan: 50%-60% of [box] over 110-150 ms, for scrolling on between local reads. */
+    /** One swipe of a scan: 50%-60% of [box] over 260-360 ms, for scrolling on between local reads. */
     fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
         val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
         val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
