@@ -7,11 +7,12 @@ import kotlin.math.abs
 /**
  * How the agent scrolls: like a finger, never like a jump.
  *
- * A list that is moved with a real swipe of 50%-60% of its height, over 110-150 ms with an ease-out and a short
- * settle at the end (the controller draws it with three stroke segments, or one quick stroke under 180 ms, see
- * `line()`), keeps the screen readable while it moves and keeps a form's earlier choice where it was. v0.0.70 cut the
- * flick from 220-280 ms to 110-150 ms: the same reach in half the time, so a list feels as fast as a direct screen
- * scroll. Nothing here touches Android: the arithmetic is shared by the controller (which draws the strokes), the
+ * A list that is moved with a real swipe of 50%-60% of its height, over 260-360 ms with an ease-out and a short
+ * settle at the end (the controller draws it with three stroke segments and a settle, never the straight branch of
+ * `line()`, which only takes strokes under 180 ms, see `line()`), keeps the screen readable while it moves and keeps
+ * a form's earlier choice where it was. The 110-150 ms flick of v0.0.70 was shorter than 180 ms, so it fell into the
+ * straight stroke and read as a small jump: the flick is 260-360 ms again, same reach, ease-out and settle kept.
+ * Nothing here touches Android: the arithmetic is shared by the controller (which draws the strokes), the
  * reveal-before-tap step (which brings an element that is off-screen into the safe middle first) and the run's
  * report (which says when a screen moved far more than asked).
  */
