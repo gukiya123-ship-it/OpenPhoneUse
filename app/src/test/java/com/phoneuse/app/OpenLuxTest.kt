@@ -171,6 +171,7 @@ class OpenLuxTest {
         )!!
         assertFalse(plan.useOpenLux)
         assertFalse(plan.writeKey)
+        settings.setCompatibleBaseUrl(CompatibleEndpoints.OPENLUX_BASE_URL)
         settings.setProviderKey(AuthMode.COMPATIBLE, "openlux-key")
         settings.applyOpenLux(plan, "openlux-key")
         assertEquals("openlux-key", settings.providerKey(AuthMode.COMPATIBLE).first())

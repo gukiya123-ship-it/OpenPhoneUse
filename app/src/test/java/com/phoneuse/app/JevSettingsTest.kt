@@ -41,12 +41,12 @@ class JevSettingsTest {
     }
 
     @Test fun aNewInstallStartsOnTheFreeModelOfTheDefaultServer() = runBlocking {
-        // v0.0.85: the defaults moved to APIMaster (gpt-6.2-sol; the helper is gpt-6-luna).
+        // v0.0.85: the defaults moved to APIMaster; v0.0.97: to UnoRouter (gpt-6.2-sol; the helper is gpt-6-luna).
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
-        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
-        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, settings.model.first())
+        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, settings.compatibleBaseUrl.first())
+        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, settings.model.first())
         assertEquals("gpt-6.2-sol", settings.model.first())
-        assertEquals(CompatibleEndpoints.APIMASTER_LIGHT_MODEL, settings.lightModel.first())
+        assertEquals(CompatibleEndpoints.UNOROUTER_LIGHT_MODEL, settings.lightModel.first())
         assertEquals("gpt-6-luna", settings.lightModel.first())
         // v0.0.97: a fresh APIMaster install starts on gpt-6.2-sol · high.
         assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
@@ -103,6 +103,8 @@ class JevSettingsTest {
     @Test fun aPaidCompatibleModelIsNotMovedOffTheServer() = runBlocking {
         val phone = SettingsStore(MemoryPrefs(), PlainBox())
         phone.setAuthMode(AuthMode.COMPATIBLE)
+        // v0.0.97's one-time move runs on the first reading of the settings; a pick made afterwards stays.
+        phone.model.first()
         phone.setModel("glm-5.4")
         assertEquals(AuthMode.COMPATIBLE, phone.authMode.first())
         assertEquals("glm-5.4", phone.model.first())

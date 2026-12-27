@@ -187,12 +187,28 @@ object AppGraph {
                 val apimaster = PersonalSeed.get("apimaster.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.APIMASTER_KEY
                 }
+                val unorouter = PersonalSeed.get("unorouter.apiKey").ifBlank {
+                    com.phoneuse.BuildConfig.UNOROUTER_KEY
+                }
                 val cheaper = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
                 }
                 val openlux = PersonalSeed.get("openlux.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.OPENLUX_KEY
                 }
+                // v0.0.97 ("데이지 기본 API도 UnoRouter로 전환해 줘"): UnoRouter first — a personal build moves to
+                // https://api.unorouter.com/v1 (gpt-6.2-sol · high, helper gpt-6-luna) once, including phones that
+                // were on APIMaster, OpenLux or CheaperInference. A server/model/key the user chose afterwards stands.
+                val unorouterPlan = UnoRouterSeed.plan(
+                    seeded = settings.unorouterSeeded.first(),
+                    baseUrl = settings.compatibleBaseUrl.first(),
+                    storedKey = settings.providerKey(AuthMode.COMPATIBLE).first(),
+                    buildKeys = listOf(cheaper, openlux, apimaster, unorouter).filter { it.isNotBlank() }.toSet(),
+                    unorouterKey = unorouter,
+                )
+                if (unorouterPlan != null) settings.applyUnoRouter(unorouterPlan, unorouter)
+                // APIMaster stays as the older seed / a preset the user can pick again; after the UnoRouter move a
+                // phone is no longer on APIMaster, so this plan is null.
                 val plan = ApiMasterSeed.plan(
                     seeded = settings.apimasterSeeded.first(),
                     baseUrl = settings.compatibleBaseUrl.first(),
@@ -202,7 +218,7 @@ object AppGraph {
                 )
                 if (plan != null) settings.applyApiMaster(plan, apimaster)
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "seeding the APIMaster key failed", e)
+                android.util.Log.w("AppGraph", "seeding the UnoRouter/APIMaster key failed", e)
             }
         }
         // A personal build carries the owner's Gemini keys the same way: a key the field does not have yet is added,

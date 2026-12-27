@@ -1026,18 +1026,20 @@ class AgentRunner(
             // (autoRecover: re-bind the user service / recreate the VirtualDisplay); only when that fails too does
             // the run fall back to the user's own screen, with a one-line reason and the action (toast + run note).
             runCatching { com.phoneuse.virtual.BackgroundDisplay.clearFallback() }
-            val bgPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)
-            var backgroundFirst = bgPreferred &&
-                runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureForTask(context) }.getOrDefault(false)
-            if (bgPreferred && !backgroundFirst) {
+            val backgroundFirst = run {
+                val bgWanted = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)
+                val up = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
+                    com.phoneuse.virtual.ShizukuLink.isReady() &&
+                    runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureForTask(context) }.getOrDefault(false)
+                if (up || !bgWanted) return@run up
                 val recovered = runCatching {
                     com.phoneuse.virtual.BackgroundDisplay.autoRecover(context)
                 }.getOrDefault(com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN)
-                backgroundFirst = recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.RECOVERED
-                if (!backgroundFirst && recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN) {
+                if (recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN) {
                     // Auto recovery failed: say why in one line with the action, and go on on the user's screen.
                     runCatching { com.phoneuse.virtual.BackgroundDisplay.notifyFallback(context) }
                 }
+                recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.RECOVERED
             }
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),

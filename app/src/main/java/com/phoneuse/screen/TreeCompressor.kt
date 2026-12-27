@@ -208,7 +208,8 @@ object TreeCompressor {
         val t = raw.trim()
         if (t.isEmpty()) return false
         // A divider, a bullet or a spacer glyph says nothing about the screen; a real one-letter label does.
-        return t.any { it.isLetterOrDigit() }
+        // v0.0.97: a masked verification code (••••••) is a field value the model may see, never dropped as filler.
+        return t.any { it.isLetterOrDigit() } || t.all { it == '•' }
     }
 
     /** On screen = not under a window above, bounds non-empty and intersecting (0,0,displayWidth,displayHeight). */

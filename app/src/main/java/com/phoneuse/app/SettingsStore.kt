@@ -760,6 +760,13 @@ class SettingsStore internal constructor(
      */
     val apimasterSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[APIMASTER_SEEDED] == true }
 
+    /** v0.0.97: set once the one-time move to UnoRouter has run (see [UnoRouterSeed]). */
+    val unorouterSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[UNOROUTER_SEEDED] == true }
+
+    suspend fun markUnoRouterSeeded() {
+        store.edit { it[UNOROUTER_SEEDED] = true }
+    }
+
     suspend fun markApiMasterSeeded() {
         store.edit { it[APIMASTER_SEEDED] = true }
     }
@@ -1019,8 +1026,8 @@ class SettingsStore internal constructor(
         store.edit { prefs ->
             val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
             val base = prefs[ModelProviders.BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
-            if (mode == AuthMode.COMPATIBLE && CompatibleEndpoints.isApiMaster(base)) {
-                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.APIMASTER_MODEL
+            if (mode == AuthMode.COMPATIBLE && (CompatibleEndpoints.isApiMaster(base) || CompatibleEndpoints.isUnoRouter(base))) {
+                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.UNOROUTER_MODEL
                 prefs.remove(ModelProviders.autoPref(AuthMode.COMPATIBLE))
                 prefs[REASONING] = ReasoningEffort.HIGH.name
             }
@@ -1164,6 +1171,7 @@ class SettingsStore internal constructor(
 
         /** Set once this build has moved the app to APIMaster (v0.0.85). After that the user's own choice stands. */
         private val APIMASTER_SEEDED = booleanPreferencesKey("apimaster_seeded_v85")
+        private val UNOROUTER_SEEDED = booleanPreferencesKey("unorouter_seeded_v97")
 
         /** Set once v0.0.77 has put the old high/max reasoning step down to low (see migrateSpeedV77). */
         private val SPEED_V77 = booleanPreferencesKey("speed_v77")

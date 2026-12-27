@@ -125,6 +125,16 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "APIMASTER_KEY", "\"$apimasterKey\"")
+        // v0.0.97: the owner's UnoRouter key (https://api.unorouter.com/v1, gpt-6.2-sol / gpt-6-luna), the server
+        // every owner app now starts on. Same rules: local.properties (never committed) or the environment; a public
+        // build carries none (a personal APK gets it by injecting assets/personal.properties after the build).
+        val unorouterKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("unorouter.apiKey")
+        } ?: System.getenv("UNOROUTER_API_KEY")).orEmpty()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "UNOROUTER_KEY", "\"$unorouterKey\"")
         // The owner's own Gemini (AI Studio) key, for a personal build only: it is the direct lane of the main agent
         // (see HybridModel) and the call feature's Live key. Same rules as the key above: local.properties (never
         // committed) or the environment, and empty in every build that leaves it out - a public release carries none.

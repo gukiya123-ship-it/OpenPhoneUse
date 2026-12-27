@@ -12,8 +12,11 @@ object CompatibleEndpoints {
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
     val PRESETS = listOf(
-        // v0.0.85: APIMaster is the server this build starts on (the owner's "api 마스터로 싹다 바꿔놔").
+        // v0.0.97: UnoRouter is the server this build starts on (the owner's "데이지 기본 API도 UnoRouter로").
+        Preset("UnoRouter", "https://api.unorouter.com/v1/"),
+        // Kept as presets the user can pick again: APIMaster (v0.0.85) and KuaiAPI.
         Preset("APIMaster", "https://apimaster.ai/v1/"),
+        Preset("KuaiAPI", "https://kuaiapi.net/v1/"),
         Preset("OpenLux", "https://api.openlux.ai/v1/"),
         Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
         Preset("OpenRouter", "https://openrouter.ai/api/v1/"),
@@ -30,6 +33,12 @@ object CompatibleEndpoints {
      * the API key is always the user's own, entered in Settings, never shipped with the app.
      */
     val MODEL_PRESETS = mapOf(
+        // v0.0.97: UnoRouter's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
+        "api.unorouter.com" to listOf(
+            "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.1-terra", "claude-sonnet-5-6", "claude-opus-5-6",
+        ),
+        // KuaiAPI (v0.0.97 preset, kept for the user to pick again).
+        "kuaiapi.net" to listOf("gpt-6.2-sol", "gpt-6-luna"),
         // v0.0.85: APIMaster's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
         "apimaster.ai" to listOf(
             "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
@@ -85,14 +94,33 @@ object CompatibleEndpoints {
     fun isApiMaster(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals(APIMASTER_BASE_URL.trimEnd('/'), ignoreCase = true)
 
-    /** Whether the server has no transcription model, so the phone's own recognizer is used instead (OpenLux, APIMaster). */
-    fun hasNoTranscription(baseUrl: String): Boolean = isOpenLux(baseUrl) || isApiMaster(baseUrl)
+    /**
+     * UnoRouter (v0.0.97, the owner: "데이지 기본 API도 UnoRouter로 전환해 줘"): an OpenAI-compatible router at
+     * `https://api.unorouter.com/v1` with `gpt-6.2-sol` as the main model and `gpt-6-luna` as the cheap helper, the
+     * reasoning step `high` (measured 2026-12-27: 12.9 s, 649 chars on the diluted-EPS question, billed $0.000148).
+     */
+    const val UNOROUTER_BASE_URL = "https://api.unorouter.com/v1/"
+    const val UNOROUTER_MODEL = "gpt-6.2-sol"
+    const val UNOROUTER_LIGHT_MODEL = "gpt-6-luna"
+    const val UNOROUTER_EFFORT = "high"
 
-    /** The server this build defaults to: APIMaster (v0.0.85; CheaperInference before it). */
-    const val DEFAULT_BASE_URL = APIMASTER_BASE_URL
+    /** Whether [baseUrl] is UnoRouter's own server. */
+    fun isUnoRouter(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(UNOROUTER_BASE_URL.trimEnd('/'), ignoreCase = true)
 
-    /** The model a new install starts on for [DEFAULT_BASE_URL]: APIMaster's gpt-6.2-sol (v0.0.85). */
-    const val DEFAULT_MODEL = APIMASTER_MODEL
+    /** Whether [baseUrl] is KuaiAPI's own server (a kept preset). */
+    fun isKuaiApi(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals("https://kuaiapi.net/v1", ignoreCase = true)
+
+    /** Whether the server has no transcription model, so the phone's own recognizer is used instead (OpenLux, APIMaster, UnoRouter). */
+    fun hasNoTranscription(baseUrl: String): Boolean =
+        isOpenLux(baseUrl) || isApiMaster(baseUrl) || isUnoRouter(baseUrl)
+
+    /** The server this build defaults to: UnoRouter (v0.0.97; APIMaster v0.0.85, CheaperInference before it). */
+    const val DEFAULT_BASE_URL = UNOROUTER_BASE_URL
+
+    /** The model a new install starts on for [DEFAULT_BASE_URL]: UnoRouter's gpt-6.2-sol (v0.0.97). */
+    const val DEFAULT_MODEL = UNOROUTER_MODEL
 
     /**
      * The model 0.0.49 and 0.0.50 started on; a saved choice of it goes back to [DEFAULT_MODEL] once (see

@@ -220,12 +220,12 @@ class AgentPromptTest {
         // of edge cases (the accidental-consent block and the screens that fight back: infinite scroll, wheel pickers,
         // in-app WebViews, toasts, autocomplete). v0.0.66 adds the hand-off between apps (23 flows) and the half
         // second before the tap (numbers that recalculate, keyboards, OTP, the apps with no guide of their own). The
-        // prompt is budgeted at 24 KB, about 6k tokens per step on the cheap model, and every block is fixed text so
-        // the prompt cache still hits. The per-app detail of the same lesson rides in the app guides instead, which
+        // prompt was budgeted at 24 KB; v0.0.97 adds the absolute-obey and sign-in/OTP blocks (about 3 KB), so the ceiling is
+        // 40 KB (still a fixed prefix: every block is fixed text, so the prompt cache still hits). The per-app detail of the same lesson rides in the app guides instead, which
         // are sent only while that app is on screen.
         val whole = AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true)
         val wholeBytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 34 * 1024)
+        assertTrue("prompt is $wholeBytes bytes", wholeBytes <= 40 * 1024)
     }
 
     @Test
@@ -260,7 +260,7 @@ class AgentPromptTest {
         assertEquals(1, whole.split("Before the tap, and what it must not buy:").size - 1)
         assertEquals(1, whole.split("Screens that fight back").size - 1)
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 34 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 40 * 1024)
     }
 
     @Test
@@ -310,7 +310,7 @@ class AgentPromptTest {
         // the timing.
         assertTrue(whole.indexOf(p) < whole.indexOf(f))
         val bytes = whole.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 34 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 40 * 1024)
     }
 
     @Test
@@ -336,7 +336,7 @@ class AgentPromptTest {
         // It is fixed text for that configuration, so the prompt cache still hits, and the budget holds with it.
         assertEquals(withPc, AgentPrompt.build(Personalization(), memoryOn = true, autoRemember = true, pc = true))
         val bytes = withPc.toByteArray(Charsets.UTF_8).size
-        assertTrue("prompt is $bytes bytes", bytes <= 36 * 1024)
+        assertTrue("prompt is $bytes bytes", bytes <= 42 * 1024)
         // The second screen's line comes before it, and it comes before the memory rules.
         assertTrue(withPc.indexOf(AgentPrompt.BACKGROUND_HINT) < withPc.indexOf(AgentPrompt.PC_RULES))
     }

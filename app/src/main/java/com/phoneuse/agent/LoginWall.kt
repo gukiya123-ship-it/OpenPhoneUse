@@ -42,12 +42,11 @@ object LoginWall {
     private val BIOMETRIC = Regex(
         "(?i)samsung pass|삼성 ?패스|biometric|생체 인증|지문 인식|지문으로|지문|얼굴 인식|face unlock|face id|fingerprint",
     )
-    private val BIOMETRIC_CONFIRM = Regex("(?i)확인|인증|잠금|해제|unlock|verify|confirm|결제")
+    private val BIOMETRIC_CONFIRM = Regex("(?i)확인|인증|인식|잠금|해제|unlock|verify|confirm|결제")
 
     private fun looksBiometric(text: String): Boolean =
         BIOMETRIC.containsMatchIn(text) && !SAMSONG_AUTOFILL.containsMatchIn(text) &&
-            (BIOMETRIC_CONFIRM.containsMatchIn(text) || text.contains("지문") || text.contains("얼굴") ||
-                Regex("(?i)biometric|fingerprint|face").containsMatchIn(text))
+            (BIOMETRIC_CONFIRM.containsMatchIn(text) || Regex("(?i)biometric|fingerprint|face").containsMatchIn(text))
     private val LOGIN_WORD = Regex("(?i)로그인|sign in|sign-in|log in|login")
     private val LOGIN_FIELD = Regex("(?i)비밀번호|password|passwd|이메일|email|휴대전화|phone number|아이디")
 

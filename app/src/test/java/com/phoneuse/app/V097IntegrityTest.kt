@@ -64,7 +64,7 @@ class V097IntegrityTest {
     // ---------------------------------------------------------------- 1. the prompts
 
     @Test fun everyModeSaysLawfulRequestsGoThroughToTheEnd() {
-        val i = AgentPrompt.INSTRUCTIONS
+        val i = AgentPrompt.OBEY_RULES
         for (rule in listOf(
             "The rule above the rest (v0.0.97):",
             "A lawful request from him",
@@ -93,7 +93,7 @@ class V097IntegrityTest {
     }
 
     @Test fun signInGoesThroughSamsungPassAutofillThenVault() {
-        val i = AgentPrompt.INSTRUCTIONS
+        val i = AgentPrompt.LOGIN_RULES
         val start = i.indexOf("Sign-in is automatic first (v0.0.97):")
         assertTrue(start > 0)
         val block = i.substring(start, minOf(i.length, start + 1900))
@@ -292,10 +292,81 @@ class V097IntegrityTest {
         assertTrue(tree, tree.contains("••••••"))
 
         // The prompt tells the model to call fill_otp at once.
-        assertTrue(AgentPrompt.INSTRUCTIONS.contains("call fill_otp at once"))
+        assertTrue(AgentPrompt.LOGIN_RULES.contains("call fill_otp at once"))
     }
 
-    // ---------------------------------------------------------------- 5. version
+    // ---------------------------------------------------------------- 5. UnoRouter default
+
+    @Test fun unoRouterIsTheDefaultAndMovesAnApiMasterPhoneOnce() = runBlocking {
+        assertEquals("https://api.unorouter.com/v1/", CompatibleEndpoints.UNOROUTER_BASE_URL)
+        assertEquals("gpt-6.2-sol", CompatibleEndpoints.UNOROUTER_MODEL)
+        assertEquals("gpt-6-luna", CompatibleEndpoints.UNOROUTER_LIGHT_MODEL)
+        assertEquals("high", CompatibleEndpoints.UNOROUTER_EFFORT)
+        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
+        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
+        assertTrue(CompatibleEndpoints.isUnoRouter("https://api.unorouter.com/v1"))
+        assertTrue(CompatibleEndpoints.hasNoTranscription(CompatibleEndpoints.UNOROUTER_BASE_URL))
+        for (preset in listOf("UnoRouter", "APIMaster", "KuaiAPI")) {
+            assertTrue(preset, CompatibleEndpoints.PRESETS.any { it.name == preset })
+        }
+        val stored = CompatibleEndpoints.modelPresets(CompatibleEndpoints.UNOROUTER_BASE_URL)
+        assertTrue(stored.containsAll(listOf("gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra")))
+        // The model helpers read UnoRouter's own pair.
+        val prefs0 = androidx.datastore.preferences.core.mutablePreferencesOf()
+        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs0, AuthMode.COMPATIBLE))
+        assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs0, AuthMode.COMPATIBLE))
+
+        // A phone on APIMaster holding the build's key moves to UnoRouter · gpt-6.2-sol · high, once.
+        val plan = UnoRouterSeed.plan(
+            seeded = false,
+            baseUrl = CompatibleEndpoints.APIMASTER_BASE_URL,
+            storedKey = "apimaster-build-key",
+            buildKeys = setOf("apimaster-build-key", "uno-key"),
+            unorouterKey = "uno-key",
+        )!!
+        assertTrue(plan.useUnoRouter)
+        assertTrue(plan.writeKey)
+        assertEquals(ReasoningEffort.HIGH, plan.effort)
+        assertEquals("gpt-6.2-sol", plan.model)
+        assertEquals(null, UnoRouterSeed.plan(true, CompatibleEndpoints.APIMASTER_BASE_URL, "apimaster-build-key", setOf("apimaster-build-key"), "uno-key"))
+        // A public build carries no key: nothing moves. Another server or the user's own key: nothing moves.
+        assertEquals(null, UnoRouterSeed.plan(false, CompatibleEndpoints.APIMASTER_BASE_URL, "apimaster-build-key", setOf("apimaster-build-key"), ""))
+        assertEquals(null, UnoRouterSeed.plan(false, "https://openrouter.ai/api/v1/", "user-key", setOf("uno-key"), "uno-key"))
+        assertEquals(null, UnoRouterSeed.plan(false, CompatibleEndpoints.APIMASTER_BASE_URL, "sk-user-own", setOf("uno-key"), "uno-key"))
+
+        val prefs = MemoryPrefs()
+        prefs.edit {
+            it[stringPreferencesKey("auth_mode")] = AuthMode.COMPATIBLE.name
+            it[stringPreferencesKey("compatible_base_url")] = CompatibleEndpoints.APIMASTER_BASE_URL
+            it[booleanPreferencesKey("apimaster_seeded_v85")] = true
+            it[booleanPreferencesKey("model_v97")] = true
+            it[booleanPreferencesKey("gates_open_v77")] = true
+            it[booleanPreferencesKey("gates_open_v97")] = true
+            it[booleanPreferencesKey("speed_v78")] = true
+            it[stringPreferencesKey("reasoning_effort")] = ReasoningEffort.NONE.name
+        }
+        val phone = SettingsStore(prefs, PlainBox())
+        phone.setProviderKey(AuthMode.COMPATIBLE, "apimaster-build-key")
+        phone.applyUnoRouter(plan, "uno-key")
+        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, phone.compatibleBaseUrl.first())
+        assertEquals("gpt-6.2-sol", phone.model.first())
+        assertEquals(ReasoningEffort.HIGH, phone.reasoningEffort.first())
+        assertEquals("uno-key", phone.providerKey(AuthMode.COMPATIBLE).first())
+        assertTrue(phone.unorouterSeeded.first())
+        // The next start leaves it alone.
+        assertEquals(
+            null,
+            UnoRouterSeed.plan(
+                seeded = phone.unorouterSeeded.first(),
+                baseUrl = phone.compatibleBaseUrl.first(),
+                storedKey = phone.providerKey(AuthMode.COMPATIBLE).first(),
+                buildKeys = setOf("uno-key"),
+                unorouterKey = "uno-key",
+            ),
+        )
+    }
+
+    // ---------------------------------------------------------------- 6. version
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")

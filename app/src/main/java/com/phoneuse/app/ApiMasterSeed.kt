@@ -42,9 +42,10 @@ object ApiMasterSeed {
         apimasterKey: String,
     ): Plan? {
         if (seeded || apimasterKey.isBlank()) return null
-        // Where the build itself put the app: APIMaster, OpenLux (v0.0.68) or the default server (CheaperInference).
+        // Where the build itself put the app: APIMaster, OpenLux (v0.0.68) or the old default server (CheaperInference).
+        // v0.0.97: the default server is UnoRouter now (moved by [UnoRouterSeed]), so it is not this seed's to take over.
         val legacyDefault = CompatibleEndpoints.isOpenLux(baseUrl) || sameServer(baseUrl, LEGACY_CHEAPER_BASE)
-        val here = CompatibleEndpoints.isApiMaster(baseUrl) || legacyDefault || sameServer(baseUrl, CompatibleEndpoints.DEFAULT_BASE_URL)
+        val here = CompatibleEndpoints.isApiMaster(baseUrl) || legacyDefault
         if (!here) return null
         // Whose key the field holds: none, or one this build carries. Another key is the user's own arrangement —
         // except on the build's old default servers (OpenLux / CheaperInference), whose stored key came from the older

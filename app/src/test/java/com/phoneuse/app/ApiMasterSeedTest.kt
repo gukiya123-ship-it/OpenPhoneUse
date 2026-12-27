@@ -44,9 +44,11 @@ class ApiMasterSeedTest {
         assertEquals("gpt-6.2-sol", CompatibleEndpoints.APIMASTER_MODEL)
         assertEquals("gpt-6-luna", CompatibleEndpoints.APIMASTER_LIGHT_MODEL)
         assertEquals("high", CompatibleEndpoints.APIMASTER_EFFORT)
-        // The default server a fresh install starts on is APIMaster, with gpt-6.2-sol.
-        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
-        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
+        // v0.0.97: default server is UnoRouter; APIMaster stays as a preset the user can pick again.
+        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
+        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
+        assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "APIMaster" && it.baseUrl == CompatibleEndpoints.APIMASTER_BASE_URL })
+        assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "KuaiAPI" && it.baseUrl == "https://kuaiapi.net/v1/" })
         // It is a preset the Settings screen offers, and its model ids are chips there.
         assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "APIMaster" && it.baseUrl == CompatibleEndpoints.APIMASTER_BASE_URL })
         assertTrue(CompatibleEndpoints.modelPresets(CompatibleEndpoints.APIMASTER_BASE_URL).containsAll(listOf("gpt-6.2-sol", "gpt-6-luna")))
@@ -70,15 +72,16 @@ class ApiMasterSeedTest {
         assertNull(ModelProviders.lightModel(other, AuthMode.COMPATIBLE))
     }
 
-    @Test fun aFreshInstallMovesToApiMasterSolAtNone() = runBlocking {
+    @Test fun aPhoneOnApiMasterWithNoKeyOnlyGetsItsKeyAndSolAtHigh() = runBlocking {
         val plan = ApiMasterSeed.plan(
             seeded = false,
-            baseUrl = CompatibleEndpoints.DEFAULT_BASE_URL,
+            baseUrl = CompatibleEndpoints.APIMASTER_BASE_URL,
             storedKey = "",
             buildKeys = buildKeys,
             apimasterKey = "apimaster-key",
         )!!
-        // v0.0.85: a fresh install already starts on APIMaster (DEFAULT_BASE_URL), so only the key is written.
+        // v0.0.85: on APIMaster already, so only the key is written; v0.0.97: effort HIGH. The new default server
+        // (UnoRouter) is moved by UnoRouterSeed, not here.
         assertFalse(plan.useApiMaster)
         assertEquals(true, plan.writeKey)
         assertEquals(ReasoningEffort.HIGH, plan.effort)
