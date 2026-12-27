@@ -2,6 +2,10 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [Unreleased]
+
+- **Venice 프리셋 추가 (`CompatibleEndpoints`·`ModelProviders`).** 설정 › OpenAI 호환 API의 서버 프리셋에 `Venice`(`https://api.venice.ai/api/v1/`)를 넣었어요. 기본 모델은 `deepseek-v4-1-flash-1214-unrestricted`(비전·툴콜 지원), 함께 고를 수 있는 모델 칩은 `glm-5-3-flash-uncensored`, `obliteratus-kimi-k3-1-pro`, `abliteration-abliterated-model-large-v2`예요. API 키는 사용자가 설정에서 직접 넣으며(추후 개인 빌드 `venice.apiKey` 주입 가능), 기본 서버·모델(`UnoRouter` · `gpt-6.2-sol` · 추론 `high`)과 기존 설치의 설정은 그대로예요. Venice는 전사 모델이 없어 음성 인식은 폰 자체 인식기를 써요. 단위 테스트: `VenicePresetTest`.
+
 ## [0.0.97] - 2026-12-27
 
 **데이지가 시키면 군소리 없이 끝까지 해요 — 합법적인 작업은 과잉 거절·확인창 없이 바로 실행하게 프롬프트와 게이트를 전면 정비하고, 로그인 화면은 저장된 삼성 패스·자동완성·금고로 되묻지 않고 바로 로그인해요. 기본 모델은 `gpt-6.2-sol` · 추론 `high`, 시주쿠/가상화면이 끊기면 자동 복구 후 안 되면 메인 화면으로 넘어가고, 인증번호(OTP)는 알림에서 읽어 입력칸에 바로 넣어요(숫자는 대화에 남기지 않음).**

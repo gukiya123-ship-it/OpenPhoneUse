@@ -17,6 +17,9 @@ object CompatibleEndpoints {
         // Kept as presets the user can pick again: APIMaster (v0.0.85) and KuaiAPI.
         Preset("APIMaster", "https://apimaster.ai/v1/"),
         Preset("KuaiAPI", "https://kuaiapi.net/v1/"),
+        // Added 2026-12-27: Venice — an OpenAI-style server whose open-weight models take vision and tool calls.
+        // Only a preset the user can pick in Settings; the starting server stays UnoRouter.
+        Preset("Venice", "https://api.venice.ai/api/v1/"),
         Preset("OpenLux", "https://api.openlux.ai/v1/"),
         Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
         Preset("OpenRouter", "https://openrouter.ai/api/v1/"),
@@ -42,6 +45,11 @@ object CompatibleEndpoints {
         // v0.0.85: APIMaster's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
         "apimaster.ai" to listOf(
             "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
+        ),
+        // Venice (2026-12-27): the starting model is deepseek-v4-1-flash-1214-unrestricted (vision + tool calls);
+        // the three below it are the other open-weight / uncensored models the owner listed as alternatives.
+        "api.venice.ai" to listOf(
+            VENICE_MODEL, "glm-5-3-flash-uncensored", "obliteratus-kimi-k3-1-pro", "abliteration-abliterated-model-large-v2",
         ),
         // muse-ember-1.1 is free, holds 1M tokens of context and answers a step fastest on the phone; gemini-3-flash
         // and the terra models are the alternatives (faster on paper, heavier in a run; see DEFAULT_MODEL).
@@ -112,9 +120,26 @@ object CompatibleEndpoints {
     fun isKuaiApi(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals("https://kuaiapi.net/v1", ignoreCase = true)
 
-    /** Whether the server has no transcription model, so the phone's own recognizer is used instead (OpenLux, APIMaster, UnoRouter). */
+    /**
+     * Venice (2026-12-27): an OpenAI-compatible server at `https://api.venice.ai/api/v1` the user can pick from
+     * Settings' presets. The starting model is `deepseek-v4-1-flash-1214-unrestricted` (vision + tool calls); the
+     * alternatives are `glm-5-3-flash-uncensored`, `obliteratus-kimi-k3-1-pro` and
+     * `abliteration-abliterated-model-large-v2`. The key is always the user's own (entered in Settings, or carried by
+     * a personal build as `venice.apiKey` later) — the default server stays UnoRouter.
+     */
+    const val VENICE_BASE_URL = "https://api.venice.ai/api/v1/"
+    const val VENICE_MODEL = "deepseek-v4-1-flash-1214-unrestricted"
+    val VENICE_MODELS = listOf(
+        VENICE_MODEL, "glm-5-3-flash-uncensored", "obliteratus-kimi-k3-1-pro", "abliteration-abliterated-model-large-v2",
+    )
+
+    /** Whether [baseUrl] is Venice's own server. */
+    fun isVenice(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(VENICE_BASE_URL.trimEnd('/'), ignoreCase = true)
+
+    /** Whether the server has no transcription model, so the phone's own recognizer is used instead (OpenLux, APIMaster, UnoRouter, Venice). */
     fun hasNoTranscription(baseUrl: String): Boolean =
-        isOpenLux(baseUrl) || isApiMaster(baseUrl) || isUnoRouter(baseUrl)
+        isOpenLux(baseUrl) || isApiMaster(baseUrl) || isUnoRouter(baseUrl) || isVenice(baseUrl)
 
     /** The server this build defaults to: UnoRouter (v0.0.97; APIMaster v0.0.85, CheaperInference before it). */
     const val DEFAULT_BASE_URL = UNOROUTER_BASE_URL

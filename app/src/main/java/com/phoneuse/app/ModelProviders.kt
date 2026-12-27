@@ -80,6 +80,8 @@ object ModelProviders {
             if (CompatibleEndpoints.isApiMaster(base)) return CompatibleEndpoints.APIMASTER_MODEL
             // OpenLux has its own starting model (v0.0.68): the terra that thinks, sees and calls tools.
             if (CompatibleEndpoints.isOpenLux(base)) return CompatibleEndpoints.OPENLUX_MODEL
+            // Venice (2026-12-27 preset): deepseek-v4-1-flash-1214-unrestricted — sees images and calls tools.
+            if (CompatibleEndpoints.isVenice(base)) return CompatibleEndpoints.VENICE_MODEL
             return if (CompatibleEndpoints.DEFAULT_BASE_URL.trimEnd('/').lowercase() == base.trimEnd('/')) {
                 CompatibleEndpoints.DEFAULT_MODEL
             } else {
