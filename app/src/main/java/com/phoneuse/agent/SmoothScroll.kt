@@ -92,7 +92,7 @@ object SmoothScroll {
         return (remainingPx.toFloat() / viewportPx).coerceIn(STEP_MIN, STEP_MAX)
     }
 
-    /** How long that move takes: 110 ms for the shortest step, 150 ms for the longest. */
+    /** How long that move takes: 260 ms for the shortest step, 360 ms for the longest. */
     fun durationFor(fraction: Float): Long {
         val share = ((fraction - STEP_MIN) / (STEP_MAX - STEP_MIN)).coerceIn(0f, 1f)
         return (SWIPE_MS_MIN + share * (SWIPE_MS_MAX - SWIPE_MS_MIN)).toLong()
