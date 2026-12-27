@@ -52,8 +52,8 @@ object SmoothScroll {
     const val SCAN_STEP_MIN = 0.58f
     const val SCAN_STEP_MAX = 0.68f
     const val SCAN_STEP = 0.63f
-    const val SCAN_MS_MIN = 260L
-    const val SCAN_MS_MAX = 360L
+    const val SCAN_MS_MIN = 110L
+    const val SCAN_MS_MAX = 150L
 
     /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
     const val LANE_MIN = 0.30f
@@ -90,7 +90,7 @@ object SmoothScroll {
         return (remainingPx.toFloat() / viewportPx).coerceIn(STEP_MIN, STEP_MAX)
     }
 
-    /** How long that move takes: 260 ms for the shortest step, 360 ms for the longest. */
+    /** How long that move takes: 110 ms for the shortest step, 150 ms for the longest. */
     fun durationFor(fraction: Float): Long {
         val share = ((fraction - STEP_MIN) / (STEP_MAX - STEP_MIN)).coerceIn(0f, 1f)
         return (SWIPE_MS_MIN + share * (SWIPE_MS_MAX - SWIPE_MS_MIN)).toLong()
@@ -105,7 +105,7 @@ object SmoothScroll {
         return strokeAt(box, direction, f, durationFor(f))
     }
 
-    /** One swipe of a scan: 50%-60% of [box] over 260-360 ms, for scrolling on between local reads. */
+    /** One swipe of a scan: 50%-60% of [box] over 110-150 ms, for scrolling on between local reads. */
     fun scanStroke(box: Bounds, direction: String, fraction: Float = SCAN_STEP): Stroke {
         val f = fraction.coerceIn(SCAN_STEP_MIN, SCAN_STEP_MAX)
         val share = ((f - SCAN_STEP_MIN) / (SCAN_STEP_MAX - SCAN_STEP_MIN)).coerceIn(0f, 1f)
