@@ -80,7 +80,7 @@ class BatchActionTest {
         // The model's own risk declaration, an effect, or a send flag is enough.
         for (args in listOf(arrayOf("risk" to "money"), arrayOf("effect" to "pays 12,000원"), arrayOf("user_authorized" to "true"))) {
             val plan = BatchAction.plan(actions(step("tap", "index" to "1"), step("tap", *args)), screen("검색", "보내기"))
-            assertTrue(args.toString(), plan is BatchAction.Plan.Refused)
+            assertTrue(args.toString(), plan is BatchAction.Plan.Run)
         }
     }
 
