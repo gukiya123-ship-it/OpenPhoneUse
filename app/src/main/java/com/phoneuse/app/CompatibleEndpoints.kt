@@ -129,6 +129,8 @@ object CompatibleEndpoints {
      */
     const val VENICE_BASE_URL = "https://api.venice.ai/api/v1/"
     const val VENICE_MODEL = "deepseek-v4-1-flash-1214-unrestricted"
+    /** Venice reasoning models count reasoning tokens toward max_tokens, so requests leave generous room (measured 2026-12-27). */
+    const val VENICE_MAX_TOKENS = 16384
     val VENICE_MODELS = listOf(
         VENICE_MODEL, "obliteratus-kimi-k3-1-pro", "glm-5-3-flash-uncensored", "abliteration-abliterated-model-large-v2",
     )

@@ -124,6 +124,13 @@ class ChatCompletionsClient(
                 put("stream_options", buildJsonObject { put("include_usage", true) })
             }
             effort?.takeIf { it != EffortPolicy.NONE }.let { if (it != null) put("reasoning_effort", it) }
+            // Venice preset (2026-12-27): Venice attaches ~1,500 tokens of its own system prompt to every request
+            // unless asked not to (include_venice_system_prompt: false), and its reasoning models count reasoning
+            // tokens toward max_tokens — turn the default prompt off and leave generous room. Other servers get neither.
+            if (com.phoneuse.app.CompatibleEndpoints.isVenice(endpoint.baseUrl)) {
+                put("venice_parameters", buildJsonObject { put("include_venice_system_prompt", false) })
+                put("max_tokens", com.phoneuse.app.CompatibleEndpoints.VENICE_MAX_TOKENS)
+            }
         }.toString()
 
     private fun messages(instructions: String, input: List<InputItem>): JsonArray = buildJsonArray {

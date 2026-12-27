@@ -1,6 +1,8 @@
 package com.phoneuse.app
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,6 +56,37 @@ class VenicePresetTest {
         assertEquals(venice + "chat/completions", ModelProviders.compatibleEndpoint(venice).baseUrl + "chat/completions")
         // No effort remapping: only UnoRouter has its own reasoning_effort levels.
         assertEquals("high", com.phoneuse.model.ChatCompletionsClient.effortForServer(venice, "high"))
+    }
+
+    @Test fun veniceRequestsTurnOffItsDefaultSystemPromptAndLeaveRoomForReasoning() {
+        fun bodyFor(baseUrl: String, model: String): kotlinx.serialization.json.JsonObject {
+            val client = com.phoneuse.model.ChatCompletionsClient(
+                com.phoneuse.model.ChatCompletionsClient.Endpoint(baseUrl, "check the key"),
+                "test-key",
+                com.phoneuse.model.ModelOptions(model, fast = false, effort = "high"),
+                okhttp3.OkHttpClient(),
+            )
+            val raw = client.body("be helpful", listOf(com.phoneuse.model.InputItem.UserText("hello")), emptyList(), "high")
+            return kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject
+        }
+
+        val veniceBody = bodyFor(venice, CompatibleEndpoints.VENICE_MODEL)
+        assertEquals("deepseek-v4-1-flash-1214-unrestricted", veniceBody["model"]!!.jsonPrimitive.content)
+        // Venice 기본 시스템 프롬프트(약 1,500토큰) 끄기
+        val params = veniceBody["venice_parameters"]!!.jsonObject
+        assertEquals("false", params["include_venice_system_prompt"]!!.jsonPrimitive.content)
+        // 추론 토큰을 포함해도 넉넉한 max_tokens
+        assertEquals("16384", veniceBody["max_tokens"]!!.jsonPrimitive.content)
+        assertEquals("high", veniceBody["reasoning_effort"]!!.jsonPrimitive.content)
+        // 2순위 추천 모델도 같은 요청 옵션
+        val obliteratus = bodyFor(venice, "obliteratus-kimi-k3-1-pro")
+        assertEquals("obliteratus-kimi-k3-1-pro", obliteratus["model"]!!.jsonPrimitive.content)
+        assertEquals("false", obliteratus["venice_parameters"]!!.jsonObject["include_venice_system_prompt"]!!.jsonPrimitive.content)
+
+        // 다른 서버(UnoRouter)에는 venice_parameters·max_tokens를 붙이지 않는다
+        val uno = bodyFor(CompatibleEndpoints.UNOROUTER_BASE_URL, CompatibleEndpoints.UNOROUTER_MODEL)
+        assertNull(uno["venice_parameters"])
+        assertNull(uno["max_tokens"])
     }
 
     @Test fun theDefaultAndTheV097MoveAreUntouched() {
