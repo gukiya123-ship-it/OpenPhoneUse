@@ -47,9 +47,9 @@ object CompatibleEndpoints {
             "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
         ),
         // Venice (2026-12-27): the starting model is deepseek-v4-1-flash-1214-unrestricted (vision + tool calls);
-        // the three below it are the other open-weight / uncensored models the owner listed as alternatives.
+        // the top recommendation right under it is obliteratus-kimi-k3-1-pro, then the other open-weight models.
         "api.venice.ai" to listOf(
-            VENICE_MODEL, "glm-5-3-flash-uncensored", "obliteratus-kimi-k3-1-pro", "abliteration-abliterated-model-large-v2",
+            VENICE_MODEL, "obliteratus-kimi-k3-1-pro", "glm-5-3-flash-uncensored", "abliteration-abliterated-model-large-v2",
         ),
         // muse-ember-1.1 is free, holds 1M tokens of context and answers a step fastest on the phone; gemini-3-flash
         // and the terra models are the alternatives (faster on paper, heavier in a run; see DEFAULT_MODEL).
@@ -122,15 +122,15 @@ object CompatibleEndpoints {
 
     /**
      * Venice (2026-12-27): an OpenAI-compatible server at `https://api.venice.ai/api/v1` the user can pick from
-     * Settings' presets. The starting model is `deepseek-v4-1-flash-1214-unrestricted` (vision + tool calls); the
-     * alternatives are `glm-5-3-flash-uncensored`, `obliteratus-kimi-k3-1-pro` and
+     * Settings' presets. The starting model is `deepseek-v4-1-flash-1214-unrestricted` (vision + tool calls); the top
+     * recommendation right under it is `obliteratus-kimi-k3-1-pro`, then `glm-5-3-flash-uncensored` and
      * `abliteration-abliterated-model-large-v2`. The key is always the user's own (entered in Settings, or carried by
      * a personal build as `venice.apiKey` later) — the default server stays UnoRouter.
      */
     const val VENICE_BASE_URL = "https://api.venice.ai/api/v1/"
     const val VENICE_MODEL = "deepseek-v4-1-flash-1214-unrestricted"
     val VENICE_MODELS = listOf(
-        VENICE_MODEL, "glm-5-3-flash-uncensored", "obliteratus-kimi-k3-1-pro", "abliteration-abliterated-model-large-v2",
+        VENICE_MODEL, "obliteratus-kimi-k3-1-pro", "glm-5-3-flash-uncensored", "abliteration-abliterated-model-large-v2",
     )
 
     /** Whether [baseUrl] is Venice's own server. */

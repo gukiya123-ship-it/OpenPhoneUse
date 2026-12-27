@@ -4,7 +4,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
-- **Venice 프리셋 추가 (`CompatibleEndpoints`·`ModelProviders`).** 설정 › OpenAI 호환 API의 서버 프리셋에 `Venice`(`https://api.venice.ai/api/v1/`)를 넣었어요. 기본 모델은 `deepseek-v4-1-flash-1214-unrestricted`(비전·툴콜 지원), 함께 고를 수 있는 모델 칩은 `glm-5-3-flash-uncensored`, `obliteratus-kimi-k3-1-pro`, `abliteration-abliterated-model-large-v2`예요. API 키는 사용자가 설정에서 직접 넣으며(추후 개인 빌드 `venice.apiKey` 주입 가능), 기본 서버·모델(`UnoRouter` · `gpt-6.2-sol` · 추론 `high`)과 기존 설치의 설정은 그대로예요. Venice는 전사 모델이 없어 음성 인식은 폰 자체 인식기를 써요. 단위 테스트: `VenicePresetTest`.
+- **Venice 프리셋 추가 (`CompatibleEndpoints`·`ModelProviders`).** 설정 › OpenAI 호환 API의 서버 프리셋에 `Venice`(`https://api.venice.ai/api/v1/`)를 넣었어요. 기본 모델(1순위)은 `deepseek-v4-1-flash-1214-unrestricted`(비전·툴콜 지원), 상위 추천(2순위)은 `obliteratus-kimi-k3-1-pro`이고, 그 아래 모델 칩은 `glm-5-3-flash-uncensored`, `abliteration-abliterated-model-large-v2`예요. API 키는 사용자가 설정에서 직접 넣으며(추후 개인 빌드 `venice.apiKey` 주입 가능), 기본 서버·모델(`UnoRouter` · `gpt-6.2-sol` · 추론 `high`)과 기존 설치의 설정은 그대로예요. Venice는 전사 모델이 없어 음성 인식은 폰 자체 인식기를 써요. 단위 테스트: `VenicePresetTest`.
 
 ## [0.0.97] - 2026-12-27
 

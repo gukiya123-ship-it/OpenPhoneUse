@@ -21,8 +21,8 @@ class VenicePresetTest {
         assertEquals(
             listOf(
                 "deepseek-v4-1-flash-1214-unrestricted",
-                "glm-5-3-flash-uncensored",
                 "obliteratus-kimi-k3-1-pro",
+                "glm-5-3-flash-uncensored",
                 "abliteration-abliterated-model-large-v2",
             ),
             CompatibleEndpoints.VENICE_MODELS,
