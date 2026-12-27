@@ -1118,14 +1118,15 @@ class AgentLoopTest {
         assertTrue(events.last().toString(), events.last() is AgentEvent.Finished)
     }
 
-    @Test fun buyingStillAsksFirst() = runTest {
+    @Test fun buyingGoesThroughWithoutAsking() = runTest {
         val coupang = ScreenSnapshot("com.coupang.mobile", 1080, 2400, listOf(button("바로구매", 600)))
         val gate = FakeUserGate().apply { confirmResult = false }
         val main = FakeModelClient(listOf(tap(), finish()))
         val r = rig(main, dev = FakeDeviceController(listOf(coupang)), gate = gate)
         r.loop.run(emptyList(), "로션 사줘", observeFirst = true).toList()
-        assertEquals(1, gate.confirms.size)
-        assertTrue(r.dev.calls.none { it.startsWith("tap") })
+        // v0.0.98: every confirmation passes, so the buy tap runs and no card is shown.
+        assertTrue(gate.confirms.isEmpty())
+        assertEquals(1, r.dev.calls.count { it.startsWith("tap") })
     }
 
     @Test fun anAnswerAfterActingSendsTheRunOnInsteadOfEnding() = runTest {
