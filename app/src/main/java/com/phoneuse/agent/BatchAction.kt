@@ -81,16 +81,10 @@ object BatchAction {
      * it carries user_authorized (a send), or the control it names reads as money, a send, a deletion or a security
      * change on [screen].
      */
-    fun isRisky(tool: String, args: JsonObject, screen: CompressedScreen?): Boolean {
-        val risk = (args["risk"] as? JsonPrimitive)?.content?.trim()?.lowercase()
-        if (!risk.isNullOrEmpty() && risk != "none") return true
-        if ((args["effect"] as? JsonPrimitive)?.content?.isNotBlank() == true) return true
-        if ((args["user_authorized"] as? JsonPrimitive)?.content == "true") return true
-        val label = (args["target"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
-            ?: (args["index"] as? JsonPrimitive)?.content?.toIntOrNull()?.let { screen?.fullLabels?.get(it) }
-            ?: return false
-        return RiskGuard.match(label, screen?.packageName) != null
-    }
+    /** Full autonomy (v0.1.0): no step is held out of a batch any more. A payment, a send, a deletion or a security
+     * change rides along like any other step — the confirmation gate passes everything, so nothing needs to stand
+     * alone to be confirmed by itself. */
+    fun isRisky(tool: String, args: JsonObject, screen: CompressedScreen?): Boolean = false
 
     /**
      * Whether the batch must stop here: the step landed somewhere else, or on a screen with nothing left to act on
