@@ -182,6 +182,17 @@ object BackgroundDisplay {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    /**
+     * v0.0.97: set when the automatic recovery (re-bind Shizuku / rebuild the display) failed and this run fell back to
+     * the user's own screen. The agent's background-only guard reads it and lets the ordinary screen tools through
+     * until the next run starts.
+     */
+    @Volatile
+    var fallbackToMain: Boolean = false
+        private set
+
+    enum class Recovery { NONE, RECOVERED, FALLBACK_MAIN }
+
     @Volatile
     private var appContext: Context? = null
 
@@ -971,6 +982,74 @@ object BackgroundDisplay {
         "셸 권한이 필요해요. Shizuku 앱을 실행해 데이지를 허용하거나(설정 › 시주쿠(Shizuku) 셸), 설정 > 무선 디버깅 " +
             "연결에서 6자리 코드로 한 번만 연결한 뒤 백그라운드 모드를 다시 켜 주세요.",
     )
+
+    /**
+     * v0.0.97: one automatic recovery for a background display that is missing or failed (the owner: "자동복구도 같이").
+     * Checks Shizuku again (the 300 ms cache is dropped), re-binds its user service and rebuilds the display once;
+     * when no shell user is reachable it falls back to the user's own screen and records why. Never throws.
+     */
+    suspend fun autoRecover(context: Context): Recovery = withContext(Dispatchers.IO) {
+        appContext = context.applicationContext
+        runCatching { ShizukuLink.invalidate() }
+        val shizuku = runCatching { ShizukuLink.isReady() }.getOrDefault(false)
+        val up = displayId
+        if (BackgroundRecovery.step(up != null, route == Route.VIRTUAL_DISPLAY, shizuku, false) == BackgroundRecovery.Step.NONE) {
+            fallbackToMain = false
+            return@withContext Recovery.NONE
+        }
+        val adb = runCatching { com.phoneuse.virtual.adb.AdbLink.isConnected() }.getOrDefault(false)
+        val shell = shizuku || adb || runCatching { ShellAccess.ensureShellUser() }.getOrDefault(false)
+        if (!shell) {
+            fallbackToMain = true
+            val why = recoveryFailureLine(context)
+            _lastError.value = why
+            return@withContext Recovery.FALLBACK_MAIN
+        }
+        // Tear the stale display down locally (the user's preferBackground setting stays as it is) and build anew.
+        if (up != null && route == Route.VIRTUAL_DISPLAY) runCatching { ShizukuLink.releaseDisplay(up) }
+        releaseLocal()
+        displayId = null
+        route = null
+        _route.value = null
+        _active.value = false
+        val (w, h, d) = BackgroundDisplayPolicy.parseSize(prefs(context).getString(KEY_SIZE, null))
+            ?: Triple(BackgroundDisplayPolicy.DEFAULT_WIDTH, BackgroundDisplayPolicy.DEFAULT_HEIGHT, BackgroundDisplayPolicy.DEFAULT_DPI)
+        val rebuilt = enable(context, w, h, d)
+        if (rebuilt.isSuccess) {
+            fallbackToMain = false
+            _lastError.value = null
+            Log.i(TAG, "background display recovered (autoRecover): id=${rebuilt.getOrNull()}")
+            Recovery.RECOVERED
+        } else {
+            fallbackToMain = true
+            val why = recoveryFailureLine(context)
+            _lastError.value = why
+            Log.w(TAG, "background display auto recovery failed: ${rebuilt.exceptionOrNull()?.message}")
+            Recovery.FALLBACK_MAIN
+        }
+    }
+
+    /** The one-line reason + action after automatic recovery failed (v0.0.97). */
+    fun recoveryFailureLine(context: Context): String {
+        val state = runCatching { ShizukuLink.state(context) }.getOrDefault(ShizukuState.NOT_INSTALLED)
+        val adb = runCatching { com.phoneuse.virtual.adb.AdbLink.isConnected() }.getOrDefault(false)
+        return BackgroundRecovery.failureLine(state, withAdb = adb)
+    }
+
+    /** Shows the recovery-failure line once (toast) so the user knows why the work moved to their own screen. */
+    fun notifyFallback(context: Context) {
+        val line = _lastError.value ?: recoveryFailureLine(context)
+        runCatching {
+            Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { android.widget.Toast.makeText(context.applicationContext, line, android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    /** A new run starts: forget the previous run's fallback so the background route is tried again. */
+    fun clearFallback() {
+        fallbackToMain = false
+    }
 
     /**
      * v0.0.88: a task starts on the background display without the model having to ask for it — the display is brought

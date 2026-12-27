@@ -21,9 +21,8 @@ class ReasoningEffortTest {
         assertEquals(ReasoningEffort.MAX, ReasoningEffort.parse("MAX"))
         assertNull(ReasoningEffort.parse("NONSENSE"))
         assertNull(ReasoningEffort.parse(null))
-        // v0.0.78: a fresh install starts at NONE (the reasoning field left out — 2.46 s a call on muse-ember-1.1
-        // against 5.42 s for low and 8.38 s for minimal).
-        assertEquals(ReasoningEffort.NONE, ReasoningEffort.DEFAULT)
+        // v0.0.97 ("6.2 솔 하이 기본모델로"): a fresh install starts at HIGH again; the user can still pick any step.
+        assertEquals(ReasoningEffort.HIGH, ReasoningEffort.DEFAULT)
         assertEquals("none", ReasoningEffort.NONE.wire)
         // And every step keeps its name: the user can still pick the deeper ones.
         assertEquals(6, ReasoningEffort.entries.size)

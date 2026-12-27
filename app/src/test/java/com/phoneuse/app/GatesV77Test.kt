@@ -46,30 +46,34 @@ class GatesV77Test {
     private val PLAN_PAUSED_UNTIL = longPreferencesKey("plan_paused_until")
 
     @Test fun anUpdatedInstallDropsFromHighOrMaxToNone() = runBlocking {
-        // v0.0.77 sent HIGH/EXTRA_HIGH/MAX/null to LOW; v0.0.78 then sends LOW to NONE.
+        // v0.0.77 sent HIGH/EXTRA_HIGH/MAX/null to LOW, v0.0.78 then sent LOW to NONE, and v0.0.97 ("6.2 솔 하이
+        // 기본모델로") sends any stored step to HIGH once.
         for (stored in listOf("HIGH", "EXTRA_HIGH", "MAX", null)) {
             val prefs = MemoryPrefs()
             if (stored != null) prefs.edit { it[REASONING] = stored }
             val settings = SettingsStore(prefs, PlainBox())
-            assertEquals("stored=$stored", ReasoningEffort.NONE, settings.reasoningEffort.first())
+            assertEquals("stored=$stored", ReasoningEffort.HIGH, settings.reasoningEffort.first())
         }
     }
 
     @Test fun aStepTheUserChoseThatIsNotOneOfTheOldDefaultsStands() = runBlocking {
+        // v0.0.97's one-time move sends the stored step (MIDDLE included) to HIGH once; a pick afterwards stands.
         val prefs = MemoryPrefs()
         prefs.edit { it[REASONING] = "MIDDLE" }
         val settings = SettingsStore(prefs, PlainBox())
-        assertEquals(ReasoningEffort.MIDDLE, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
+        settings.setReasoningEffort(ReasoningEffort.MIDDLE)
+        assertEquals(ReasoningEffort.MIDDLE, SettingsStore(prefs, PlainBox()).reasoningEffort.first())
     }
 
     @Test fun theMoveHappensOnceSoALaterChoiceOfTheUserStands() = runBlocking {
         val prefs = MemoryPrefs()
         prefs.edit { it[REASONING] = "HIGH" }
         val settings = SettingsStore(prefs, PlainBox())
-        assertEquals(ReasoningEffort.NONE, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         settings.setReasoningEffort(ReasoningEffort.LOW)
         assertEquals(ReasoningEffort.LOW, settings.reasoningEffort.first())
-        // A new process reading the same store keeps the user's choice (SPEED_V78 is set).
+        // A new process reading the same store keeps the user's choice (SPEED_V78 and MODEL_V97 are set).
         val again = SettingsStore(prefs, PlainBox())
         assertEquals(ReasoningEffort.LOW, again.reasoningEffort.first())
         settings.setReasoningEffort(ReasoningEffort.HIGH)
@@ -77,12 +81,12 @@ class GatesV77Test {
     }
 
     @Test fun v78LowersTheV77DefaultLowToNoneAndKeepsAHigherChoice() = runBlocking {
-        // The phone that ran v0.0.77 has LOW stored (SPEED_V77 already set): v0.0.78 moves it to NONE once.
+        // The phone that ran v0.0.77 has LOW stored (SPEED_V77 already set): v0.0.97's one-time move sends it to HIGH.
         val low = MemoryPrefs()
         low.edit { it[REASONING] = "LOW"; it[booleanPreferencesKey("speed_v77")] = true }
-        assertEquals(ReasoningEffort.NONE, SettingsStore(low, PlainBox()).reasoningEffort.first())
+        assertEquals(ReasoningEffort.HIGH, SettingsStore(low, PlainBox()).reasoningEffort.first())
         assertTrue(low.data.first()[booleanPreferencesKey("speed_v78")] == true)
-        // A level the user picked in v0.0.77's top sheet (보통 = MIDDLE, HIGH) is left where they put it.
+        // Any stored step is sent to HIGH once by v0.0.97; a choice made afterwards stands.
         for (kept in listOf("MIDDLE" to ReasoningEffort.MIDDLE, "HIGH" to ReasoningEffort.HIGH, "MAX" to ReasoningEffort.MAX)) {
             val prefs = MemoryPrefs()
             prefs.edit {
@@ -90,7 +94,7 @@ class GatesV77Test {
                 it[booleanPreferencesKey("speed_v77")] = true
             }
             val settings = SettingsStore(prefs, PlainBox())
-            assertEquals(kept.second, settings.reasoningEffort.first())
+            assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         }
     }
 
@@ -124,8 +128,8 @@ class GatesV77Test {
         assertFalse(settings.confirmSend.first())
         assertFalse(settings.riskJudge.first())
         assertFalse(settings.jevAssist.first())
-        assertEquals(ReasoningEffort.NONE, settings.reasoningEffort.first())
-        assertEquals(ReasoningEffort.NONE, ReasoningEffort.DEFAULT)
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.HIGH, ReasoningEffort.DEFAULT)
         assertEquals("none", CompatibleEndpoints.OPENLUX_EFFORT)
     }
 }

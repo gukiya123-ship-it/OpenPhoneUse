@@ -38,9 +38,10 @@ internal object ToolRegistry {
             PeopleModule(d.phone?.callLog, d.phone?.contactAdder, d.gate, d.userGaveContact),
             // The phone read directly, with no screen and no model call in between: clipboard, app usage, Settings.
             d.context?.let { DeviceExtrasModule(it) },
-            // 최근 인증번호: the code from the notification shade, found on the phone.
+            // 최근 인증번호: the code from the notification shade, found on the phone. v0.0.97: fill_otp types it straight
+            // into the code field on the screen (the digits never enter the conversation).
             d.context?.let {
-                OtpModule(OtpQuickAction(AndroidNotificationSource(it, NotificationStore.get(it))))
+                OtpModule(OtpQuickAction(AndroidNotificationSource(it, NotificationStore.get(it))), d.device)
             },
             // App guides: a routine the user records once, or a guide the model writes for one app.
             d.context?.let {

@@ -57,12 +57,11 @@ enum class ReasoningEffort(val wire: String) {
         }
 
         /**
-         * A fresh install runs at [NONE] (v0.0.78, after v0.0.77's LOW): the reasoning field is left out of the
-         * request, which measured 2.46 s a step on the phone's server against 5.42 s for `low` and 8.38 s for
-         * `minimal`. A simple step is NONE too and a truly blocked step goes one level up to LOW (see StepEffort),
-         * and Settings still lets the user pick a deeper level.
+         * v0.0.97 (the owner: "6.2 솔 하이 기본모델로"): a fresh install starts at HIGH, and the one-time v97 move sends
+         * an existing install's stored model to APIMaster's `gpt-6.2-sol` and its reasoning step to HIGH (see
+         * migrateModelV97). A later choice the user makes stands.
          */
-        val DEFAULT = NONE
+        val DEFAULT = HIGH
     }
 }
 
@@ -922,6 +921,7 @@ class SettingsStore internal constructor(
         migrateBackToTheFreeModel()
         migrateSpeed()
         migrateGatesV77()
+        migrateModelV97()
     }
 
     /**
@@ -933,12 +933,14 @@ class SettingsStore internal constructor(
         if (!speedMigrated.compareAndSet(false, true)) return
         migrateSpeedV77()
         migrateSpeedV78()
+        migrateModelV97()
     }
 
     /** Per-process guards so a re-collected settings flow does not repeat the one-time migrations. */
     private val savedModelMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
     private val speedMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
     private val gatesMigrated = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val modelV97Migrated = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * v0.0.77, the owner's "속도 성능 최상급으로 올려놔": the reasoning step older builds seeded (OpenLux's `high`)
@@ -984,13 +986,45 @@ class SettingsStore internal constructor(
      */
     private suspend fun migrateGatesV77() {
         if (!gatesMigrated.compareAndSet(false, true)) return
-        if (store.data.first()[GATES_V77] == true) return
+        if (store.data.first()[GATES_V77] != true) {
+            store.edit { prefs ->
+                prefs[CONFIRM_SEND] = false
+                prefs[RISK_JUDGE] = false
+                prefs[JEV_ASSIST] = false
+                prefs[PLAN_PAUSED_UNTIL] = 0L
+                prefs[GATES_V77] = true
+            }
+        }
+        // v0.0.97 (the owner: "불법 빼고 다 되게... 로그인 저장된거로 바로하게"): the phone that already ran v0.0.77
+        // has its flag set, so check every confirm / AI-check gate once more and open any that is still on.
+        if (store.data.first()[GATES_V97] != true) {
+            store.edit { prefs ->
+                prefs[CONFIRM_SEND] = false
+                prefs[RISK_JUDGE] = false
+                prefs[JEV_ASSIST] = false
+                prefs[PLAN_PAUSED_UNTIL] = 0L
+                prefs[GATES_V97] = true
+            }
+        }
+    }
+
+    /**
+     * v0.0.97 (the owner: "6.2 솔 하이 기본모델로"): on the first start of this build an install whose compatible
+     * server is APIMaster moves to `gpt-6.2-sol` with reasoning HIGH, once. A model or step the user picks afterwards
+     * stands, and a phone on another provider keeps its provider (only its reasoning step goes to HIGH once).
+     */
+    private suspend fun migrateModelV97() {
+        if (!modelV97Migrated.compareAndSet(false, true)) return
+        if (store.data.first()[MODEL_V97] == true) return
         store.edit { prefs ->
-            prefs[CONFIRM_SEND] = false
-            prefs[RISK_JUDGE] = false
-            prefs[JEV_ASSIST] = false
-            prefs[PLAN_PAUSED_UNTIL] = 0L
-            prefs[GATES_V77] = true
+            val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
+            val base = prefs[ModelProviders.BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
+            if (mode == AuthMode.COMPATIBLE && CompatibleEndpoints.isApiMaster(base)) {
+                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.APIMASTER_MODEL
+                prefs.remove(ModelProviders.autoPref(AuthMode.COMPATIBLE))
+                prefs[REASONING] = ReasoningEffort.HIGH.name
+            }
+            prefs[MODEL_V97] = true
         }
     }
 
@@ -1137,6 +1171,9 @@ class SettingsStore internal constructor(
 
         /** Set once v0.0.77 has opened every confirm and AI-check gate (see migrateGatesV77). */
         private val GATES_V77 = booleanPreferencesKey("gates_open_v77")
+        /** Set once v0.0.97 has checked every gate again and moved the model to gpt-6.2-sol · high. */
+        private val GATES_V97 = booleanPreferencesKey("gates_open_v97")
+        private val MODEL_V97 = booleanPreferencesKey("model_v97")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")

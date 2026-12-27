@@ -77,7 +77,9 @@ object CompatibleEndpoints {
     const val APIMASTER_BASE_URL = "https://apimaster.ai/v1/"
     const val APIMASTER_MODEL = "gpt-6.2-sol"
     const val APIMASTER_LIGHT_MODEL = "gpt-6-luna"
-    const val APIMASTER_EFFORT = "none"
+
+    /** v0.0.97: the owner's "6.2 솔 하이 기본모델로" — APIMaster's starting step is HIGH. */
+    const val APIMASTER_EFFORT = "high"
 
     /** Whether [baseUrl] is APIMaster's own server. */
     fun isApiMaster(baseUrl: String): Boolean =

@@ -48,8 +48,8 @@ class JevSettingsTest {
         assertEquals("gpt-6.2-sol", settings.model.first())
         assertEquals(CompatibleEndpoints.APIMASTER_LIGHT_MODEL, settings.lightModel.first())
         assertEquals("gpt-6-luna", settings.lightModel.first())
-        // v0.0.78: a fresh install starts on NONE (reasoning field left out; v0.0.77 was LOW) so every step answers fastest.
-        assertEquals(ReasoningEffort.NONE, settings.reasoningEffort.first())
+        // v0.0.97: a fresh APIMaster install starts on gpt-6.2-sol · high.
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
         assertEquals(CompatibleEndpoints.DEFAULT_MODEL, settings.model.first())
     }

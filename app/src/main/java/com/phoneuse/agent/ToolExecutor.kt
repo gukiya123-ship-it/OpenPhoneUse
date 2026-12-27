@@ -121,6 +121,11 @@ class ToolExecutor(
      * screen, every user's-screen tool is refused here instead of being run ([BackgroundOnly]); null/OFF = as before.
      */
     private val backgroundOnly: () -> BackgroundOnly.Mode = { BackgroundOnly.Mode.OFF },
+    /**
+     * v0.0.97 ("자동복구도 같이"): one automatic recovery of the Shizuku connection / background display; true when it came
+     * back up, false when it failed and the run fell back to the user's own screen. Null in unit tests / no runner.
+     */
+    private val recoverBackground: (suspend () -> Boolean)? = null,
 ) {
     /**
      * The gate for every confirmation the setting may skip; send_sms keeps [gate] (it always asks). Decided at each
@@ -377,7 +382,19 @@ class ToolExecutor(
         // press_key, get_screen, screenshot, batch …) is refused before anything touches the phone, with the error
         // telling the model to use the background_* tools only. If the display is gone (Shizuku disconnected), the
         // same refusal tells the model to say so to the user instead of quietly using the user's own screen.
-        val bgMode = backgroundOnly()
+        var bgMode = backgroundOnly()
+        // v0.0.97: the display went away mid-run — try one automatic recovery before refusing anything; when even that
+        // fails the run falls back to the user's own screen (OFF) instead of being stuck behind the strict guard.
+        if (bgMode == BackgroundOnly.Mode.UNAVAILABLE && recoverBackground != null) {
+            val back = try {
+                recoverBackground()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            bgMode = if (back) BackgroundOnly.Mode.ACTIVE else BackgroundOnly.Mode.OFF
+        }
         if (BackgroundOnly.blocked(bgMode, call.name, call.argumentsJson)) {
             return ToolResult(BackgroundOnly.refusal(bgMode), null, null, null)
         }
@@ -391,7 +408,32 @@ class ToolExecutor(
             if (RepeatGuard.blocked(call.name, times)) return ToolResult(RepeatGuard.refusal(call.name, times), null, null, null)
         }
         return try {
-            executeInner(call, current).let {
+            var result = executeInner(call, current)
+            // v0.0.97: a background step that failed because the display or its Shizuku link went away gets ONE
+            // automatic recovery and one retry; when that fails too the run goes on with the user's own screen tools.
+            if (recoverBackground != null && call.name.startsWith("background_") && call.name != "background_mode" &&
+                com.phoneuse.virtual.BackgroundRecovery.isDisconnect(result.output)
+            ) {
+                val back = try {
+                    recoverBackground()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false
+                }
+                result = if (back) {
+                    try {
+                        executeInner(call, current)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        error(e.message ?: "failed")
+                    }
+                } else {
+                    result.copy(output = com.phoneuse.virtual.BackgroundRecovery.fallbackNote(result.output, "Shizuku·무선 디버깅 연결"))
+                }
+            }
+            result.let {
                 // Any output but the user's own answer, a memory tool's echo or the user's own contacts and alarms is text the user did not write.
                 if (call.name !in userText) markThirdParty()
                 // A step that did nothing or failed is what the next run in this app should not repeat.

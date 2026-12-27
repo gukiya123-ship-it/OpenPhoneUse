@@ -183,8 +183,22 @@ object TreeCompressor {
 
 
 
-    private fun ownText(n: UiNode): String? =
-        n.text?.takeIf { it.isNotBlank() } ?: n.contentDescription?.takeIf { it.isNotBlank() }
+    private fun ownText(n: UiNode): String? {
+        val raw = n.text?.takeIf { it.isNotBlank() }
+        // v0.0.97: a verification-code field filled by fill_otp never sends its digits to the model or into the saved
+        // conversation: the screen says •••••• instead.
+        if (raw != null && n.editable && isCodeField(n)) return raw.replace(CODE_DIGIT, "•")
+        return raw ?: n.contentDescription?.takeIf { it.isNotBlank() }
+    }
+
+    private val CODE_DIGIT = Regex("[0-9]")
+    private val CODE_FIELD = Regex(
+        "(?i)인증\\s*(번호|코드)|확인\\s*번호|보안\\s*코드|일회용|문자\\s*인증|verification|verify\\s*code|one[-\\s]?time|\\botp\\b|passcode|auth(entication)?\\s*code|security\\s*code|sms\\s*code|認証|验证码|驗證碼",
+    )
+    private val CODE_ID = Regex("(?i)(otp|verif|auth.?code|sms.?code|one.?time|passcode|인증)")
+
+    private fun isCodeField(n: UiNode): Boolean =
+        listOfNotNull(n.hint, n.contentDescription, n.viewId).any { CODE_FIELD.containsMatchIn(it) || CODE_ID.containsMatchIn(it) }
 
     /**
      * Whether a text is worth a line of its own: decoration (a divider, a bullet, a spacer glyph) says nothing about

@@ -43,7 +43,7 @@ class ApiMasterSeedTest {
         assertEquals("https://apimaster.ai/v1/", CompatibleEndpoints.APIMASTER_BASE_URL)
         assertEquals("gpt-6.2-sol", CompatibleEndpoints.APIMASTER_MODEL)
         assertEquals("gpt-6-luna", CompatibleEndpoints.APIMASTER_LIGHT_MODEL)
-        assertEquals("none", CompatibleEndpoints.APIMASTER_EFFORT)
+        assertEquals("high", CompatibleEndpoints.APIMASTER_EFFORT)
         // The default server a fresh install starts on is APIMaster, with gpt-6.2-sol.
         assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
         assertEquals(CompatibleEndpoints.APIMASTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
@@ -81,7 +81,7 @@ class ApiMasterSeedTest {
         // v0.0.85: a fresh install already starts on APIMaster (DEFAULT_BASE_URL), so only the key is written.
         assertFalse(plan.useApiMaster)
         assertEquals(true, plan.writeKey)
-        assertEquals(ReasoningEffort.NONE, plan.effort)
+        assertEquals(ReasoningEffort.HIGH, plan.effort)
         assertEquals("gpt-6.2-sol", plan.model)
 
         settings.applyApiMaster(plan, "apimaster-key")
@@ -89,7 +89,7 @@ class ApiMasterSeedTest {
         assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
         assertEquals("gpt-6.2-sol", settings.model.first())
         assertEquals("gpt-6-luna", settings.lightModel.first())
-        assertEquals(ReasoningEffort.NONE, settings.reasoningEffort.first())
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         assertEquals("apimaster-key", settings.providerKey(AuthMode.COMPATIBLE).first())
         assertTrue(settings.apimasterSeeded.first())
         // And a run on it resolves a backend rather than nothing.

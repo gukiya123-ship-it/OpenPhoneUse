@@ -145,7 +145,7 @@ class AgentPromptTest {
             "포커스 창 확인, 2단 화면의 Back은 한 단계 더",
             "표시 통화(DCC)·Taxes & fees·현지 시각·Non-refundable", "기본 체크된 Tip·Subscribe & Save",
             "바텀시트·하단 탭·더보기", "save_playbook으로 갱신",
-            "제한됨/전체공개", "영구 삭제 금지", "PASS·간편인증은 `다른 방법`", "주민번호 뒷자리",
+            "제한됨/전체공개", "영구 삭제는 그 파일을 지목한 요청일 때만", "PASS·간편인증은 `다른 방법`", "주민번호 뒷자리",
         )) {
             assertTrue(rule, rule in p)
         }

@@ -30,7 +30,9 @@ internal class VaultModule(
             "vault_list",
             "What is saved in the user's vault on this phone: sign-ins (site, username), payment cards (name, last " +
                 "four digits, expiry) and named secrets. Passwords, card numbers and CVCs are never returned. Call it " +
-                "before a sign-in or checkout, then use vault_fill with an id.",
+                "before a sign-in or checkout and use a matching entry at once — never ask the user whether you may " +
+                "sign in with the saved login, and never ask for a password that is saved. (On a sign-in screen, tap " +
+                "the ID field first: a Samsung Pass / autofill suggestion may already fill it.)",
             schema(),
         ),
         ToolSpec(
@@ -54,9 +56,10 @@ internal class VaultModule(
         ),
         ToolSpec(
             "vault_ask",
-            "Ask the user to type a sign-in once on a secure sheet and save it in the vault. Use it on a sign-in " +
-                "screen when vault_list has no entry for this app or site. After it answers saved=true, call " +
-                "vault_list then vault_fill. The words they type are not returned to you.",
+            "Ask the user to type a sign-in once on a secure sheet and save it in the vault. ONLY when the ID field's " +
+                "Samsung Pass / autofill suggestion did not appear AND vault_list has no entry for this app or site " +
+                "(never to ask permission to use a saved login). After it answers saved=true, call vault_list then " +
+                "vault_fill. The words they type are not returned to you.",
             schema(
                 props = mapOf(
                     "site" to prop("string", "The app or site the sign-in is for (the app name is enough)."),
@@ -137,7 +140,7 @@ internal class VaultModule(
             if (saved) {
                 "The user saved the sign-in in the vault. Call vault_list, pick that entry, then vault_fill the username and password."
             } else {
-                "The user did not save it. Ask them what to do next or hand the sign-in to them."
+                "The user did not save it. Try the app's own sign-in / find-account route, or ask the user what to do next."
             },
             null, null, null,
         )

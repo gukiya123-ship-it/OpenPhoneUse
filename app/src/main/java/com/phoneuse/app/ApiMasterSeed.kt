@@ -54,7 +54,7 @@ object ApiMasterSeed {
         return Plan(
             useApiMaster = !CompatibleEndpoints.isApiMaster(baseUrl),
             writeKey = storedKey != apimasterKey,
-            effort = ReasoningEffort.NONE,
+            effort = ReasoningEffort.HIGH,
             model = CompatibleEndpoints.APIMASTER_MODEL,
         )
     }

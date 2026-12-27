@@ -1022,9 +1022,23 @@ class AgentRunner(
             // model never has to call background_mode(on=true) itself (and cannot take the user's-screen route because
             // the display was not up yet — the v0.0.87 first try). ensureForTask returns true only when the virtual
             // display is really up; otherwise the ordinary screen hint stays.
-            val backgroundFirst = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) &&
-                com.phoneuse.virtual.ShizukuLink.isReady() &&
+            // v0.0.97 ("자동복구도 같이"): when the display does not come up, check Shizuku again and rebuild it once
+            // (autoRecover: re-bind the user service / recreate the VirtualDisplay); only when that fails too does
+            // the run fall back to the user's own screen, with a one-line reason and the action (toast + run note).
+            runCatching { com.phoneuse.virtual.BackgroundDisplay.clearFallback() }
+            val bgPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context)
+            var backgroundFirst = bgPreferred &&
                 runCatching { com.phoneuse.virtual.BackgroundDisplay.ensureForTask(context) }.getOrDefault(false)
+            if (bgPreferred && !backgroundFirst) {
+                val recovered = runCatching {
+                    com.phoneuse.virtual.BackgroundDisplay.autoRecover(context)
+                }.getOrDefault(com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN)
+                backgroundFirst = recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.RECOVERED
+                if (!backgroundFirst && recovered == com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN) {
+                    // Auto recovery failed: say why in one line with the action, and go on on the user's screen.
+                    runCatching { com.phoneuse.virtual.BackgroundDisplay.notifyFallback(context) }
+                }
+            }
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, settings.webSearch.first(),
                 harness = harnessOn,
@@ -1191,11 +1205,27 @@ class AgentRunner(
                     // v0.0.89 (strict BACKGROUND-ONLY): read at every tool call — while the background display is up
                     // the user's-screen tools are refused here (BackgroundOnly); if it dropped mid-run, the model is
                     // told to say so to the user instead of quietly using the user's screen.
+                    // v0.0.97: when automatic recovery failed, fallbackToMain lets the ordinary screen tools through.
                     backgroundOnly = {
-                        com.phoneuse.agent.BackgroundOnly.mode(
-                            backgroundPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context),
-                            displayUp = com.phoneuse.virtual.BackgroundDisplay.displayId != null,
-                        )
+                        if (com.phoneuse.virtual.BackgroundDisplay.fallbackToMain) {
+                            com.phoneuse.agent.BackgroundOnly.Mode.OFF
+                        } else {
+                            com.phoneuse.agent.BackgroundOnly.mode(
+                                backgroundPreferred = com.phoneuse.virtual.BackgroundDisplay.preferBackground(context),
+                                displayUp = com.phoneuse.virtual.BackgroundDisplay.displayId != null,
+                            )
+                        }
+                    },
+                    // v0.0.97: one automatic recovery when a background tool fails because the display or its
+                    // Shizuku link went away (re-binds Shizuku and rebuilds the display; false = fell back).
+                    recoverBackground = {
+                        val r = runCatching {
+                            com.phoneuse.virtual.BackgroundDisplay.autoRecover(context)
+                        }.getOrDefault(com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN)
+                        if (r == com.phoneuse.virtual.BackgroundDisplay.Recovery.FALLBACK_MAIN) {
+                            runCatching { com.phoneuse.virtual.BackgroundDisplay.notifyFallback(context) }
+                        }
+                        r == com.phoneuse.virtual.BackgroundDisplay.Recovery.RECOVERED
                     },
                     // A step that did nothing or failed here is a hint for the next run in this app (see NegativeMemory).
                     onAvoid = if (policy.appTips) {

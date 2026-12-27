@@ -2,6 +2,17 @@
 
 All notable changes to OpenPhoneUse are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The Android package id is `com.phoneuse`.
 
+## [0.0.97] - 2026-12-27
+
+**데이지가 시키면 군소리 없이 끝까지 해요 — 합법적인 작업은 과잉 거절·확인창 없이 바로 실행하게 프롬프트와 게이트를 전면 정비하고, 로그인 화면은 저장된 삼성 패스·자동완성·금고로 되묻지 않고 바로 로그인해요. 기본 모델은 `gpt-6.2-sol` · 추론 `high`, 시주쿠/가상화면이 끊기면 자동 복구 후 안 되면 메인 화면으로 넘어가고, 인증번호(OTP)는 알림에서 읽어 입력칸에 바로 넣어요(숫자는 대화에 남기지 않음).**
+
+- **과잉 거절·확인 게이트 제거 (`AgentPrompt`·`CallBrain`·`LoginWall`·`OwnerProfile`·`SettingsStore`).** 모든 모드(채팅·폰 조작·가상화면·음성 통화)의 프롬프트 맨 앞에 `The rule above the rest (v0.0.97)` 규칙을 넣었어요 — 사용자의 합법적인 요청은 "그건 못 해요·위험할 수 있어요·확인할게요" 없이 즉시 끝까지 하고, 명백히 불법이거나 남을 해치는 요청만 한 줄로 거절하고 합법 대안을 제시하며, 정말 막힌 단계는 이유 한 줄 + 지금 되는 대체 경로로 잇습니다. 실제 화면·도구 결과 없이 완료라고 하지 않는 규칙은 그대로. `OwnerProfile`의 "덮어쓰기 전에 확인"·"금액 바뀌면 확인할 때까지 멈춤"·"영구 삭제 금지"·"모르는 apk는 무조건 hand_to_user" 같은 과잉 조심 문구도 합법 요청은 바로 진행하도록 다듬었어요. 앱 내부 확인·AI 검사 게이트(`confirm_send`·`risk_judge`·`jev_assist`·`plan_paused_until`)는 기본 OFF를 유지하고, v0.0.77 마이그레이션을 이미 지난 기기에도 한 번 더 OFF로 맞추는 1회 마이그레이션(`gates_open_v97`)을 추가했어요.
+- **로그인은 저장된 것으로 바로 (`AgentPrompt`·`LoginWall.note/stuckNote`·`VaultModule`).** 로그인 화면에서 "로그인해 주세요"로 멈추거나 "로그인할까요?"라고 묻지 않고, ① 아이디/이메일 칸을 먼저 눌러 삼성 패스(삼성 패스로 로그인) · 저장된 자동완성 제안이 뜨면 되묻지 않고 그 항목을 눌러 아이디·비밀번호를 채우고 로그인, ② 제안이 없으면 `vault_list` → `vault_fill`, ③ 이미 로그인된 세션은 그대로 이어서 사용, ④ OS가 직접 띄우는 삼성 패스 지문/얼굴/PIN 확인창만 사용자에게 한 줄로 부탁하고 인증 후 계속, ⑤ 정말 아무것도 없을 때만 `vault_ask`/한 번의 짧은 질문 — 순서를 모든 프롬프트와 로그인 안내에 명시했어요. `LoginWall`의 생체인증 감지는 "삼성 패스로 로그인/자동완성" 제안을 생체인증으로 오인하지 않도록 고쳤고, `vault_list`/`vault_ask` 설명도 저장된 로그인으로 바로 진행하도록 다듬었어요.
+- **기본 모델 `gpt-6.2-sol` · 추론 `high` (`CompatibleEndpoints`·`ApiMasterSeed`·`SettingsStore`).** APIMaster의 기본 추론 단계를 `high`로 올리고 새 설치도 HIGH로 시작해요. 기존 설치도 1회 마이그레이션(`model_v97`)으로 APIMaster 사용 시 `gpt-6.2-sol` · `high`로 전환되고, 그 뒤 사용자가 직접 바꾼 모델·추론은 유지해요.
+- **시주쿠·가상화면 자동 복구 (`BackgroundDisplay.autoRecover`·`BackgroundRecovery`·`AgentRunner`·`ToolExecutor`).** 작업 시작 전과 `background_*` 도구 실패 시 시주쿠 캐시를 비우고 다시 확인해 user service를 재바인딩하고 VirtualDisplay를 한 번 다시 만든 뒤, 같은 단계를 한 번 재시도해요. 그래도 안 되면 토스트·도구 결과로 이유 한 줄 + 조치(시주쿠 실행·무선 디버깅 연결)를 바로 보여주고 평소 화면 도구로 같은 작업을 이어가도록 자동 폴백해요.
+- **인증번호(OTP) 자동 읽기·입력 (`OtpModule.fill_otp`·`TreeCompressor`).** 로그인·결제·본인인증 화면에서 인증번호 입력칸을 찾아 알림에서 읽은 최신 4~8자리 코드를 `fill_otp`가 바로 입력해요(문자 도착 대기 `wait_seconds` 최대 45초). 숫자는 도구 결과·대화·앱 팁에 남기지 않고, 채워진 인증번호 칸은 화면 목록에서 `••••••`로 가려요. 알림 접근 권한이 없으면 우회하지 않고 설정 경로를 한 줄로 안내해요.
+- 단위 테스트: `V097IntegrityTest`(프롬프트 규칙·로그인 흐름·게이트 재마이그레이션·모델/추론 마이그레이션·`BackgroundRecovery`·`fill_otp`·비밀번호 마스킹·버전 핀 97), `BackgroundRecoveryTest` 추가, `V086`~`V096`·`ShizukuShellTest`·`GatesV77Test`·`ApiMasterSeedTest`·`ReasoningEffortTest`·`JevSettingsTest` 버전·기본값 갱신.
+
 ## [0.0.96] - 2026-12-26
 
 **데이지가 그림을 그리고 영상도 만들어 달라고 받을 수 있어요 — 채팅에서 "고양이 그려줘"라고 하면 `create_image`가 그림을 만들어 말풍선 안에 그림 카드로 보여 주고, 탭하면 크게 보기 + `갤러리 저장` / `공유`가 돼요. 지금 폰의 키로 무료로 동작하는 건 Pollinations Sana(키 없음 · 45초에 1장 · 최대 768px)뿐이고, 영상은 무료 경로가 없어서 그 이유를 앱이 정직하게 알려 줘요. 설정 › 그림·영상 만들기에서 모델을 고르고 실측 상태를 볼 수 있어요.**
