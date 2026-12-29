@@ -13,7 +13,7 @@ import org.junit.Test
  */
 class GeminiLiveToolTest {
 
-    @Test fun theSetupDeclaresThePhoneTaskAndTheChosenVoice() {
+    @Test fun theSetupDeclaresPhoneToolsAndSilentOutput() {
         // v0.0.76: the call's instruction is the chat's own, with the owner's standing rules inside it ([CallBrain]).
         val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", liveInstructions("항상 반말로 짧게"))
         val frame = setup["setup"]!!.jsonObject
@@ -74,7 +74,7 @@ class GeminiLiveToolTest {
         assertTrue("live system is ${system.toByteArray().size} bytes", system.toByteArray().size <= CallBrain.MAX_BYTES)
         for (piece in listOf(
             "김민국", "20196466", "중앙대학교", "블루미르홀 309관 1112호", "대전", "CPA 2차", "OPIc IH", "재무빅데이터분석사(FDA) 2급",
-            "Conclusion first", "steer_task", "run_phone_task", "every tool the chat has", "never hand it back",
+            "No greeting or spoken reply", "steer_task", "run_phone_task", "every tool the chat has", "never hand it back",
         )) {
             assertTrue("missing in live system: $piece", system.contains(piece))
         }
