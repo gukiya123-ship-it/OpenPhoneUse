@@ -23,16 +23,23 @@ object HistoryBuilder {
         maxChars: Int = 24_000,
         loadImage: (Attachment) -> InputItem.UserImage? = { null },
     ): List<InputItem> {
-        val recent = messages.asReversed().filter { it.attachments.isNotEmpty() }.take(RECENT_ATTACHMENTS).map { it.id }.toSet()
+        var attachmentsLeft = RECENT_ATTACHMENTS
         val kept = ArrayList<InputItem>()
         var used = 0
         for (message in messages.asReversed()) {
+            if (used >= maxChars) break
             val user = if (message.role == MessageRole.USER) {
-                userItem(message.text, message.attachments, message.id in recent, loadImage)
+                if (kept.isNotEmpty() && message.text.length > maxChars - used) break
+                val recent = attachmentsLeft > 0 && message.attachments.isNotEmpty()
+                if (recent) attachmentsLeft--
+                userItem(message.text, message.attachments, recent, loadImage)
             } else {
                 null
             }
-            val text = user?.text ?: withSteps(message)
+            // Preserve the actual answer when its tool trace would crowd it out.
+            val text = user?.text ?: withSteps(message).let { expanded ->
+                if (expanded.length > maxChars - used && message.text.isNotBlank()) message.text else expanded
+            }
             // Older messages are dropped once the budget is spent. The newest one is always kept, cut to its tail.
             if (used + text.length > maxChars) {
                 if (kept.isEmpty() && maxChars > 0) {
@@ -79,7 +86,10 @@ object HistoryBuilder {
     private fun withSteps(message: ChatMessage): String {
         val sb = StringBuilder(message.text)
         if (message.steps.isNotEmpty()) {
-            val summary = message.steps.takeLast(MAX_STEPS).joinToString("; ") { it.text }
+            val steps = message.steps.takeLast(MAX_STEPS).map { it.text }
+            val summary = steps
+                .filterIndexed { index, step -> index == 0 || step != steps[index - 1] }
+                .joinToString("; ")
             sb.append("\n(수행한 단계: ").append(summary).append(')')
         }
         // The cards' content is not in the text; without it later turns could not refer to "this event".
@@ -98,7 +108,7 @@ object HistoryBuilder {
  */
 class ImageBudget(private var remaining: Int = MAX_CHARS) {
     fun load(loader: (Attachment) -> InputItem.UserImage?): (Attachment) -> InputItem.UserImage? = { a ->
-        loader(a)?.takeIf { it.base64.length <= remaining }?.also { remaining -= it.base64.length }
+        if (remaining <= 0) null else loader(a)?.takeIf { it.base64.length <= remaining }?.also { remaining -= it.base64.length }
     }
 
     companion object {

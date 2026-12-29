@@ -8,6 +8,11 @@ class MemoryRankerTest {
     private fun mem(id: Long, text: String, at: Long, kind: MemoryKind = MemoryKind.PERSON) =
         Memory(id, text, kind, Confidence.SURE, createdAt = at, updatedAt = at)
 
+    @Test fun tagOnlyMatchesSurviveRanking() {
+        val task = mem(1, "이전 작업", 0).copy(tags = "카카오톡 엄마")
+        assertEquals(4, MemoryRanker.score(task, MemoryText.terms("카톡으로 엄마한테")))
+    }
+
     @Test fun ranksByMatchThenRecency() {
         val birthday = mem(1, "엄마 생신은 11월 20일", at = 100)
         val hiking = mem(2, "엄마가 10월부터 등산을 다니심", at = 200)
@@ -57,6 +62,11 @@ class MemoryRankerTest {
 
         // A zero budget injects nothing.
         assertTrue(MemoryRanker.top("엄마", many, n = 12, budgetChars = 0).isEmpty())
+    }
+
+    @Test fun alternateAppNamesUseOnlySpareSearchSlots() {
+        assertEquals("카톡* OR 엄마* OR 카카오톡*", MemoryText.ftsQuery("카톡으로 엄마한테", 3))
+        assertEquals("카톡* OR 엄마*", MemoryText.ftsQuery("카톡으로 엄마한테", 2))
     }
 
     @Test fun ftsQueryUsesPrefixTermsWithoutParticlesOrOperators() {

@@ -124,7 +124,7 @@ fun HomeContent(
                         )
                         Text(
                             DaisyBrand.homeLine(),
-                            fontSize = 13.sp,
+                            fontSize = 15.sp,
                             lineHeight = 18.sp,
                             color = c.textSub,
                         )
@@ -265,7 +265,7 @@ private fun QuickTile(qa: QuickAction, tone: Int, modifier: Modifier, label: Str
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 label,
-                fontSize = 14.5.sp,
+                fontSize = 16.sp,
                 lineHeight = 19.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.15).sp,
@@ -273,7 +273,7 @@ private fun QuickTile(qa: QuickAction, tone: Int, modifier: Modifier, label: Str
             )
             Text(
                 qa.prompt,
-                fontSize = 12.sp,
+                fontSize = 13.5.sp,
                 lineHeight = 16.sp,
                 color = c.textSub,
                 maxLines = 2,

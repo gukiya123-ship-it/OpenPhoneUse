@@ -4,6 +4,7 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+- **백그라운드 음성 명령 (0.0.98)** 호출어와 함께 말하거나 호출 후 7초 안에 명령을 말하세요. 설정에서 바로 실행을 끄면 기존 플로팅 입력창을 사용합니다. 호출어 알림에서 끄기를 누르면 듣기가 중지됩니다.
 - **Venice 프리셋 추가 (`CompatibleEndpoints`·`ModelProviders`).** 설정 › OpenAI 호환 API의 서버 프리셋에 `Venice`(`https://api.venice.ai/api/v1/`)를 넣었어요. 기본 모델(1순위)은 `deepseek-v4-1-flash-1214-unrestricted`(비전·툴콜 지원), 상위 추천(2순위)은 `obliteratus-kimi-k3-1-pro`이고, 그 아래 모델 칩은 `glm-5-3-flash-uncensored`, `abliteration-abliterated-model-large-v2`예요. API 키는 사용자가 설정에서 직접 넣으며(추후 개인 빌드 `venice.apiKey` 주입 가능), 기본 서버·모델(`UnoRouter` · `gpt-6.2-sol` · 추론 `high`)과 기존 설치의 설정은 그대로예요. Venice는 전사 모델이 없어 음성 인식은 폰 자체 인식기를 써요. Venice로 요청할 때는 `venice_parameters.include_venice_system_prompt: false`(매 요청 약 1,500토큰 기본 시스템 프롬프트 끄기)와 `max_tokens: 16384`(추론 토큰 포함)를 함께 보내고, 다른 서버에는 붙이지 않아요. 단위 테스트: `VenicePresetTest`.
 
 ## [0.0.97] - 2026-12-27

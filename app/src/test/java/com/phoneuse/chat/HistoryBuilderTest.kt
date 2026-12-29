@@ -10,6 +10,17 @@ class HistoryBuilderTest {
     private fun msg(role: MessageRole, text: String, steps: List<String> = emptyList()) =
         ChatMessage(nextId++, 1L, role, text, steps.map { StepLog(it) }, createdAt = nextId)
 
+    @Test fun keepsAnswerInsteadOfOversizedTrace() {
+        val turn = msg(MessageRole.ASSISTANT, "보류", listOf("확인 대기".repeat(40)))
+        assertEquals(listOf(InputItem.AssistantText("보류")), HistoryBuilder.build(listOf(turn), maxChars = 10))
+    }
+
+    @Test fun noImageReadAfterBudgetExhaustion() {
+        val image = Attachment.image("/unused.jpg")
+        val load = ImageBudget(0).load { error("unnecessary read") }
+        assertEquals(null, load(image))
+    }
+
     @Test fun keepsNewestWithinBudget() {
         val messages = listOf(
             msg(MessageRole.USER, "a".repeat(10)),

@@ -290,6 +290,7 @@ fun SettingsScreen(
     val floating by settings.floatingButton.collectAsState(SettingsStore.DEFAULT_FLOATING_BUTTON)
     var floatingGuide by remember { mutableStateOf(false) }
     val hotword by settings.hotword.collectAsState(SettingsStore.DEFAULT_HOTWORD)
+    val voiceCommands by settings.voiceCommands.collectAsState(true)
     var hotwordGuide by remember { mutableStateOf(false) }
     // v0.0.55: back to the chat after a task, the fast scroll, and the run that unlocks the phone with its PIN.
     val returnChat by settings.returnToChat.collectAsState(true)
@@ -500,7 +501,7 @@ fun SettingsScreen(
                 // The wake word: a microphone foreground service that listens while the app is closed.
                 SwitchRow(
                     tr("Wake word \"${Hotword.SPOKEN_EN}\"", "호출어 \"${Hotword.SPOKEN}\""),
-                    tr("Listens even with the screen off, then opens the floating order sheet · the mic and a notification stay on, and it uses more battery", "화면이 꺼져 있을 때도 듣고 있다가 이 말을 하면 플로팅 입력창이 열려요 · 마이크·알림 상시, 배터리 더 씀"),
+                    tr("Keeps the microphone and notification on. Turn off here to stop listening.", "마이크와 알림을 유지해 배터리를 더 써요. 듣기를 중지하려면 이 스위치를 끄세요."),
                     hotword,
                 ) { v ->
                     when {
@@ -552,6 +553,12 @@ fun SettingsScreen(
                 // What the service is doing, live. A wake word that is not heard and a phone where the microphone
                 // is held look the same from outside, so the state and the one thing blocking it are shown here
                 // (and in the notification) instead of being guessed at.
+                SwitchRow(
+                    tr("Background voice commands", "백그라운드 음성 명령"),
+                    tr("Say 데이지야 지도 열어줘. Turn off to use the floating sheet.",
+                        "“데이지야 지도 열어줘”처럼 말하면 바로 실행해요. 끄면 기존 입력창이 열려요."),
+                    voiceCommands, enabled = hotword,
+                ) { v -> scope.launch { settings.setVoiceCommands(v) } }
                 if (hotword) {
                     val wake by HotwordService.state.collectAsState()
                     var overlayOk by remember { mutableStateOf(HotwordService.overlayAllowed(context)) }
@@ -575,7 +582,7 @@ fun SettingsScreen(
                         // A service the system stopped (a battery cleaner, a long sleep) comes back with a tap.
                         onClick = { HotwordService.start(context) },
                     )
-                    if (!overlayOk) {
+                    if (!overlayOk && !voiceCommands) {
                         SubRow(
                             tr("Display over other apps", "다른 앱 위에 표시"),
                             tr("Lets the sheet open by itself while the screen is off · tap to allow", "화면이 꺼져 있을 때 창이 스스로 열리게 해요 · 눌러서 허용"),
@@ -930,20 +937,8 @@ fun SettingsScreen(
             text = {
                 Text(
                     tr(
-                        "Just say \"${Hotword.SPOKEN_EN}\" in any app, even with the screen off: the floating order sheet comes up over the app in front and starts listening, so the order goes to that app.\n\n" +
-                            "It is the app's name, so saying it plainly (\"${Hotword.SPOKEN_EN}\") is what always works; a greeting in front of it (\"Hi ${Hotword.SPOKEN_EN}\") is understood too, though the \"hi\" is also what the phone's own assistant answers to (\"Hi Bixby\").\n\n" +
-                            "Listening through the night is what the battery pays for: it keeps the microphone and a notification up, and holds the phone awake while the screen is off. " +
-                            "It gives the microphone back during a call, a recording or the app's own mic. " +
-                            "With the phone locked the screen lights up and the sheet is there once you unlock it. " +
-                            "Settings › Phone control shows what it is doing right now; if it cannot open by itself, allow \"Display over other apps\". " +
-                            "After a restart, open the app once to bring it back; the battery exemption above keeps Doze from cutting it off.",
-                        "화면이 꺼져 있어도 \"${Hotword.SPOKEN}\" 한 마디면 돼요. 지금 쓰던 앱 위로 플로팅 입력창이 올라오면서 바로 듣기 시작하고, 그 앱에서 지시가 시작돼요.\n\n" +
-                            "앱 이름을 그대로 부르는 말이라 \"${Hotword.SPOKEN}\"라고 하면 언제나 알아들어요. 앞에 인사를 붙인 \"하이 ${Hotword.SPOKEN_EN}\"도 알아듣지만, 그 \"하이\"는 폰에 들어 있는 비서(\"하이 빅스비\")가 먼저 답할 수 있어요.\n\n" +
-                            "밤새 듣는 만큼 배터리를 더 써요. 마이크와 알림이 계속 켜져 있고, 화면이 꺼져 있는 동안에는 폰이 잠들지 않게 붙잡아 둬요. " +
-                            "통화 · 녹음 중이거나 앱에서 마이크를 쓸 때는 마이크를 양보해요. " +
-                            "잠금화면에서는 화면이 켜지고, 잠금을 풀면 그대로 열려 있어요. " +
-                            "설정 › 폰 조작에 지금 무엇을 하는지가 나오고, 창이 스스로 안 열리면 '다른 앱 위에 표시'를 허용해 주세요. " +
-                            "폰을 다시 켜면 앱을 한 번 열어 줘야 다시 들어요. 위의 배터리 최적화를 해제하면 절전 모드가 끊지 않아요.",
+                        "Say 데이지야 followed by a command, or speak within 7 seconds. With background commands off, the floating sheet opens instead. Turn off the wake word in settings or the notification to stop listening. After restart, open the app once.",
+                        "“데이지야” 뒤에 명령을 이어 말하거나 7초 안에 말씀하세요. 백그라운드 음성 명령을 끄면 입력창이 열려요. 듣기를 중지하려면 설정에서 호출어를 끄거나 알림에서 끄기를 누르세요. 재부팅 후에는 앱을 한 번 열어 주세요.",
                     ),
                     fontSize = 14.sp, color = c.text2, lineHeight = 21.sp,
                 )
@@ -2779,8 +2774,8 @@ private fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
-            Text(sub, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub)
+            Text(title, fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
+            Text(sub, fontSize = 14.sp, lineHeight = 20.sp, color = c.textSub)
         }
         PuSwitch(checked, onChange, title, enabled = enabled)
     }

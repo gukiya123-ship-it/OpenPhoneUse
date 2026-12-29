@@ -189,7 +189,7 @@ fun DaisyMineScreen(
     onOpenArchive: (() -> Unit)? = null,
 ) {
     val tokenVersion by tokens.version.collectAsState()
-    val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.summary() }
+    val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.todaySummary() }
     val c = pu
     LazyColumn(
         modifier.fillMaxSize(),
@@ -241,17 +241,17 @@ fun DaisyMineScreen(
                         )
                         Text(
                             DaisyStatus.usageLine(usage.todayCalls, usage.todayInput + usage.todayOutput),
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             color = c.textSub,
                         )
                     }
                     if (usage.todayCalls > 0) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(tokenCount(usage.todayInput), style = MonoStyle, fontSize = 12.sp, color = c.accentText, fontWeight = FontWeight.SemiBold)
-                            Text(tr("in", "입력"), fontSize = 10.5.sp, color = c.textSub)
+                            Text(tokenCount(usage.todayInput), style = MonoStyle, fontSize = 13.sp, color = c.accentText, fontWeight = FontWeight.SemiBold)
+                            Text(tr("in", "입력"), fontSize = 13.sp, color = c.textSub)
                             Spacer(Modifier.height(2.dp))
-                            Text(tokenCount(usage.todayOutput), style = MonoStyle, fontSize = 12.sp, color = c.text2, fontWeight = FontWeight.SemiBold)
-                            Text(tr("out", "출력"), fontSize = 10.5.sp, color = c.textSub)
+                            Text(tokenCount(usage.todayOutput), style = MonoStyle, fontSize = 13.sp, color = c.text2, fontWeight = FontWeight.SemiBold)
+                            Text(tr("out", "출력"), fontSize = 13.sp, color = c.textSub)
                         }
                         Spacer(Modifier.width(10.dp))
                     }

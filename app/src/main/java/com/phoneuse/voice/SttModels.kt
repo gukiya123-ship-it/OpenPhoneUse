@@ -4,7 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * CheaperInference speech-to-text, the parts that hold no Android: which model, what to send, how the answer reads
@@ -167,26 +168,31 @@ object SttAudio {
 
     /** A 44-byte RIFF/WAVE header in front of [pcm] (little-endian), as the transcription endpoint expects. */
     fun wav(pcm: ByteArray, sampleRate: Int = SAMPLE_RATE, channels: Int = CHANNELS, bits: Int = BITS): ByteArray {
-        val out = ByteArrayOutputStream(pcm.size + 44)
-        val byteRate = sampleRate * channels * bits / 8
-        val blockAlign = channels * bits / 8
-        fun le32(v: Int) = intArrayOf(v and 0xFF, (v shr 8) and 0xFF, (v shr 16) and 0xFF, (v shr 24) and 0xFF).forEach { out.write(it) }
-        fun le16(v: Int) = intArrayOf(v and 0xFF, (v shr 8) and 0xFF).forEach { out.write(it) }
-        out.write("RIFF".toByteArray(Charsets.US_ASCII))
-        le32(36 + pcm.size)
-        out.write("WAVE".toByteArray(Charsets.US_ASCII))
-        out.write("fmt ".toByteArray(Charsets.US_ASCII))
-        le32(16)
-        le16(1) // PCM
-        le16(channels)
-        le32(sampleRate)
-        le32(byteRate)
-        le16(blockAlign)
-        le16(bits)
-        out.write("data".toByteArray(Charsets.US_ASCII))
-        le32(pcm.size)
-        out.write(pcm)
-        return out.toByteArray()
+        val out = ByteBuffer.allocate(pcm.size + 44).order(ByteOrder.LITTLE_ENDIAN)
+        out.put("RIFF".toByteArray(Charsets.US_ASCII))
+        out.putInt(36 + pcm.size)
+        out.put("WAVEfmt ".toByteArray(Charsets.US_ASCII))
+        out.putInt(16)
+        out.putShort(1) // PCM
+        out.putShort(channels.toShort())
+        out.putInt(sampleRate)
+        out.putInt(sampleRate * channels * bits / 8)
+        out.putShort((channels * bits / 8).toShort())
+        out.putShort(bits.toShort())
+        out.put("data".toByteArray(Charsets.US_ASCII))
+        out.putInt(pcm.size)
+        out.put(pcm)
+        return out.array()
+    }
+
+    /** Encode only samples returned by AudioRecord, including short reads. */
+    internal fun encodeFrame(frame: ShortArray, count: Int, buffer: ByteArray): Int {
+        for (i in 0 until count) {
+            val sample = frame[i].toInt()
+            buffer[i * 2] = sample.toByte()
+            buffer[i * 2 + 1] = (sample shr 8).toByte()
+        }
+        return count * 2
     }
 
     /** The mic UI's 0..1 from a frame's amplitude average: about -50 dBFS is silence, -10 dBFS is a loud voice. */

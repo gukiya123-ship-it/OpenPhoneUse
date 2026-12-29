@@ -258,7 +258,7 @@ private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, mo
     }
     Column(
         modifier
-            .height(76.dp)
+            .heightIn(min = 80.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(c.sunken)
             .clickable(role = Role.Button, onClick = onClick),
@@ -271,7 +271,7 @@ private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, mo
         ) {
             Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(19.dp))
         }
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.text, maxLines = 1)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

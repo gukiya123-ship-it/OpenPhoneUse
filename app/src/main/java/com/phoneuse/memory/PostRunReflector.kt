@@ -38,14 +38,17 @@ object PostRunReflector {
 
     fun reflect(input: Input, now: Long = System.currentTimeMillis()): Output {
         if (input.request.isBlank() && input.summary.isNullOrBlank()) return Output(emptyList(), emptyList())
-        val tags = MemoryStore.cleanTags((MemoryText.terms(input.request).take(4) + input.appLabel?.let { MemoryText.terms(it) }.orEmpty()).joinToString(" "))
+        // Tags are persisted separately from the redacted task text and can be sent back to the model.
+        val safeRequest = if (MemorySecrets.refusal(input.request) == null) MemorySecrets.redact(input.request) else ""
+        val terms = MemoryText.terms(safeRequest).filterNot { it.any(Char::isDigit) }.take(4)
+        val tags = MemoryStore.cleanTags((terms + input.appLabel?.let { MemoryText.terms(it) }.orEmpty()).joinToString(" "))
         val memories = ArrayList<NewMemory>()
         taskMemory(input, tags, now)?.let { memories += it }
         ruleMemory(input, tags, now)?.let { memories += it }
         val cautions = input.failures.filter { it.fixedBy != null }.take(2).mapNotNull { f ->
             val pkg = input.packageName ?: return@mapNotNull null
-            val task = MemoryStore.clean(f.step).take(40)
-            if (task.isBlank()) return@mapNotNull null
+            val task = MemoryStore.clean(MemorySecrets.redact(f.step)).take(40)
+            if (task.isBlank() || MemorySecrets.refusal(task) != null) return@mapNotNull null
             val line = AppTips.caution(f.step, f.fixedBy)
             val safe = MemorySecrets.redact(line)
             if (MemorySecrets.refusal(safe) != null) null else Caution(pkg, task, safe)

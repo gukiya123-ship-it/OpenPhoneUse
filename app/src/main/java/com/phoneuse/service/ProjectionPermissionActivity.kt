@@ -39,7 +39,11 @@ class ProjectionPermissionActivity : Activity() {
             val intent = Intent(this, ProjectionService::class.java)
                 .putExtra(ProjectionService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ProjectionService.EXTRA_RESULT_DATA, data)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+            try {
+                startForegroundService(intent)
+            } catch (e: RuntimeException) {
+                android.util.Log.w("PhoneUse", "Screen capture start refused")
+            }
         }
         finish()
     }

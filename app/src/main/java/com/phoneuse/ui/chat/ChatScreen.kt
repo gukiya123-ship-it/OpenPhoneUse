@@ -506,7 +506,7 @@ private fun TopToggleButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
     val c = pu
     Box(
         Modifier
-            .size(36.dp)
+            .size(44.dp)
             .shadow(6.dp, androidx.compose.foundation.shape.CircleShape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.08f))
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(if (on) c.accentSoft else c.surface)

@@ -60,6 +60,12 @@ class PostRunReflectorTest {
         assertTrue(caution.steps, caution.steps.contains("막힘") && caution.steps.contains("통과"))
     }
 
+    @Test fun sensitiveRequestsDoNotLeaveDigitsInTags() {
+        val code = (1..6).joinToString("")
+        val out = PostRunReflector.reflect(input(request = "인증번호 $code 입력해 줘"))
+        assertTrue(out.memories.none { code in it.tags.orEmpty() })
+    }
+
     @Test fun aSecretIsMaskedAndNeverStored() {
         val out = PostRunReflector.reflect(
             input(summary = "인증번호 482913 을 입력해 로그인했어요."),

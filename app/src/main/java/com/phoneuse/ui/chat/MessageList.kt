@@ -55,7 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -132,7 +132,7 @@ fun MessageList(
         if (live) {
             item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches, liveShots) }
         }
-        items(messages.asReversed(), key = { it.id }) { m ->
+        items(messages.asReversed(), key = { it.id }, contentType = { it.role }) { m ->
             when (m.role) {
                 MessageRole.USER -> UserMessage(m)
                 MessageRole.ASSISTANT -> AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
@@ -355,7 +355,7 @@ private fun RememberedLine(memory: MemoryRef, kept: Boolean, onUndo: () -> Unit)
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
-            .heightIn(min = 32.dp),
+            .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -373,7 +373,7 @@ private fun RememberedLine(memory: MemoryRef, kept: Boolean, onUndo: () -> Unit)
         if (kept) {
             Box(
                 Modifier
-                    .heightIn(min = 32.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClickLabel = tr("Undo this memory", "이 기억 취소"), onClick = onUndo)
                     .padding(horizontal = 10.dp),
@@ -395,7 +395,7 @@ private fun ForgottenLine(memory: ForgottenMemory, restored: Boolean, onRestore:
             .background(pu.memorySoft)
             .semantics(mergeDescendants = true) {}
             .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
-            .heightIn(min = 32.dp),
+            .heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -413,7 +413,7 @@ private fun ForgottenLine(memory: ForgottenMemory, restored: Boolean, onRestore:
         if (!restored) {
             Box(
                 Modifier
-                    .heightIn(min = 32.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClickLabel = tr("Restore this memory", "이 기억 되돌리기"), onClick = onRestore)
                     .padding(horizontal = 10.dp),
@@ -559,7 +559,7 @@ private fun LiveAnswer(streaming: String, steps: List<StepLog>, searches: Int, s
         if (steps.isNotEmpty()) LiveStepsRow(steps, shots)
         if (searches > 0) SearchLine(searches)
         if (streaming.isNotBlank()) MarkdownText(Markdown.withoutOpenLink(streaming), Modifier.fillMaxWidth(), color = pu.text2)
-        ThinkingDots()
+        if (steps.isEmpty() && searches == 0 && streaming.isBlank()) ThinkingDots()
     }
 }
 
@@ -577,7 +577,7 @@ private fun LiveStepsRow(steps: List<StepLog>, shots: Map<Int, ImageBitmap> = em
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(46.dp)
+                .heightIn(min = 48.dp)
                 .clickable(onClickLabel = if (open) tr("Collapse steps", "단계 접기") else tr("Expand steps", "단계 펼치기")) { open = !open }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -587,9 +587,10 @@ private fun LiveStepsRow(steps: List<StepLog>, shots: Map<Int, ImageBitmap> = em
             Text(
                 tr("Working · ${steps.last().text}", "작업 중 · ${steps.last().text}"),
                 modifier = Modifier.weight(1f),
-                fontSize = 13.5.sp,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
                 color = pu.liveText,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(8.dp))
@@ -607,7 +608,7 @@ fun AgentDot(color: Color = pu.agentDot) {
     val t = rememberInfiniteTransition(label = "agentDot")
     val halo by t.animateFloat(0.10f, 0.28f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "halo")
     Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(16.dp).clip(CircleShape).background(color.copy(alpha = halo)))
+        Box(Modifier.size(16.dp).clip(CircleShape).graphicsLayer { alpha = halo }.background(color))
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
     }
 }
@@ -625,7 +626,7 @@ fun ThinkingDots(label: String = tr("Thinking", "생각 중")) {
                 animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse, StartOffset(i * 160)),
                 label = "dot$i",
             )
-            Box(Modifier.padding(horizontal = 2.dp).size(5.dp).alpha(a).clip(CircleShape).background(pu.textSub))
+            Box(Modifier.padding(horizontal = 2.dp).size(5.dp).graphicsLayer { alpha = a }.clip(CircleShape).background(pu.textSub))
         }
     }
 }
