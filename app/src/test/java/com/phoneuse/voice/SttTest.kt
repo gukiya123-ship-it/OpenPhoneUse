@@ -15,6 +15,13 @@ import org.junit.Test
 class SttTest {
     // ---- the WAV file a take is sent as -------------------------------------------------------------
 
+    @Test fun shortReadKeepsSignedSamplesAndSkipsStaleTail() {
+        val buffer = ByteArray(8) { 42 }
+        val size = SttAudio.encodeFrame(shortArrayOf(Short.MIN_VALUE, -1, 257, 80), 3, buffer)
+        assertEquals(6, size)
+        assertTrue(buffer.contentEquals(byteArrayOf(0, -128, -1, -1, 1, 1, 42, 42)))
+    }
+
     @Test fun wavHasA44ByteRiffHeader() {
         val pcm = ByteArray(3200) { 7 }
         val wav = SttAudio.wav(pcm)

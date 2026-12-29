@@ -77,6 +77,7 @@ class SttRecorder(
         record = rec
         val pcm = ByteArrayOutputStream(sampleRate * 2)
         val frame = ShortArray(SttAudio.FRAME)
+        val buffer = ByteArray(frame.size * 2)
         var end = End.CAP
         try {
             rec.startRecording()
@@ -87,14 +88,10 @@ class SttRecorder(
                     if (read < 0) break
                     continue
                 }
-                for (i in 0 until read) {
-                    val v = frame[i].toInt()
-                    pcm.write(v and 0xFF)
-                    pcm.write((v shr 8) and 0xFF)
-                }
-                val level = SttAudio.level(SttAudio.rms(frame, read))
-                onLevel(level)
-                when (gate.frame(SttAudio.rms(frame, read))) {
+                pcm.write(buffer, 0, SttAudio.encodeFrame(frame, read, buffer))
+                val rms = SttAudio.rms(frame, read)
+                onLevel(SttAudio.level(rms))
+                when (gate.frame(rms)) {
                     SilenceGate.Decision.KEEP -> Unit
                     SilenceGate.Decision.END_SILENCE -> {
                         end = End.SILENCE
@@ -119,7 +116,7 @@ class SttRecorder(
             runCatching { rec.release() }
         }
         val bytes = pcm.toByteArray()
-        val heard = gate.heard && bytes.size >= sampleRate / 8 // at least 125 ms of audio
+        val heard = gate.heard && bytes.size >= sampleRate * 2 / 8 // at least 125 ms of audio
         Take.Recorded(SttAudio.wav(bytes, sampleRate), heard, end)
     }
 }
