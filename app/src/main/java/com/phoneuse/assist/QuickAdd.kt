@@ -34,7 +34,7 @@ object QuickAdd {
             }
             manager.requestAddTileService(
                 ComponentName(context, SessionTileService::class.java),
-                tr("Daisy session", "데이지 세션"),
+                tr("Daisy Live", "데이지 라이브"),
                 Icon.createWithResource(context, R.mipmap.ic_launcher),
                 context.mainExecutor,
             ) { result ->

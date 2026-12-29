@@ -406,6 +406,19 @@ fun SettingsScreen(
 
             Section(tr("Phone control", "폰 조작"))
             Group {
+                val minutes by settings.liveMinutes.collectAsState(60)
+                var choose by remember { mutableStateOf(false) }
+                val title = tr("Live session limit", "라이브 시간 제한")
+                SubRow(title, "$minutes" + tr(" min", "분"), { choose = true }, first = true)
+                if (choose) ChoiceDialog(
+                    title, com.phoneuse.voice.LiveWindow.choices.map { it to ("$it" + tr(" min", "분")) },
+                    minutes, { choose = false },
+                ) {
+                    choose = false
+                    scope.launch { settings.setLiveMinutes(it) }
+                }
+            }
+            Group {
                 // v0.0.77: the owner's "비번 결제 송금 다 풀어놔" — nothing stops for a card, a password or a check.
                 // v0.0.84: the same rule is one switch, on by default; turning it off brings back "always confirm".
                 val confirmCheck by settings.confirmSend.collectAsState(false)

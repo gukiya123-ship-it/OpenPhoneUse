@@ -107,6 +107,23 @@ object PillHud {
     private var lastDragAt = 0L
     private var placed = false
 
+    @Volatile private var live: LivePill? = null
+
+    internal fun showLive(context: Context) {
+        remove()
+        live = LivePill(context).also { it.show() }
+    }
+
+    internal fun updateLive(state: com.phoneuse.voice.CallState, label: String, clock: String) {
+        live?.update(state, label, clock)
+    }
+
+    internal fun closeLive() {
+        live?.close()
+        live = null
+        apply(model.value)
+    }
+
     /** Called once at app start with the application context. */
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
@@ -121,7 +138,8 @@ object PillHud {
                 runner.paused,
                 runner.currentTask,
             ) { call, running, steps, paused, task ->
-                pillModel(call, running, steps.map { it.text }, paused, task)
+                val ordinary = if (com.phoneuse.voice.JoyrideSession.window == null) call else com.phoneuse.voice.CallState()
+                pillModel(ordinary, running, steps.map { it.text }, paused, task)
             }.collect { m -> onMain { apply(m) } }
         }
         // A new accessibility connection (or its loss) is a new window token: re-host the pill if it is showing.
@@ -139,7 +157,7 @@ object PillHud {
 
     private fun apply(m: PillModel?) {
         model.value = m
-        if (m == null) {
+        if (m == null || live != null) {
             remove()
             return
         }
@@ -147,7 +165,7 @@ object PillHud {
     }
 
     private fun rehostIfShowing() {
-        if (model.value == null) return
+        if (model.value == null || live != null) return
         remove()
         show()
     }
@@ -284,13 +302,17 @@ object PillHud {
     /** Hides the pill for a full-display capture (the accessibility screenshot or the projection mirror). */
     suspend fun <T> hiddenForCapture(block: suspend () -> T): T = captureLock.withLock<T> {
         val v = view
-        if (v == null) return@withLock block()
-        withContextMain { v.alpha = 0f }
-        delay(40)
+        val activePill = live
+        if (v == null && activePill == null) return@withLock block()
         try {
+            withContextMain { v?.alpha = 0f; activePill?.alpha(0f) }
+            delay(40)
             block()
         } finally {
-            withContextMain { v.alpha = 1f }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main.immediate) {
+                v?.alpha = 1f
+                activePill?.alpha(1f)
+            }
         }
     }
 

@@ -46,6 +46,21 @@ object WidgetActions {
     /** v0.0.85: the one-tap widget's stop — ends a call or stops the running task right from the home screen. */
     fun stopSession(context: Context): Action = actionRunCallback<StopSession>(signed(context, SESSION_STOP))
 
+    private val DEADLINE = ActionParameters.Key<Long>("live-deadline")
+
+    fun stopLive(context: Context): Action {
+        val deadline = com.phoneuse.voice.JoyrideSession.window?.deadline ?: 0L
+        return actionRunCallback<StopLive>(signed(context, "live-stop:$deadline", DEADLINE to deadline))
+    }
+
+    class StopLive : ActionCallback {
+        override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+            val deadline = parameters[DEADLINE] ?: return
+            if (!verified(context, parameters, "live-stop:$deadline")) return
+            if (com.phoneuse.voice.JoyrideSession.window?.deadline == deadline) com.phoneuse.voice.CallSession.stop()
+        }
+    }
+
     internal fun routineId(p: ActionParameters): Long? = p[ROUTINE]
 
     const val STOP = "stop"
@@ -58,7 +73,9 @@ object WidgetActions {
     class StopSession : ActionCallback {
         override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
             if (!verified(context, parameters, SESSION_STOP)) return
+            val live = com.phoneuse.voice.JoyrideSession.window != null
             runCatching { com.phoneuse.voice.CallSession.stop() }
+            if (live) return
             runCatching { AppGraph.runner.stop() }
         }
     }

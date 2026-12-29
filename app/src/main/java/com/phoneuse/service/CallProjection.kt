@@ -13,6 +13,19 @@ package com.phoneuse.service
 object CallProjection {
     @Volatile
     private var asked = false
+    private var liveProjection: android.media.projection.MediaProjection? = null
+
+    internal fun attachedLive(projection: android.media.projection.MediaProjection?) {
+        liveProjection = projection
+    }
+
+    internal fun endLive(context: android.content.Context) {
+        if (liveProjection != null && liveProjection === VirtualDisplaySupport.projection) {
+            ProjectionService.stop(context)
+        }
+        liveProjection = null
+        reset()
+    }
 
     /** A new session (a call or a plain task) starts: allow one consent prompt again (v0.0.82). */
     fun reset() {
@@ -40,7 +53,9 @@ object CallProjection {
         if (!shouldPrompt(active, windowReady)) return false
         asked = true
         return runCatching {
-            ProjectionPermissionActivity.start(context.applicationContext)
+            val live = com.phoneuse.voice.JoyrideSession.window
+            if (live == null) ProjectionPermissionActivity.start(context.applicationContext)
+            else ProjectionPermissionActivity.start(context.applicationContext, live.deadline)
             true
         }.getOrDefault(false)
     }

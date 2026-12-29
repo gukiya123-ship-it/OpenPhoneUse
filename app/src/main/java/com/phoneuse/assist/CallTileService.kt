@@ -33,6 +33,10 @@ class CallTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (com.phoneuse.voice.JoyrideSession.window != null) {
+            render()
+            return
+        }
         val call = CallSession.state.value
         if (call.active) {
             // Already on a call: its own screen, which is where the call is ended.
@@ -92,6 +96,12 @@ class CallTileService : TileService() {
     private fun render() {
         val tile = qsTile ?: return
         val call = CallSession.state.value
+        if (com.phoneuse.voice.JoyrideSession.window != null) {
+            tile.state = Tile.STATE_UNAVAILABLE
+            tile.subtitle = tr("Live in progress", "라이브 진행 중")
+            tile.updateTile()
+            return
+        }
         tile.state = if (call.active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = tr("Call Daisy", "데이지 통화")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

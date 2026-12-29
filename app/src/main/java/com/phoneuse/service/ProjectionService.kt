@@ -53,6 +53,11 @@ class ProjectionService : Service() {
         @Suppress("DEPRECATION")
         val data = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         if (VirtualDisplaySupport.projection == null && resultCode == Activity.RESULT_OK && data != null) {
+            val deadline = intent?.getLongExtra(ProjectionPermissionActivity.LIVE, 0) ?: 0L
+            if (deadline != 0L && deadline != com.phoneuse.voice.JoyrideSession.window?.deadline) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
             val manager = getSystemService(MediaProjectionManager::class.java)
             val projection = try {
                 manager?.getMediaProjection(resultCode, data)
@@ -61,6 +66,7 @@ class ProjectionService : Service() {
                 null
             }
             VirtualDisplaySupport.attach(projection, this)
+            if (deadline != 0L) CallProjection.attachedLive(projection)
             if (projection == null) stopSelf()
             else VirtualDisplaySupport.onStopped = { stopSelf() }
         } else if (VirtualDisplaySupport.projection == null) {
