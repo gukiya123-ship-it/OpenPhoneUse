@@ -157,6 +157,17 @@ class V097IntegrityTest {
         override fun open(sealed: String): String? = sealed.removePrefix("sealed:").takeIf { sealed.startsWith("sealed:") }
     }
 
+    @Test fun voiceCommandsUpgradePreservesDisabledWakeWord() = runBlocking {
+        val prefs = MemoryPrefs()
+        val settings = SettingsStore(prefs, PlainBox())
+        settings.setHotword(false)
+        assertTrue(settings.voiceCommands.first())
+        settings.setVoiceCommands(false)
+        val reopened = SettingsStore(prefs, PlainBox())
+        assertFalse(reopened.hotword.first())
+        assertFalse(reopened.voiceCommands.first())
+    }
+
     @Test fun v97OpensAnyGateOnceMoreAndMovesAnApiMasterPhoneToSolHigh() = runBlocking {
         val prefs = MemoryPrefs()
         val future = System.currentTimeMillis() + 3_600_000L

@@ -27,6 +27,13 @@ class VoiceCommandTest {
         assertNull(voice.accept("지도 열어줘", 16001))
     }
 
+    @Test fun finalCanArriveAfterDeadlineOnlyForTimelySpeech() {
+        voice.accept("데이지야", 100)
+        assertEquals("일정 확인해", voice.accept("일정 확인해", 9000, 7099))
+        voice.accept("데이지야", 10000)
+        assertNull(voice.accept("날씨 알려줘", 18500, 17001))
+    }
+
     @Test fun ignoresConversation() {
         listOf("", "음", "데이지야 아", "데이지야 오늘 좋네", "그 데이지야 지도 열어줘", "데이지야 줘")
             .forEach { assertNull(voice.accept(it, 0)) }

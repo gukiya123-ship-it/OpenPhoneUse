@@ -49,12 +49,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * The wake word: a foreground service that keeps a speech recognizer listening for "데이지야" and raises the floating
- * button's order sheet when it hears it, so a task starts without looking for the app first.
+ * The wake word: a foreground service that keeps a speech recognizer listening for "데이지야" and routes final commands
+ * to the runner. With direct commands off, the existing floating sheet handles the order.
  * The phrase is the app's name called out ("데이지야"): the name alone, because a greeting in front of it is what the
  * phone's own assistant answers to ("하이 빅스비") on a Galaxy — though a greeting that the recognizer does return
  * ("하이 데이지") is accepted too (see [Hotword.PHRASES]).
@@ -245,23 +246,20 @@ class HotwordService : Service() {
         scope.launch {
             combine(AppGraph.settings.hotword, AppGraph.settings.voiceCommands) { on, enabled -> on to enabled }
                 .distinctUntilChanged().collect { (on, enabled) ->
-                if (direct != enabled) quiet()
-                direct = enabled
-                settingOn = on
-                switchKnown = true
-                // Switched off (in Settings or from the notification): the notification goes with it.
-                if (!on) { quiet(); stopSelf() } else {
-                    updateWakeLock()
-                    sync()
+                    if (direct != enabled) quiet()
+                    direct = enabled
+                    settingOn = on
+                    switchKnown = true
+                    if (on) sync() else {
+                        quiet()
+                        stopSelf()
+                    }
                 }
-            }
         }
         scope.launch { AppGraph.appInFront.collect { front -> appInFront = front; sync() } }
         scope.launch { ReadAloud.speaking.collect { now -> speaking = now; sync() } }
         scope.launch { VoiceBridge.activeSession.collect { id -> bridging = id != null; sync() } }
-        // v0.0.86: read the switch once and look at the conditions right away instead of sitting at "켜는 중…" until
-        // the DataStore flow's first emission arrives (the v0.0.85 실기기 bug).
-        scope.launch { CallSession.state.collect { sync() } }
+        scope.launch { CallSession.state.map { it.active }.distinctUntilChanged().collect { sync() } }
         main.postDelayed(startingGuard, STARTING_GUARD_MS)
     }
 
@@ -270,12 +268,17 @@ class HotwordService : Service() {
             running = false
             quiet()
             scope.launch {
-                AppGraph.settings.setHotword(false)
-                stopSelf()
+                try {
+                    AppGraph.settings.setHotword(false)
+                } catch (e: java.io.IOException) {
+                    Log.w(TAG, "Could not persist wake word switch")
+                } finally {
+                    stopSelf()
+                }
             }
             return START_NOT_STICKY
         }
-        return START_STICKY
+        return if (foreground) START_STICKY else START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -668,7 +671,13 @@ class HotwordService : Service() {
             report(HotwordStatusRule.listening())
         }
 
-        override fun onBeginningOfSpeech() = touch()
+        private var beganAt: Long? = null
+
+        override fun onBeginningOfSpeech() {
+            if (id != session) return
+            touch()
+            if (beganAt == null) beganAt = lastCallbackAt
+        }
 
         /**
          * The engine calls this many times a second; the watchdog only needs to know the session is alive, so the
@@ -706,7 +715,7 @@ class HotwordService : Service() {
                     sync()
                     return
                 }
-                val order = commands.accept(words, SystemClock.elapsedRealtime())
+                val order = commands.accept(words, lastCallbackAt, beganAt ?: lastCallbackAt)
                 if (order != null) {
                     worked()
                     alert()
@@ -715,7 +724,7 @@ class HotwordService : Service() {
                         .setVisibility(Notification.VISIBILITY_SECRET)
                         .setContentTitle(if (waiting) tr("Listening", "명령을 듣고 있어요") else tr("Voice command", "음성 명령"))
                         .setContentText(if (waiting) tr("Speak within 7 seconds", "7초 안에 말씀하세요") else com.phoneuse.memory.MemorySecrets.redact(order).take(80))
-                        .setTimeoutAfter(if (waiting) 7000L else 3500L)
+                        .setTimeoutAfter(if (waiting) VoiceCommand.WINDOW_MS else 3500L)
                         .build()
                     Notifier.post(this@HotwordService, null, WAKE_NOTIFICATION_ID, notice)
                     if (!waiting && !AppGraph.runner.steerOrSend(order)) {

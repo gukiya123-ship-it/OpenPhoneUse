@@ -8,14 +8,15 @@ internal class VoiceCommand {
 
     fun cancel() { until = -1L }
 
-    fun accept(words: String, now: Long): String? {
+    /** Empty means wake-only. A late final may finish a phrase that began inside the window. */
+    fun accept(words: String, now: Long, beganAt: Long = now): String? {
         val compact = Hotword.compact(words)
         val prefix = prefixes.firstOrNull { compact.startsWith(it) }
-        val armed = now <= until
+        val armed = until >= 0 && beganAt in (until - WINDOW_MS)..until && now - beganAt in 0L..12_000L
         cancel()
         if (prefix == null && !armed) return null
         if (prefix == compact) {
-            until = now + 7_000
+            until = now + WINDOW_MS
             return ""
         }
         var remaining = prefix?.length ?: 0
@@ -34,8 +35,9 @@ internal class VoiceCommand {
     }
 
     companion object {
+        const val WINDOW_MS = 7_000L
         private val prefixes = Hotword.PHRASES.flatMap { listOf(it, "하이$it", "hi$it") }
             .sortedByDescending { it.length }
-        private val ending = Regex("(줘|주세요|줄래|줄래요|해봐|해봐요|보내|열어|틀어|찾아|알려|검색해|실행해|취소해|멈춰|중지해|예약해|보여줘)(요)?$")
+        private val ending = Regex("(줘|주세요|줄래|해봐|보내|열어|틀어|찾아|알려|검색해|실행해|취소해|멈춰|중지해|예약해|저장해|계속해|읽어|보여|확인해)요?$")
     }
 }
