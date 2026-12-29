@@ -44,6 +44,7 @@ class ApiMasterSeedTest {
         settings.setProviderKey(AuthMode.COMPATIBLE, "uno")
         settings.applyTerra("uno", "", "mix")
         assertEquals(TerraSeed.MIX, settings.compatibleBaseUrl.first())
+        assertNull(settings.lightModel.first())
         assertEquals("mix", settings.providerKey(AuthMode.COMPATIBLE).first())
         assertEquals("gpt-6.1-terra", settings.model.first())
         assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())

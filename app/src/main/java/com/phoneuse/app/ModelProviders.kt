@@ -107,7 +107,8 @@ object ModelProviders {
             if (CompatibleEndpoints.isUnoRouter(base)) {
                 return prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: CompatibleEndpoints.UNOROUTER_LIGHT_MODEL
             }
-            if (CompatibleEndpoints.isApiMaster(base) || CompatibleEndpoints.isKuaiApi(base)) {
+            // KuaiAPI Mix returns model_not_found for Luna. Let it use the selected model.
+            if (CompatibleEndpoints.isApiMaster(base)) {
                 return prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: CompatibleEndpoints.APIMASTER_LIGHT_MODEL
             }
         }

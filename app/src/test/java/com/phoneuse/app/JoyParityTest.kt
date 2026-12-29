@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JoyParityTest {
+    @Test fun mixUsesSelectedModelEvenWithCachedLuna() {
+        val mode = AuthMode.COMPATIBLE
+        val prefs = androidx.datastore.preferences.core.mutablePreferencesOf(
+            ModelProviders.BASE_URL to TerraSeed.MIX,
+            ModelProviders.autoLightPref(mode) to "gpt-6-luna",
+        )
+        assertEquals("gpt-6.1-terra", ModelProviders.defaultModel(prefs, mode))
+        assertNull(ModelProviders.lightModel(prefs, mode))
+        prefs[ModelProviders.modelPref(mode)] = "gpt-6.2-sol"
+        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs, mode))
+        assertNull(ModelProviders.lightModel(prefs, mode))
+
+        prefs[ModelProviders.BASE_URL] = CompatibleEndpoints.APIMASTER_BASE_URL
+        prefs.remove(ModelProviders.autoLightPref(mode))
+        assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs, mode))
+    }
+
     @Test fun openCheapUsesOnlyTheNamespacedTerraModel() {
         val url = "https://api.opencheap.si/v1/"
         assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "OpenCheap" && it.baseUrl == url })
