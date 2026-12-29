@@ -91,7 +91,7 @@ class V086IntegrityTest {
         assertTrue(push.contains("nm.notify(STATUS_NOTIFICATION_TAG, STATUS_NOTIFICATION_ID, n)"))
         // The service looks at the switch right away and never stays at STARTING.
         val onCreate = hot.substringAfter("override fun onCreate()").substringBefore("override fun onStartCommand")
-        assertTrue(onCreate.contains("AppGraph.settings.hotword.first()"))
+        assertTrue(onCreate.contains("combine(AppGraph.settings.hotword, AppGraph.settings.voiceCommands)"))
         assertTrue(onCreate.contains("startingGuard"))
         assertTrue(hot.contains("private val startingGuard = Runnable"))
         // No state is decided before the saved switch has been read once.
@@ -113,7 +113,7 @@ class V086IntegrityTest {
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
         // Historical pin: the 0.0.86 changelog entry stays, the current version pin lives in V087IntegrityTest.
-        assertTrue(build.contains("versionCode = 97"))
+        assertTrue(build.contains("versionCode = 98"))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.86] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.85] - 2026-12-25"))

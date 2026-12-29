@@ -382,6 +382,12 @@ class SettingsStore internal constructor(
      */
     val hotword: Flow<Boolean> = store.data.map { it[HOTWORD] ?: DEFAULT_HOTWORD }
 
+    val voiceCommands = store.data.map { it[VOICE_COMMANDS] ?: true }
+
+    suspend fun setVoiceCommands(enabled: Boolean) {
+        store.edit { it[VOICE_COMMANDS] = enabled }
+    }
+
     suspend fun setHotword(v: Boolean) {
         store.edit { it[HOTWORD] = v }
     }
@@ -1253,6 +1259,7 @@ class SettingsStore internal constructor(
         private const val LEGACY_SCREEN_TEXT_ONLY = "TEXT_ONLY"
         private val FLOATING_BUTTON = booleanPreferencesKey("floating_button")
         private val VOLUME_CHORD = booleanPreferencesKey("volume_chord")
+        private val VOICE_COMMANDS = booleanPreferencesKey("background_voice_commands")
         private val HOTWORD = booleanPreferencesKey("hotword")
         private val BACKGROUND_KEEP_ALIVE = booleanPreferencesKey("background_keep_alive")
         private val FLOATING_X = intPreferencesKey("floating_button_x")
