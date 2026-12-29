@@ -59,6 +59,11 @@ class MemoryRankerTest {
         assertTrue(MemoryRanker.top("엄마", many, n = 12, budgetChars = 0).isEmpty())
     }
 
+    @Test fun alternateAppNamesUseOnlySpareSearchSlots() {
+        assertEquals("카톡* OR 엄마* OR 카카오톡*", MemoryText.ftsQuery("카톡으로 엄마한테", 3))
+        assertEquals("카톡* OR 엄마*", MemoryText.ftsQuery("카톡으로 엄마한테", 2))
+    }
+
     @Test fun ftsQueryUsesPrefixTermsWithoutParticlesOrOperators() {
         assertEquals("엄마* OR 생신*", MemoryText.ftsQuery("엄마가 생신은?"))
         // Quotes, operators and punctuation never reach the FTS parser.

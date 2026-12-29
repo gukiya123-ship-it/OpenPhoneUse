@@ -49,9 +49,12 @@ object MemoryText {
     )
 
     /** Distinct lowercase stems of [text], in order; one-letter words (except digits) are dropped. */
+    private val separator = Regex("[^\\p{L}\\p{N}]+")
+    private val aliases = APP_ALIASES.keys.groupBy { APP_ALIASES.getValue(it) }
+
     fun terms(text: String): List<String> {
         val out = LinkedHashSet<String>()
-        for (raw in text.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))) {
+        for (raw in text.lowercase().split(separator)) {
             if (raw.isEmpty() || raw in STOP) continue
             val stem = stem(raw)
             if (stem in STOP) continue
@@ -71,7 +74,7 @@ object MemoryText {
     /** The aliases of a canonical app name, so a memory naming any of them matches. */
     fun appNames(word: String): List<String> {
         val canonical = canonicalApp(word) ?: return listOf(word.lowercase().trim())
-        return (APP_ALIASES.filterValues { it == canonical }.keys + canonical).distinct()
+        return aliases.getValue(canonical)
     }
 
     private fun stem(word: String): String {
@@ -89,9 +92,9 @@ object MemoryText {
     }
 
     /** How much two strings share, 0..1, by their character bigrams (Dice). Empty when there is nothing to compare. */
-    fun similarity(a: String, b: String): Double {
-        val x = bigrams(a)
-        val y = bigrams(b)
+    fun similarity(a: String, b: String): Double = similarity(bigrams(a), bigrams(b))
+
+    internal fun similarity(x: Set<String>, y: Set<String>): Double {
         if (x.isEmpty() || y.isEmpty()) return 0.0
         val common = x.count { it in y }
         return 2.0 * common / (x.size + y.size)
@@ -105,7 +108,10 @@ object MemoryText {
     const val MAX_TERMS = 12
 
     fun ftsQuery(text: String, maxTerms: Int = MAX_TERMS): String? =
-        terms(text).take(maxTerms).takeIf { it.isNotEmpty() }?.joinToString(" OR ") { "$it*" }
+        terms(text).let { words ->
+            // Keep original terms first. Fill spare slots with alternate spellings before SQL limits results.
+            (words + words.flatMap(::appNames)).distinct().take(maxTerms)
+        }.takeIf { it.isNotEmpty() }?.joinToString(" OR ") { "$it*" }
 }
 
 /**
@@ -173,6 +179,7 @@ object MemoryRanker {
         val hay = memory.text.lowercase()
         val hayTerms = MemoryText.terms(memory.text)
         val packageName = memory.packageName?.lowercase()
+        val tokens by lazy(LazyThreadSafetyMode.NONE) { (hayTerms + hay).map(MemoryText::bigrams) }
         var score = 0
         for (t in terms) {
             val names = MemoryText.appNames(t)
@@ -182,7 +189,8 @@ object MemoryRanker {
                 direct -> score += 2
                 else -> {
                     // Glued or slightly different spelling: one word, not two ("엄마생신" for "엄마 생신").
-                    val near = hayTerms.any { MemoryText.similarity(t, it) >= FUZZY } || MemoryText.similarity(t, hay) >= FUZZY
+                    val query = MemoryText.bigrams(t)
+                    val near = tokens.any { MemoryText.similarity(query, it) >= FUZZY }
                     if (near) score += 1
                 }
             }

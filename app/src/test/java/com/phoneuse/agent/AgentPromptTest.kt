@@ -114,7 +114,7 @@ class AgentPromptTest {
             // A run that cannot finish says how far it got, what blocked it and what the user should do.
             "Never leave it with a silent stop", "Ending a run that is not finished:",
             "user_authorized=true when", "Never guess a different recipient", "stay_in_app=true only",
-            "ask one short question with ask_user", "There is no confirmation card",
+            "ask one short question with ask_user", "Respect confirmation gates and the selected display", "Verify history before retrying",
             "Never ask to confirm something he already asked for", "Messages that start with \"사용자 추가 지시\"",
             "Never for a task you carried out inside an app",
             // The owner's persona: obeys at once, addresses him, never lectures.
