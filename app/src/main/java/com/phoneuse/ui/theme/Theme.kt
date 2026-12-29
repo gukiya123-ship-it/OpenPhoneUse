@@ -244,22 +244,22 @@ val PlexMono = PlexSans
 val MonoStyle = TextStyle(fontFamily = PlexMono, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
 
 /**
- * The type scale (v0.0.83): Pretendard with a clear hierarchy — a 24sp page title, 17sp section titles, one 15.5sp
- * body for messages and cards, 13sp captions for step lines and metadata, and Hangul tracking a hair tight so a line
+ * The type scale (v0.0.83): Pretendard with a clear hierarchy — a 24sp page title, 17sp section titles, one 16.5sp
+ * body for messages and cards, 14sp captions for step lines and metadata, and Hangul tracking a hair tight so a line
  * of Korean does not read as spaced out.
  */
 private val BaseText = TextStyle(
     fontFamily = PlexSans,
-    fontSize = 15.5.sp,
-    lineHeight = 23.5.sp,
+    fontSize = 16.5.sp,
+    lineHeight = 25.sp,
     letterSpacing = (-0.15).sp,
 )
 
 /** Step lines, timestamps, counts: small but still a comfortable line for Hangul. */
 private val CaptionText = TextStyle(
     fontFamily = PlexSans,
-    fontSize = 13.sp,
-    lineHeight = 18.5.sp,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
     letterSpacing = (-0.05).sp,
 )
 

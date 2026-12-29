@@ -2774,8 +2774,8 @@ private fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 15.5.sp, lineHeight = 20.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
-            Text(sub, fontSize = 12.5.sp, lineHeight = 17.sp, color = c.textSub)
+            Text(title, fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = (-0.15).sp, color = if (enabled) c.text else c.textSub)
+            Text(sub, fontSize = 14.sp, lineHeight = 20.sp, color = c.textSub)
         }
         PuSwitch(checked, onChange, title, enabled = enabled)
     }

@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -249,12 +251,13 @@ fun DaisyRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     title,
-                    fontSize = 15.sp,
+                    Modifier.weight(1f, fill = false),
+                    fontSize = 16.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.15).sp,
                     color = if (danger) c.danger else c.text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (badge != null) {
@@ -265,10 +268,10 @@ fun DaisyRow(
             if (detail != null) {
                 Text(
                     detail,
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
                     color = c.textSub,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -365,7 +368,7 @@ fun DaisyToggleRow(
 fun DaisyEmpty(icon: ImageVector?, title: String, body: String, modifier: Modifier = Modifier) {
     val c = pu
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 44.dp),
+        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (icon != null) {
@@ -377,7 +380,7 @@ fun DaisyEmpty(icon: ImageVector?, title: String, body: String, modifier: Modifi
         }
         Text(title, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, color = c.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
-        Text(body, fontSize = 13.5.sp, lineHeight = 20.sp, color = c.textSub, textAlign = TextAlign.Center)
+        Text(body, fontSize = 15.sp, lineHeight = 22.sp, color = c.textSub, textAlign = TextAlign.Center)
     }
 }
 
@@ -387,7 +390,7 @@ fun RoundGlassButton(icon: ImageVector, label: String, onClick: () -> Unit, tint
     val c = pu
     Box(
         Modifier
-            .size(42.dp)
+            .size(46.dp)
             .shadow(8.dp, CircleShape, ambientColor = c.text.copy(alpha = 0.06f), spotColor = c.text.copy(alpha = 0.08f))
             .clip(CircleShape)
             .background(c.surface)
@@ -453,7 +456,7 @@ fun DaisyChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
             .background(if (selected) c.primary else c.surface)
             .border(1.dp, if (selected) c.primary else c.line, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 9.dp),
+            .padding(horizontal = 15.dp, vertical = 13.dp),
         fontSize = 14.sp,
         lineHeight = 18.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -472,12 +475,14 @@ fun DaisyChip(text: String, selected: Boolean = false, onClick: () -> Unit) {
 fun AppIconTile(packageName: String, label: String, size: Dp = 38.dp) {
     val context = LocalContext.current
     val c = pu
-    val icon = remember(packageName) {
-        val pm = context.packageManager
-        runCatching { pm.getApplicationIcon(packageName) }.getOrNull()?.let { drawable ->
-            runCatching { drawable.toBitmap(96, 96).asImageBitmap() }.getOrNull()
+    val icon = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, packageName, context) {
+        value = null
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.packageManager.getApplicationIcon(packageName).toBitmap(96, 96).asImageBitmap()
+            }.getOrNull()
         }
-    }
+    }.value
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(c.accentSoft),
         contentAlignment = Alignment.Center,

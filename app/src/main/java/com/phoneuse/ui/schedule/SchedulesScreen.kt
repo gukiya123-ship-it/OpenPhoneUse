@@ -83,15 +83,11 @@ fun SchedulesScreen(onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
         ) {
             if (schedules.isEmpty()) {
                 item(key = "empty") {
-                    Text(
-                        tr(
-                            "Nothing scheduled yet. Ask in a chat: \"매일 아침 8시에 날씨랑 오늘 일정 알려 줘\".",
-                            "아직 예약이 없어요. 채팅으로 말해 보세요: \"매일 아침 8시에 날씨랑 오늘 일정 알려 줘\".",
-                        ),
-                        Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                        fontFamily = PlexSans,
-                        fontSize = 13.5.sp,
-                        color = c.textSub,
+                    com.phoneuse.ui.theme.DaisyEmpty(
+                        icon = null,
+                        title = tr("No scheduled tasks", "예약한 작업이 없어요"),
+                        body = tr("Try asking in chat, “Show my calendar every morning at 8.”",
+                            "채팅에서 “매일 아침 8시에 날씨랑 오늘 일정 알려 줘”라고 말해 보세요."),
                     )
                 }
             }
@@ -113,10 +109,10 @@ fun SchedulesScreen(onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(s.title, fontFamily = PlexSans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = c.text)
-                        Text(ScheduleLabels.sub(s), fontFamily = PlexSans, fontSize = 12.5.sp, color = c.textSub)
+                        Text(s.title, fontFamily = PlexSans, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text)
+                        Text(ScheduleLabels.sub(s), fontFamily = PlexSans, fontSize = 14.sp, color = c.textSub)
                         ScheduleLabels.last(s)?.let {
-                            Text(it, fontFamily = PlexSans, fontSize = 12.sp, color = c.textSub, maxLines = 2)
+                            Text(it, fontFamily = PlexSans, fontSize = 14.sp, color = c.textSub, maxLines = 2)
                         }
                     }
                     TextButton(onClick = { scope.launch { system.cancel(s.id) } }) {

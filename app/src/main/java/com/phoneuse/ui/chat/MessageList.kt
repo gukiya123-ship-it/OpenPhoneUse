@@ -132,7 +132,7 @@ fun MessageList(
         if (live) {
             item(key = "live") { LiveAnswer(streaming, liveSteps, liveSearches, liveShots) }
         }
-        items(messages.asReversed(), key = { it.id }) { m ->
+        items(messages.asReversed(), key = { it.id }, contentType = { it.role }) { m ->
             when (m.role) {
                 MessageRole.USER -> UserMessage(m)
                 MessageRole.ASSISTANT -> AssistantMessage(m, onCardAction, memoryIds, onForgetMemory, onOpenMemory, memoryTexts, onRestoreMemory, paneCardKey, superseded)
