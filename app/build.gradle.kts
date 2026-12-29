@@ -132,6 +132,13 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "KUAIMIX_KEY", "\"$kuaimixKey\"")
+        val opencheapKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("opencheap.apiKey")
+        } ?: System.getenv("OPENCHEAP_API_KEY")).orEmpty()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "OPENCHEAP_KEY", "\"$opencheapKey\"")
         // v0.0.97: the owner's UnoRouter key (https://api.unorouter.com/v1, gpt-6.2-sol / gpt-6-luna), the server
         // every owner app now starts on. Same rules: local.properties (never committed) or the environment; a public
         // build carries none (a personal APK gets it by injecting assets/personal.properties after the build).

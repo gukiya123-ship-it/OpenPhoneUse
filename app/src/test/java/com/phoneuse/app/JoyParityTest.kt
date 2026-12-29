@@ -7,6 +7,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JoyParityTest {
+    @Test fun openCheapUsesOnlyTheNamespacedTerraModel() {
+        val url = "https://api.opencheap.si/v1/"
+        assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "OpenCheap" && it.baseUrl == url })
+        assertTrue(CompatibleEndpoints.isOpenCheap(url.dropLast(1)))
+        assertFalse(CompatibleEndpoints.isOpenCheap("https://api.opencheap.si.example/v1/"))
+        assertEquals(listOf("opencheap/gpt-6.1-terra"), CompatibleEndpoints.modelPresets(url))
+        val prefs = androidx.datastore.preferences.core.mutablePreferencesOf(ModelProviders.BASE_URL to url)
+        assertEquals("opencheap/gpt-6.1-terra", ModelProviders.defaultModel(prefs, AuthMode.COMPATIBLE))
+    }
+
+    @Test fun openCheapFollowsMasterAndMix() {
+        fun plan(master: String, mix: String, stored: String = "u") =
+            TerraSeed.plan(false, AuthMode.COMPATIBLE, CompatibleEndpoints.UNOROUTER_BASE_URL,
+                stored, "u", master, mix, "o")
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, plan("a", "m")!!.base)
+        assertEquals(TerraSeed.MIX, plan("", "m")!!.base)
+        val fallback = plan("", "")!!
+        assertEquals("https://api.opencheap.si/v1/", fallback.base)
+        assertEquals("opencheap/gpt-6.1-terra", fallback.model)
+        assertEquals(ReasoningEffort.HIGH, fallback.effort)
+        assertNull(plan("", "", "custom"))
+        assertNull(plan("", "", ""))
+    }
+
     @Test fun onlyStableNavigationPrepares() {
         val partial = PartialCommand()
         for (word in listOf("삭제", "결제", "확인", "설정 열어줘 그리고 결제")) {

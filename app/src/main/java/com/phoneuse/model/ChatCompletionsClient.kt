@@ -424,7 +424,7 @@ class ChatCompletionsClient(
         /** The reasoning step a server accepts; UnoRouter (v0.0.97) only takes low / medium / high / xhigh. */
         fun effortForServer(baseUrl: String, effort: String?): String? {
             if (effort == null) return null
-            if (listOf("unorouter.com", "apimaster.ai", "kuaiapi.net").none { baseUrl.contains(it, ignoreCase = true) }) return effort
+            if (listOf("unorouter.com", "apimaster.ai", "kuaiapi.net", "api.opencheap.si").none { baseUrl.contains(it, ignoreCase = true) }) return effort
             return when (effort.lowercase()) {
                 "none" -> EffortPolicy.NONE
                 "medium" -> "medium"

@@ -778,15 +778,15 @@ class SettingsStore internal constructor(
     private val terraFlag = booleanPreferencesKey("terra_seeded_v100")
     val terraSeeded = store.data.map { it[terraFlag] == true }
     // A crash between separate writes could send a key to the previous provider.
-    suspend fun applyTerra(uno: String, master: String, mix: String) {
-        if ((master.isBlank() && mix.isBlank()) || terraSeeded.first()) return
+    suspend fun applyTerra(uno: String, master: String, mix: String, openCheap: String = "") {
+        if ((master.isBlank() && mix.isBlank() && openCheap.isBlank()) || terraSeeded.first()) return
         migrateSavedModel()
         store.edit { prefs ->
             val mode = AuthMode.COMPATIBLE
             val name = ModelProviders.KEY_COMPATIBLE
             val plan = TerraSeed.plan(prefs[terraFlag] == true, modeOf(prefs),
                 prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL,
-                openStored(prefs, name).orEmpty(), uno, master, mix) ?: return@edit
+                openStored(prefs, name).orEmpty(), uno, master, mix, openCheap) ?: return@edit
             prefs[secretKey(name)] = sealSecret(plan.key)
             prefs.remove(plainKey(name))
             prefs[COMPATIBLE_BASE_URL] = plan.base

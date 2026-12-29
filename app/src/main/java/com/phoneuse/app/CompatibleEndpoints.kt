@@ -11,10 +11,16 @@ object CompatibleEndpoints {
     /** A known server: [baseUrl] ends with a slash; [needsKey] false for local servers that take none. */
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
+    const val OPENCHEAP_BASE_URL = "https://api.opencheap.si/v1/"
+    const val OPENCHEAP_MODEL = "opencheap/gpt-6.1-terra"
+
     val PRESETS = listOf(
         Preset("UnoRouter", "https://api.unorouter.com/v1/"),
         Preset("APIMaster", "https://apimaster.ai/v1/"),
         Preset("KuaiAPI Mix", "https://kuaiapi.net/v1/"),
+        // Surplus · opencheap/gpt-6.1-terra. Owner measurements (HTTP 200): text 1.50s, tools 1.60s, vision 1.97s.
+        // Per 1M tokens: input $0.14, output $0.70, cached read $0.007.
+        Preset("OpenCheap", "https://api.opencheap.si/v1/"),
         // Added 2026-12-27: Venice — an OpenAI-style server whose open-weight models take vision and tool calls.
         Preset("Venice", "https://api.venice.ai/api/v1/"),
         Preset("OpenLux", "https://api.openlux.ai/v1/"),
@@ -39,6 +45,7 @@ object CompatibleEndpoints {
         ),
         // KuaiAPI (v0.0.97 preset, kept for the user to pick again).
         "kuaiapi.net" to listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"),
+        "api.opencheap.si" to listOf(OPENCHEAP_MODEL),
         "apimaster.ai" to listOf(
             "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
         ),
@@ -111,6 +118,9 @@ object CompatibleEndpoints {
     /** Whether [baseUrl] is UnoRouter's own server. */
     fun isUnoRouter(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals(UNOROUTER_BASE_URL.trimEnd('/'), ignoreCase = true)
+
+    fun isOpenCheap(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(OPENCHEAP_BASE_URL.trimEnd('/'), ignoreCase = true)
 
     /** Whether [baseUrl] is KuaiAPI's own server (a kept preset). */
     fun isKuaiApi(baseUrl: String): Boolean =

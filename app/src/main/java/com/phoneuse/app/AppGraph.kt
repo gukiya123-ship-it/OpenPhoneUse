@@ -187,7 +187,8 @@ object AppGraph {
                     com.phoneuse.BuildConfig.UNOROUTER_KEY
                 }
                 val mix = PersonalSeed.get("kuaimix.apiKey").ifBlank { com.phoneuse.BuildConfig.KUAIMIX_KEY }
-                settings.applyTerra(unorouter, apimaster, mix)
+                val openCheap = PersonalSeed.get("opencheap.apiKey").ifBlank { com.phoneuse.BuildConfig.OPENCHEAP_KEY }
+                settings.applyTerra(unorouter, apimaster, mix, openCheap)
             } catch (e: Exception) {
                 android.util.Log.w("AppGraph", "Terra migration failed", e)
             }

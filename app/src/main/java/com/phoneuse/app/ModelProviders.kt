@@ -76,6 +76,7 @@ object ModelProviders {
             val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
             // UnoRouter (v0.0.97): its starting model is gpt-6.2-sol; the legacy servers keep their own so a phone on them still reads one.
             if (CompatibleEndpoints.isUnoRouter(base)) return CompatibleEndpoints.UNOROUTER_MODEL
+            if (CompatibleEndpoints.isOpenCheap(base)) return CompatibleEndpoints.OPENCHEAP_MODEL
             if (CompatibleEndpoints.isApiMaster(base) || CompatibleEndpoints.isKuaiApi(base)) return CompatibleEndpoints.APIMASTER_MODEL
             // OpenLux has its own starting model (v0.0.68): the terra that thinks, sees and calls tools.
             if (CompatibleEndpoints.isOpenLux(base)) return CompatibleEndpoints.OPENLUX_MODEL
