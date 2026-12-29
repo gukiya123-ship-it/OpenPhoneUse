@@ -977,6 +977,7 @@ private fun AppRoot(
 
     // v0.0.85: the top bar [음성호출] toggle — the "데이지야" wake word, on by default since this version.
     val hotwordOn by settings.hotword.collectAsState(SettingsStore.DEFAULT_HOTWORD)
+    val directVoice by settings.voiceCommands.collectAsState(true)
     val hotwordMicPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             scope.launch {
@@ -1000,7 +1001,7 @@ private fun AppRoot(
                     settings.setHotword(true)
                     HotwordService.start(context)
                 }
-                if (!HotwordService.overlayAllowed(context)) {
+                if (!directVoice && !HotwordService.overlayAllowed(context)) {
                     Toast.makeText(context, tr("Allow \"Display over other apps\" so the wake word sheet can open by itself", "호출어 창이 스스로 열리도록 '다른 앱 위에 표시'를 허용해 주세요"), Toast.LENGTH_LONG).show()
                 }
             }
