@@ -774,7 +774,30 @@ class SettingsStore internal constructor(
      */
     val apimasterSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[APIMASTER_SEEDED] == true }
 
-    /** v0.0.97: set once the one-time move to UnoRouter has run (see [UnoRouterSeed]). */
+    /** v0.1.00 personal-build migration. */
+    private val terraFlag = booleanPreferencesKey("terra_seeded_v100")
+    val terraSeeded = store.data.map { it[terraFlag] == true }
+    // A crash between separate writes could send a key to the previous provider.
+    suspend fun applyTerra(uno: String, master: String, mix: String) {
+        if ((master.isBlank() && mix.isBlank()) || terraSeeded.first()) return
+        migrateSavedModel()
+        store.edit { prefs ->
+            val mode = AuthMode.COMPATIBLE
+            val name = ModelProviders.KEY_COMPATIBLE
+            val plan = TerraSeed.plan(prefs[terraFlag] == true, modeOf(prefs),
+                prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL,
+                openStored(prefs, name).orEmpty(), uno, master, mix) ?: return@edit
+            prefs[secretKey(name)] = sealSecret(plan.key)
+            prefs.remove(plainKey(name))
+            prefs[COMPATIBLE_BASE_URL] = plan.base
+            prefs.remove(ModelProviders.autoPref(mode))
+            prefs.remove(ModelProviders.autoLightPref(mode))
+            prefs[ModelProviders.modelPref(mode)] = plan.model
+            prefs[REASONING] = plan.effort.name
+            prefs[terraFlag] = true
+        }
+    }
+
     val unorouterSeeded: Flow<Boolean> = store.data.map { prefs -> prefs[UNOROUTER_SEEDED] == true }
 
     suspend fun markUnoRouterSeeded() {
@@ -1041,7 +1064,8 @@ class SettingsStore internal constructor(
             val mode = prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: DEFAULT_AUTH_MODE
             val base = prefs[ModelProviders.BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
             if (mode == AuthMode.COMPATIBLE && (CompatibleEndpoints.isApiMaster(base) || CompatibleEndpoints.isUnoRouter(base))) {
-                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] = CompatibleEndpoints.UNOROUTER_MODEL
+                prefs[ModelProviders.modelPref(AuthMode.COMPATIBLE)] =
+                    if (CompatibleEndpoints.isUnoRouter(base)) CompatibleEndpoints.UNOROUTER_MODEL else CompatibleEndpoints.APIMASTER_MODEL
                 prefs.remove(ModelProviders.autoPref(AuthMode.COMPATIBLE))
                 prefs[REASONING] = ReasoningEffort.HIGH.name
             }

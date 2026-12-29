@@ -177,11 +177,7 @@ object AppGraph {
         // A personal build's keys can also arrive as assets/personal.properties (see [PersonalSeed]): read once here,
         // before the seeding below asks for them.
         runCatching { PersonalSeed.load(app) }
-        // A personal build carries the owner's APIMaster key (v0.0.85, "api 마스터로 싹다 바꿔놔"): the first start
-        // puts the app on APIMaster's gpt-6.2-sol (helper gpt-6-luna) once — including a phone that was on OpenLux or
-        // the old CheaperInference default. A server, model or key the user later chooses is never touched again
-        // (see ApiMasterSeed). A public build has no key here and nothing moves. The old CheaperInference/OpenLux
-        // seeding is gone from the defaults; those servers stay as manual presets.
+        // Never run a legacy seed before checking ownership of the stored key.
         scope.launch {
             try {
                 val apimaster = PersonalSeed.get("apimaster.apiKey").ifBlank {
@@ -190,35 +186,10 @@ object AppGraph {
                 val unorouter = PersonalSeed.get("unorouter.apiKey").ifBlank {
                     com.phoneuse.BuildConfig.UNOROUTER_KEY
                 }
-                val cheaper = PersonalSeed.get("cheaperinference.apiKey").ifBlank {
-                    com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY
-                }
-                val openlux = PersonalSeed.get("openlux.apiKey").ifBlank {
-                    com.phoneuse.BuildConfig.OPENLUX_KEY
-                }
-                // v0.0.97 ("데이지 기본 API도 UnoRouter로 전환해 줘"): UnoRouter first — a personal build moves to
-                // https://api.unorouter.com/v1 (gpt-6.2-sol · high, helper gpt-6-luna) once, including phones that
-                // were on APIMaster, OpenLux or CheaperInference. A server/model/key the user chose afterwards stands.
-                val unorouterPlan = UnoRouterSeed.plan(
-                    seeded = settings.unorouterSeeded.first(),
-                    baseUrl = settings.compatibleBaseUrl.first(),
-                    storedKey = settings.providerKey(AuthMode.COMPATIBLE).first(),
-                    buildKeys = listOf(cheaper, openlux, apimaster, unorouter).filter { it.isNotBlank() }.toSet(),
-                    unorouterKey = unorouter,
-                )
-                if (unorouterPlan != null) settings.applyUnoRouter(unorouterPlan, unorouter)
-                // APIMaster stays as the older seed / a preset the user can pick again; after the UnoRouter move a
-                // phone is no longer on APIMaster, so this plan is null.
-                val plan = ApiMasterSeed.plan(
-                    seeded = settings.apimasterSeeded.first(),
-                    baseUrl = settings.compatibleBaseUrl.first(),
-                    storedKey = settings.providerKey(AuthMode.COMPATIBLE).first(),
-                    buildKeys = listOf(cheaper, openlux, apimaster).filter { it.isNotBlank() }.toSet(),
-                    apimasterKey = apimaster,
-                )
-                if (plan != null) settings.applyApiMaster(plan, apimaster)
+                val mix = PersonalSeed.get("kuaimix.apiKey").ifBlank { com.phoneuse.BuildConfig.KUAIMIX_KEY }
+                settings.applyTerra(unorouter, apimaster, mix)
             } catch (e: Exception) {
-                android.util.Log.w("AppGraph", "seeding the UnoRouter/APIMaster key failed", e)
+                android.util.Log.w("AppGraph", "Terra migration failed", e)
             }
         }
         // A personal build carries the owner's Gemini keys the same way: a key the field does not have yet is added,

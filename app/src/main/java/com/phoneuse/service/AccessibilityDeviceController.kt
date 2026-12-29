@@ -451,6 +451,7 @@ class AccessibilityDeviceController(
 
     /** Click-through target marks for a plain task's action: where it is about to press or just pressed (v0.0.81). */
     private fun announceTarget(items: List<com.phoneuse.overlay.GuideItem>) {
+        if (com.phoneuse.overlay.JoyOverlay.active()) return
         val svc = PhoneUseAccessibilityService.instance ?: return
         runCatching { svc.showGuide(items, replace = false) }
     }

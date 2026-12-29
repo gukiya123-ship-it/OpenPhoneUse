@@ -187,7 +187,7 @@ class V097IntegrityTest {
         assertFalse(settings.riskJudge.first())
         assertFalse(settings.jevAssist.first())
         assertEquals(0L, settings.planPausedUntil.first())
-        assertEquals("gpt-6.2-sol", settings.model.first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
         assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         assertTrue(prefs.data.first()[booleanPreferencesKey("gates_open_v97")] == true)
         assertTrue(prefs.data.first()[booleanPreferencesKey("model_v97")] == true)
@@ -313,18 +313,18 @@ class V097IntegrityTest {
         assertEquals("gpt-6.2-sol", CompatibleEndpoints.UNOROUTER_MODEL)
         assertEquals("gpt-6-luna", CompatibleEndpoints.UNOROUTER_LIGHT_MODEL)
         assertEquals("high", CompatibleEndpoints.UNOROUTER_EFFORT)
-        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
-        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
+        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
         assertTrue(CompatibleEndpoints.isUnoRouter("https://api.unorouter.com/v1"))
         assertTrue(CompatibleEndpoints.hasNoTranscription(CompatibleEndpoints.UNOROUTER_BASE_URL))
-        for (preset in listOf("UnoRouter", "APIMaster", "KuaiAPI")) {
+        for (preset in listOf("UnoRouter", "APIMaster", "KuaiAPI Mix")) {
             assertTrue(preset, CompatibleEndpoints.PRESETS.any { it.name == preset })
         }
         val stored = CompatibleEndpoints.modelPresets(CompatibleEndpoints.UNOROUTER_BASE_URL)
         assertTrue(stored.containsAll(listOf("gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra")))
         // The model helpers read UnoRouter's own pair.
         val prefs0 = androidx.datastore.preferences.core.mutablePreferencesOf()
-        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(prefs0, AuthMode.COMPATIBLE))
+        assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(prefs0, AuthMode.COMPATIBLE))
         assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs0, AuthMode.COMPATIBLE))
         // UnoRouter speaks only /v1/chat/completions (no Responses API) — COMPATIBLE always uses ChatCompletionsClient.
         assertEquals("https://api.unorouter.com/v1/chat/completions", ModelProviders.compatibleEndpoint(CompatibleEndpoints.UNOROUTER_BASE_URL).baseUrl + "chat/completions")
@@ -337,7 +337,8 @@ class V097IntegrityTest {
         assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "minimal"))
         assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "low"))
         assertEquals("none", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "none"))
-        assertEquals("max", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.APIMASTER_BASE_URL, "max"))
+        assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.APIMASTER_BASE_URL, "max"))
+        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(TerraSeed.MIX, "light"))
 
         // A phone on APIMaster holding the build's key moves to UnoRouter · gpt-6.2-sol · high, once.
         val plan = UnoRouterSeed.plan(
@@ -394,8 +395,8 @@ class V097IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 99"))
-        assertTrue(build.contains("versionName = \"0.0.99\""))
+        assertTrue(build.contains("versionCode = 100"))
+        assertTrue(build.contains("versionName = \"0.1.00\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.97] - 2026-12-27"))
         assertTrue(changelog.contains("gpt-6.2-sol"))

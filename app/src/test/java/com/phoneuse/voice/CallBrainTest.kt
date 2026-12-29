@@ -50,13 +50,12 @@ class CallBrainTest {
         assertTrue(chat.contains(OwnerProfile.PROMPT))
     }
 
-    @Test fun theCallSpeaksAloudAndKnowsIt() {
+    @Test fun theCallKeepsFeedbackVisual() {
         val text = instructions()
         assertTrue(text.startsWith("You are 데이지"))
-        assertTrue(text.contains("Spoken Korean"))
-        assertTrue(text.contains("no lists, no markdown, no emoji"))
-        // The same brain, said to it plainly: not a different assistant on a call.
-        assertTrue(text.contains("You are not a different assistant on a call"))
+        assertTrue(text.contains("No greeting or spoken reply"))
+        assertTrue(text.contains("keep status captions short in Korean"))
+        assertTrue(text.contains("the same assistant"))
         // The phone's hands: the fast tools and the one task call, the PC and every chat tool behind it.
         for (tool in listOf("tap_screen", "swipe_screen", "type_text", "press_back", "point_screen", "steer_task", "stop_task", "run_phone_task")) {
             assertTrue("missing tool in the call text: $tool", text.contains(tool))
@@ -168,14 +167,14 @@ class CallBrainTest {
         assertTrue(text.contains("historyFrame(turns)"))
     }
 
-    @Test fun aPhoneTaskIsAnsweredAtOnceAndItsResultIsFollowedInTheBackground() {
+    @Test fun aPhoneTaskStartsWithoutNarration() {
         // v0.0.77: the tool response is no longer held for up to 20 seconds while the task works.
         val source = File("src/main/java/com/phoneuse/voice/CallSession.kt")
             .takeIf { it.isFile } ?: File("app/src/main/java/com/phoneuse/voice/CallSession.kt")
         val text = source.readText()
         assertFalse(text.contains("TOOL_WAIT_MS"))
-        assertTrue(text.contains("followTask(conversation)"))
-        assertTrue(text.contains("Started in the background."))
-        assertTrue(text.contains("liveCall?.tell(line)"))
+        assertFalse(text.contains("followTask(conversation)"))
+        assertTrue(text.contains("Task started."))
+        assertFalse(text.contains("liveCall?.tell(line)"))
     }
 }

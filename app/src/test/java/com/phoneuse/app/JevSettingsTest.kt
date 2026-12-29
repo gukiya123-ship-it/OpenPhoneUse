@@ -41,14 +41,12 @@ class JevSettingsTest {
     }
 
     @Test fun aNewInstallStartsOnTheFreeModelOfTheDefaultServer() = runBlocking {
-        // v0.0.85: the defaults moved to APIMaster; v0.0.97: to UnoRouter (gpt-6.2-sol; the helper is gpt-6-luna).
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
-        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, settings.compatibleBaseUrl.first())
-        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, settings.model.first())
-        assertEquals("gpt-6.2-sol", settings.model.first())
-        assertEquals(CompatibleEndpoints.UNOROUTER_LIGHT_MODEL, settings.lightModel.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, settings.model.first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
+        assertEquals(CompatibleEndpoints.APIMASTER_LIGHT_MODEL, settings.lightModel.first())
         assertEquals("gpt-6-luna", settings.lightModel.first())
-        // v0.0.97: a fresh APIMaster install starts on gpt-6.2-sol · high.
         assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         assertEquals(AuthMode.COMPATIBLE, SettingsStore.DEFAULT_AUTH_MODE)
         assertEquals(CompatibleEndpoints.DEFAULT_MODEL, settings.model.first())

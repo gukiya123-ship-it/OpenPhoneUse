@@ -1,4 +1,5 @@
 package com.phoneuse.service
+import kotlinx.coroutines.flow.first
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -69,6 +70,8 @@ object VirtualDisplaySupport {
     private var projectionCallback: MediaProjection.Callback? = null
 
     private val frameLock = Any()
+    private val frameVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private var cached: Triple<Int, Int, ByteArray>? = null
 
     @Volatile
     private var latestBitmap: Bitmap? = null
@@ -80,6 +83,7 @@ object VirtualDisplaySupport {
     fun isActive(): Boolean = projection != null
 
     /** Attaches [mediaProjection] (from [ProjectionService]) and registers its lifecycle callback. */
+    @Synchronized
     fun attach(mediaProjection: MediaProjection?, context: Context? = null) {
         release()
         unregisterCallback()
@@ -155,7 +159,8 @@ object VirtualDisplaySupport {
             synchronized(frameLock) {
                 val bmp = latestBitmap ?: return@withContext null
                 if (now - latestAt > maxAgeMs) return@withContext null
-                encode(bmp, maxEdge, quality)
+                cached?.takeIf { it.first == maxEdge && it.second == quality }?.third
+                    ?: encode(bmp, maxEdge, quality).also { cached = Triple(maxEdge, quality, it) }
             }
         }
     }
@@ -168,12 +173,10 @@ object VirtualDisplaySupport {
         if (projection == null) return null
         latestJpeg(maxEdge = maxEdge, quality = 70, maxAgeMs = maxOf(timeoutMs, 1_000L), context = context)?.let { return it }
         // The mirror may only have just been created: wait a little for its first frame.
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        while (SystemClock.elapsedRealtime() < deadline) {
-            kotlinx.coroutines.delay(60)
-            latestJpeg(maxEdge = maxEdge, quality = 70, maxAgeMs = Long.MAX_VALUE, context = context)?.let { return it }
+        return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            frameVersion.first { latestBitmap != null }
+            latestJpeg(maxEdge, 70, maxOf(timeoutMs, 1000L), context)
         }
-        return null
     }
 
     private fun encode(bitmap: Bitmap, maxEdge: Int, quality: Int): ByteArray {
@@ -195,6 +198,10 @@ object VirtualDisplaySupport {
         if (scaled !== bitmap) scaled.recycle()
         return out.toByteArray()
     }
+
+    internal fun warmMirror(context: Context) { startMirror(context) }
+
+    @Synchronized
 
     private fun startMirror(context: Context): Mirror? {
         val p = projection ?: return null
@@ -235,13 +242,20 @@ object VirtualDisplaySupport {
         try {
             val bmp = toBitmap(image) ?: return
             synchronized(frameLock) {
-                if (projection == null) {
+                if (projection == null || mirror?.reader !== reader) {
                     bmp.recycle()
                     return
                 }
+                if (latestBitmap?.sameAs(bmp) == true) {
+                    latestAt = SystemClock.elapsedRealtime()
+                    bmp.recycle()
+                    return
+                }
+                cached = null
                 latestBitmap?.recycle()
                 latestBitmap = bmp
                 latestAt = SystemClock.elapsedRealtime()
+                frameVersion.value++
             }
         } catch (_: Throwable) {
             // A frame that cannot be copied is skipped; the next one comes in a moment.
@@ -269,19 +283,21 @@ object VirtualDisplaySupport {
     }
 
     /** Ends the mirror and drops the cached frame; the projection stays until [attach] replaces it or the service stops. */
+    @Synchronized
     fun release() {
         mirror?.close()
         mirror = null
         synchronized(frameLock) {
             latestBitmap?.recycle()
             latestBitmap = null
+            cached = null
             latestAt = 0L
         }
     }
 
     private class Mirror(
         private val display: VirtualDisplay,
-        private val reader: ImageReader,
+        val reader: ImageReader,
         private val thread: HandlerThread,
         val width: Int,
         val height: Int,

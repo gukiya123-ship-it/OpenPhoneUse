@@ -1,4 +1,5 @@
 package com.phoneuse.voice
+import kotlinx.coroutines.launch
 
 import com.phoneuse.agent.bool
 import com.phoneuse.agent.int
@@ -323,4 +324,50 @@ internal object LiveTools {
         }
 
     private val DIRECTIONS = setOf("up", "down", "left", "right")
+}
+
+// A partial can prepare routing and a fresh frame. Only a final transcript may enter
+// the agent or confirmation gate. The public sockets do not expose Skydive's token stream.
+internal class PartialCommand {
+    private var previous = ""
+    private var prepared = ""
+    fun offer(words: String): Boolean {
+        val next = words.trim().lowercase()
+        val stable = previous == next && next != prepared
+        previous = next
+        if (!stable || next !in navigation) return false
+        prepared = next
+        return true
+    }
+    fun reset() {
+        previous = ""
+        prepared = ""
+    }
+    companion object {
+        private val navigation = setOf("스크롤", "아래로 스크롤", "위로 스크롤", "설정 열어", "설정 열어줘",
+            "scroll down", "scroll up", "open settings")
+    }
+}
+
+/** De-duplicating StateFlow and delta-only sockets may emit a complete phrase just once. */
+internal class PartialPreparation(
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    private val prepare: (String) -> Unit,
+) {
+    private var pending: kotlinx.coroutines.Job? = null
+    private var previous = ""
+
+    fun update(words: String) {
+        val candidate = words.trim()
+        if (candidate == previous) return
+        previous = candidate
+        pending?.cancel()
+        if (candidate.isEmpty()) return
+        pending = scope.launch {
+            val stable = PartialCommand()
+            stable.offer(candidate)
+            kotlinx.coroutines.delay(LiveFrame.TICK_MS)
+            if (stable.offer(candidate)) prepare(candidate)
+        }
+    }
 }

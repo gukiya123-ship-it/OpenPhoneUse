@@ -64,12 +64,14 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     /** Puts guide marks on the screen (see [com.phoneuse.overlay.GuideOverlay]). Main thread. */
     fun showGuide(items: List<com.phoneuse.overlay.GuideItem>, replace: Boolean = true): Boolean {
         if (items.isEmpty()) return true
+        if (com.phoneuse.overlay.JoyOverlay.active()) return com.phoneuse.overlay.JoyOverlay.guide(items)
         val layer = guideLayer ?: com.phoneuse.overlay.GuideOverlay(this).also { guideLayer = it }
         return layer.show(items, replace)
     }
 
     /** Takes the guide marks down; the layer's window goes with them. */
     fun clearGuide() {
+        com.phoneuse.overlay.JoyOverlay.clear()
         guideLayer?.clear()
     }
 
@@ -92,6 +94,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        com.phoneuse.overlay.JoyOverlay.refresh(this)
         _connected.value = true
         rebuildOverlay()
         watchFloatingButton()
@@ -204,6 +207,8 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         val type = e.eventType
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            type == AccessibilityEvent.TYPE_VIEW_FOCUSED) com.phoneuse.overlay.JoyOverlay.refresh(this)
         if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             refreshIgnoredWindows()
         }
@@ -336,6 +341,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        com.phoneuse.overlay.JoyOverlay.detach(this)
         clear()
         scope.cancel()
         super.onDestroy()

@@ -66,7 +66,10 @@ class ProjectionService : Service() {
                 null
             }
             VirtualDisplaySupport.attach(projection, this)
-            if (deadline != 0L) CallProjection.attachedLive(projection)
+            if (deadline != 0L) {
+                CallProjection.attachedLive(projection)
+                if (projection != null) VirtualDisplaySupport.warmMirror(this)
+            }
             if (projection == null) stopSelf()
             else VirtualDisplaySupport.onStopped = { stopSelf() }
         } else if (VirtualDisplaySupport.projection == null) {

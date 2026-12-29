@@ -110,15 +110,18 @@ object PillHud {
     @Volatile private var live: LivePill? = null
 
     internal fun showLive(context: Context) {
+        JoyOverlay.open()
         remove()
         live = LivePill(context.applicationContext).also { it.show() }
     }
 
     internal fun updateLive(state: com.phoneuse.voice.CallState, label: String, clock: String) {
+        if (state.phase != com.phoneuse.voice.CallPhase.STARTING) JoyOverlay.connected()
         live?.update(state, label, clock)
     }
 
     internal fun closeLive() {
+        JoyOverlay.close()
         live?.close()
         live = null
         apply(model.value)

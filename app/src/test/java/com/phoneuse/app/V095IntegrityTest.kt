@@ -123,7 +123,7 @@ class V095IntegrityTest {
         assertTrue(read.contains("speakWithPhone(app, plain, language)"))
     }
 
-    @Test fun theHybridCallSpeaksWithTheGeminiVoiceThenSupertonicThenThePhone() {
+    @Test fun theHybridCallDoesNotStartAnySpeaker() {
         val tts = main("voice/SupertonicTts.kt")
         assertTrue(tts.contains("private val choice: String = DaisyVoicePlan.DEFAULT"))
         assertTrue(tts.contains("private val geminiKeys: List<String> = emptyList()"))
@@ -139,10 +139,9 @@ class V095IntegrityTest {
         assertTrue(tts.contains("var voiceName: String = \"\""))
 
         val session = main("voice/CallSession.kt")
-        assertEquals(2, Regex("CallVoice\\(context, daisyVoice, geminiKeys\\)").findAll(session).count())
-        assertTrue(session.contains("AppGraph.settings.daisyVoice.first()"))
-        assertTrue(session.contains("AppGraph.settings.liveKeys.first()"))
-        assertTrue(session.contains("tts = callVoice.label.ifBlank { it.tts }"))
+        assertTrue(!session.contains("CallVoice("))
+        assertTrue(!session.contains("callVoice.speak("))
+        assertTrue(session.contains("JoyOverlay.announce("))
 
         val callScreen = main("ui/voice/CallScreen.kt")
         assertTrue(callScreen.contains("if (tts.startsWith(\"Gemini\")) return tts"))
@@ -150,8 +149,8 @@ class V095IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 99"))
-        assertTrue(build.contains("versionName = \"0.0.99\""))
+        assertTrue(build.contains("versionCode = 100"))
+        assertTrue(build.contains("versionName = \"0.1.00\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.95] - 2026-12-26"))
         assertTrue(changelog.contains("데이지 목소리"))

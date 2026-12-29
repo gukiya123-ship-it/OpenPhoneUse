@@ -129,9 +129,9 @@ class V091IntegrityTest {
         assertTrue(CallProgress.due(now = 12_000, lastAt = 5_000, spoken = 1))
         assertFalse(CallProgress.due(now = 999_999, lastAt = 0, spoken = CallProgress.MAX_PER_RUN))
         val session = main("voice/CallSession.kt")
-        assertTrue(session.contains("CallProgress.due(now, lastAt, spoken)"))
-        assertTrue(session.contains("CallProgress.brief(latest)"))
-        assertTrue(session.contains("progress.next()?.let"))
+        assertTrue(session.contains("AppGraph.runner.liveSteps.collect"))
+        assertTrue(session.contains("CallProgress.brief(it)"))
+        assertTrue(session.contains("JoyOverlay.caption(it)"))
         // The background display's tools read as the same steps as the main-screen ones.
         val loop = main("agent/AgentLoop.kt")
         assertTrue(loop.contains("\"background_open_app\" to"))
@@ -146,7 +146,7 @@ class V091IntegrityTest {
         val session = main("voice/CallSession.kt")
         assertTrue(session.contains("private suspend fun runCompatCall("))
         assertTrue(session.contains("!HybridVoice.looksLikeEcho(vs.partial, _state.value.reply)"))
-        assertTrue(session.contains("callVoice.stop()"))
+        assertFalse(session.contains("callVoice.speak("))
         assertTrue(session.contains("VoiceRecognizer("))
         assertTrue(session.contains("AppGraph.runner.sendOrSteer(conversation, text, Source.APP)"))
         assertTrue(session.contains("hybridEars?.let"))
@@ -216,8 +216,8 @@ class V091IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 99"))
-        assertTrue(build.contains("versionName = \"0.0.99\""))
+        assertTrue(build.contains("versionCode = 100"))
+        assertTrue(build.contains("versionName = \"0.1.00\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.91] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.90] - 2026-12-25"))

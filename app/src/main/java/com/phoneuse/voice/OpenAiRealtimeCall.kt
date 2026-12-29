@@ -3,10 +3,7 @@ package com.phoneuse.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -70,7 +67,6 @@ class OpenAiRealtimeCall(
     private val instructions: String = "",
     private val onPhase: (CallPhase) -> Unit,
     private val onHeard: (String) -> Unit,
-    private val onSpoken: (String) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
     private val onToolTask: (suspend (String) -> String)? = null,
@@ -81,24 +77,23 @@ class OpenAiRealtimeCall(
     private val closed = AtomicBoolean(false)
     private var socket: WebSocket? = null
     private var mic: AudioRecord? = null
-    private var audioOut: LiveAudioOut? = null
     private var echoCancel: AcousticEchoCanceler? = null
     private var micJob: Job? = null
+    private val partial = PartialPreparation(scope) { if (!muted) screenPump?.requestFrame() }
     private var screenPump: LiveScreenPump? = null
 
     @Volatile private var frameWidth: Int? = null
     @Volatile private var frameHeight: Int? = null
     @Volatile private var screenOff = false
-    @Volatile private var frameSoon = false
+
     @Volatile private var ready = false
     @Volatile private var muted = false
-    @Volatile private var speaking = false
     @Volatile private var legacySession = false
     @Volatile private var transcriptionOff = false
     @Volatile private var toolChoseTurn = false
 
     private val input = StringBuilder()
-    private val output = StringBuilder()
+    private var finalized = false
     private val recentTurns = ArrayDeque<Pair<Boolean, String>>()
 
     @Volatile private var wsClient: OkHttpClient? = null
@@ -106,13 +101,6 @@ class OpenAiRealtimeCall(
     private var reconnectAttempt = 0
     private var reconnectScheduled = false
 
-    private var audioManager: AudioManager? = null
-    private var previousMode = AudioManager.MODE_NORMAL
-    private var focusRequest: AudioFocusRequest? = null
-    @Volatile private var hasFocus = false
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
-    }
 
     /** v0.0.81: the same fast tools and full single-session set as the Gemini lane. v0.0.91: while the background
      * display is on (the normal state on this phone) the fast screen tools are refused and phone work goes through
@@ -133,10 +121,6 @@ class OpenAiRealtimeCall(
     private val replyGate = ReplyGate()
 
     override fun start() {
-        audioOut = LiveAudioOut(
-            onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
-        ).also { it.start() }
-        takeAudioRoute()
         connectSocket()
         scope.launch { openMicrophone() }
     }
@@ -154,32 +138,6 @@ class OpenAiRealtimeCall(
             .header("Authorization", "Bearer " + KeyText.key(apiKey))
             .build()
         socket = client.newWebSocket(request, listener)
-    }
-
-    private fun takeAudioRoute() {
-        val am = runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull() ?: return
-        if (audioManager == null) {
-            audioManager = am
-            previousMode = am.mode
-            runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
-        }
-        requestFocus()
-    }
-
-    private fun requestFocus() {
-        val am = audioManager ?: return
-        runCatching {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val req = (focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(false)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()).also { focusRequest = it }
-            hasFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
     }
 
     override fun setMuted(value: Boolean) {
@@ -202,9 +160,7 @@ class OpenAiRealtimeCall(
     }
 
     override fun stopSpeaking() {
-        speaking = false
         replyGate.interrupt()
-        audioOut?.clear()
         // Tell the server to stop generating this reply; the next turn is heard from its first word (v0.0.81).
         if (ready && !closed.get()) runCatching { socket?.send(OpenAiRealtimeProtocol.cancelResponse().toString()) }
     }
@@ -222,12 +178,6 @@ class OpenAiRealtimeCall(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
-        audioManager?.let { am ->
-            runCatching { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
-            runCatching { am.mode = previousMode }
-        }
-        audioManager = null
-        hasFocus = false
         screenPump?.cancel()
         screenPump = null
         micJob?.cancel()
@@ -237,8 +187,6 @@ class OpenAiRealtimeCall(
         runCatching { echoCancel?.enabled = false }
         runCatching { echoCancel?.release() }
         echoCancel = null
-        audioOut?.close()
-        audioOut = null
         runCatching { socket?.close(1000, "call ended") }
         socket = null
         scope.cancel()
@@ -321,27 +269,25 @@ class OpenAiRealtimeCall(
                     startScreen()
                 }
             }
-            is OpenAiRealtimeProtocol.Event.Audio -> speak(event.pcm)
             is OpenAiRealtimeProtocol.Event.InputText -> {
                 if (event.final) {
+                    partial.update("")
+                    finalized = true
                     input.setLength(0)
                     input.append(event.text)
                 } else {
                     input.append(event.text)
                 }
-                if (input.isNotEmpty()) onHeard(input.toString().trim())
+                val words = input.toString().trim()
+                if (event.final && words.isNotEmpty()) onHeard(words)
+                else partial.update(words)
             }
-            is OpenAiRealtimeProtocol.Event.OutputText -> {
-                output.append(event.delta)
-                onSpoken(output.toString().trim())
-            }
-            is OpenAiRealtimeProtocol.Event.OutputDone -> {
-                if (output.isEmpty() && event.text.isNotBlank()) onSpoken(event.text.trim())
-            }
+            is OpenAiRealtimeProtocol.Event.OutputText, is OpenAiRealtimeProtocol.Event.OutputDone -> Unit
             OpenAiRealtimeProtocol.Event.SpeechStarted -> {
-                if (speaking || audioOut?.playing == true) cutIn()
+                finalized = false
+                input.clear()
+                partial.update("")
                 replyGate.onTurnEnd()
-                output.setLength(0)
             }
             is OpenAiRealtimeProtocol.Event.FunctionCall -> {
                 toolChoseTurn = true
@@ -351,22 +297,20 @@ class OpenAiRealtimeCall(
                         socket?.send(OpenAiRealtimeProtocol.functionOutput(event.callId, result).toString())
                         socket?.send(OpenAiRealtimeProtocol.responseCreate().toString())
                     }
-                    frameSoon = true
+                    screenPump?.requestFrame()
                 }
             }
             OpenAiRealtimeProtocol.Event.TurnDone -> {
                 replyGate.onTurnEnd()
                 onPhase(CallPhase.LISTENING)
-                val said = input.toString().trim()
-                val reply = output.toString().trim()
+                val said = if (finalized) input.toString().trim() else ""
+                finalized = false
                 input.setLength(0)
-                output.setLength(0)
                 if (said.isNotEmpty()) rememberTurn(true, said)
-                if (reply.isNotEmpty()) rememberTurn(false, reply)
                 val usedTool = toolChoseTurn
                 toolChoseTurn = false
                 val routed = said.isNotEmpty() && !usedTool && route(said)
-                if (said.isNotEmpty() && !usedTool && !routed) runCatching { onTurn?.invoke(said, reply) }
+                if (said.isNotEmpty() && !usedTool && !routed) runCatching { onTurn?.invoke(said, "") }
             }
             is OpenAiRealtimeProtocol.Event.Failure -> handleFailure(event.message)
         }
@@ -428,7 +372,6 @@ class OpenAiRealtimeCall(
             active = { ready && !screenOff && !closed.get() },
             busy = { AppGraph.runner.running.value },
             flickerFree = { runCatching { LiveDeviceController.windowCaptureReady() }.getOrDefault(false) },
-            consumeSoon = { val s = frameSoon; frameSoon = false; s },
             maySend = {
                 val pkg = runCatching { LiveDeviceController.activePackageName() }.getOrNull()
                 val own = if (pkg != null) {
@@ -452,19 +395,6 @@ class OpenAiRealtimeCall(
         pump.start()
     }
 
-    private fun speak(pcm: ByteArray) {
-        if (closed.get() || replyGate.suppressed) return
-        if (!hasFocus) requestFocus()
-        speaking = true
-        onPhase(CallPhase.SPEAKING)
-        audioOut?.enqueue(pcm)
-    }
-
-    private fun cutIn() {
-        speaking = false
-        audioOut?.clear()
-        onPhase(CallPhase.LISTENING)
-    }
 
     private suspend fun openMicrophone() = withContext(Dispatchers.Default) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -499,48 +429,15 @@ class OpenAiRealtimeCall(
             }
         }.getOrNull()
         val buffer = ByteArray(CHUNK)
-        val echo = EchoGuard()
-        val silence = ByteArray(buffer.size)
-        val held = ArrayDeque<ByteArray>()
-        var lastPlayedAt = 0L
+        val spectrum = VoiceSpectrum(IN_RATE)
         micJob = scope.launch {
-            var ambient = 0f
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
+                if (!muted) spectrum.feed(buffer, read)?.let { com.phoneuse.overlay.LiveMeter.submit(it) }
                 val level = levelOf(buffer, read)
                 onLevel(level)
-                val now = android.os.SystemClock.elapsedRealtime()
-                val playing = speaking || audioOut?.playing == true
-                if (muted || !ready) {
-                    if (playing) lastPlayedAt = now
-                    echo.reset()
-                    held.clear()
-                    continue
-                }
-                if (playing) lastPlayedAt = now
-                if (!playing && level <= BargeIn.AMBIENT_CEIL) ambient += (level - ambient) * BargeIn.AMBIENT_ALPHA
-                val frame = buffer.copyOf(read)
-                val route = echo.route(
-                    playing = playing,
-                    sinceSpeechMs = if (lastPlayedAt == 0L) Long.MAX_VALUE else now - lastPlayedAt,
-                    level = level,
-                    bar = BargeIn.threshold(ambient),
-                )
-                if (route == EchoGuard.Route.INTERRUPT) {
-                    cutIn()
-                    lastPlayedAt = 0L
-                    while (held.isNotEmpty()) sendAudio(held.removeFirst())
-                }
-                val out = when (route) {
-                    EchoGuard.Route.SEND -> frame
-                    EchoGuard.Route.MUTE -> {
-                        echo.keep(held, frame)
-                        silence
-                    }
-                    EchoGuard.Route.INTERRUPT -> frame
-                }
-                sendAudio(out)
+                if (ready && !muted) sendAudio(if (read == buffer.size) buffer else buffer.copyOf(read))
             }
         }
     }
@@ -625,13 +522,11 @@ internal object OpenAiRealtimeProtocol {
             buildJsonObject {
                 put("instructions", instructions)
                 if (legacy) {
-                    put("modalities", buildJsonArray { add(JsonPrimitive("audio")); add(JsonPrimitive("text")) })
+                    put("modalities", buildJsonArray { add(JsonPrimitive("text")) })
                 } else {
-                    put("output_modalities", buildJsonArray { add(JsonPrimitive("audio")) })
+                    put("output_modalities", buildJsonArray { add(JsonPrimitive("text")) })
                 }
-                put("voice", if (voice in VOICES) voice else "alloy")
                 put("input_audio_format", "pcm16")
-                put("output_audio_format", "pcm16")
                 if (transcribe) put("input_audio_transcription", buildJsonObject { put("model", "gpt-4o-mini-transcribe") })
                 put(
                     "turn_detection",
@@ -719,7 +614,6 @@ internal object OpenAiRealtimeProtocol {
     sealed interface Event {
         data object Ignore : Event
         data object Ready : Event
-        data class Audio(val pcm: ByteArray) : Event
         data class InputText(val text: String, val final: Boolean) : Event
         data class OutputText(val delta: String) : Event
         data class OutputDone(val text: String) : Event
@@ -735,11 +629,7 @@ internal object OpenAiRealtimeProtocol {
         val type = root["type"]?.jsonPrimitive?.contentOrNull ?: return Event.Ignore
         return when (type) {
             "session.created", "session.updated" -> Event.Ready
-            "response.audio.delta", "response.output_audio.delta" -> {
-                val data = root["delta"]?.jsonPrimitive?.contentOrNull ?: return Event.Ignore
-                val pcm = runCatching { java.util.Base64.getDecoder().decode(data) }.getOrNull() ?: return Event.Ignore
-                Event.Audio(pcm)
-            }
+            "response.audio.delta", "response.output_audio.delta" -> Event.Ignore
             "response.audio_transcript.delta", "response.output_audio_transcript.delta" ->
                 Event.OutputText(root["delta"]?.jsonPrimitive?.contentOrNull.orEmpty())
             "response.audio_transcript.done", "response.output_audio_transcript.done" ->
