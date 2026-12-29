@@ -316,6 +316,7 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <activity android:name=".voice.LiveStartActivity" android:exported="false" android:taskAffinity="${applicationId}.live" android:excludeFromRecents="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- v0.0.85 (Joyride-style): one-tap start / stop of a Daisy voice session. -->
         <service
             android:name=".assist.SessionTileService"

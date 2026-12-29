@@ -345,6 +345,11 @@ fun CallScreen(
             }
         }
 
+        if (state.active) {
+            androidx.compose.material3.TextButton(onClick = com.phoneuse.voice.CallSession::stopSpeaking) {
+                androidx.compose.material3.Text(tr("Interrupt", "말 끊기"))
+            }
+        }
         // The controls: three circles, the end at the middle where the thumb lands, all the same size.
         Row(
             Modifier.fillMaxWidth().widthIn(max = 420.dp),

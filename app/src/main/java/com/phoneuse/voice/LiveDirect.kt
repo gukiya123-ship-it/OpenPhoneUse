@@ -37,11 +37,20 @@ internal class LiveDirect(
      * refused then — phone work goes through `run_phone_task` to the VirtualDisplay-only agent loop in the
      * background, so the user's own screen is never touched. Marks on the user's screen and steer/stop still work.
      */
+    private val liveWindow: LiveWindow? = null,
+    private val ownsCall: () -> Boolean = { false },
     private val backgroundOnly: () -> Boolean = { false },
 ) {
+    private fun authorized() = liveWindow?.permits(
+        JoyrideSession.window, ownsCall(), android.os.SystemClock.elapsedRealtime(),
+    ) == true
+
     /** One function call the live model made: the one line it hears back. */
     suspend fun answer(name: String, args: JsonObject): String {
+        if (liveWindow != null && !authorized()) return "Session ended"
         if (name == GeminiLiveCall.GeminiLiveProtocol.RUN_PHONE_TASK) {
+            // A detached agent job could outlive the user's Stop or the session deadline.
+            if (liveWindow != null) return "Use the live screen tools directly during screen sharing."
             val instruction = args.str("instruction")?.trim().orEmpty()
             val run = onToolTask
             return when {
@@ -52,7 +61,7 @@ internal class LiveDirect(
             }
         }
         if (name in LiveTools.SCREEN_ACTIONS && backgroundOnly()) {
-            return tr(
+            if (!authorized()) return tr(
                 "Refused: the phone's background display is on, so the user's screen is never touched. Hand phone work " +
                     "to run_phone_task with the full instruction instead.",
                 "거절: 지금은 폰의 백그라운드 가상화면이 켜져 있어 사용자 화면을 직접 누르지 않아요. 폰 작업은 run_phone_task로 시켜 주세요.",
@@ -97,6 +106,7 @@ internal class LiveDirect(
         }
     }
 
+    // The accessibility controller already draws click-through targets for tap, hold, swipe and scroll.
     private suspend fun tapAt(x: Int, y: Int): String {
         val size = LiveDeviceController.displaySize()
             ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
@@ -229,6 +239,7 @@ internal class LiveDirect(
         if (runCatching { AppGraph.runner.steer(instruction) }.getOrDefault(false)) {
             return tr("Told the running task.", "진행 중인 작업에 새 지시를 넣었어요.")
         }
+        if (liveWindow != null) return "No background task to steer. Use the live screen tools."
         val started = runCatching { AppGraph.runner.steerOrSend(instruction) }.getOrDefault(false)
         return if (started) tr("Started that.", "그걸 새로 시작했어요.")
         else tr("The phone could not take it.", "폰이 지금 그걸 못 받아요.")
@@ -272,7 +283,7 @@ internal class LiveDirect(
     }
 
     private suspend fun act(block: suspend () -> Boolean): Boolean =
-        runCatching { block() }.getOrDefault(false)
+        (liveWindow == null || authorized()) && runCatching { block() }.getOrDefault(false)
 
     private fun directionWord(direction: String): String = when (direction) {
         "up" -> tr("up", "위로")

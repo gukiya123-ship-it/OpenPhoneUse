@@ -1,67 +1,60 @@
 package com.phoneuse.assist
 
-import android.annotation.SuppressLint
-import android.app.PendingIntent
-import android.content.Intent
-import android.os.Build
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.phoneuse.app.AppGraph
-import com.phoneuse.i18n.tr
+import com.phoneuse.voice.LiveTile
+import com.phoneuse.voice.liveTile
 import com.phoneuse.voice.CallSession
-import com.phoneuse.widget.WidgetLinks
+import com.phoneuse.voice.JoyrideSession
+import kotlinx.coroutines.*
 
-/**
- * v0.0.85 (Joyride's StartTile): one Quick Settings tile that starts a Daisy voice session with a single tap and,
- * while a call or a task is on, stops it with the next tap. The state (INACTIVE / ACTIVE with subtitle) shows what
- * the tap will do. Added in one tap from Settings › 폰 조작 › 빠른 설정에 추가.
- */
 class SessionTileService : TileService() {
+    private var ticker: Job? = null
+
     override fun onStartListening() {
-        super.onStartListening()
-        render()
+        ticker?.cancel()
+        ticker = MainScope().launch {
+            while (isActive) {
+                render()
+                delay(1000)
+            }
+        }
     }
 
-    override fun onClick() {
-        super.onClick()
-        val call = CallSession.state.value
-        val running = runCatching { AppGraph.runner.running.value }.getOrDefault(false)
-        if (call.active || running) {
-            runCatching { if (call.active) CallSession.stop() }
-            runCatching { if (running) AppGraph.runner.stop() }
-            render()
-            return
-        }
-        // Idle: the signed one-tap session start opens the app and starts a voice session at once.
-        launch(WidgetLinks.sessionStart(this))
-        render()
-    }
+    override fun onStopListening() { ticker?.cancel() }
 
-    @SuppressLint("StartActivityAndCollapseDeprecated")
-    private fun launch(intent: Intent) {
-        val open = intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startActivityAndCollapse(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(open)
-        }
+    override fun onDestroy() {
+        ticker?.cancel()
+        super.onDestroy()
     }
 
     private fun render() {
-        val tile = qsTile ?: return
-        val call = CallSession.state.value
-        val running = runCatching { AppGraph.runner.running.value }.getOrDefault(false)
-        val active = call.active || running
-        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = tr("Daisy session", "데이지 세션")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = when {
-                call.active -> tr("On a call · tap to stop", "통화 중 · 탭해서 끄기")
-                running -> tr("Working · tap to stop", "작업 중 · 탭해서 끄기")
-                else -> tr("Tap to call Daisy", "탭해서 데이지 부르기")
+        val live = JoyrideSession.window
+        qsTile?.apply {
+            state = when (liveTile(live != null, CallSession.state.value.active)) {
+                LiveTile.STOP -> Tile.STATE_ACTIVE
+                LiveTile.BUSY -> Tile.STATE_UNAVAILABLE
+                LiveTile.START -> Tile.STATE_INACTIVE
             }
+            subtitle = live?.let { "Active · " + it.clock(android.os.SystemClock.elapsedRealtime()) } ?: "라이브 시작"
+            updateTile()
         }
-        tile.updateTile()
+    }
+
+    override fun onClick() {
+        when {
+            JoyrideSession.window != null -> CallSession.stop()
+            qsTile?.state == Tile.STATE_ACTIVE || CallSession.state.value.active -> Unit
+            isLocked -> unlockAndRun { launchLive() }
+            else -> launchLive()
+        }
+        render()
+    }
+
+    private fun launchLive() {
+        val action = PendingIntentActivityWrapper(this, 99, JoyrideSession.intent(this), 0, false)
+        TileServiceCompat.startActivityAndCollapse(this, action)
     }
 }

@@ -28,7 +28,7 @@ import com.phoneuse.i18n.tr
 import com.phoneuse.voice.CallSession
 
 /**
- * v0.0.85 (Joyride-style one-tap): a home-screen widget with one big button. Idle, a tap opens the app and starts a
+ * A signed one-tap entry to the translucent live launcher. Idle, a tap starts a
  * Daisy voice session at once (the signed [WidgetLinks.sessionStart] intent); while a call or a task is on, a tap
  * stops it ([WidgetActions.stopSession]). Added in one tap from Settings › 폰 조작 › 홈 화면에 위젯 추가.
  */
@@ -37,16 +37,23 @@ class OneTapWidget : GlanceAppWidget() {
         provideContent {
             val call by CallSession.state.collectAsState()
             val running by AppGraph.runner.running.collectAsState()
+            val minutes by com.phoneuse.voice.JoyrideSession.remaining.collectAsState()
             val active = call.active || running
-            OneTapButton(active)
+            OneTapButton(active, minutes)
         }
     }
 }
 
 @Composable
-private fun OneTapButton(active: Boolean) {
+private fun OneTapButton(active: Boolean, minutes: Long) {
     val context = LocalContext.current
-    val action: Action = if (active) WidgetActions.stopSession(context) else actionStartActivity(WidgetLinks.sessionStart(context))
+    val action: Action = when {
+        minutes > 0 -> WidgetActions.stopLive(context)
+        active -> WidgetActions.stopSession(context)
+        else -> actionStartActivity(
+            WidgetLinks.sessionStart(context).setClass(context, com.phoneuse.voice.LiveStartActivity::class.java),
+        )
+    }
     WidgetRoot(padding = 12.dp, radius = 24.dp, onClick = action) {
         Column(
             GlanceModifier.fillMaxSize().fillMaxWidth(),
@@ -58,7 +65,7 @@ private fun OneTapButton(active: Boolean) {
                 style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold),
             )
             Text(
-                if (active) tr("Call or task on · tap to stop", "통화·작업 중 · 탭해서 끄기") else tr("One tap · starts a voice session", "한 번 누르면 음성 세션이 시작돼요"),
+                if (minutes > 0) tr("$minutes min left", "${minutes}분 남음") else if (active) tr("Call or task on · tap to stop", "통화·작업 중 · 탭해서 끄기") else tr("Start live", "라이브 시작"),
                 style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
             )
         }

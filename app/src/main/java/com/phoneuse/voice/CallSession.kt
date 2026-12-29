@@ -134,6 +134,8 @@ object CallSession {
     @Volatile
     private var liveCall: LiveVoiceCall? = null
 
+    internal fun owns(call: LiveVoiceCall) = active && liveCall === call
+
     /** True while the wake word service was put down for this call, so it is picked up again when the call ends. */
     @Volatile
     private var wakeWordPaused = false
@@ -194,6 +196,7 @@ object CallSession {
         scope = s
         active = true
         muted = false
+        liveFailure = null
         startedAt = System.currentTimeMillis()
         _state.value = CallState(phase = CallPhase.STARTING)
         SupertonicVoices.sync(app)
@@ -210,7 +213,7 @@ object CallSession {
             } catch (e: Exception) {
                 fail(e.message ?: e.javaClass.simpleName)
             } finally {
-                release()
+                if (scope === s) release()
             }
         }
     }
@@ -221,6 +224,7 @@ object CallSession {
      * go of its microphone and socket and the new one opens.
      */
     fun switchEngine(engine: LiveEngine) {
+        if (JoyrideSession.active && engine == LiveEngine.COMPAT) return
         if (!active) return
         val s = scope ?: return
         val app = appContext ?: return
@@ -246,7 +250,7 @@ object CallSession {
     fun toggleMute() {
         if (!active) return
         muted = !muted
-        if (muted) {
+        if (muted && !JoyrideSession.active) {
             voice?.stop()
             ear?.playing = false
             liveCall?.stopSpeaking()
@@ -306,6 +310,7 @@ object CallSession {
             startedAt = 0L
         }
         val scope = scope
+        switchTarget = null
         job?.cancel()
         job = null
         scope?.cancel()
@@ -357,7 +362,7 @@ object CallSession {
         val liveKey = runCatching { com.phoneuse.app.AppGraph.settings.liveApiKey.first() }.getOrDefault("")
         val backend = runCatching { com.phoneuse.app.AppGraph.settings.liveBackend.first() }.getOrDefault(LiveBackend.AUTO)
         val openAiKey = openAiKeyNow()
-        val keys = CallKeys(compat = true, openAiRealtime = openAiKey.isNotBlank(), gemini = liveKey.isNotBlank())
+        val keys = CallKeys(compat = JoyrideSession.window == null, openAiRealtime = openAiKey.isNotBlank(), gemini = liveKey.isNotBlank())
         val engine = CallEngines.resolve(backend, keys)
         // v0.0.91: a confirmation card raised by a background run is read to the user through whichever live line is
         // up (the hybrid announces its own cards in awaitReply), so "응 / 취소" can decide it hands-free; and a working
@@ -393,6 +398,10 @@ object CallSession {
             // No real-time line could open. The call carries on in the app's own voice — a call that dies because the
             // real-time route failed is worse than one that says so — but the switch is not silent: the bar shows why.
             _state.update { it.copy(live = false, phase = CallPhase.STARTING, engine = null, engineLabel = "", note = liveFallbackNote()) }
+        }
+        if (JoyrideSession.window != null) {
+            fail(liveFailure ?: "라이브에는 OpenAI Realtime 또는 Gemini Live 키가 필요해요. 설정에서 확인해 주세요.")
+            return
         }
         // v0.0.81, the owner: "화면보고 말하면 음성인식해서 알아서 내 말대로 인식되게". No real-time key (or the
         // socket failed on every key): Android's own SpeechRecognizer is the ears, and every sentence goes straight
@@ -560,6 +569,7 @@ object CallSession {
         _state.value = CallState(
             phase = CallPhase.STARTING,
             live = true,
+            muted = muted,
             engine = LiveEngine.OPENAI,
             engineLabel = "OpenAI Realtime · $model",
         )
@@ -588,8 +598,12 @@ object CallSession {
             onToolTask = { instruction -> runPhoneTask(instruction) },
             onTurn = { heard, spoken -> rememberTurn(heard, spoken) },
         )
+        if (!currentCoroutineContext().isActive) {
+            call.close()
+            return LiveAttempt.ENDED
+        }
         liveCall = call
-        call.start()
+        call.startWithMic(muted)
         val ready = withTimeoutOrNull(LIVE_READY_MS) { up.await() } ?: false
         if (!ready) {
             liveFailure = lastError.get()
@@ -655,6 +669,7 @@ object CallSession {
         _state.value = CallState(
             phase = CallPhase.STARTING,
             live = true,
+            muted = muted,
             engine = LiveEngine.GEMINI,
             engineLabel = "Gemini Live · $model",
         )
@@ -692,8 +707,12 @@ object CallSession {
             // so the next run (and the memories it reads) know what was said on the call.
             onTurn = { heard, spoken -> rememberTurn(heard, spoken) },
         )
+        if (!currentCoroutineContext().isActive) {
+            call.close()
+            return LiveAttempt.ENDED
+        }
         liveCall = call
-        call.start()
+        call.startWithMic(muted)
         val ready = withTimeoutOrNull(LIVE_READY_MS) { up.await() } ?: false
         if (!ready) {
             // Kept for the screen: when every key has failed, the call says on the bar why it is on the slow voice.
@@ -911,7 +930,11 @@ object CallSession {
      * the same hands-free approval the hybrid engine has.
      */
     private fun onLiveHeard(words: String) {
-        _state.update { it.copy(heard = words) }
+        _state.update {
+            if (JoyrideSession.active && it.phase == CallPhase.LISTENING) {
+                it.copy(heard = words, phase = CallPhase.THINKING)
+            } else it.copy(heard = words)
+        }
         if (VoiceConfirm.pending() != null) VoiceConfirm.resolve(words)
     }
 
@@ -1011,7 +1034,10 @@ object CallSession {
             // v0.0.91: the background virtual display is on (preferBackground && Shizuku ready) → the live model hands
             // every phone instruction to run_phone_task, the VirtualDisplay-only agent loop; the user's screen is
             // never touched. Off: the old single-session fast tools on the screen in front.
-            CallBrain.instructions(personalization, note, customRules, backgroundFirst = backgroundFirstNow())
+            val rules = CallBrain.instructions(personalization, note, customRules, backgroundFirst = backgroundFirstNow())
+            if (JoyrideSession.active) {
+                rules + "\nLive sharing: use direct screen tools on the visible phone. Do not delegate to background tasks."
+            } else rules
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1023,6 +1049,7 @@ object CallSession {
 
     /** v0.0.91: the background virtual display is the phone's working screen (preferBackground && Shizuku ready). */
     private fun backgroundFirstNow(): Boolean {
+        if (JoyrideSession.active) return false
         val ctx = appContext ?: return false
         return runCatching {
             com.phoneuse.virtual.BackgroundDisplay.preferBackground(ctx) && com.phoneuse.virtual.ShizukuLink.isReady()

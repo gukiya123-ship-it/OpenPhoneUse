@@ -36,7 +36,13 @@ class ProjectionPermissionActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST) return
         if (resultCode == RESULT_OK && data != null) {
+            val deadline = intent.getLongExtra(LIVE, 0)
+            if (deadline != 0L && deadline != com.phoneuse.voice.JoyrideSession.window?.deadline) {
+                finish()
+                return
+            }
             val intent = Intent(this, ProjectionService::class.java)
+                .putExtra(LIVE, deadline)
                 .putExtra(ProjectionService.EXTRA_RESULT_CODE, resultCode)
                 .putExtra(ProjectionService.EXTRA_RESULT_DATA, data)
             try {
@@ -52,8 +58,10 @@ class ProjectionPermissionActivity : Activity() {
         private const val REQUEST = 73
 
         /** Opens the system consent dialog over whatever is in front; the answer goes to [ProjectionService]. */
-        fun start(context: android.content.Context) {
+        internal const val LIVE = "live_deadline"
+        fun start(context: android.content.Context, deadline: Long? = null) {
             val intent = Intent(context, ProjectionPermissionActivity::class.java)
+                .putExtra(LIVE, deadline ?: 0L)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }

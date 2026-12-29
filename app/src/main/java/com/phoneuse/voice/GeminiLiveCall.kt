@@ -185,11 +185,14 @@ class GeminiLiveCall(
     /** v0.0.81: the fast tools and the full single-session set, shared with the OpenAI Realtime lane. v0.0.91: while
      * the background display is on, phone work goes through run_phone_task to the VirtualDisplay-only agent loop and
      * the direct screen tools are refused, so the user's own screen is never touched. */
+    private val liveWindow = JoyrideSession.window
     private val liveDirect by lazy {
         LiveDirect(
             context,
             { frameWidth?.let { w -> frameHeight?.let { h -> w to h } } },
             onToolTask,
+            liveWindow = liveWindow,
+            ownsCall = { CallSession.owns(this) },
             backgroundOnly = { com.phoneuse.virtual.BackgroundDisplay.preferBackground(context) && com.phoneuse.virtual.ShizukuLink.isReady() },
         )
     }

@@ -114,6 +114,14 @@ class SettingsStore internal constructor(
 ) {
     constructor(context: Context, secrets: SecretBox = KeystoreSecretBox()) : this(context.applicationContext.dataStore, secrets)
 
+    private val liveMinutesKey = intPreferencesKey("live_minutes")
+    val liveMinutes = store.data.map { com.phoneuse.voice.LiveWindow.limit(it[liveMinutesKey]) }
+
+    suspend fun setLiveMinutes(minutes: Int) {
+        require(minutes in com.phoneuse.voice.LiveWindow.choices)
+        store.edit { it[liveMinutesKey] = minutes }
+    }
+
     val authMode: Flow<AuthMode> = store.data
         .onStart { migrateSavedModel() }
         .map { prefs ->

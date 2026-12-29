@@ -284,6 +284,12 @@ fun ChatScreen(
             )
         }
 
+        if (home && !progress && !callActive) {
+            androidx.compose.material3.FilledTonalButton(
+                onClick = { context.startActivity(com.phoneuse.voice.JoyrideSession.intent(context)) },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) { Text(tr("Go live", "라이브 시작")) }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (home) {
                 val notifications = remember { NotificationStore.get(context) }

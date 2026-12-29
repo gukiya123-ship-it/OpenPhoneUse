@@ -1,5 +1,9 @@
 package com.phoneuse.voice
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import android.os.SystemClock
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -31,6 +35,8 @@ import kotlinx.coroutines.launch
  */
 class CallService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val hud = com.phoneuse.overlay.PillHud
+    private var timer: Job? = null
     private var watch: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -41,17 +47,88 @@ class CallService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        @Suppress("DEPRECATION")
+        val receiver = intent?.getParcelableExtra<android.os.ResultReceiver>(EXTRA_LIVE)
+        if (CallSession.state.value.active || timer != null) {
+            receiver?.send(android.app.Activity.RESULT_OK, null)
+            return START_NOT_STICKY
+        }
+        val live = receiver != null
         try {
             startForeground(ID, notification(CallSession.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
             // Without the microphone type the system refuses the service: the call cannot run in the background.
             Log.w(TAG, "the call service could not come to the front", e)
-            CallSession.stop()
+            receiver?.send(android.app.Activity.RESULT_CANCELED, null)
             stopSelf()
             return START_NOT_STICKY
         }
-        // v0.0.77: a live call keeps the process awake (partial wake lock + Wi-Fi lock) for as long as it runs, so a
-        // call that is working a phone task in the background is not frozen when the screen goes off.
+        receiver?.send(android.app.Activity.RESULT_OK, null)
+        if (live) {
+            timer = scope.launch {
+                val minutes = runCatching { com.phoneuse.app.AppGraph.settings.liveMinutes.first() }.getOrDefault(60)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val session = LiveWindow.start(SystemClock.elapsedRealtime(), minutes)
+                JoyrideSession.window = session
+                try {
+                    hud.showLive(this@CallService)
+                    beginCall()
+                    var lastMinute = -1L
+                    while (JoyrideSession.window === session && CallSession.state.value.active) {
+                        val left = session.seconds(SystemClock.elapsedRealtime())
+                        if (left == 0L) {
+                            CallSession.stop()
+                            break
+                        }
+                        val minute = session.minutesLeft(SystemClock.elapsedRealtime())
+                        if (lastMinute != minute) {
+                            lastMinute = minute
+                            JoyrideSession.remaining.value = minute
+                            refreshWidget()
+                        }
+                        updatePill(CallSession.state.value)
+                        delay((session.deadline - SystemClock.elapsedRealtime()).coerceIn(1L, 1000L))
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "Live controls unavailable", e)
+                    android.widget.Toast.makeText(this@CallService, "라이브 제어창을 열지 못했어요", android.widget.Toast.LENGTH_LONG).show()
+                    CallSession.stop()
+                } finally {
+                    clearLive()
+                    stopSelf()
+                }
+            }
+        } else beginCall()
+        return START_NOT_STICKY
+    }
+
+    private fun updatePill(state: CallState) {
+        val label = when (state.phase) {
+            CallPhase.THINKING -> "생각 중"
+            CallPhase.SPEAKING -> "말하는 중"
+            CallPhase.LISTENING -> "듣는 중"
+            else -> "연결 중"
+        }
+        JoyrideSession.window?.let { hud.updateLive(state, label, it.clock(SystemClock.elapsedRealtime())) }
+    }
+
+    private fun refreshWidget() {
+        val app = applicationContext
+        CoroutineScope(Dispatchers.IO).launch { com.phoneuse.widget.WidgetSync.update(app, com.phoneuse.widget.OneTapWidget()) }
+    }
+
+    private fun clearLive() {
+        if (JoyrideSession.window == null) return
+        JoyrideSession.window = null
+        JoyrideSession.remaining.value = 0L
+        hud.closeLive()
+        com.phoneuse.service.CallProjection.endLive(this)
+        refreshWidget()
+    }
+
+    private fun beginCall() {
         com.phoneuse.service.KeepAlive.acquire(this, com.phoneuse.service.KeepAlive.CALL_REASON)
         CallSession.begin(this)
         watch?.cancel()
@@ -63,18 +140,26 @@ class CallService : Service() {
                 .collect {
                     val state = CallSession.state.value
                     when (state.phase) {
-                        CallPhase.IDLE, CallPhase.ERROR -> stopSelf()
+                        CallPhase.IDLE, CallPhase.ERROR -> {
+                            if (JoyrideSession.window != null) state.error?.let {
+                                android.widget.Toast.makeText(this@CallService, it, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                            clearLive()
+                            stopSelf()
+                        }
                         else -> runCatching {
+                            updatePill(state)
                             (getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager)
                                 .notify(ID, notification(state))
                         }
                     }
                 }
         }
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        timer?.cancel()
+        clearLive()
         com.phoneuse.service.KeepAlive.release(this, com.phoneuse.service.KeepAlive.CALL_REASON)
         watch?.cancel()
         scope.cancel()
@@ -103,6 +188,14 @@ class CallService : Service() {
         return Notifier.builder(this, channel)
             .setContentTitle(tr("On a call with Daisy", "데이지와 통화 중"))
             .setContentText(text)
+            .apply {
+                JoyrideSession.window?.let {
+                    setContentTitle("데이지 라이브")
+                    setWhen(System.currentTimeMillis() + it.deadline - SystemClock.elapsedRealtime())
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                }
+            }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_CALL)
@@ -113,6 +206,7 @@ class CallService : Service() {
     companion object {
         private const val TAG = "CallService"
         private const val ID = 4411
+        private const val EXTRA_LIVE = "com.phoneuse.voice.LIVE"
         const val ACTION_START = "com.phoneuse.voice.CALL_START"
         const val ACTION_END = "com.phoneuse.voice.CALL_END"
 
@@ -120,8 +214,9 @@ class CallService : Service() {
          * Starts a call from a screen of the app (which is in front, so the microphone foreground service is allowed
          * to start). Returns false when the system refused to start the service at all.
          */
-        fun launch(context: Context): Boolean {
+        fun launch(context: Context, live: android.os.ResultReceiver? = null): Boolean {
             val intent = Intent(context, CallService::class.java).setAction(ACTION_START)
+            if (live != null) intent.putExtra(EXTRA_LIVE, live)
             return try {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
                 true
