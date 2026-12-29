@@ -73,10 +73,13 @@ class KeepAliveService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(Notifier.open(this, Tap.Screen(AppScreen.HOME)))
             .build()
-        startForeground(
-            ID, notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-        )
+        try {
+            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Keep-alive foreground service refused")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         // Re-asserted on every start: the system may have dropped a lock while the service sat idle between tasks.
         holdWakeLock()
         holdWifiLock()

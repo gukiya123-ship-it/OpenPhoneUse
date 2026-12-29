@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
-import android.os.Build
+import android.app.PendingIntent
 import android.os.IBinder
 import android.util.Log
 import com.phoneuse.i18n.tr
@@ -28,15 +28,26 @@ class ProjectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val stop = PendingIntent.getService(
+            this, ID, Intent(this, ProjectionService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val notification = Notifier.builder(this, Notifier.Channel.PROGRESS)
             .setContentTitle(tr("Reading the screen in the background", "백그라운드로 화면을 읽는 중"))
             .setContentText(tr("Tap to stop.", "탭하면 멈춰요."))
+            .setContentIntent(stop)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        try {
             startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-        } else {
-            startForeground(ID, notification)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Screen capture foreground service refused")
+            stopSelf()
+            return START_NOT_STICKY
         }
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         @Suppress("DEPRECATION")
@@ -68,6 +79,7 @@ class ProjectionService : Service() {
 
     companion object {
         private const val TAG = "PhoneUse"
+        private const val ACTION_STOP = "com.phoneuse.projection.STOP"
         private const val ID = 4211
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
