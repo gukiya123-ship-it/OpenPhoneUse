@@ -5,7 +5,8 @@ import com.phoneuse.app.AppGraph
 import com.phoneuse.app.LiveDeviceController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -29,8 +30,7 @@ internal class LiveScreenPump(
     private val busy: () -> Boolean,
     /** Android 14+ window capture available: the ink and dock stay out of a picture without hiding. */
     private val flickerFree: () -> Boolean,
-    /** Consumes a pending "next frame now" request; true when one was set. */
-    private val consumeSoon: () -> Boolean,
+
     /** True when the screen in front may be sent (our own app's settings screen is never photographed). */
     private val maySend: suspend () -> Boolean,
     private val onSize: (width: Int, height: Int) -> Unit,
@@ -39,18 +39,23 @@ internal class LiveScreenPump(
 ) {
     private var job: Job? = null
 
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    fun requestFrame() { wake.trySend(Unit) }
+
     fun start() {
         if (job != null) return
         job = scope.launch {
             val sends = runCatching { AppGraph.settings.screenshotMode.first() }.getOrNull()?.sendsScreenshots ?: true
             if (!sends) return@launch
             var lastAt = 0L
+            var previous: ByteArray? = null
             var lastCaptureStarted = 0L
+            requestFrame()
             while (isActive) {
-                delay(LiveFrame.TICK_MS)
+                val soon = withTimeoutOrNull(LiveFrame.TICK_MS) { wake.receive() } != null
                 if (!active()) continue
                 val now = SystemClock.elapsedRealtime()
-                val soon = consumeSoon()
+
                 val eventAt = LiveDeviceController.lastScreenEventAt()
                 val changed = eventAt > lastCaptureStarted
                 val gap = if (busy() && !flickerFree()) LiveFrame.BUSY_GAP_MS else LiveFrame.MIN_GAP_MS
@@ -58,6 +63,12 @@ internal class LiveScreenPump(
                 if (!maySend()) continue
                 lastCaptureStarted = now
                 val jpeg = capture() ?: continue
+                if (!maySend() || !active()) continue
+                if (jpeg.contentEquals(previous)) {
+                    lastAt = now
+                    continue
+                }
+                previous = jpeg
                 LiveDeviceController.displaySize()?.let { size -> onSize(size.first, size.second) }
                 send(jpeg)
                 lastAt = now

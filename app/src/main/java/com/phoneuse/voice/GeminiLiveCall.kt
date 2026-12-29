@@ -3,10 +3,7 @@ package com.phoneuse.voice
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
@@ -58,7 +55,7 @@ import okio.ByteString.Companion.toByteString
  * a key is there.
  *
  * What it keeps apart: [onHeard] the user's recognised words (to show in the status bar and to decide whether the
- * sentence is an instruction for the phone), [onSpoken] the model's own words, [onPhase] what the bar says. A sentence
+ * sentence is an instruction for the phone), [onPhase] what the bar says. A sentence
  * that asks the phone to do something is handed to the same agent the chat uses ([onInstruction]); the call itself
  * stays open, so the user hears "하고 있어요" while the app does it.
  */
@@ -75,7 +72,6 @@ class GeminiLiveCall(
     private val instructions: String = "",
     private val onPhase: (CallPhase) -> Unit,
     private val onHeard: (String) -> Unit,
-    private val onSpoken: (String) -> Unit,
     private val onLevel: (Float) -> Unit,
     private val onError: (String) -> Unit,
     /**
@@ -95,8 +91,6 @@ class GeminiLiveCall(
     private var socket: WebSocket? = null
     private var mic: AudioRecord? = null
 
-    /** The speaker pipeline (v0.0.71): one writer thread, large buffer, never blocks the socket's reader. */
-    private var audioOut: LiveAudioOut? = null
 
     /** Platform echo canceller on the call's recording session, where the phone offers one (v0.0.71). */
     private var echoCancel: AcousticEchoCanceler? = null
@@ -106,6 +100,7 @@ class GeminiLiveCall(
     // at what the user is looking at and can press what it sees. ----
 
     /** The loop that sends those pictures; one per call, started when the socket says setup complete. */
+    private val partial = PartialPreparation(scope) { if (!muted) screenPump?.requestFrame() }
     private var screenPump: LiveScreenPump? = null
 
     /** The size of the picture the model is looking at, so a point given in its pixels can be read as one. */
@@ -128,21 +123,13 @@ class GeminiLiveCall(
     private var legacyFrames = false
 
     /** A gesture just ran: the next picture goes up without waiting out the gap, so the model sees what it did. */
-    @Volatile
-    private var frameSoon = false
+
 
     @Volatile
     private var ready = false
 
     @Volatile
     private var muted = false
-
-    @Volatile
-    private var speaking = false
-
-    /** Consecutive microphone frames above the speech level while a reply plays (see [BargeIn]). */
-    @Volatile
-    private var loud = 0
 
     /** The live model refused the tool `behavior` field: one retry of setup without it (v0.0.71). */
     @Volatile
@@ -153,7 +140,6 @@ class GeminiLiveCall(
     private var schedulingOff = false
 
     private val input = StringBuilder()
-    private val output = StringBuilder()
 
     /**
      * The latest turns of this call (seeded chat history plus what was said during the call), kept so a reconnect
@@ -170,17 +156,6 @@ class GeminiLiveCall(
     private var reconnectAttempt = 0
     private var reconnectScheduled = false
 
-    /** Audio focus and the call audio route (v0.0.77): the call keeps its sound while another app is opened. */
-    private var audioManager: AudioManager? = null
-    private var previousMode = AudioManager.MODE_NORMAL
-    private var focusRequest: AudioFocusRequest? = null
-
-    @Volatile
-    private var hasFocus = false
-
-    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        hasFocus = change == AudioManager.AUDIOFOCUS_GAIN
-    }
 
     /** v0.0.81: the fast tools and the full single-session set, shared with the OpenAI Realtime lane. v0.0.91: while
      * the background display is on, phone work goes through run_phone_task to the VirtualDisplay-only agent loop and
@@ -202,10 +177,6 @@ class GeminiLiveCall(
 
     /** Connects and opens the microphone. The call is live when [CallPhase.LISTENING] arrives. */
     override fun start() {
-        audioOut = LiveAudioOut(
-            onIdle = { if (!closed.get() && audioOut?.playing != true) speaking = false },
-        ).also { it.start() }
-        takeAudioRoute()
         connectSocket()
         scope.launch { openMicrophone() }
     }
@@ -230,33 +201,6 @@ class GeminiLiveCall(
             .url("$ENDPOINT?key=" + com.phoneuse.app.KeyText.key(apiKey))
             .build()
         socket = client.newWebSocket(request, listener)
-    }
-
-    /** The call's own audio route and focus: a call keeps its sound when the user opens another app mid-call. */
-    private fun takeAudioRoute() {
-        val am = runCatching { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }.getOrNull() ?: return
-        if (audioManager == null) {
-            audioManager = am
-            previousMode = am.mode
-            runCatching { am.mode = AudioManager.MODE_IN_COMMUNICATION }
-        }
-        requestFocus()
-    }
-
-    private fun requestFocus() {
-        val am = audioManager ?: return
-        runCatching {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            val req = (focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(false)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()).also { focusRequest = it }
-            hasFocus = am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
     }
 
     override fun setMuted(value: Boolean) {
@@ -286,22 +230,13 @@ class GeminiLiveCall(
 
     /** Cuts the reply being spoken; the next turn is heard from the first word. */
     override fun stopSpeaking() {
-        speaking = false
-        loud = 0
         // v0.0.81: the interrupt also drops the rest of this reply as the socket delivers it (no resume).
         replyGate.interrupt()
-        audioOut?.clear()
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
-        audioManager?.let { am ->
-            runCatching { focusRequest?.let { am.abandonAudioFocusRequest(it) } }
-            runCatching { am.mode = previousMode }
-        }
-        audioManager = null
-        hasFocus = false
         screenPump?.cancel()
         screenPump = null
         micJob?.cancel()
@@ -311,8 +246,6 @@ class GeminiLiveCall(
         runCatching { echoCancel?.enabled = false }
         runCatching { echoCancel?.release() }
         echoCancel = null
-        audioOut?.close()
-        audioOut = null
         runCatching { socket?.close(1000, "call ended") }
         socket = null
         scope.cancel()
@@ -431,7 +364,6 @@ class GeminiLiveCall(
             val turns = synchronized(recentTurns) { recentTurns.toList() }
             if (turns.isNotEmpty()) runCatching { socket?.send(GeminiLiveProtocol.historyFrame(turns).toString()) }
             input.clear()
-            output.clear()
             return
         }
         if (root.containsKey("error")) {
@@ -478,7 +410,7 @@ class GeminiLiveCall(
                         val frame = GeminiLiveProtocol.toolResponse(listOf(call), listOf(result), scheduling)
                         runCatching { socket?.send(frame.toString()) }
                         // The screen may have moved under the model's own hands: it sees the result at once.
-                        frameSoon = true
+                        screenPump?.requestFrame()
                     }
                 }
             }
@@ -487,33 +419,19 @@ class GeminiLiveCall(
         val content = root["serverContent"]?.jsonObject ?: return
         content["inputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let { text ->
             input.append(text)
-            onHeard(input.toString().trim())
-        }
-        content["outputTranscription"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull?.let { text ->
-            output.append(text)
-            onSpoken(output.toString().trim())
+            partial.update(input.toString())
         }
         if (content["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
-            speaking = false
-            loud = 0
             replyGate.onTurnEnd()
-            audioOut?.clear()
-        }
-        content["modelTurn"]?.jsonObject?.get("parts")?.jsonArray?.forEach { part ->
-            val inline = part.jsonObject["inlineData"]?.jsonObject ?: return@forEach
-            val data = inline["data"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-            val pcm = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull() ?: return@forEach
-            speak(pcm)
         }
         if (content["turnComplete"] != null) {
             replyGate.onTurnEnd()
             onPhase(CallPhase.LISTENING)
             val said = input.toString().trim()
-            val reply = output.toString().trim()
+            partial.update("")
+            if (said.isNotEmpty()) onHeard(said)
             input.clear()
-            output.clear()
             if (said.isNotEmpty()) rememberTurn(true, said)
-            if (reply.isNotEmpty()) rememberTurn(false, reply)
             // The model's own tool call already ran the task: the transcription router would run it a second time.
             val usedTool = toolChoseTurn
             toolChoseTurn = false
@@ -521,7 +439,7 @@ class GeminiLiveCall(
             // v0.0.76: a turn the live voice answered by itself is still a turn of this conversation. It is written
             // into the chat (and so into the memory the next run reads) instead of living only in the speaker.
             if (said.isNotEmpty() && !usedTool && !routed) {
-                runCatching { onTurn?.invoke(said, reply) }
+                runCatching { onTurn?.invoke(said, "") }
             }
         }
     }
@@ -565,11 +483,6 @@ class GeminiLiveCall(
             active = { ready && !screenOff && !closed.get() },
             busy = { AppGraph.runner.running.value },
             flickerFree = { runCatching { LiveDeviceController.windowCaptureReady() }.getOrDefault(false) },
-            consumeSoon = {
-                val s = frameSoon
-                frameSoon = false
-                s
-            },
             maySend = {
                 // The package in front is read from the active window (cheap); a null falls back to a snapshot.
                 val pkg = runCatching { LiveDeviceController.activePackageName() }.getOrNull()
@@ -592,20 +505,10 @@ class GeminiLiveCall(
             send = { jpeg ->
                 val frame = GeminiLiveProtocol.imageFrame(jpeg, legacy = legacyFrames)
                 runCatching { socket?.send(frame.toString()) }
-                frameSoon = false
             },
         )
         screenPump = pump
         pump.start()
-    }
-
-    /** Queues a chunk for the dedicated playback thread: the socket reader never waits on the audio device. */
-    private fun speak(pcm: ByteArray) {
-        if (closed.get() || replyGate.suppressed) return
-        if (!hasFocus) requestFocus()
-        speaking = true
-        onPhase(CallPhase.SPEAKING)
-        audioOut?.enqueue(pcm)
     }
 
     private suspend fun openMicrophone() = withContext(Dispatchers.Default) {
@@ -644,69 +547,15 @@ class GeminiLiveCall(
             }
         }.getOrNull()
         val buffer = ByteArray(CHUNK)
-        // v0.0.73: the echo guard. While a reply plays, and for its tail after the last frame, the microphone's audio is
-        // not sent at all — silence of the same length goes up instead, so the stream stays continuous (v0.0.58) while
-        // Daisy never hears her own voice through the speaker and cuts her own sentence off. The microphone is still
-        // heard for a real barge-in, and what it held back is sent when the user takes the turn.
-        val echo = EchoGuard()
-        val silence = ByteArray(buffer.size)
-        val held = ArrayDeque<ByteArray>()
-        var lastPlayedAt = 0L
+        val spectrum = VoiceSpectrum(IN_RATE)
         micJob = scope.launch {
-            // The room's own level while Daisy is silent; a loud room lifts the barge-in bar a little.
-            var ambient = 0f
             while (isActive && !closed.get()) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
+                if (!muted) spectrum.feed(buffer, read)?.let { com.phoneuse.overlay.LiveMeter.submit(it) }
                 val level = levelOf(buffer, read)
                 onLevel(level)
-                val now = android.os.SystemClock.elapsedRealtime()
-                val playing = speaking || audioOut?.playing == true
-                // A microphone the call is not listening through (muted, or a socket that is not open yet) is not a
-                // turn (v0.0.75): none of its frames go up, so none of them may count as a barge-in either. Read
-                // after the guard, the room's noise was routed, held and — after six frames over the bar — cut Daisy
-                // off mid-sentence, and the frames held for a cut-in that never reached her ears fired up the socket
-                // in a spike. The guard starts over for when the microphone is heard again, and what it held is the
-                // echo of a reply nobody was listening to.
-                if (muted || !ready) {
-                    if (playing) lastPlayedAt = now
-                    echo.reset()
-                    held.clear()
-                    continue
-                }
-                if (playing) lastPlayedAt = now
-                if (!playing && level <= BargeIn.AMBIENT_CEIL) {
-                    ambient += (level - ambient) * BargeIn.AMBIENT_ALPHA
-                }
-                // Barge-in (v0.0.71), heard here rather than waited for: the reply stops only on a steady, loud
-                // voice over it — a higher bar and six frames in a row, above the silent room's floor, so speaker
-                // echo or a small noise no longer cuts Daisy off mid-word. The server's own `interrupted` still
-                // arrives as before. While nobody is speaking the streak stays at zero, so it cannot be pre-loaded.
-                val frame = buffer.copyOf(read)
-                val route = echo.route(
-                    playing = playing,
-                    sinceSpeechMs = if (lastPlayedAt == 0L) Long.MAX_VALUE else now - lastPlayedAt,
-                    level = level,
-                    bar = BargeIn.threshold(ambient),
-                )
-                if (route == EchoGuard.Route.INTERRUPT) {
-                    // The user is talking over the reply: stop it, and send the frames the guard held back so the
-                    // first syllable is not lost (v0.0.73).
-                    cutIn()
-                    lastPlayedAt = 0L
-                    while (held.isNotEmpty()) sendAudio(held.removeFirst())
-                }
-                val out = when (route) {
-                    EchoGuard.Route.SEND -> frame
-                    EchoGuard.Route.MUTE -> {
-                        echo.keep(held, frame)
-                        // The whole frame's worth of silence, always: a partial read is padded rather than allocated
-                        // again on every frame of a reply (fifty a second is fifty objects the call does not need).
-                        silence
-                    }
-                    EchoGuard.Route.INTERRUPT -> frame
-                }
-                sendAudio(out)
+                if (ready && !muted) sendAudio(if (read == buffer.size) buffer else buffer.copyOf(read))
             }
         }
     }
@@ -734,17 +583,6 @@ class GeminiLiveCall(
             )
         }
         socket?.send(payload.toString())
-    }
-
-    /**
-     * The user started talking while Daisy was speaking: drop what is still queued for the speaker and go back to
-     * listening at once. The model's own `interrupted` event, when it comes, then finds nothing left to stop.
-     */
-    private fun cutIn() {
-        speaking = false
-        loud = 0
-        audioOut?.clear()
-        onPhase(CallPhase.LISTENING)
     }
 
     /** The microphone's loudness, 0..1, for the bar's wave. */
@@ -788,28 +626,13 @@ class GeminiLiveCall(
                             put(
                                 "responseModalities",
                                 kotlinx.serialization.json.buildJsonArray {
-                                    add(kotlinx.serialization.json.JsonPrimitive("AUDIO"))
-                                },
-                            )
-                            put(
-                                "speechConfig",
-                                buildJsonObject {
-                                    put(
-                                        "voiceConfig",
-                                        buildJsonObject {
-                                            put(
-                                                "prebuiltVoiceConfig",
-                                                buildJsonObject { put("voiceName", LiveVoices.coerce(voice)) },
-                                            )
-                                        },
-                                    )
+                                    add(kotlinx.serialization.json.JsonPrimitive("TEXT"))
                                 },
                             )
                         },
                     )
                     // Top level, beside model and generationConfig: the words the user said and the words Daisy says.
                     put("inputAudioTranscription", buildJsonObject {})
-                    put("outputAudioTranscription", buildJsonObject {})
                     // The phone as the model's hands (v0.0.68): the fast tools it aims itself at what it sees on the
                     // screen, and one task call for work that takes many steps.
                     put(

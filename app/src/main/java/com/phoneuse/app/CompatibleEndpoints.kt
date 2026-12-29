@@ -11,14 +11,17 @@ object CompatibleEndpoints {
     /** A known server: [baseUrl] ends with a slash; [needsKey] false for local servers that take none. */
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
+    const val OPENCHEAP_BASE_URL = "https://api.opencheap.si/v1/"
+    const val OPENCHEAP_MODEL = "opencheap/gpt-6.1-terra"
+
     val PRESETS = listOf(
-        // v0.0.97: UnoRouter is the server this build starts on (the owner's "데이지 기본 API도 UnoRouter로").
         Preset("UnoRouter", "https://api.unorouter.com/v1/"),
-        // Kept as presets the user can pick again: APIMaster (v0.0.85) and KuaiAPI.
         Preset("APIMaster", "https://apimaster.ai/v1/"),
-        Preset("KuaiAPI", "https://kuaiapi.net/v1/"),
+        Preset("KuaiAPI Mix", "https://kuaiapi.net/v1/"),
+        // Surplus · opencheap/gpt-6.1-terra. Owner measurements (HTTP 200): text 1.50s, tools 1.60s, vision 1.97s.
+        // Per 1M tokens: input $0.14, output $0.70, cached read $0.007.
+        Preset("OpenCheap", "https://api.opencheap.si/v1/"),
         // Added 2026-12-27: Venice — an OpenAI-style server whose open-weight models take vision and tool calls.
-        // Only a preset the user can pick in Settings; the starting server stays UnoRouter.
         Preset("Venice", "https://api.venice.ai/api/v1/"),
         Preset("OpenLux", "https://api.openlux.ai/v1/"),
         Preset("CheaperInference", "https://api.cheaperinference.com/v1/"),
@@ -36,15 +39,15 @@ object CompatibleEndpoints {
      * the API key is always the user's own, entered in Settings, never shipped with the app.
      */
     val MODEL_PRESETS = mapOf(
-        // v0.0.97: UnoRouter's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
+        // UnoRouter returns model_not_found for Terra.
         "api.unorouter.com" to listOf(
-            "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.1-terra", "claude-sonnet-5-6", "claude-opus-5-6",
+            "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "claude-sonnet-5-6", "claude-opus-5-6",
         ),
         // KuaiAPI (v0.0.97 preset, kept for the user to pick again).
-        "kuaiapi.net" to listOf("gpt-6.2-sol", "gpt-6-luna"),
-        // v0.0.85: APIMaster's starting pair — the main model (gpt-6.2-sol) and the cheap helper (gpt-6-luna).
+        "kuaiapi.net" to listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"),
+        "api.opencheap.si" to listOf(OPENCHEAP_MODEL),
         "apimaster.ai" to listOf(
-            "gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
+            "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
         ),
         // Venice (2026-12-27): the starting model is deepseek-v4-1-flash-1214-unrestricted (vision + tool calls);
         // the top recommendation right under it is obliteratus-kimi-k3-1-pro, then the other open-weight models.
@@ -89,10 +92,10 @@ object CompatibleEndpoints {
 
     /**
      * APIMaster (v0.0.85): the server every owner app moved to ("api 마스터로 싹다 바꿔놔"). It speaks the OpenAI
-     * shape at `/v1`; the main model is `gpt-6.2-sol`, the cheap helper is `gpt-6-luna`.
+     * shape at `/v1`; the main model is `gpt-6.1-terra`, the cheap helper is `gpt-6-luna`.
      */
     const val APIMASTER_BASE_URL = "https://apimaster.ai/v1/"
-    const val APIMASTER_MODEL = "gpt-6.2-sol"
+    const val APIMASTER_MODEL = "gpt-6.1-terra"
     const val APIMASTER_LIGHT_MODEL = "gpt-6-luna"
 
     /** v0.0.97: the owner's "6.2 솔 하이 기본모델로" — APIMaster's starting step is HIGH. */
@@ -115,6 +118,9 @@ object CompatibleEndpoints {
     /** Whether [baseUrl] is UnoRouter's own server. */
     fun isUnoRouter(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals(UNOROUTER_BASE_URL.trimEnd('/'), ignoreCase = true)
+
+    fun isOpenCheap(baseUrl: String): Boolean =
+        baseUrl.trimEnd('/').equals(OPENCHEAP_BASE_URL.trimEnd('/'), ignoreCase = true)
 
     /** Whether [baseUrl] is KuaiAPI's own server (a kept preset). */
     fun isKuaiApi(baseUrl: String): Boolean =
@@ -143,11 +149,10 @@ object CompatibleEndpoints {
     fun hasNoTranscription(baseUrl: String): Boolean =
         isOpenLux(baseUrl) || isApiMaster(baseUrl) || isUnoRouter(baseUrl) || isVenice(baseUrl)
 
-    /** The server this build defaults to: UnoRouter (v0.0.97; APIMaster v0.0.85, CheaperInference before it). */
-    const val DEFAULT_BASE_URL = UNOROUTER_BASE_URL
+    /** APIMaster Chat Completions is the default for new installs. */
+    const val DEFAULT_BASE_URL = APIMASTER_BASE_URL
 
-    /** The model a new install starts on for [DEFAULT_BASE_URL]: UnoRouter's gpt-6.2-sol (v0.0.97). */
-    const val DEFAULT_MODEL = UNOROUTER_MODEL
+    const val DEFAULT_MODEL = APIMASTER_MODEL
 
     /**
      * The model 0.0.49 and 0.0.50 started on; a saved choice of it goes back to [DEFAULT_MODEL] once (see

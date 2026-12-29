@@ -107,7 +107,7 @@ class CallService : Service() {
     private fun updatePill(state: CallState) {
         val label = when (state.phase) {
             CallPhase.THINKING -> "생각 중"
-            CallPhase.SPEAKING -> "말하는 중"
+            CallPhase.SPEAKING -> "작업 중"
             CallPhase.LISTENING -> "듣는 중"
             else -> "연결 중"
         }
@@ -175,7 +175,7 @@ class CallService : Service() {
             CallPhase.STARTING -> tr("Opening the microphone…", "마이크를 여는 중…")
             CallPhase.LISTENING -> if (state.muted) tr("Microphone off", "마이크 꺼짐") else tr("Listening", "듣는 중")
             CallPhase.THINKING -> tr("Thinking…", "생각하는 중…")
-            CallPhase.SPEAKING -> tr("Speaking", "말하는 중")
+            CallPhase.SPEAKING -> tr("Working", "작업 중")
             CallPhase.ERROR -> state.error ?: tr("The call ended", "통화가 끝났어요")
             CallPhase.IDLE -> tr("The call ended", "통화가 끝났어요")
         }

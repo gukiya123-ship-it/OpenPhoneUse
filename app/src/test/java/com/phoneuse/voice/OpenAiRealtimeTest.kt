@@ -66,10 +66,10 @@ class OpenAiRealtimeTest {
         assertEquals("session.update", frame["type"]!!.jsonPrimitive.content)
         val session = frame["session"]!!.jsonObject
         assertEquals("너는 데이지야", session["instructions"]!!.jsonPrimitive.content)
-        assertEquals("sage", session["voice"]!!.jsonPrimitive.content)
+        assertFalse(session.containsKey("voice"))
         assertEquals("pcm16", session["input_audio_format"]!!.jsonPrimitive.content)
-        assertEquals("pcm16", session["output_audio_format"]!!.jsonPrimitive.content)
-        assertEquals("audio", session["output_modalities"]!!.jsonArray.single().jsonPrimitive.content)
+        assertFalse(session.containsKey("output_audio_format"))
+        assertEquals("text", session["output_modalities"]!!.jsonArray.single().jsonPrimitive.content)
         assertEquals("server_vad", session["turn_detection"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertTrue(session.containsKey("input_audio_transcription"))
         val names = session["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
@@ -86,7 +86,7 @@ class OpenAiRealtimeTest {
         // The legacy retry swaps output_modalities for modalities (an API that refuses the newer field).
         val legacy = OpenAiRealtimeProtocol.sessionUpdate("x", legacy = true)["session"]!!.jsonObject
         assertFalse(legacy.containsKey("output_modalities"))
-        assertEquals("audio", legacy["modalities"]!!.jsonArray[0].jsonPrimitive.content)
+        assertEquals("text", legacy["modalities"]!!.jsonArray[0].jsonPrimitive.content)
         // Transcription can be left out when the API refuses the field.
         assertFalse(OpenAiRealtimeProtocol.sessionUpdate("x", transcribe = false)["session"]!!.jsonObject.containsKey("input_audio_transcription"))
     }
@@ -120,10 +120,10 @@ class OpenAiRealtimeTest {
         val pcm = byteArrayOf(5, 6, 7)
         val audio = OpenAiRealtimeProtocol.parse(
             """{"type":"response.audio.delta","delta":"${Base64.getEncoder().encodeToString(pcm)}"}""",
-        ) as OpenAiRealtimeProtocol.Event.Audio
-        assertTrue(audio.pcm.contentEquals(pcm))
+        )
+        assertEquals(OpenAiRealtimeProtocol.Event.Ignore, audio)
         // The newer API names the same events output_audio_*.
-        assertTrue(OpenAiRealtimeProtocol.parse("""{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(pcm)}"}""") is OpenAiRealtimeProtocol.Event.Audio)
+        assertTrue(OpenAiRealtimeProtocol.parse("""{"type":"response.output_audio.delta","delta":"${Base64.getEncoder().encodeToString(pcm)}"}""") is OpenAiRealtimeProtocol.Event.Ignore)
         assertEquals(
             OpenAiRealtimeProtocol.Event.OutputText("안녕"),
             OpenAiRealtimeProtocol.parse("""{"type":"response.audio_transcript.delta","delta":"안녕"}"""),

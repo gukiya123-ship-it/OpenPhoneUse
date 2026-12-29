@@ -17,7 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * APIMaster (v0.0.85): the server this build starts on ("api 마스터로 싹다 바꿔놔"), its `gpt-6.2-sol` / `gpt-6-luna`,
+ * APIMaster (v0.0.85): the server this build starts on ("api 마스터로 싹다 바꿔놔"), its `gpt-6.1-terra` / `gpt-6-luna`,
  * and the rule that the move happens once — never over a server, model or key the user chose.
  */
 class ApiMasterSeedTest {
@@ -39,19 +39,35 @@ class ApiMasterSeedTest {
 
     private val buildKeys = setOf("cheaper-key", "openlux-key", "apimaster-key")
 
+    @Test fun terraMovesTheBuildKeyAndServerTogetherOnlyOnce() = runBlocking {
+        settings.setCompatibleBaseUrl(CompatibleEndpoints.UNOROUTER_BASE_URL)
+        settings.setProviderKey(AuthMode.COMPATIBLE, "uno")
+        settings.applyTerra("uno", "", "mix")
+        assertEquals(TerraSeed.MIX, settings.compatibleBaseUrl.first())
+        assertNull(settings.lightModel.first())
+        assertEquals("mix", settings.providerKey(AuthMode.COMPATIBLE).first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
+        assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
+        assertTrue(settings.terraSeeded.first())
+        settings.setModel("custom")
+        settings.applyTerra("uno", "master", "mix")
+        assertEquals("custom", settings.model.first())
+        assertEquals(TerraSeed.MIX, settings.compatibleBaseUrl.first())
+    }
+
     @Test fun apiMasterIsTheServersOwnOpenAiShape() {
         assertEquals("https://apimaster.ai/v1/", CompatibleEndpoints.APIMASTER_BASE_URL)
-        assertEquals("gpt-6.2-sol", CompatibleEndpoints.APIMASTER_MODEL)
+        assertEquals("gpt-6.1-terra", CompatibleEndpoints.APIMASTER_MODEL)
         assertEquals("gpt-6-luna", CompatibleEndpoints.APIMASTER_LIGHT_MODEL)
         assertEquals("high", CompatibleEndpoints.APIMASTER_EFFORT)
         // v0.0.97: default server is UnoRouter; APIMaster stays as a preset the user can pick again.
-        assertEquals(CompatibleEndpoints.UNOROUTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
-        assertEquals(CompatibleEndpoints.UNOROUTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, CompatibleEndpoints.DEFAULT_BASE_URL)
+        assertEquals(CompatibleEndpoints.APIMASTER_MODEL, CompatibleEndpoints.DEFAULT_MODEL)
         assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "APIMaster" && it.baseUrl == CompatibleEndpoints.APIMASTER_BASE_URL })
-        assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "KuaiAPI" && it.baseUrl == "https://kuaiapi.net/v1/" })
+        assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "KuaiAPI Mix" && it.baseUrl == "https://kuaiapi.net/v1/" })
         // It is a preset the Settings screen offers, and its model ids are chips there.
         assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "APIMaster" && it.baseUrl == CompatibleEndpoints.APIMASTER_BASE_URL })
-        assertTrue(CompatibleEndpoints.modelPresets(CompatibleEndpoints.APIMASTER_BASE_URL).containsAll(listOf("gpt-6.2-sol", "gpt-6-luna")))
+        assertTrue(CompatibleEndpoints.modelPresets(CompatibleEndpoints.APIMASTER_BASE_URL).containsAll(listOf("gpt-6.1-terra", "gpt-6-luna")))
         assertTrue(CompatibleEndpoints.isApiMaster("https://apimaster.ai/v1"))
         assertFalse(CompatibleEndpoints.isApiMaster(CompatibleEndpoints.OPENLUX_BASE_URL))
         assertTrue(CompatibleEndpoints.hasNoTranscription(CompatibleEndpoints.APIMASTER_BASE_URL))
@@ -63,7 +79,7 @@ class ApiMasterSeedTest {
         val apimaster = androidx.datastore.preferences.core.mutablePreferencesOf(
             ModelProviders.BASE_URL to CompatibleEndpoints.APIMASTER_BASE_URL,
         )
-        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(apimaster, AuthMode.COMPATIBLE))
+        assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(apimaster, AuthMode.COMPATIBLE))
         assertEquals("gpt-6-luna", ModelProviders.lightModel(apimaster, AuthMode.COMPATIBLE))
         // Another server has no helper of its own: the chosen model is used.
         val other = androidx.datastore.preferences.core.mutablePreferencesOf(
@@ -85,13 +101,13 @@ class ApiMasterSeedTest {
         assertFalse(plan.useApiMaster)
         assertEquals(true, plan.writeKey)
         assertEquals(ReasoningEffort.HIGH, plan.effort)
-        assertEquals("gpt-6.2-sol", plan.model)
+        assertEquals("gpt-6.1-terra", plan.model)
 
         settings.setCompatibleBaseUrl(CompatibleEndpoints.APIMASTER_BASE_URL)
         settings.applyApiMaster(plan, "apimaster-key")
         assertEquals(AuthMode.COMPATIBLE, settings.authMode.first())
         assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
-        assertEquals("gpt-6.2-sol", settings.model.first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
         assertEquals("gpt-6-luna", settings.lightModel.first())
         assertEquals(ReasoningEffort.HIGH, settings.reasoningEffort.first())
         assertEquals("apimaster-key", settings.providerKey(AuthMode.COMPATIBLE).first())
@@ -138,7 +154,7 @@ class ApiMasterSeedTest {
         settings.setProviderKey(AuthMode.COMPATIBLE, "openlux-key")
         settings.applyApiMaster(onOpenLux, "apimaster-key")
         assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, settings.compatibleBaseUrl.first())
-        assertEquals("gpt-6.2-sol", settings.model.first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
         assertEquals("apimaster-key", settings.providerKey(AuthMode.COMPATIBLE).first())
         // The next start leaves it alone.
         assertNull(
@@ -199,6 +215,6 @@ class ApiMasterSeedTest {
         settings.setModel("gpt-6.2-sol")
         settings.applyApiMaster(plan, "apimaster-key")
         assertEquals("apimaster-key", settings.providerKey(AuthMode.COMPATIBLE).first())
-        assertEquals("gpt-6.2-sol", settings.model.first())
+        assertEquals("gpt-6.1-terra", settings.model.first())
     }
 }

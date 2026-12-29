@@ -24,8 +24,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Raise both for every build handed out; Android only accepts an update with a higher versionCode.
-        versionCode = 99
-        versionName = "0.0.99"
+        versionCode = 100
+        versionName = "0.1.00"
         // sherpa-onnx ships four ABIs; this build only ever runs on the owner's phone (arm64), so the other three
         // are not packaged and the download stays a download rather than a wait.
         ndk { abiFilters += listOf("arm64-v8a") }
@@ -125,6 +125,20 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "APIMASTER_KEY", "\"$apimasterKey\"")
+        val kuaimixKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("kuaimix.apiKey")
+        } ?: System.getenv("KUAIAPI_MIX_KEY")).orEmpty()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "KUAIMIX_KEY", "\"$kuaimixKey\"")
+        val opencheapKey = (rootProject.file("local.properties").takeIf { it.isFile }?.let { file ->
+            Properties().apply { file.inputStream().use { load(it) } }.getProperty("opencheap.apiKey")
+        } ?: System.getenv("OPENCHEAP_API_KEY")).orEmpty()
+            .trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "OPENCHEAP_KEY", "\"$opencheapKey\"")
         // v0.0.97: the owner's UnoRouter key (https://api.unorouter.com/v1, gpt-6.2-sol / gpt-6-luna), the server
         // every owner app now starts on. Same rules: local.properties (never committed) or the environment; a public
         // build carries none (a personal APK gets it by injecting assets/personal.properties after the build).

@@ -49,7 +49,7 @@ internal class LivePill(private val context: Context) {
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     fun show() {
-        item("말 끊기", Color.WHITE, CallSession::stopSpeaking)
+        row.addView(LiveMeter(context), dp(30), dp(24))
         item("종료", 0xffff939c.toInt(), CallSession::stop)
         var dx = 0f
         var dy = 0f
@@ -72,6 +72,7 @@ internal class LivePill(private val context: Context) {
     }
 
     fun update(state: CallState, label: String, clock: String) {
+        if (state.muted) LiveMeter.submit(FloatArray(5))
         status.text = (if (state.muted) "음소거" else label) + "\n" + clock
         mic.text = if (state.muted) "마이크 켜기" else "음소거"
     }

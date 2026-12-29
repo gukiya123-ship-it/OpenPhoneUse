@@ -13,15 +13,14 @@ import org.junit.Test
  */
 class GeminiLiveToolTest {
 
-    @Test fun theSetupDeclaresThePhoneTaskAndTheChosenVoice() {
+    @Test fun theSetupDeclaresPhoneToolsAndSilentOutput() {
         // v0.0.76: the call's instruction is the chat's own, with the owner's standing rules inside it ([CallBrain]).
         val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "Kore", liveInstructions("항상 반말로 짧게"))
         val frame = setup["setup"]!!.jsonObject
         assertEquals("models/gemini-4-live", frame["model"]!!.jsonPrimitive.content)
-        // The voice is the one chosen in settings, not a fixed name.
-        val speech = frame["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject
-        val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
-        assertEquals("Kore", voiceConfig["voiceName"]!!.jsonPrimitive.content)
+        val config = frame["generationConfig"]!!.jsonObject
+        assertEquals("TEXT", config["responseModalities"]!!.jsonArray.single().jsonPrimitive.content)
+        assertTrue("speechConfig" !in config)
         // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), v0.0.73's
         // point_screen that shows the user where to press instead of pressing, v0.0.80's draw_screen/clear_screen
         // that draw click-through ink over the live screen, and v0.0.81's full single-session set (long press,
@@ -75,7 +74,7 @@ class GeminiLiveToolTest {
         assertTrue("live system is ${system.toByteArray().size} bytes", system.toByteArray().size <= CallBrain.MAX_BYTES)
         for (piece in listOf(
             "김민국", "20196466", "중앙대학교", "블루미르홀 309관 1112호", "대전", "CPA 2차", "OPIc IH", "재무빅데이터분석사(FDA) 2급",
-            "Conclusion first", "steer_task", "run_phone_task", "every tool the chat has", "never hand it back",
+            "No greeting or spoken reply", "steer_task", "run_phone_task", "every tool the chat has", "never hand it back",
         )) {
             assertTrue("missing in live system: $piece", system.contains(piece))
         }
@@ -87,7 +86,7 @@ class GeminiLiveToolTest {
         assertTrue(!plainDecl.containsKey("behavior"))
         // Transcriptions stay at the top of setup (the v0.0.52 fix).
         assertTrue(frame.containsKey("inputAudioTranscription"))
-        assertTrue(frame.containsKey("outputAudioTranscription"))
+        assertTrue(!frame.containsKey("outputAudioTranscription"))
     }
 
     @Test fun theLateTaskResultGoesBackAsAUserTurn() {
@@ -109,11 +108,9 @@ class GeminiLiveToolTest {
         assertEquals(600, text.length)
     }
 
-    @Test fun anUnknownVoiceFallsBackToTheDefault() {
+    @Test fun anUnknownVoiceDoesNotEnableSpeech() {
         val setup = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", "NotAVoice")
-        val speech = setup["setup"]!!.jsonObject["generationConfig"]!!.jsonObject["speechConfig"]!!.jsonObject
-        val voiceConfig = speech["voiceConfig"]!!.jsonObject["prebuiltVoiceConfig"]!!.jsonObject
-        assertEquals(LiveVoices.DEFAULT, voiceConfig["voiceName"]!!.jsonPrimitive.content)
+        assertTrue("speechConfig" !in setup["setup"]!!.jsonObject["generationConfig"]!!.jsonObject)
     }
 
     @Test fun theSetupKeepsTheLiveModelOfThisBuild() {

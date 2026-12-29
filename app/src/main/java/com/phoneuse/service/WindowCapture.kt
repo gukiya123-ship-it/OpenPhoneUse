@@ -195,6 +195,8 @@ object WindowCapture {
                             }
 
                             override fun onFailure(errorCode: Int) {
+                                if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW)
+                                    com.phoneuse.overlay.JoyOverlay.protectedWindow(windowId)
                                 if (cont.isActive) cont.resume(null)
                             }
                         },

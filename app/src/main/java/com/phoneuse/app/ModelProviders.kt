@@ -76,8 +76,8 @@ object ModelProviders {
             val base = (prefs[BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL).lowercase()
             // UnoRouter (v0.0.97): its starting model is gpt-6.2-sol; the legacy servers keep their own so a phone on them still reads one.
             if (CompatibleEndpoints.isUnoRouter(base)) return CompatibleEndpoints.UNOROUTER_MODEL
-            // APIMaster has its own starting model (v0.0.85): gpt-6.2-sol, which thinks, sees and calls tools.
-            if (CompatibleEndpoints.isApiMaster(base)) return CompatibleEndpoints.APIMASTER_MODEL
+            if (CompatibleEndpoints.isOpenCheap(base)) return CompatibleEndpoints.OPENCHEAP_MODEL
+            if (CompatibleEndpoints.isApiMaster(base) || CompatibleEndpoints.isKuaiApi(base)) return CompatibleEndpoints.APIMASTER_MODEL
             // OpenLux has its own starting model (v0.0.68): the terra that thinks, sees and calls tools.
             if (CompatibleEndpoints.isOpenLux(base)) return CompatibleEndpoints.OPENLUX_MODEL
             // Venice (2026-12-27 preset): deepseek-v4-1-flash-1214-unrestricted — sees images and calls tools.
@@ -107,6 +107,7 @@ object ModelProviders {
             if (CompatibleEndpoints.isUnoRouter(base)) {
                 return prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: CompatibleEndpoints.UNOROUTER_LIGHT_MODEL
             }
+            // KuaiAPI Mix returns model_not_found for Luna. Let it use the selected model.
             if (CompatibleEndpoints.isApiMaster(base)) {
                 return prefs[autoLightPref(mode)]?.takeIf { id -> id.isNotBlank() } ?: CompatibleEndpoints.APIMASTER_LIGHT_MODEL
             }

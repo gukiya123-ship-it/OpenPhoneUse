@@ -1,4 +1,5 @@
 package com.phoneuse.voice
+import com.phoneuse.overlay.JoyOverlay
 
 import android.content.Context
 import com.phoneuse.agent.GlobalAction
@@ -74,6 +75,18 @@ internal class LiveDirect(
                 "I did not catch that. Give a point on the 0-1000 screen scale, a direction, or the words.",
                 "그 동작을 못 알아들었어요. 0~1000 기준 좌표나 방향, 글자를 다시 말해 주세요.",
             )
+        val status = when (command) {
+            is LiveCommand.Tap -> "탭"
+            is LiveCommand.LongPress -> "길게 누르기"
+            is LiveCommand.TapText -> "탭 · ${command.text.take(32)}"
+            is LiveCommand.Type -> "입력 중"
+            is LiveCommand.Swipe, is LiveCommand.Scroll -> "스크롤"
+            is LiveCommand.OpenApp -> "앱 여는 중"
+            is LiveCommand.OpenUrl -> "링크 여는 중"
+            is LiveCommand.Point -> command.label
+            else -> null
+        }
+        status?.let { JoyOverlay.caption(it) }
         return when (command) {
             is LiveCommand.Tap -> tapAt(command.x, command.y)
             is LiveCommand.LongPress -> longPressAt(command.x, command.y)
@@ -100,6 +113,7 @@ internal class LiveDirect(
             is LiveCommand.Point -> pointAt(command)
             is LiveCommand.Draw -> drawMarks(command)
             LiveCommand.ClearMarks -> {
+                JoyOverlay.clear()
                 LiveDeviceController.clearGuide()
                 tr("Cleared the marks on the screen.", "화면 표시를 지웠어요.")
             }
@@ -250,6 +264,10 @@ internal class LiveDirect(
             ?: return tr("I cannot see the screen yet.", "아직 화면이 안 보여요.")
         val px = LivePoint.px(command.x, size.first)
         val py = LivePoint.px(command.y, size.second)
+        if (liveWindow != null && authorized()) {
+            JoyOverlay.point(px, py, false)
+            return "Pointed ($px, $py)"
+        }
         val marks = listOf(
             com.phoneuse.overlay.GuideItem.point(px, py, command.label),
             com.phoneuse.overlay.GuideItem.ripple(px, py),

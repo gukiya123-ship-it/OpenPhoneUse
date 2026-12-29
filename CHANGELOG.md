@@ -4,6 +4,13 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.1.00]
+
+- 라이브 커서, 탭 링, 작업 캡션, 확인 배너, 마이크 5밴드 표시와 종료 알약을 추가했습니다.
+- OpenAI Realtime과 Gemini Live는 텍스트 출력만 요청합니다. 음성 재생, 자동 인사, 통화 중 Gemini TTS·Supertonic·시스템 TTS 대답을 비활성화했습니다. 수동 읽어주기는 유지합니다.
+- 화면 미러의 JPEG 캐시와 중복 전송 방지를 적용했습니다. 최종 발화 전에는 명령을 실행하지 않습니다.
+- 기본 연결은 APIMaster gpt-6.1-terra (Chat Completions)입니다. 개인 빌드는 APIMaster → KuaiAPI Mix → OpenCheap 순서로 빌드 소유 키만 이전합니다. OpenCheap은 `opencheap/gpt-6.1-terra`만 제공합니다. UnoRouter에서는 Terra를 제외했습니다.
+
 ## [0.0.99]
 
 - 빠른 설정 타일, 원탭 위젯, 채팅 홈에서 데이지 라이브를 시작하고 종료할 수 있습니다. OpenAI Realtime 또는 Gemini Live 연결이 필요합니다.

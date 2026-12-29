@@ -89,13 +89,12 @@ class VenicePresetTest {
         assertNull(uno["max_tokens"])
     }
 
-    @Test fun theDefaultAndTheV097MoveAreUntouched() {
-        // The starting server, model and effort stay UnoRouter · gpt-6.2-sol · high.
-        assertEquals("https://api.unorouter.com/v1/", CompatibleEndpoints.DEFAULT_BASE_URL)
-        assertEquals("gpt-6.2-sol", CompatibleEndpoints.DEFAULT_MODEL)
-        assertEquals("high", CompatibleEndpoints.UNOROUTER_EFFORT)
+    @Test fun terraIsDefaultAndVeniceStaysIndependent() {
+        assertEquals("https://apimaster.ai/v1/", CompatibleEndpoints.DEFAULT_BASE_URL)
+        assertEquals("gpt-6.1-terra", CompatibleEndpoints.DEFAULT_MODEL)
+        assertEquals("high", CompatibleEndpoints.APIMASTER_EFFORT)
         val fresh = mutablePreferencesOf()
-        assertEquals("gpt-6.2-sol", ModelProviders.chosenModel(fresh, AuthMode.COMPATIBLE))
+        assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(fresh, AuthMode.COMPATIBLE))
         assertFalse(CompatibleEndpoints.isVenice(CompatibleEndpoints.DEFAULT_BASE_URL))
 
         // A phone already sitting on Venice is the user's own choice: the v0.0.97 UnoRouter seed leaves it alone,

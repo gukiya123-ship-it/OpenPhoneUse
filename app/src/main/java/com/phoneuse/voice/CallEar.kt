@@ -121,6 +121,8 @@ class CallEar(
 
     private fun loop(rec: AudioRecord) {
         val frame = ShortArray(SttAudio.FRAME)
+        val spectrum = VoiceSpectrum(sampleRate)
+        val pcm = java.nio.ByteBuffer.allocate(frame.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val take = ByteArrayOutputStream(sampleRate * 2)
         // The 200 ms before the gate opens: a sentence usually starts with a softer sound than its middle.
         val preRoll = ArrayDeque<ShortArray>()
@@ -135,6 +137,9 @@ class CallEar(
                 val read = rec.read(frame, 0, frame.size)
                 if (read < 0) break
                 if (read == 0) continue
+                pcm.clear()
+                pcm.asShortBuffer().put(frame,0,read)
+                spectrum.feed(pcm.array(),read * 2)?.let { com.phoneuse.overlay.LiveMeter.submit(it) }
                 val levelRms = SttAudio.rms(frame, read)
                 onLevel(SttAudio.level(levelRms))
                 // The first frames of a call say whether this phone hands back a level worth gating on at all.

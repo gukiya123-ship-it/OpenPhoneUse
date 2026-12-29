@@ -1,11 +1,11 @@
 package com.phoneuse.voice
+import com.phoneuse.overlay.JoyOverlay
 
 import android.content.Context
 import android.util.Log
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ChatCard
 import com.phoneuse.app.ChatUserGate
-import com.phoneuse.app.ReadAloud
 import com.phoneuse.app.Source
 import com.phoneuse.app.sttConfigNow
 import com.phoneuse.app.voiceLanguageNow
@@ -19,9 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,27 +84,7 @@ data class CallState(
     val active: Boolean get() = phase != CallPhase.IDLE && phase != CallPhase.ERROR
 }
 
-/**
- * The real-time call: Daisy listens continuously, sends each finished sentence to the same agent the chat uses, and
- * reads the reply aloud with Supertonic 3 — while listening, so the user can talk over it and be heard at once.
- *
- * The reply is read sentence by sentence as it is written (see [CallStream]): the first sentence starts playing a
- * second or so after the user stops talking, and the next ones follow in order while the rest is still being made, so
- * the call never sits in silence behind a "thinking" line. A barge-in stops the queue in the same frame, and what was
- * already read is not read again when the run finishes.
- *
- * A call is one process-wide session ([state]), started by [begin] (the [CallService] keeps the microphone and the
- * process while the app is not in front, so the assistant can work in another app mid-call) and ended by [stop].
- *
- * Speech recognition goes straight to the server model with no [VoicePolish] pass: in a call a second of cleanup is
- * a second of silence, and the sentence is only an instruction, not text the user will keep.
- *
- * A sentence that only wants an answer — small talk, a question about what was said, the time — does not go near the
- * agent's instruction set: [CallRoute] tells it from an instruction that works the phone, and a plain turn takes the
- * light path ([AgentRunner.speak]: a kilobyte of prompt, a few turns, no tools, low effort) so the first word is heard
- * about a second after the user stops. Anything that opens an app, changes a setting, sends something or needs facts
- * read now goes to the agent exactly as before.
- */
+/** A process-wide microphone session. Commands use the normal agent gates and feedback stays visual. */
 object CallSession {
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state.asStateFlow()
@@ -127,8 +105,6 @@ object CallSession {
     @Volatile
     private var ear: CallEar? = null
 
-    @Volatile
-    private var voice: CallVoice? = null
 
     /** The live call on whichever real-time engine was chosen (Gemini Live or OpenAI Realtime, v0.0.80). */
     @Volatile
@@ -147,9 +123,6 @@ object CallSession {
     @Volatile
     private var liveFailure: String? = null
 
-    /** The turn being answered, for the one log line that says where its seconds went (see [TurnClock]). */
-    @Volatile
-    private var turn = TurnClock(0)
 
     /** The application context, for putting the wake word back from [release] on any thread. */
     @Volatile
@@ -199,7 +172,6 @@ object CallSession {
         liveFailure = null
         startedAt = System.currentTimeMillis()
         _state.value = CallState(phase = CallPhase.STARTING)
-        SupertonicVoices.sync(app)
         launchRun(app, s)
     }
 
@@ -251,7 +223,6 @@ object CallSession {
         if (!active) return
         muted = !muted
         if (muted && !JoyrideSession.active) {
-            voice?.stop()
             ear?.playing = false
             liveCall?.stopSpeaking()
         }
@@ -278,7 +249,6 @@ object CallSession {
     /** Stops the reply being spoken (the bar's 정지 button); the call keeps listening. */
     fun stopSpeaking() {
         interrupted = true
-        voice?.stop()
         ear?.playing = false
         liveCall?.stopSpeaking()
         if (active) _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
@@ -325,8 +295,6 @@ object CallSession {
         if (switchTarget != null) {
             liveCall?.close()
             liveCall = null
-            voice?.release()
-            voice = null
             ear?.stop()
             ear = null
             return
@@ -334,8 +302,6 @@ object CallSession {
         active = false
         liveCall?.close()
         liveCall = null
-        voice?.release()
-        voice = null
         ear?.stop()
         ear = null
         resumeWakeWord()
@@ -422,24 +388,6 @@ object CallSession {
         }
         val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
         val client = CheaperSttClient(AppGraph.http)
-        // v0.0.95: the natural Gemini TTS voice (Settings › 화면과 음성 › 데이지 목소리) speaks the reply, with
-        // the same rotating Gemini keys the live engines use; an empty key list keeps the old Supertonic/phone voice.
-        val daisyVoice = runCatching { AppGraph.settings.daisyVoice.first() }.getOrDefault(DaisyVoicePlan.DEFAULT)
-        val geminiKeys = runCatching { AppGraph.settings.liveKeys.first() }.getOrDefault(emptyList())
-        val callVoice = CallVoice(context, daisyVoice, geminiKeys).also { voice = it }
-        // The neural voice is built from the cached files right away; the download (first call only) carries on in
-        // the background, and the phone's own voice speaks until the engine is ready.
-        if (SupertonicModel.complete(context)) {
-            withContext(Dispatchers.Default) { callVoice.prepare() }
-        }
-        SupertonicVoices.ensure(context, AppGraph.http, scope)
-        scope.launch {
-            SupertonicVoices.model.collect { model ->
-                if (model is VoiceModel.Ready && active && !callVoice.neural) {
-                    withContext(Dispatchers.Default) { callVoice.prepare() }
-                }
-            }
-        }
         val utterances = Channel<ByteArray>(Channel.UNLIMITED)
         val mic = CallEar(
             context = context,
@@ -453,7 +401,6 @@ object CallSession {
                 // The user talks over the reply: the sound stops in the same frame, the sentences still queued for this
                 // reply are dropped, and this sentence is heard.
                 interrupted = true
-                callVoice.stop()
                 // Nothing of the reply is left in the track, so the microphone judges the user's voice at speech level
                 // again instead of at the louder bar of talking over the assistant.
                 ear?.playing = false
@@ -482,7 +429,7 @@ object CallSession {
                 if (said.isBlank()) continue
                 // One turn's clock, logged when the turn ends: where the seconds between the user's last word and the
                 // answer's last word went (see [TurnClock]).
-                val clock = TurnClock(sttMs).also { turn = it }
+                val clock = TurnClock(sttMs)
                 try {
                     _state.update { it.copy(heard = said, reply = "", phase = CallPhase.THINKING) }
                     clock.askedAt = System.nanoTime()
@@ -490,13 +437,11 @@ object CallSession {
                     if (card != null) {
                         // The reply before this answer, so what follows the card is a new message and not the old reply.
                         val awaiting = AppGraph.runner.activeConversation.value
-                        val before = lastReplyId(awaiting)
-                        answer(card, said, callVoice)
-                        if (awaiting != null) awaitReply(awaiting, callVoice, before)
+                        answer(card, said)
+                        if (awaiting != null) awaitReply(awaiting)
                         continue
                     }
                     val conversation = conversationNow()
-                    val after = lastReplyId(conversation)
                     // A plain question or remark goes the short way (see CallRoute): the call prompt and a few turns,
                     // instead of the agent's instruction set and tools, so the first word arrives in about a second.
                     // Everything that needs the phone, an app or current facts takes the agent as before.
@@ -509,16 +454,16 @@ object CallSession {
                         // A sentence that belongs to a conversation already has its id, so the reply is read without
                         // waiting for one: only a brand-new conversation needs the ids below.
                         val quick: Long? = conversation ?: startedConversation()
-                        if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language)
+                        if (quick != null) awaitReply(quick)
                         continue
                     }
                     if (!AppGraph.runner.sendOrSteer(conversation, said, Source.APP)) {
-                        say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
+                        JoyOverlay.announce(tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."))
                         continue
                     }
                     // A new conversation gets its id a moment after the run starts; wait for it rather than skip the reply.
                     val started: Long? = conversation ?: startedConversation()
-                    if (started != null) awaitReply(started, callVoice, if (started == conversation) after else 0L, language)
+                    if (started != null) awaitReply(started)
                 } finally {
                     clock.log()
                 }
@@ -589,9 +534,9 @@ object CallSession {
                 if (phase == CallPhase.LISTENING) up.complete(true)
             },
             onHeard = { words -> onLiveHeard(words) },
-            onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
             onError = { message ->
+                JoyOverlay.announce(message)
                 lastError.set(message)
                 if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
             },
@@ -696,9 +641,9 @@ object CallSession {
                 if (phase == CallPhase.LISTENING) up.complete(true)
             },
             onHeard = { words -> onLiveHeard(words) },
-            onSpoken = { words -> _state.update { it.copy(reply = words) } },
             onLevel = { level -> _state.update { it.copy(level = level) } },
             onError = { message ->
+                JoyOverlay.announce(message)
                 lastError.set(message)
                 if (!up.isCompleted) up.complete(false) else { fail(message); ended.complete(Unit) }
             },
@@ -743,34 +688,13 @@ object CallSession {
     // ---- v0.0.91: the APIMaster hybrid engine (SkyLive's default) -------------------------------------------
 
     /**
-     * A call on the APIMaster hybrid engine (v0.0.91, SkyLive's default): continuous speech recognition hears the
-     * user; every finished sentence goes to Daisy's own agent loop ([AppGraph.runner]) — which works the phone in the
-     * background virtual display, BACKGROUND-ONLY — and the reply is read aloud sentence by sentence the moment each
-     * sentence is written ([awaitReply] → [CallVoice], Supertonic 3). The user can talk over the reply (barge-in
-     * stops the voice at once and the sentence is heard as the next turn); a pending confirmation card is answered by
-     * voice ([VoiceConfirm]); while a task works its steps are briefed aloud at most every [CallProgress.MIN_GAP_MS].
+     * Hybrid commands use the background agent. Only final recognition can resolve a confirmation.
      *
      * True when the engine carried the call (it runs until the call ends or the engine is switched). False when this
      * device has no recognizer to listen with, so the caller falls through to the next engine / the server-STT call.
      */
     private suspend fun runCompatCall(context: Context, scope: CoroutineScope): Boolean {
         val language = speechLanguageTag(AppGraph.voiceLanguageNow(), Locale.getDefault())
-        // v0.0.95: the natural Gemini TTS voice (Settings › 화면과 음성 › 데이지 목소리) speaks sentence by sentence;
-        // the same rotating Gemini keys the live engines use, and Supertonic 3 / the phone voice stay the fallback.
-        val daisyVoice = runCatching { AppGraph.settings.daisyVoice.first() }.getOrDefault(DaisyVoicePlan.DEFAULT)
-        val geminiKeys = runCatching { AppGraph.settings.liveKeys.first() }.getOrDefault(emptyList())
-        val callVoice = CallVoice(context, daisyVoice, geminiKeys).also { voice = it }
-        if (SupertonicModel.complete(context)) {
-            withContext(Dispatchers.Default) { callVoice.prepare() }
-        }
-        SupertonicVoices.ensure(context, AppGraph.http, scope)
-        scope.launch {
-            SupertonicVoices.model.collect { model ->
-                if (model is VoiceModel.Ready && active && !callVoice.neural) {
-                    withContext(Dispatchers.Default) { callVoice.prepare() }
-                }
-            }
-        }
         val vr = withContext(Dispatchers.Main.immediate) {
             VoiceRecognizer(
                 context = context.applicationContext,
@@ -783,7 +707,6 @@ object CallSession {
         val engine = withContext(Dispatchers.Main.immediate) { vr.engine }
         if (engine == VoiceEngine.Dialog) {
             withContext(Dispatchers.Main.immediate) { runCatching { vr.destroy() } }
-            if (voice === callVoice) voice = null
             return false
         }
         hybridLanguage = language
@@ -796,23 +719,29 @@ object CallSession {
                 engine = LiveEngine.COMPAT,
                 engineLabel = tr("APIMaster hybrid", "APIMaster 하이브리드"),
                 // The voice line on the call screen names the voice from the first second ("Gemini 자연 음성 · Kore").
-                tts = callVoice.label.ifBlank { it.tts },
                 note = tr(
-                    "Listening → Daisy's agent works the phone in the background → speaks sentence by sentence",
-                    "듣는 중 → 데이지가 백그라운드 가상화면에서 처리 → 문장 단위로 바로 말해요",
+                    "Listening · background control",
+                    "듣는 중 · 백그라운드 화면 조작",
                 ),
             )
         }
-        val briefer = StepBriefer()
+        val partial = PartialPreparation(scope) { candidate ->
+            if (!muted && !AppGraph.runner.running.value && AppGraph.runner.chatGate.card.value == null) {
+                preparedRoute = candidate to CallRoute.way(candidate)
+                com.phoneuse.app.HttpPrewarm.warm(AppGraph.http)
+            }
+        }
+        preparedRoute = null
         val handled = scope.launch {
             for (said in utterances) {
-                runCatching { handleHybridUtterance(said, callVoice, language, briefer) }
+                runCatching { handleHybridUtterance(said) }
                     .onFailure { if (it !is CancellationException) Log.w(TAG, "hybrid turn failed", it) }
             }
         }
         val ears = scope.launch {
             var previous = ""
             vr.state.collect { vs ->
+                partial.update(vs.partial)
                 val shown = if (vs.partial.isNotBlank()) vs.partial else vs.committed
                 if (shown.isNotBlank() && _state.value.phase != CallPhase.THINKING) {
                     _state.update { it.copy(heard = shown) }
@@ -823,11 +752,11 @@ object CallSession {
                     !HybridVoice.looksLikeEcho(vs.partial, _state.value.reply)
                 ) {
                     interrupted = true
-                    callVoice.stop()
                     if (active) _state.update { it.copy(phase = CallPhase.LISTENING, reply = "") }
                 }
                 if (vs.committed != previous) {
                     val fresh = DeviceVoice.newSegment(previous, vs.committed).trim()
+                    partial.update("")
                     previous = vs.committed
                     if (fresh.isNotEmpty() && !muted) utterances.trySend(VoicePolish.stripSpeakerLabels(fresh))
                 }
@@ -838,6 +767,7 @@ object CallSession {
             kotlinx.coroutines.awaitCancellation()
         } finally {
             withContext(NonCancellable + Dispatchers.Main.immediate) {
+                partial.update("")
                 ears.cancel()
                 utterances.close()
                 handled.cancel()
@@ -851,7 +781,8 @@ object CallSession {
     }
 
     /** One finished sentence heard by the hybrid engine: a card answer, a steer, or a new turn of the agent. */
-    private suspend fun handleHybridUtterance(said: String, callVoice: CallVoice, language: String, briefer: StepBriefer) {
+    @Volatile private var preparedRoute: Pair<String, CallRoute.Way>? = null
+    private suspend fun handleHybridUtterance(said: String) {
         val text = said.trim()
         if (text.isEmpty() || !active || muted) return
         if (DeviceVoice.isStop(text) && AppGraph.runner.chatGate.card.value == null && !AppGraph.runner.running.value) {
@@ -861,66 +792,42 @@ object CallSession {
         if (HybridVoice.looksLikeEcho(text, _state.value.reply)) return
         _state.update { it.copy(heard = text, reply = "", phase = CallPhase.THINKING) }
         interrupted = false
-        val clock = TurnClock(0L).also { turn = it }
+        val clock = TurnClock(0L)
         clock.askedAt = System.nanoTime()
         try {
             val card = AppGraph.runner.chatGate.card.value
             if (card != null) {
                 // Hands-free approval: "응 / 진행해" approves the confirmation, "취소 / 멈춰" refuses or stops it.
                 val awaiting = AppGraph.runner.activeConversation.value
-                val before = lastReplyId(awaiting)
                 if (card is ChatCard.Confirm && VoiceConfirm.resolve(text) != ApprovalReply.UNKNOWN) {
-                    say(callVoice, VoiceApproval.outcomeLine(VoiceApproval.parse(text)), language)
+                    JoyOverlay.announce(VoiceApproval.outcomeLine(VoiceApproval.parse(text)))
                 } else {
-                    answer(card, text, callVoice)
+                    answer(card, text)
                 }
-                if (awaiting != null && AppGraph.runner.running.value) awaitReply(awaiting, callVoice, before, language, briefer)
+                if (awaiting != null && AppGraph.runner.running.value) awaitReply(awaiting)
                 return
             }
             val conversation = conversationNow()
-            val after = lastReplyId(conversation)
-            val route = CallRoute.way(text, busy = AppGraph.runner.running.value, waitingOnCard = false)
+            val busy = AppGraph.runner.running.value
+            val route = preparedRoute?.takeIf { !busy && it.first == text }?.second
+                ?: CallRoute.way(text, busy = busy, waitingOnCard = false)
+            preparedRoute = null
             if (route == CallRoute.Way.TALK && AppGraph.runner.speak(conversation, text)) {
                 // A sentence that belongs to a conversation already: the reply is read without waiting for an id.
                 val quick: Long? = conversation ?: startedConversation()
-                if (quick != null) awaitReply(quick, callVoice, if (quick == conversation) after else 0L, language, briefer)
+                if (quick != null) awaitReply(quick)
                 return
             }
             if (!AppGraph.runner.sendOrSteer(conversation, text, Source.APP)) {
-                say(callVoice, tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."), language)
+                JoyOverlay.announce(tr("I could not take that. Say it again.", "잘 못 들었어요. 다시 말해 주세요."))
                 return
             }
             // The task runs on the background virtual display (AgentRunner, BACKGROUND-ONLY) — the user's screen is
             // not touched — and the reply is read sentence by sentence as it is written.
             val started: Long? = conversation ?: startedConversation()
-            if (started != null) awaitReply(started, callVoice, if (started == conversation) after else 0L, language, briefer)
+            if (started != null) awaitReply(started)
         } finally {
             clock.log()
-        }
-    }
-
-    /** Turns the agent's new step lines into short spoken progress phrases at most once every [CallProgress.MIN_GAP_MS]. */
-    private class StepBriefer {
-        private var seen = 0
-        private var lastAt = 0L
-        private var spoken = 0
-
-        fun next(): String? {
-            val steps = AppGraph.runner.liveSteps.value
-            if (steps.size < seen) {
-                seen = 0
-                lastAt = 0L
-                spoken = 0
-            }
-            if (steps.size == seen) return null
-            val latest = steps.last().text
-            seen = steps.size
-            val now = android.os.SystemClock.uptimeMillis()
-            if (!CallProgress.due(now, lastAt, spoken)) return null
-            val line = CallProgress.brief(latest) ?: return null
-            lastAt = now
-            spoken++
-            return line
         }
     }
 
@@ -935,7 +842,7 @@ object CallSession {
                 it.copy(heard = words, phase = CallPhase.THINKING)
             } else it.copy(heard = words)
         }
-        if (VoiceConfirm.pending() != null) VoiceConfirm.resolve(words)
+        // Each engine resolves the final turn once in route().
     }
 
     /**
@@ -945,56 +852,15 @@ object CallSession {
     private fun watchCards(scope: CoroutineScope) {
         scope.launch {
             AppGraph.runner.chatGate.card.collect { card ->
-                val live = liveCall ?: return@collect
-                if (card !is ChatCard.Confirm) return@collect
-                runCatching {
-                    live.tell(
-                        tr(
-                            "[Confirmation needed] A phone task is waiting for the user's approval. Ask the user aloud: ",
-                            "[확인 필요] 폰 작업이 사용자 승인을 기다려. 사용자에게 이렇게 물어봐: ",
-                        ) + VoiceApproval.question(card.summary),
-                    )
-                }
+                if (card is ChatCard.Confirm) JoyOverlay.announce(VoiceApproval.question(card.summary))
             }
         }
     }
 
-    /**
-     * v0.0.91: progress briefings for the two WebSocket engines — while a task works, the agent's new step lines are
-     * handed to the live model at most once every [CallProgress.MIN_GAP_MS], so it says in its own voice what is
-     * happening (the hybrid engine speaks them straight through [awaitReply]).
-     */
     private fun watchProgress(scope: CoroutineScope) {
         scope.launch {
-            var seen = 0
-            var lastAt = 0L
-            var spoken = 0
-            while (isActive) {
-                delay(PROGRESS_POLL_MS)
-                val live = liveCall ?: continue
-                val steps = AppGraph.runner.liveSteps.value
-                if (steps.size < seen) {
-                    seen = 0
-                    lastAt = 0L
-                    spoken = 0
-                }
-                if (steps.size == seen) continue
-                val latest = steps.last().text
-                seen = steps.size
-                if (muted || _state.value.phase != CallPhase.LISTENING) continue
-                val now = android.os.SystemClock.uptimeMillis()
-                if (!CallProgress.due(now, lastAt, spoken)) continue
-                val line = CallProgress.brief(latest) ?: continue
-                lastAt = now
-                spoken++
-                runCatching {
-                    live.tell(
-                        tr(
-                            "[Progress] The phone task is working now — say this to the user in one short spoken sentence: ",
-                            "[진행 상황] 폰 작업이 지금 이걸 하고 있어. 사용자에게 한 문장으로 짧게 말해줘: ",
-                        ) + line,
-                    )
-                }
+            AppGraph.runner.liveSteps.collect { steps ->
+                steps.lastOrNull()?.text?.let { CallProgress.brief(it) }?.let { JoyOverlay.caption(it) }
             }
         }
     }
@@ -1034,7 +900,7 @@ object CallSession {
             // v0.0.91: the background virtual display is on (preferBackground && Shizuku ready) → the live model hands
             // every phone instruction to run_phone_task, the VirtualDisplay-only agent loop; the user's screen is
             // never touched. Off: the old single-session fast tools on the screen in front.
-            val rules = CallBrain.instructions(personalization, note, customRules, backgroundFirst = backgroundFirstNow())
+            val rules = CallBrain.instructions(personalization, note, customRules, backgroundFirst = backgroundFirstNow()) + "\nDo not greet or speak. Use tools immediately for commands. Keep confirmations on screen."
             if (JoyrideSession.active) {
                 rules + "\nLive sharing: use direct screen tools on the visible phone. Do not delegate to background tasks."
             } else rules
@@ -1206,52 +1072,7 @@ object CallSession {
         _state.update { it.copy(heard = text) }
         val sent = runCatching { AppGraph.runner.sendOrSteer(conversation, text, Source.APP) }.getOrDefault(false)
         if (!sent) return tr("The phone is busy with another task.", "폰이 다른 작업 중이라 지금은 할 수 없어요.")
-        followTask(conversation)
-        return tr(
-            "Started in the background. Tell the user in one short spoken line what you are doing now, then keep " +
-                "listening; the result will arrive as the next message.",
-            "백그라운드에서 시작했어요. 지금 하겠다고 한 문장으로 짧게 말하고 계속 들어 주세요. 결과는 이어서 알려 줄게요.",
-        )
-    }
-
-    /**
-     * Follows a phone task the live model started, without holding the call: when the run lands, its reply goes back
-     * into the same call as one message, so the model says in its own voice how it went (v0.0.58, never-blocking
-     * since v0.0.77). Watches for at most [LATE_RESULT_WAIT_MS]; a call that ended, or a run with nothing to say,
-     * drops it.
-     */
-    private fun followTask(conversation: Long?) {
-        val s = scope ?: return
-        s.launch {
-            // The run may not have flipped `running` yet at this instant; give it a moment to appear.
-            var waited = 0L
-            while (waited < START_GRACE_MS && isActive && !AppGraph.runner.running.value) {
-                delay(LATE_RESULT_POLL_MS / 4)
-                waited += LATE_RESULT_POLL_MS / 4
-            }
-            val deadline = System.currentTimeMillis() + LATE_RESULT_WAIT_MS
-            while (System.currentTimeMillis() < deadline && isActive) {
-                if (!active || liveCall == null) return@launch
-                if (!AppGraph.runner.running.value) break
-                delay(LATE_RESULT_POLL_MS)
-            }
-            if (!active || liveCall == null) return@launch
-            // The reply is stored a moment after the run ends.
-            delay(250)
-            val id = conversation ?: AppGraph.runner.activeConversation.value
-            val answer = id?.let { cid ->
-                runCatching {
-                    AppGraph.chats.messages(cid).first().lastOrNull { it.role == MessageRole.ASSISTANT }?.text
-                }.getOrNull()
-            }.orEmpty().trim()
-            if (answer.isBlank()) return@launch
-            val line = tr(
-                "[Phone task result] The task you started in this call has finished. Tell the user in one or two short " +
-                    "spoken sentences how it went: ",
-                "[폰 작업 결과] 아까 시킨 폰 작업이 방금 끝났어요. 아래 결과를 사용자에게 한두 문장으로 말해 주세요: ",
-            ) + answer.take(400)
-            liveCall?.tell(line)
-        }
+        return tr("Task started.", "작업 시작")
     }
 
     /**
@@ -1270,200 +1091,25 @@ object CallSession {
     private fun conversationNow(): Long? =
         AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
 
-    /**
-     * The id of a conversation that was just started: it is set a moment after the run begins, so this waits for it
-     * (a reply is read from it, and skipping it would leave the call silent). Polled at [CONVERSATION_POLL_MS], not at
-     * a tenth of a second: the wait is at the front of every new conversation's first reply.
-     */
     private suspend fun startedConversation(): Long? {
-        var id = AppGraph.runner.activeConversation.value
-        var waited = 0L
-        while (id == null && waited < CONVERSATION_WAIT_MS && currentCoroutineContext().isActive) {
-            delay(CONVERSATION_POLL_MS)
-            waited += CONVERSATION_POLL_MS
-            id = AppGraph.runner.activeConversation.value
-        }
-        return id
-    }
-
-    /** The newest assistant message of [conversation] when the sentence is sent, so the reply can be told apart. */
-    private suspend fun lastReplyId(conversation: Long?): Long {
-        if (conversation == null) return 0L
-        return runCatching {
-            AppGraph.chats.messages(conversation).first().lastOrNull { it.role == MessageRole.ASSISTANT }?.id
-        }.getOrNull() ?: 0L
-    }
-
-    /**
-     * Reads the run's reply as it is written, and returns when there is nothing left to say: a question card (read at
-     * once, then the run waits for the answer — see [answer]), the run ending, or the user talking over it.
-     *
-     * Sentences go through one speaker coroutine, one after another in the order they were written, while this loop
-     * keeps reading the stream for the next one. A piece is written straight behind the one before it, so the sound
-     * never breaks between sentences; only the last of the reply waits to be heard (see [CallVoice.drain]). A run that
-     * ends without having streamed anything (a stop, a failure, a reply made of tool steps) falls back to the stored
-     * message; when something was streamed, only the part that never arrived — the tail without its full stop, or the
-     * rest after the last sentence heard — is said, so nothing is read twice.
-     */
-    private suspend fun awaitReply(
-        conversation: Long,
-        callVoice: CallVoice,
-        afterId: Long = 0L,
-        language: String? = null,
-        /** v0.0.91: the hybrid engine's progress briefer — while the task works, a new step line may be queued as one
-         * short spoken phrase (null on the other engines, which brief through their live model instead). */
-        progress: StepBriefer? = null,
-    ) {
-        interrupted = false
-        var spokenCard = 0L
-        // How much of the streamed text has been handed to the speaker; a shorter text than this means the run started
-        // a new model turn, whose text is spoken from its own beginning.
-        var consumed = 0
-        // The last text this reply actually carried: the run clears its stream as it ends, so the text is remembered
-        // here for the final "what was not read yet" comparison.
-        var lastText = ""
-        coroutineScope {
-            val queue = Channel<String>(Channel.UNLIMITED)
-            val speaker = launch {
-                try {
-                    for (piece in queue) {
-                        // A barge-in and a muted microphone both end the reply where it stands.
-                        if (interrupted || muted) break
-                        say(callVoice, piece, language, flushAtEnd = false)
-                    }
-                } finally {
-                    // Whatever was written is still playing: let it be heard before the microphone listens again. A
-                    // cancelled speaker (a card took over, the call ended) drops it instead.
-                    if (!interrupted && !muted && isActive) finishVoice(callVoice)
-                }
-            }
-            try {
-                while (currentCoroutineContext().isActive && !interrupted && !muted) {
-                    // v0.0.91: progress briefing — the agent's new step line, at most once every CallProgress.MIN_GAP_MS,
-                    // goes through the same speaker queue so it never talks over the reply.
-                    if (progress != null) progress.next()?.let { line -> queue.trySend(line) }
-                    val card = AppGraph.runner.chatGate.card.value
-                    if (card != null && card.belongsTo(conversation) && card.id != spokenCard) {
-                        spokenCard = card.id
-                        queue.close()
-                        speaker.cancelAndJoin()
-                        say(callVoice, cardSpeech(card), language)
-                        return@coroutineScope
-                    }
-                    val running = AppGraph.runner.running.value
-                    val text = AppGraph.runner.streamingText.value
-                    if (text.isNotEmpty()) {
-                        lastText = text
-                    } else if (running) {
-                        // A new model turn (or the same one starting over) writes from the beginning.
-                        lastText = ""
-                    }
-                    if (text.length < consumed) {
-                        // A new model turn writes from the start: the position of the old text means nothing here.
-                        consumed = 0
-                    }
-                    if (text.length > consumed) {
-                        // The opening piece may leave at a comma or a space as soon as enough has arrived, so the first
-                        // words are heard while the first sentence is still being written.
-                        val (pieces, next) = CallStream.take(text, consumed, first = consumed == 0)
-                        for (piece in pieces) queue.trySend(piece)
-                        consumed = next
-                    }
-                    if (!running && AppGraph.runner.chatGate.card.value == null) {
-                        // The run is over. What is left of the stream (a last sentence without its mark, or a piece held
-                        // back for being too short) is said now; then only the rest of the saved reply, which the stream
-                        // may never have carried (a finish summary written without text, or a run that only used tools).
-                        if (!interrupted) {
-                            val rest = CallStream.tail(lastText, consumed)
-                            if (rest.isNotBlank()) queue.trySend(rest)
-                        }
-                        queue.close()
-                        speaker.join()
-                        if (!interrupted) {
-                            val answer = runCatching {
-                                AppGraph.chats.messages(conversation).first().lastOrNull {
-                                    it.role == MessageRole.ASSISTANT && it.id > afterId
-                                }
-                            }.getOrNull()
-                            if (answer != null && answer.text.isNotBlank()) {
-                                say(callVoice, unread(answer.text, lastText), language)
-                            }
-                        }
-                        return@coroutineScope
-                    }
-                    delay(STREAM_POLL_MS)
-                }
-            } finally {
-                queue.close()
-                speaker.cancel()
-            }
+        return kotlinx.coroutines.withTimeoutOrNull(CONVERSATION_WAIT_MS) {
+            AppGraph.runner.activeConversation.first { it != null }
         }
     }
 
-    /**
-     * The part of a saved reply that was never spoken: the whole of it when nothing was streamed and the difference
-     * when the stream ended early; nothing when the stream already said all of it or said it inside other words.
-     */
-    private fun unread(answer: String, streamed: String): String {
-        val said = streamed.trim()
-        if (said.isEmpty()) return answer
-        val text = answer.trim()
-        if (text == said) return ""
-        // The stream is the beginning of the saved reply: only what came after it is owed to the user.
-        val at = text.indexOf(said)
-        if (at >= 0) return text.substring(at + said.length)
-        // The saved reply was already part of what streamed: it was heard.
-        if (said.contains(text)) return ""
-        // A different text from what streamed (an aside before a finish summary): that reply itself is still unread.
-        return text
+    private suspend fun awaitReply(conversation: Long) {
+        // Keep the command queue serialized. Safety cards stay in the existing chat gate.
+        kotlinx.coroutines.flow.combine(AppGraph.runner.running, AppGraph.runner.chatGate.card) { running, card ->
+            if (card != null && card.belongsTo(conversation)) {
+                JoyOverlay.announce(cardSpeech(card))
+                true
+            } else !running
+        }.first { it }
     }
 
-    /** Reads [markdown] aloud, keeping the state in step with the sound so the screen and barge-in agree. */
-    private suspend fun say(
-        callVoice: CallVoice,
-        markdown: String,
-        language: String? = null,
-        flushAtEnd: Boolean = true,
-    ) {
-        val plain = spoken(ReadAloud.plain(markdown))
-        if (plain.isBlank()) return
-        ear?.playing = true
-        _state.update { it.copy(phase = CallPhase.SPEAKING, reply = plain) }
-        val clock = turn
-        // The first sound of the reply: what the user waited through (see [TurnClock]).
-        if (clock.firstSoundAt == 0L) clock.firstSoundAt = System.nanoTime()
-        val began = System.nanoTime()
-        val label = try {
-            runCatching { callVoice.speak(plain, language ?: "ko", flushAtEnd) }.getOrNull()
-        } finally {
-            clock.ttsMs += (System.nanoTime() - began) / 1_000_000
-            // A piece of a streamed reply leaves the microphone in "the assistant is speaking" mode until the last of
-            // the reply has been played ([finishVoice]): the echo of a sentence still in the buffer is not the user.
-            if (flushAtEnd) ear?.playing = false
-        }
-        _state.update {
-            it.copy(
-                phase = if (active) CallPhase.LISTENING else it.phase,
-                tts = label ?: it.tts,
-            )
-        }
-    }
-
-    /**
-     * The last piece of a reply: the sound already written is played out while the microphone stays off, so the call
-     * does not hear its own tail and mistake it for the user.
-     */
-    private fun finishVoice(callVoice: CallVoice) {
-        ear?.playing = true
-        try {
-            callVoice.drain()
-        } finally {
-            ear?.playing = false
-        }
-    }
 
     /** A spoken instruction that answers the card the run is waiting on. */
-    private suspend fun answer(card: ChatCard, said: String, callVoice: CallVoice) {
+    private suspend fun answer(card: ChatCard, said: String) {
         val gate = AppGraph.runner.chatGate
         when (card) {
             is ChatCard.Ask -> gate.answer(card.id, pickOption(card.options, said))
@@ -1474,16 +1120,16 @@ object CallSession {
                 when (VoiceApproval.gateAnswer(reply)) {
                     ChatUserGate.CONFIRM_YES -> {
                         gate.answer(card.id, ChatUserGate.CONFIRM_YES)
-                        say(callVoice, VoiceApproval.outcomeLine(reply))
+                        JoyOverlay.announce(VoiceApproval.outcomeLine(reply))
                     }
                     ChatUserGate.CONFIRM_NO -> {
                         gate.answer(card.id, ChatUserGate.CONFIRM_NO)
                         if (reply == ApprovalReply.STOP) runCatching { AppGraph.runner.stop() }
-                        say(callVoice, VoiceApproval.outcomeLine(reply))
+                        JoyOverlay.announce(VoiceApproval.outcomeLine(reply))
                     }
                     else -> {
                         // Neither yes nor no: ask once more, and leave the card waiting.
-                        say(callVoice, VoiceApproval.question(card.summary))
+                        JoyOverlay.announce(VoiceApproval.question(card.summary))
                     }
                 }
             }
@@ -1505,19 +1151,6 @@ object CallSession {
         is ChatCard.HandOff -> card.reason
     }
 
-    /**
-     * The reply as it should sound: Markdown marks gone, and cut at a sentence end when it is longer than a call
-     * wants to listen to (the rest stays on the screen).
-     */
-    private fun spoken(plain: String): String {
-        val text = plain.trim()
-        if (text.length <= SPOKEN_MAX) return text
-        val window = text.substring(0, SPOKEN_MAX)
-        val cut = window.lastIndexOfAny(charArrayOf('.', '!', '?', '。', '?', '!', '\n'))
-        val head = if (cut > SPOKEN_MAX / 2) window.substring(0, cut + 1) else window
-        return head.trimEnd() + " " + tr("The rest is on the screen.", "나머지는 화면에서 볼 수 있어요.")
-    }
-
     private fun pickOption(options: List<String>, said: String): String {
         if (options.isEmpty()) return said
         val trimmed = said.trim()
@@ -1532,35 +1165,18 @@ object CallSession {
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
     private fun fail(message: String) {
+        JoyOverlay.announce(message)
         _state.update { it.copy(phase = CallPhase.ERROR, error = message) }
         active = false
     }
 
-    /** How often the streamed text is read for the next sentence: short, so a sentence is spoken as it completes. */
     private const val TAG = "CallSession"
 
-    private const val STREAM_POLL_MS = 20L
-
-    /** How often a brand-new conversation's id is looked for: at the front of its first reply, so not a tenth second. */
-    private const val CONVERSATION_POLL_MS = 20L
-
     /** How long the Live socket has to come up (a refused key or model fails at once; a slow network gets this long). */
-    private const val LIVE_READY_MS = 12_000L
+    private const val LIVE_READY_MS = 15_000L
 
     /** How long a spoken instruction waits for a brand-new conversation's id before giving up on its reply. */
     private const val CONVERSATION_WAIT_MS = 2_500L
-
-    /** A reply longer than this is read to its first sentence end; a call is not an audiobook. */
-    private const val SPOKEN_MAX = 700
-
-    /** How long a started phone task is still followed, so its result reaches the call (v0.0.58). */
-    private const val LATE_RESULT_WAIT_MS = 5 * 60_000L
-
-    /** How long the run is given to show as running before it is taken to have ended already. */
-    private const val START_GRACE_MS = 1_500L
-
-    /** How often that late result looks for the run to land: a fifth of a second is not worth more. */
-    private const val LATE_RESULT_POLL_MS = 200L
 
     /** How many turns of the conversation a call is given at its start, and how much of each (v0.0.76). */
     private const val CALL_HISTORY_TURNS = 8
@@ -1571,23 +1187,11 @@ object CallSession {
 
     private val NUMBER_WORDS = listOf("1", "2", "3", "4", "5")
 
-    /**
-     * One turn's timings, for the log line that shows where the seconds between the user's last word and the answer
-     * went: [sttMs] the recogniser's own time, ttft the wait from the sentence going to the assistant to the first
-     * sound of the reply, and [ttsMs] the time the voice spent making and playing it. Read with `adb logcat -s
-     * CallPerf` after a test call: the largest number is the part to work on.
-     */
     private class TurnClock(val sttMs: Long) {
-        @Volatile var askedAt = 0L
-        @Volatile var firstSoundAt = 0L
-        @Volatile var ttsMs = 0L
-
+        var askedAt = 0L
         fun log() {
-            val ttft = if (firstSoundAt == 0L || askedAt == 0L) 0L else (firstSoundAt - askedAt) / 1_000_000
-            Log.i("CallPerf", "stt=${sttMs}ms ttft=${ttft}ms tts=${ttsMs}ms")
+            val elapsed = (System.nanoTime() - askedAt) / 1_000_000
+            Log.i("CallPerf", "stt=${sttMs}ms command=${elapsed}ms")
         }
     }
-
-    /** v0.0.91: how often the live WebSocket engines look for a new step line to brief aloud. */
-    private const val PROGRESS_POLL_MS = 400L
 }
