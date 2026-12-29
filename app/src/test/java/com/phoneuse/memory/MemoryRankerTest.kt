@@ -8,6 +8,11 @@ class MemoryRankerTest {
     private fun mem(id: Long, text: String, at: Long, kind: MemoryKind = MemoryKind.PERSON) =
         Memory(id, text, kind, Confidence.SURE, createdAt = at, updatedAt = at)
 
+    @Test fun tagOnlyMatchesSurviveRanking() {
+        val task = mem(1, "이전 작업", 0).copy(tags = "카카오톡 엄마")
+        assertEquals(4, MemoryRanker.score(task, MemoryText.terms("카톡으로 엄마한테")))
+    }
+
     @Test fun ranksByMatchThenRecency() {
         val birthday = mem(1, "엄마 생신은 11월 20일", at = 100)
         val hiking = mem(2, "엄마가 10월부터 등산을 다니심", at = 200)

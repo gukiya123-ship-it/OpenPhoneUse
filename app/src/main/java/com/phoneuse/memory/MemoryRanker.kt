@@ -179,12 +179,13 @@ object MemoryRanker {
         val hay = memory.text.lowercase()
         val hayTerms = MemoryText.terms(memory.text)
         val packageName = memory.packageName?.lowercase()
+        val tags = safeTags(memory).map { it.lowercase() }
         val tokens by lazy(LazyThreadSafetyMode.NONE) { (hayTerms + hay).map(MemoryText::bigrams) }
         var score = 0
         for (t in terms) {
             val names = MemoryText.appNames(t)
             val direct = t in hay || hayTerms.any { it == t } || (packageName != null && t in packageName) ||
-                names.any { it in hay }
+                names.any { it in hay || it in tags }
             when {
                 direct -> score += 2
                 else -> {
@@ -259,12 +260,17 @@ object MemoryRanker {
         return out
     }
 
+    private fun safeTags(memory: Memory): List<String> {
+        val raw = memory.tags ?: return emptyList()
+        return if (MemorySecrets.refusal(raw) == null) memory.tagList() else emptyList()
+    }
+
     /** One prompt line: id (for forget), kind, text, optional date/due, tags and a confidence marker. */
     fun line(m: Memory): String = buildString {
         append("- [").append(m.id).append("] (").append(m.kind.label).append(") ").append(m.text)
         m.date?.takeIf { it.isNotBlank() }?.let { append(" · 날짜 ").append(it) }
         m.due?.takeIf { it.isNotBlank() }?.let { append(" · 기한 ").append(it) }
-        m.tagList().takeIf { it.isNotEmpty() }?.let { append(" · ").append(it.joinToString(",") { t -> "#$t" }) }
+        safeTags(m).takeIf { it.isNotEmpty() }?.let { append(" · ").append(it.joinToString(",") { t -> "#$t" }) }
         when (m.confidence) {
             Confidence.GUESS -> append(" (확실하지 않음)")
             Confidence.LEARNED -> append(" (실행 중 학습 · 참고용)")
@@ -280,7 +286,7 @@ object MemoryRanker {
         if (memories.isEmpty()) return null
         val out = StringBuilder(header)
         for (m in memories) {
-            val line = "\n- " + m.text.take(160) + m.tagList().takeIf { it.isNotEmpty() }?.let { " · " + it.joinToString(",") { t -> "#$t" } }.orEmpty()
+            val line = "\n- " + m.text.take(160) + safeTags(m).takeIf { it.isNotEmpty() }?.let { " · " + it.joinToString(",") { t -> "#$t" } }.orEmpty()
             if (out.length + line.length > budgetChars) break
             out.append(line)
         }
