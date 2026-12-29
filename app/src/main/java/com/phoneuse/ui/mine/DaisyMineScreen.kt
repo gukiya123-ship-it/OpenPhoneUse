@@ -189,7 +189,7 @@ fun DaisyMineScreen(
     onOpenArchive: (() -> Unit)? = null,
 ) {
     val tokenVersion by tokens.version.collectAsState()
-    val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.summary() }
+    val usage by produceState(TokenSummary(), tokenVersion) { value = tokens.todaySummary() }
     val c = pu
     LazyColumn(
         modifier.fillMaxSize(),

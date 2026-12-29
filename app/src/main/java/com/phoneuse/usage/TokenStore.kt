@@ -100,6 +100,11 @@ class TokenStore(context: Context, private val zone: () -> ZoneId = { ZoneId.sys
         }
     }
 
+    /** The Mine tab uses only today's totals. Avoid loading the entire retention window on every update. */
+    suspend fun todaySummary(): TokenSummary = withContext(Dispatchers.IO) {
+        TokenSummary(today = read(Instant.now().atZone(zone()).toLocalDate().toString()))
+    }
+
     /** Today's rows and every kept row; reads off the main thread. */
     suspend fun summary(): TokenSummary = withContext(Dispatchers.IO) {
         val today = Instant.now().atZone(zone()).toLocalDate()
