@@ -1,7 +1,7 @@
 package com.phoneuse.assist
 
-import android.app.PendingIntent
-import android.os.Build
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.phoneuse.voice.LiveTile
@@ -43,7 +43,6 @@ class SessionTileService : TileService() {
         }
     }
 
-    @Suppress("DEPRECATION")
     override fun onClick() {
         when {
             JoyrideSession.window != null -> CallSession.stop()
@@ -55,9 +54,7 @@ class SessionTileService : TileService() {
     }
 
     private fun launchLive() {
-        val intent = JoyrideSession.intent(this)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startActivityAndCollapse(PendingIntent.getActivity(this, 99, intent, PendingIntent.FLAG_IMMUTABLE))
-        } else startActivityAndCollapse(intent)
+        val action = PendingIntentActivityWrapper(this, 99, JoyrideSession.intent(this), 0, false)
+        TileServiceCompat.startActivityAndCollapse(this, action)
     }
 }

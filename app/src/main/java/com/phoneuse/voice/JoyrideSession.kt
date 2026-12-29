@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
+import androidx.core.net.toUri
 import com.phoneuse.widget.WidgetLinks
 import java.util.Locale
 
@@ -60,14 +61,14 @@ class LiveStartActivity : Activity() {
             finish()
             return
         }
-        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != 0) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             waiting = true
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 99)
             return
         }
         if (!Settings.canDrawOverlays(this)) {
             toast("데이지 라이브에 다른 앱 위에 표시 권한을 허용한 뒤 다시 눌러 주세요")
-            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))) }
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri())) }
             finish()
             return
         }
@@ -92,7 +93,7 @@ class LiveStartActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         waiting = false
-        if (grantResults.firstOrNull() != 0) {
+        if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             toast("라이브에는 마이크 권한이 필요해요")
             finish()
         }

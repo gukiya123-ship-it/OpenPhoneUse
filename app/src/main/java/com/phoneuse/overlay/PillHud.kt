@@ -111,7 +111,7 @@ object PillHud {
 
     internal fun showLive(context: Context) {
         remove()
-        live = LivePill(context).also { it.show() }
+        live = LivePill(context.applicationContext).also { it.show() }
     }
 
     internal fun updateLive(state: com.phoneuse.voice.CallState, label: String, clock: String) {
