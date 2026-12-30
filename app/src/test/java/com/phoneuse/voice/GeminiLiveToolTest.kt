@@ -19,7 +19,7 @@ class GeminiLiveToolTest {
         val frame = setup["setup"]!!.jsonObject
         assertEquals("models/gemini-4-live", frame["model"]!!.jsonPrimitive.content)
         val config = frame["generationConfig"]!!.jsonObject
-        assertEquals("TEXT", config["responseModalities"]!!.jsonArray.single().jsonPrimitive.content)
+        assertEquals("AUDIO", config["responseModalities"]!!.jsonArray.single().jsonPrimitive.content)
         assertTrue("speechConfig" !in config)
         // The phone's hands: a task call and the fast ones the model aims at what it sees (v0.0.68), v0.0.73's
         // point_screen that shows the user where to press instead of pressing, v0.0.80's draw_screen/clear_screen
@@ -86,7 +86,9 @@ class GeminiLiveToolTest {
         assertTrue(!plainDecl.containsKey("behavior"))
         // Transcriptions stay at the top of setup (the v0.0.52 fix).
         assertTrue(frame.containsKey("inputAudioTranscription"))
-        assertTrue(!frame.containsKey("outputAudioTranscription"))
+        assertEquals("{}", frame["outputAudioTranscription"].toString())
+        val retry = GeminiLiveCall.GeminiLiveSetup.json("gemini-4-live", outputTranscript = false)["setup"]!!.jsonObject
+        assertTrue("outputAudioTranscription" !in retry && "inputAudioTranscription" in retry)
     }
 
     @Test fun theLateTaskResultGoesBackAsAUserTurn() {

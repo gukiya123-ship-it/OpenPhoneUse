@@ -47,3 +47,40 @@ internal object HotwordCadence {
      */
     fun micHoldPoll(streak: Int): Long = (HOLD_POLL_MS * streak.coerceAtLeast(1)).coerceAtMost(HOLD_POLL_MAX_MS)
 }
+
+/** RMS callbacks can continue forever after ready. Only recognition progress renews the lease. */
+internal class HotwordProgress {
+    private var progressAt = 0L
+    private var misses = 0
+    private var lastPartial = ""
+    var beganAt: Long? = null
+        private set
+
+    fun start(now: Long) {
+        lastPartial = ""
+        beganAt = null
+        progressAt = now
+    }
+
+    fun speech(now: Long) {
+        if (beganAt == null) beganAt = now
+        progressAt = now
+    }
+
+    fun partial(words: String, now: Long): Boolean {
+        if (lastPartial == words) return false
+        lastPartial = words
+        speech(now)
+        return true
+    }
+
+    fun stalled(now: Long, timeout: Long) = now - progressAt >= timeout
+
+    fun finalWords() { misses = 0 }
+
+    // Quiet rooms are normal. Switch providers only after repeated speech without results.
+    fun missed(heardVoice: Boolean): Boolean {
+        if (beganAt == null && !heardVoice) return false
+        return ++misses >= 3
+    }
+}

@@ -8,6 +8,11 @@ import org.junit.Test
  * reads the phone goes the slow way, because the short path cannot do it at all.
  */
 class CallRouteTest {
+    @Test fun sharingNeverStartsADetachedTask() {
+        assertEquals(CallRoute.Way.TALK, CallRoute.way("지도 열어줘", busy = true, sharing = true))
+        assertEquals(CallRoute.Way.AGENT, CallRoute.way("지도 열어줘"))
+    }
+
     @Test
     fun `small talk and questions about nothing on the phone go the short way`() {
         assertEquals(CallRoute.Way.TALK, CallRoute.way("오늘 하루 어땠어?"))

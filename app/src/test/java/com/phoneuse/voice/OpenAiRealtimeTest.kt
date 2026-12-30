@@ -18,6 +18,13 @@ import org.junit.Test
  * `CallSession` uses to pick the engine.
  */
 class OpenAiRealtimeTest {
+    @Test fun audioRetryKeepsTheSchema() {
+        for (legacy in listOf(false, true)) {
+            val session = OpenAiRealtimeProtocol.sessionUpdate("test", legacy = legacy, audioOutput = true)["session"]!!.jsonObject
+            val key = if (legacy) "modalities" else "output_modalities"
+            assertEquals("audio", session[key]!!.jsonArray.single().jsonPrimitive.content)
+        }
+    }
 
     private fun file(relative: String): String =
         listOf(File(relative), File("app/$relative"), File("../$relative")).firstOrNull { it.isFile }?.readText()

@@ -140,6 +140,8 @@ class GeminiLiveCall(
     private var schedulingOff = false
 
     private val input = StringBuilder()
+    private val transcript = LiveTranscript()
+    @Volatile private var outputTranscript = true
 
     /**
      * The latest turns of this call (seeded chat history plus what was said during the call), kept so a reconnect
@@ -278,6 +280,11 @@ class GeminiLiveCall(
             scheduleReconnect("failure: ${t.message ?: t.javaClass.simpleName}")
         }
 
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket === socket && reason.contains("outputAudioTranscription", true)) outputTranscript = false
+            webSocket.close(1000, null)
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (webSocket !== socket) return
             ready = false
@@ -329,7 +336,9 @@ class GeminiLiveCall(
     @Volatile
     private var toolChoseTurn = false
 
-    private fun setup(): JsonObject = GeminiLiveSetup.json(model, voice, instructions, behavior = !setupPlain)
+    private fun setup(): JsonObject = GeminiLiveSetup.json(
+        model, voice, instructions, behavior = !setupPlain, outputTranscript = outputTranscript,
+    )
 
     /**
      * The conversation the call is in, as the turns before it began (v0.0.76): the chat's own last messages go up the
@@ -364,6 +373,9 @@ class GeminiLiveCall(
             val turns = synchronized(recentTurns) { recentTurns.toList() }
             if (turns.isNotEmpty()) runCatching { socket?.send(GeminiLiveProtocol.historyFrame(turns).toString()) }
             input.clear()
+            transcript.reset()
+            toolChoseTurn = false
+            replyGate.onTurnEnd()
             return
         }
         if (root.containsKey("error")) {
@@ -379,6 +391,11 @@ class GeminiLiveCall(
                     screenOff = true
                     Log.w(TAG, "the live model refused picture frames: $message")
                 }
+                return
+            }
+            if (outputTranscript && message?.contains("outputAudioTranscription", true) == true) {
+                outputTranscript = false
+                runCatching { socket?.send(setup().toString()) }
                 return
             }
             if (message != null && !setupPlain && GeminiLiveProtocol.behaviorRefused(message)) {
@@ -421,10 +438,11 @@ class GeminiLiveCall(
             input.append(text)
             partial.update(input.toString())
         }
+        val reply = transcript.read(content, replyGate.suppressed)
         if (content["interrupted"]?.jsonPrimitive?.booleanOrNull == true) {
             replyGate.onTurnEnd()
         }
-        if (content["turnComplete"] != null) {
+        if (reply != null) {
             replyGate.onTurnEnd()
             onPhase(CallPhase.LISTENING)
             val said = input.toString().trim()
@@ -432,6 +450,10 @@ class GeminiLiveCall(
             if (said.isNotEmpty()) onHeard(said)
             input.clear()
             if (said.isNotEmpty()) rememberTurn(true, said)
+            if (reply.isNotEmpty()) {
+                rememberTurn(false, reply)
+                if (liveWindow != null && CallSession.owns(this)) com.phoneuse.overlay.JoyOverlay.caption(reply)
+            }
             // The model's own tool call already ran the task: the transcription router would run it a second time.
             val usedTool = toolChoseTurn
             toolChoseTurn = false
@@ -439,7 +461,7 @@ class GeminiLiveCall(
             // v0.0.76: a turn the live voice answered by itself is still a turn of this conversation. It is written
             // into the chat (and so into the memory the next run reads) instead of living only in the speaker.
             if (said.isNotEmpty() && !usedTool && !routed) {
-                runCatching { onTurn?.invoke(said, "") }
+                runCatching { onTurn?.invoke(said, reply) }
             }
         }
     }
@@ -461,6 +483,7 @@ class GeminiLiveCall(
             said,
             busy = AppGraph.runner.running.value,
             waitingOnCard = AppGraph.runner.chatGate.card.value != null,
+            sharing = liveWindow != null,
         )
         if (way != CallRoute.Way.AGENT) return false
         val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
@@ -615,6 +638,7 @@ class GeminiLiveCall(
             voice: String = LiveVoices.DEFAULT,
             instructions: String = "",
             behavior: Boolean = true,
+            outputTranscript: Boolean = true,
         ): JsonObject = buildJsonObject {
             put(
                 "setup",
@@ -626,13 +650,14 @@ class GeminiLiveCall(
                             put(
                                 "responseModalities",
                                 kotlinx.serialization.json.buildJsonArray {
-                                    add(kotlinx.serialization.json.JsonPrimitive("TEXT"))
+                                    add(kotlinx.serialization.json.JsonPrimitive("AUDIO"))
                                 },
                             )
                         },
                     )
                     // Top level, beside model and generationConfig: the words the user said and the words Daisy says.
                     put("inputAudioTranscription", buildJsonObject {})
+                    if (outputTranscript) put("outputAudioTranscription", buildJsonObject {})
                     // The phone as the model's hands (v0.0.68): the fast tools it aims itself at what it sees on the
                     // screen, and one task call for work that takes many steps.
                     put(

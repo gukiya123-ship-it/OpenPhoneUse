@@ -25,7 +25,9 @@ object CallRoute {
      * [busy]: a run is already working (the sentence is an instruction to it, not a new question), and
      * [waitingOnCard]: the run is waiting for an answer to a question card. Both take the agent's path.
      */
-    fun way(said: String, busy: Boolean = false, waitingOnCard: Boolean = false): Way {
+    fun way(said: String, busy: Boolean = false, waitingOnCard: Boolean = false, sharing: Boolean = false): Way {
+        // A screen-sharing call owns its tools. A detached task could survive Stop.
+        if (sharing) return Way.TALK
         if (busy || waitingOnCard) return Way.AGENT
         val text = said.trim()
         if (text.isEmpty()) return Way.AGENT

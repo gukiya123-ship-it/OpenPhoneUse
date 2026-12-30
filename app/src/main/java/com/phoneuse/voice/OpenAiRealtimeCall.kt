@@ -89,6 +89,7 @@ class OpenAiRealtimeCall(
     @Volatile private var ready = false
     @Volatile private var muted = false
     @Volatile private var legacySession = false
+    @Volatile private var audioOutput = false
     @Volatile private var transcriptionOff = false
     @Volatile private var toolChoseTurn = false
 
@@ -218,6 +219,11 @@ class OpenAiRealtimeCall(
             scheduleReconnect("failure: ${t.message ?: t.javaClass.simpleName}")
         }
 
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            if (webSocket === socket && textOutputRefused(reason)) audioOutput = true
+            webSocket.close(1000, null)
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (webSocket !== socket) return
             ready = false
@@ -255,6 +261,7 @@ class OpenAiRealtimeCall(
         voice = OpenAiRealtimeProtocol.voiceOf(voice),
         tools = OpenAiRealtimeProtocol.tools(),
         legacy = legacySession,
+        audioOutput = audioOutput,
         transcribe = !transcriptionOff,
     )
 
@@ -317,6 +324,12 @@ class OpenAiRealtimeCall(
     }
 
     private fun handleFailure(message: String) {
+        if (textOutputRefused(message)) {
+            if (audioOutput) return onError(message)
+            audioOutput = true
+            runCatching { socket?.send(sessionFrame().toString()) }
+            return
+        }
         if (!legacySession && OpenAiRealtimeProtocol.refusedField(message, "output_modalities")) {
             legacySession = true
             Log.w(TAG, "realtime refused output_modalities; resending session.update with modalities: $message")
@@ -343,6 +356,7 @@ class OpenAiRealtimeCall(
             said,
             busy = AppGraph.runner.running.value,
             waitingOnCard = AppGraph.runner.chatGate.card.value != null,
+            sharing = liveWindow != null,
         )
         if (way != CallRoute.Way.AGENT) return false
         val conversation = AppGraph.runner.activeConversation.value ?: AppGraph.shownConversation
@@ -515,17 +529,15 @@ internal object OpenAiRealtimeProtocol {
         tools: JsonArray = tools(),
         legacy: Boolean = false,
         transcribe: Boolean = true,
+        audioOutput: Boolean = false,
     ): JsonObject = buildJsonObject {
         put("type", "session.update")
         put(
             "session",
             buildJsonObject {
                 put("instructions", instructions)
-                if (legacy) {
-                    put("modalities", buildJsonArray { add(JsonPrimitive("text")) })
-                } else {
-                    put("output_modalities", buildJsonArray { add(JsonPrimitive("text")) })
-                }
+                val field = if (legacy) "modalities" else "output_modalities"
+                put(field, buildJsonArray { add(JsonPrimitive(if (audioOutput) "audio" else "text")) })
                 put("input_audio_format", "pcm16")
                 if (transcribe) put("input_audio_transcription", buildJsonObject { put("model", "gpt-4o-mini-transcribe") })
                 put(
