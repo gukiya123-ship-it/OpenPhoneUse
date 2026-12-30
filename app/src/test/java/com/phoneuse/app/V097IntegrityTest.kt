@@ -328,17 +328,17 @@ class V097IntegrityTest {
         assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs0, AuthMode.COMPATIBLE))
         // UnoRouter speaks only /v1/chat/completions (no Responses API) — COMPATIBLE always uses ChatCompletionsClient.
         assertEquals("https://api.unorouter.com/v1/chat/completions", ModelProviders.compatibleEndpoint(CompatibleEndpoints.UNOROUTER_BASE_URL).baseUrl + "chat/completions")
-        // reasoning_effort: UnoRouter takes only low / medium / high / xhigh; light→low, max→xhigh, others untouched.
+        // v0.1.02: the reasoning step is sent as the user chose it, on every server (the v0.0.97 host whitelist that
+        // mapped max→xhigh / light→low is gone; a 400 steps the level down in the client instead).
         assertEquals("high", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "high"))
         assertEquals("medium", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "medium"))
         assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "xhigh"))
-        assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "max"))
-        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "light"))
-        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "minimal"))
+        assertEquals("max", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "max"))
         assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "low"))
+        assertEquals("minimal", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "minimal"))
         assertEquals("none", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.UNOROUTER_BASE_URL, "none"))
-        assertEquals("xhigh", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.APIMASTER_BASE_URL, "max"))
-        assertEquals("low", com.phoneuse.model.ChatCompletionsClient.effortForServer(TerraSeed.MIX, "light"))
+        assertEquals("max", com.phoneuse.model.ChatCompletionsClient.effortForServer(CompatibleEndpoints.APIMASTER_BASE_URL, "max"))
+        assertEquals("light", com.phoneuse.model.ChatCompletionsClient.effortForServer(TerraSeed.MIX, "light"))
 
         // A phone on APIMaster holding the build's key moves to UnoRouter · gpt-6.2-sol · high, once.
         val plan = UnoRouterSeed.plan(

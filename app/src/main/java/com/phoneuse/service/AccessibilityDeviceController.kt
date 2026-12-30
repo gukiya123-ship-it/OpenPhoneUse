@@ -1335,9 +1335,11 @@ class AccessibilityDeviceController(
         /** How long a window with nothing in it is waited for (a page not laid out yet). */
         const val BLANK_WAIT_MS = 500L
         const val LONG_PRESS_MS = 600L
-        /** v0.0.77: 1152 px and quality 62 — a Korean label is still readable, the upload is smaller. */
-        const val MAX_EDGE = 1280
-        const val JPEG_QUALITY = 70
+        /** v0.0.77: 1152 px and quality 62 — a Korean label is still readable, the upload is smaller.
+         *  v0.1.02: 1440 px and quality 76 — the step picture shows small Korean labels and numbers sharp enough
+         *  for a strong vision model to read, without doubling the upload. */
+        const val MAX_EDGE = 1440
+        const val JPEG_QUALITY = 76
         /** How long a step waits for the stream's fresh frame before photographing the phone itself. */
         const val STREAM_WAIT_MS = 450L
         /** How long a task action's target mark (box, circle, arrow, label) stays on the click-through layer. */

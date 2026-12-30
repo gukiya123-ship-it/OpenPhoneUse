@@ -142,15 +142,14 @@ object ModelProviders {
     fun supportsFast(mode: AuthMode): Boolean = mode == AuthMode.CHATGPT || mode == AuthMode.API_KEY
 
     /**
-     * The highest reasoning level this provider's API takes, so a request never carries a level it would reject:
-     * Claude has all five (low, medium, high, xhigh, max), and the OpenAI plan and API key publish `high` as their
-     * ceiling. A compatible server (Cheaper Inference) keeps all five: the settings offer them, and a client that is
-     * refused a level lowers it by itself (see EffortPolicy.atMost). Null = no ceiling.
+     * v0.1.02 (the owner: "어디서든 추론선택가능하게해"): every provider and model offers all six reasoning levels and
+     * the chosen one is sent as is. There is no provider ceiling any more (v0.0.97 capped the ChatGPT plan and OpenAI
+     * API keys at `high`, which quietly turned a chosen xhigh/max into high). A backend that does not take a level
+     * answers 400 and the client lowers it step by step or drops the field for that model (ChatCompletionsClient ·
+     * OpenAiResponsesClient · ClaudeClient). Null = no ceiling.
      */
-    fun effortCap(mode: AuthMode): String? = when (mode) {
-        AuthMode.CHATGPT, AuthMode.API_KEY -> "high"
-        AuthMode.CLAUDE, AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> null
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun effortCap(mode: AuthMode): String? = null
 
     /** Hosted web search is OpenAI's and Claude's. */
     fun supportsWebSearch(mode: AuthMode): Boolean = mode == AuthMode.CHATGPT || mode == AuthMode.API_KEY || mode == AuthMode.CLAUDE

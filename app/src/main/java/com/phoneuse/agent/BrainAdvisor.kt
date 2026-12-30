@@ -39,12 +39,20 @@ class BrainAdvisor {
     private var lastState: String? = null
     private var lastStateStep = -1_000
 
+    /** The screen on display now: a visit is counted when the run ARRIVES at a different screen. */
+    private var lastPrint: Int? = null
+
     /** The first screen of the run (observeFirst): counted like any other visit, no note. */
     fun screenSeen(step: Int, screen: CompressedScreen?) {
         val fp = screen?.let { ScreenJournal.fingerprint(it) } ?: return
+        recordVisit(step, fp)
+    }
+
+    private fun recordVisit(step: Int, fp: Int) {
         visits.getOrPut(fp) { ArrayList() }.add(step)
         recent.addLast(fp to step)
         while (recent.size > RECENT_MAX) recent.removeFirst()
+        lastPrint = fp
     }
 
     /**
@@ -65,37 +73,38 @@ class BrainAdvisor {
         val beforePrint = before?.let { ScreenJournal.fingerprint(it) }
 
         if (after != null && fp != null) {
-            val seen = visits.getOrPut(fp) { ArrayList() }
-            val repeat = seen.size
-            seen.add(step)
-            recent.addLast(fp to step)
-            while (recent.size > RECENT_MAX) recent.removeFirst()
+            // A visit counts when the screen ARRIVES (a different screen than the one before it): repeated reads of
+            // the same screen are the unchanged-screen guard's business, not a loop.
+            if (fp != lastPrint) {
+                recordVisit(step, fp)
+                val seen = visits.getValue(fp)
 
-            // 3rd, 6th, 9th … visit to the same screen: the run is going round in a circle.
-            if (seen.size >= LOOP_AT && (seen.size - LOOP_AT) % LOOP_AT == 0) {
-                val key = "loop|$fp|${seen.size}"
-                if (alerted.add(key)) {
-                    val steps = seen.dropLast(1).takeLast(4).joinToString(", ")
-                    notes += "LOOP CHECK (v0.1.02): this is the ${ordinal(seen.size)} time on this screen (earlier at step $steps). " +
-                        "What you tried there already did not move the task on. Do something different now: use the app's own search, " +
-                        "another tab or menu, back to the start screen, a deep link, or ask_user — do not repeat the same tap."
-                }
-            }
-
-            // A→B→A→B over the last four screens: bouncing between two pages.
-            if (recent.size >= 4) {
-                val n = recent.size
-                val a = recent[n - 1].first
-                val b = recent[n - 2].first
-                val c = recent[n - 3].first
-                val d = recent[n - 4].first
-                if (a == c && b == d && a != b) {
-                    val key = "osc|$a|$b|${recent[n - 1].second / 4}"
+                // 3rd, 6th, 9th … visit to the same screen: the run is going round in a circle.
+                if (seen.size >= LOOP_AT && (seen.size - LOOP_AT) % LOOP_AT == 0) {
+                    val key = "loop|$fp|${seen.size}"
                     if (alerted.add(key)) {
-                        notes += "OSCILLATING (v0.1.02): the last four screens alternate between just two screens (steps " +
-                            "${recent[n - 4].second}, ${recent[n - 3].second}, ${recent[n - 2].second}, ${recent[n - 1].second}). " +
-                            "Stop going back and forth between them: choose a control on this screen you have NOT used yet, " +
-                            "or use the app's search / another tab / a deep link."
+                        val steps = seen.dropLast(1).takeLast(4).joinToString(", ")
+                        notes += "LOOP CHECK (v0.1.02): this is the ${ordinal(seen.size)} time on this screen (earlier at step $steps). " +
+                            "What you tried there already did not move the task on. Do something different now: use the app's own search, " +
+                            "another tab or menu, back to the start screen, a deep link, or ask_user — do not repeat the same tap."
+                    }
+                }
+
+                // A→B→A→B over the last four screens: bouncing between two pages.
+                if (recent.size >= 4) {
+                    val n = recent.size
+                    val aSw = recent[n - 1].first
+                    val bSw = recent[n - 2].first
+                    val cSw = recent[n - 3].first
+                    val dSw = recent[n - 4].first
+                    if (aSw == cSw && bSw == dSw && aSw != bSw) {
+                        val key = "osc|$aSw|$bSw|${recent[n - 1].second / 4}"
+                        if (alerted.add(key)) {
+                            notes += "OSCILLATING (v0.1.02): the last four screens alternate between just two screens (steps " +
+                                "${recent[n - 4].second}, ${recent[n - 3].second}, ${recent[n - 2].second}, ${recent[n - 1].second}). " +
+                                "Stop going back and forth between them: choose a control on this screen you have NOT used yet, " +
+                                "or use the app's search / another tab / a deep link."
+                        }
                     }
                 }
             }

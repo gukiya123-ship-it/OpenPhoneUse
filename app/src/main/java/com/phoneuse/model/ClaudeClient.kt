@@ -64,6 +64,13 @@ class ClaudeClient(
     private val callTurn = ConcurrentHashMap<String, Int>()
     private val turns = AtomicInteger()
 
+    /**
+     * v0.1.02: the effort actually sent and the output budget. Both start from the user's choice / [MAX_TOKENS] and
+     * step down when the model answers 400 (a level it does not take, or max_tokens above its own ceiling).
+     */
+    private var effortNow: String? = options.effort
+    private var maxTokensNow: Long = maxTokensCap[options.model] ?: MAX_TOKENS
+
     override suspend fun next(
         instructions: String,
         input: List<InputItem>,
@@ -207,16 +214,16 @@ class ClaudeClient(
         val cache = CacheControlEphemeral.builder().build()
         val builder = MessageCreateParams.builder()
             .model(options.model)
-            .maxTokens(MAX_TOKENS)
+            .maxTokens(maxTokensNow)
             .systemOfTextBlockParams(listOf(TextBlockParam.builder().text(instructions).cacheControl(cache).build()))
             .messages(messages.map { mapper.readValue(it.toString(), MessageParam::class.java) })
             .cacheControl(cache)
         if (modelKey() !in noThinking) builder.thinking(ThinkingConfigAdaptive.builder().build())
         // Claude's own ladder starts at low: the app's two fast steps below it are sent as low, and "none" omits it.
-        val claudeEffort = when (options.effort) {
-            EffortPolicy.NONE -> null
+        val claudeEffort = when (effortNow) {
+            null, EffortPolicy.NONE -> null
             StepEffort.MINIMAL -> StepEffort.LOW
-            else -> options.effort
+            else -> effortNow
         }
         if (modelKey() !in noEffort && claudeEffort != null) {
             builder.outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(claudeEffort)).build())
@@ -253,11 +260,20 @@ class ClaudeClient(
             try {
                 return stream(params(instructions, messages, tools), onTextDelta, onSearch)
             } catch (e: ModelException) {
-                // Models that take no adaptive thinking or no effort: drop it for the session and try again.
+                // v0.1.02: a model that takes no effort at that level steps DOWN one level first (xhigh→high→…),
+                // then drops effort altogether; a max_tokens above the model's own ceiling is halved; a model that
+                // takes no adaptive thinking drops it — each for the rest of the session, and tried again quietly.
                 if (e.status != 400) throw e
                 val message = e.message.orEmpty()
                 when {
-                    modelKey() !in noEffort && message.contains("effort", ignoreCase = true) -> noEffort += modelKey()
+                    modelKey() !in noEffort && message.contains("effort", ignoreCase = true) -> {
+                        val lower = effortNow?.let { EffortPolicy.down(it) }
+                        if (lower != null) effortNow = lower else noEffort += modelKey()
+                    }
+                    message.contains("max_tokens", ignoreCase = true) && maxTokensNow > MIN_TOKENS -> {
+                        maxTokensNow = (maxTokensNow / 2).coerceAtLeast(MIN_TOKENS)
+                        maxTokensCap[modelKey()] = maxTokensNow
+                    }
                     modelKey() !in noThinking && message.contains("thinking", ignoreCase = true) &&
                         !message.contains("signature", ignoreCase = true) -> noThinking += modelKey()
                     else -> throw e
@@ -432,7 +448,9 @@ class ClaudeClient(
         val MODELS = listOf("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1")
 
         /** Thinking counts toward it; Opus 5.5 thinks on every request. */
-        private const val MAX_TOKENS = 32_000L
+        /** v0.1.02: 64k of output (thinking + answer). v0.0.97 sent 32k, which ran out on a long deep-think turn; a
+         *  model with a smaller ceiling answers 400 and the budget is halved by [send]. */
+        private const val MAX_TOKENS = 64_000L
         private const val MAX_CONTINUATIONS = 3
         private const val ERROR_BODY_LIMIT = 500
 
@@ -440,6 +458,12 @@ class ClaudeClient(
 
         /** Models that rejected output_config.effort / adaptive thinking; not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** v0.1.02: models whose max_tokens was lowered after a refusal. */
+        private val maxTokensCap: MutableMap<String, Long> = ConcurrentHashMap()
+
+        /** The least max_tokens a refused request is lowered to. */
+        private const val MIN_TOKENS = 4_096L
         private val noThinking: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** A status for an error that arrived inside the stream (its HTTP status was 200). */

@@ -173,8 +173,8 @@ class RunProgressTest {
         val s = SmoothScroll.stroke(viewport, "down")
         assertEquals("down", s.direction)
         assertTrue(s.y2 < s.y1)
-        assertEquals(0.63f, s.fraction, 0.001f)
-        assertTrue(s.ms in 110L..150L)
+        assertEquals(0.70f, s.fraction, 0.001f)
+        assertTrue(s.ms in 85L..120L)
         assertTrue(s.y1 < viewport.bottom && s.y2 > viewport.top)
     }
 
@@ -231,18 +231,18 @@ class RunProgressTest {
     @Test fun aRecordedChainReplaysWithTheSameDistanceSpeedAndOrder() {
         val chain = GestureChain()
         chain.tap(500, 800)
-        chain.scroll(SmoothScroll.Move("down", 0.63f, 280L))
+        chain.scroll(SmoothScroll.Move("down", 0.70f, 105L))
         chain.focus(500, 1500)
-        assertEquals(SmoothScroll.Move("down", 0.63f, 280L), chain.lastScroll())
+        assertEquals(SmoothScroll.Move("down", 0.70f, 105L), chain.lastScroll())
         val strokes = chain.replay(viewport)
         assertEquals(3, strokes.size)
         assertEquals("tap", strokes[0].direction)
         assertEquals(500, strokes[0].x1)
         assertEquals("down", strokes[1].direction)
-        assertEquals(0.63f, strokes[1].fraction, 0.001f)
-        assertEquals(280L, strokes[1].ms)
+        assertEquals(0.70f, strokes[1].fraction, 0.001f)
+        assertEquals(105L, strokes[1].ms)
         assertEquals("focus", strokes[2].direction)
-        assertTrue(chain.note(), chain.note().contains("스크롤 아래 63% · 280ms"))
+        assertTrue(chain.note(), chain.note().contains("스크롤 아래 70% · 105ms"))
         assertNotNull(chain.steps())
     }
 

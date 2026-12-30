@@ -15,7 +15,9 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 - **비활성 버튼 탭 거부 (`ToolExecutor`).** `enabled=false`인 버튼은 누르지 않고 무엇을 먼저 채워야 하는지 알려 줍니다.
 - **고속 패스.** 광고·팝업·동의·로컬 스텝 클릭 뒤에는 전체 settle 대신 quick settle로 화면 변화를 바로 읽습니다(`MAX_CLEARS` 8). 스크롤 스와이프 85~120 ms(64~76%), 스캔 80~110 ms, 스크롤 settle 42/28 ms·360/190 ms 캡, 탭 settle 240/90/760 ms, 앱/링크 전환 settle 720/1500 ms·첫 샘플 620 ms, 창 대기 상한 1000 ms·14 ms 폴링. 스크롤 중 정지 판정은 한 번 더 확인한 뒤 내립니다.
 - **프롬프트 (`AgentPrompt.BRAIN_RULES`).** 위 런타임 노트(약관·인증·설치기·비활성·루프·원장)를 따르는 고정 규칙 블록을 추가했습니다(프롬프트 캐시 유지).
-- 단위 테스트: `V102BrainTest`, `V102SpeedTest` 추가, `SmoothScrollTest`·`RunProgressTest`·`ScrollSettleTest`·`ScrollUntilTest`·`AgentLoopTest`(Speculation 폴링) 새 수치로 갱신.
+- **어디서든 추론 선택 (`ModelProviders.effortCap`·`ChatCompletionsClient`·`MainActivity`).** 모든 공급자·모델(OpenAI ChatGPT/API 키, Claude, Grok, Gemini, 호환 서버, OpenCheap 753개 포함)에서 여섯 단계(끄기·낮음·보통·높음·매우 높음·최대)를 고를 수 있게 했습니다 — 공급자별 상한(`high`)과 서버별 화이트리스트 매핑(`max→xhigh`, `light→low`)을 없앴고, 채팅 상단 알약·Settings 모델 선택·마이 탭 모델 카드 어느 경로로 모델 시트를 열어도 맨 위에 추론 강도 줄이 나옵니다. 서버가 해당 단계를 400으로 거절하면 `max→xhigh→high→medium→low`로 조용히 한 단계씩 내려 재시도하고, 끝내 거절하면 그 모델에서 추론 파라미터만 뺍니다.
+- **모델 성능 최대 뽑기 (`ChatCompletionsClient`·`ClaudeClient`·`AccessibilityDeviceController`).** OpenAI 호환 요청에 추론 강도에 따라 8k~32k 출력 토큰 한도(`max_tokens`)와 `parallel_tool_calls: true`를 보내고, 400이 나면 `max_completion_tokens`로 필드 교체 → 한도 절반 하향 → 필드 제외 순으로 자동 재시도합니다. Claude는 `output_config.effort` 단계 하향과 `max_tokens` 64k(거절 시 절반 하향)로 늘렸습니다. 단계별 화면 캡처는 1440 px · 품질 76(기존 1280 · 70)으로 한국어 라벨 판독을 높였고, 모델 클라이언트에는 강제 `temperature`가 없습니다(유지).
+- 단위 테스트: `V102EffortTest`, `V102EffortUiTest` 추가.
 
 ## [0.1.01] - 2026-12-30
 

@@ -91,8 +91,8 @@ class SmoothScrollTest {
 
     @Test
     fun theJumpLineSitsAboveTheLongestStep() {
-        // A step is at most 76% of the screen; only something past 84% is a jump the report should mention.
-        assertEquals(0.84f, SmoothScroll.JUMP_SHARE, 0.001f)
+        // A step is at most 76% of the screen; only something past 78% is a jump the report should mention.
+        assertEquals(0.78f, SmoothScroll.JUMP_SHARE, 0.001f)
         assertTrue(SmoothScroll.JUMP_SHARE > SmoothScroll.STEP_MAX)
     }
 }

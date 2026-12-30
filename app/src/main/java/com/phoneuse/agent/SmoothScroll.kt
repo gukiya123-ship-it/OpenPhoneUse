@@ -38,7 +38,7 @@ object SmoothScroll {
      * Content that moved this share of the screen more than the swipe asked for jumped (a list reset, a redraw).
      * Above the longest step ([STEP_MAX]), so an ordinary swipe is never mistaken for a jump.
      */
-    const val JUMP_SHARE = 0.84f
+    const val JUMP_SHARE = 0.78f
 
     /** Swipes one reveal may take before it gives the screen back to the model. */
     const val MAX_REVEAL_SWIPES = 3

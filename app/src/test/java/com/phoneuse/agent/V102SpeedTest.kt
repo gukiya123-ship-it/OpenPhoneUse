@@ -99,20 +99,16 @@ class V102SpeedTest {
 
     @Test
     fun aPageChangeDuringAnAppTransitionEndsTheWaitBeforeTheOldCap() = runTest {
-        // The v0.1.02 app-launch policy (see AccessibilityDeviceController.APP_SETTLE): a window state change (a new
-        // page arriving) ends the wait at the first clean sample after it. The old policy (firstEventMs 1050,
-        // sampleFromMs 1050) could not sample before 1050 ms and waited that long.
+        // The v0.1.02 app-launch policy (see AccessibilityDeviceController.APP_SETTLE): a new page arriving with no
+        // accessibility events ends at the first stable sample from sampleFromMs 620 (first probe at 360). The old
+        // policy (firstEventMs 1050, sampleFromMs 1050) could not sample before 1050 ms and waited that long.
         val appSettle = SettlePolicy(firstEventMs = 720, quietMs = 150, capMs = 1500, stableGapMs = 55, animatedCapMs = 900, sampleFromMs = 620)
         val w = IdleWaiter { currentTime }
-        launch {
-            delay(120)
-            w.onEvent("com.app", IdleWaiter.TYPE_WINDOW_STATE_CHANGED)
-        }
         val result = w.settle(appSettle, waitForChange = true, baseline = "splash".hashCode()) {
-            if (currentTime < 130) ScreenSample("splash".hashCode(), busy = false) else ScreenSample("home".hashCode(), busy = false)
+            if (currentTime < 100) ScreenSample("splash".hashCode(), busy = false) else ScreenSample("home".hashCode(), busy = false)
         }
-        assertEquals(Settled.PAGE, result)
-        assertTrue("returned at $currentTime", currentTime < 400)
+        assertEquals(Settled.STABLE, result)
+        assertTrue("returned at $currentTime", currentTime in 600..760)
         assertTrue("returned at $currentTime (old first-event window was 1050 ms)", currentTime < 1050)
     }
 

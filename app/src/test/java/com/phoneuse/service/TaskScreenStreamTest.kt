@@ -50,9 +50,10 @@ class TaskScreenStreamTest {
         // The grid picture and the capture probe use the same cache.
         assertTrue(controller.contains("gridCached(cached)"))
         assertTrue(controller.substringAfter("override suspend fun canCaptureScreen()").substringBefore("override suspend fun markedScreenshot(").contains("TaskScreenStream.lastBlocked()"))
-        // Skydive's default picture size for the steps as well: 1280 px long side, quality 70.
-        assertTrue(controller.contains("const val MAX_EDGE = 1280"))
-        assertTrue(controller.contains("const val JPEG_QUALITY = 70"))
+        // v0.1.02: the step picture's long side is 1440 px at quality 76 (v0.0.81-0.1.01: Skydive's 1280 px / 70),
+        // so a vision model can read small Korean labels and numbers on the screen.
+        assertTrue(controller.contains("const val MAX_EDGE = 1440"))
+        assertTrue(controller.contains("const val JPEG_QUALITY = 76"))
         assertTrue(controller.contains("const val STREAM_WAIT_MS = 450L"))
         // The live call and the task stream share one capture chain.
         val raw = controller.substringAfter("internal suspend fun rawFrame(").substringBefore("override fun windowCaptureReady")
