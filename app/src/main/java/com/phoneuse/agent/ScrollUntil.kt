@@ -20,17 +20,17 @@ import kotlinx.coroutines.delay
  */
 object ScrollUntil {
     /**
-     * How long the list gets to finish gliding after one finger swipe before it is read again. The swipe itself is
-     * over in 110-150 ms (v0.0.70), so this is the pause after it, not a wait for it; a list that is still gliding
-     * when it is read is read again a moment later anyway. Cut from 200 ms to 80 ms with the faster flick.
+     * How long the list gets to finish gliding after one finger swipe before it is read again. v0.1.02 cut it from
+     * 80 ms to 45 ms: the flick itself is 80-110 ms, so the list is read as soon as it would have moved, and a list
+     * still gliding when read gets one more lookup before it is called stalled (see [run]).
      */
-    const val SETTLE_MS = 80L
+    const val SETTLE_MS = 45L
 
     /**
      * The pause after one accessibility-action step (v0.0.70): the view moves itself one screen at once, so only a
-     * moment is given for the new rows to be laid out before the tree is read. No finger, no fling to wait out.
+     * moment is given for the new rows to be laid out before the tree is read. v0.1.02: 32 ms.
      */
-    const val FAST_SETTLE_MS = 70L
+    const val FAST_SETTLE_MS = 32L
 
     /** Swipes a search may take before it gives the screen back. */
     const val DEFAULT_MAX_SWIPES = 40
@@ -216,6 +216,13 @@ object ScrollUntil {
             swipes++
             screen = read()
             match(screen, query)?.let { return Result(End.Found(it), swipes, seen.toList(), screen) }
+            if (screen.text == previous) {
+                // v0.1.02: a short pause can catch a list that is still gliding. Give it one more moment and one more
+                // lookup before calling it the end, so a slow list is never cut short while a fast one costs nothing.
+                pause()
+                screen = read()
+                match(screen, query)?.let { return Result(End.Found(it), swipes, seen.toList(), screen) }
+            }
             if (screen.text == previous) stalled++ else stalled = 0
             previous = screen.text
             seen += scan(screen, query)

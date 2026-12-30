@@ -74,47 +74,95 @@ class ChatCompletionsClient(
     private val callTurn = ConcurrentHashMap<String, Int>()
     private val turns = AtomicInteger()
 
+    /**
+     * v0.1.02: the output-token budget sent with each request (see [outputBudget]) and the request field it goes in;
+     * a server that refuses the field or the amount lowers it for the session (the companion maps below).
+     */
+    private var outputTokens: Int = tokenCap[effortKey()] ?: outputBudget(options.effort)
+    private var tokenField: String = if (effortKey() in COMPLETION_TOKENS_KEYS) "max_completion_tokens" else "max_tokens"
+    private var tokensOff: Boolean = effortKey() in noTokenLimit
+    private var parallelOn: Boolean = effortKey() !in noParallel
+
     override suspend fun next(
         instructions: String,
         input: List<InputItem>,
         tools: List<ToolSpec>,
         onTextDelta: (String) -> Unit,
     ): ModelTurn {
-        var effort = options.effort.takeIf { effortKey() !in noEffort }?.let { wanted ->
+        var effort = options.effort.takeIf { it != EffortPolicy.NONE && effortKey() !in noEffort }?.let { wanted ->
             effortCap[effortKey()]?.let { cap -> EffortPolicy.atMost(wanted, cap) } ?: wanted
         }
-        // v0.0.97: UnoRouter takes only low / medium / high / xhigh on reasoning_effort (anything else is a 400):
-        // `max` goes back to xhigh and any lower fast step (light, minimal, low) becomes low; `none` keeps the field out.
-        effort = effortForServer(endpoint.baseUrl, effort)
+        // v0.1.02 ("어디서든 추론선택가능하게해"): the chosen level is sent as it is to every server and model — no host
+        // whitelist lowers it any more (v0.0.97 mapped max→xhigh, low/minimal→low on four hosts). A server that does
+        // not take that level answers 400, and the level then steps down below (max→xhigh→high→…→dropped).
         val names = tools.map { it.name }
         while (true) {
             try {
-                return send(body(instructions, input, tools, effort), names, onTextDelta)
+                return send(
+                    body(instructions, input, tools, effort, if (tokensOff) null else outputTokens, tokenField, parallelOn),
+                    names, onTextDelta,
+                )
             } catch (e: ModelException) {
-                // A server that took high but refused xhigh or max keeps thinking at the step it did take; one
-                // that takes no reasoning_effort at all loses it for the rest of the session.
-                if (e.status == 400 && effort != null && rejectsEffort(e.message)) {
-                    val lower = EffortPolicy.down(effort)
-                    if (lower != null) {
-                        effortCap[effortKey()] = lower
-                        effort = lower
+                if (e.status == 400) {
+                    val message = e.message
+                    // A server that took high but refused xhigh or max keeps thinking at the step it did take; one
+                    // that takes no reasoning_effort at all loses it for the rest of the session.
+                    if (effort != null && rejectsEffort(message)) {
+                        val lower = EffortPolicy.down(effort)
+                        if (lower != null) {
+                            effortCap[effortKey()] = lower
+                            effort = lower
+                            continue
+                        }
+                        noEffort += effortKey()
+                        effort = null
                         continue
                     }
-                    noEffort += effortKey()
-                    effort = null
-                    continue
-                }
-                // A plain OpenAI-compatible server may not know stream_options either; ask without it.
-                if (e.status == 400 && effortKey() !in noStreamOptions && rejectsStreamOptions(e.message)) {
-                    noStreamOptions += effortKey()
-                    continue
+                    // v0.1.02: the output limit. OpenAI's newest models refuse max_tokens and want
+                    // max_completion_tokens; a model with a smaller ceiling refuses a big budget — switch the field,
+                    // then step the budget down by half, and drop the field when even the floor is refused.
+                    if (!tokensOff && rejectsTokenField(message)) {
+                        if (tokenField == "max_tokens" && COMPLETION_TOKENS_HINT.containsMatchIn(message.orEmpty())) {
+                            tokenField = "max_completion_tokens"
+                            COMPLETION_TOKENS_KEYS += effortKey()
+                            continue
+                        }
+                        val lower = outputTokens / 2
+                        if (lower >= MIN_OUTPUT_TOKENS) {
+                            outputTokens = lower
+                            tokenCap[effortKey()] = lower
+                            continue
+                        }
+                        tokensOff = true
+                        noTokenLimit += effortKey()
+                        continue
+                    }
+                    // A plain OpenAI-compatible server may not know parallel_tool_calls: ask without it.
+                    if (parallelOn && rejectsParallel(message)) {
+                        parallelOn = false
+                        noParallel += effortKey()
+                        continue
+                    }
+                    // A plain OpenAI-compatible server may not know stream_options either; ask without it.
+                    if (effortKey() !in noStreamOptions && rejectsStreamOptions(message)) {
+                        noStreamOptions += effortKey()
+                        continue
+                    }
                 }
                 throw e
             }
         }
     }
 
-    internal fun body(instructions: String, input: List<InputItem>, tools: List<ToolSpec>, effort: String?): String =
+    internal fun body(
+        instructions: String,
+        input: List<InputItem>,
+        tools: List<ToolSpec>,
+        effort: String?,
+        outputTokens: Int? = null,
+        tokenField: String = "max_tokens",
+        parallel: Boolean = true,
+    ): String =
         buildJsonObject {
             put("model", options.model)
             put("messages", messages(instructions, input))
@@ -123,13 +171,19 @@ class ChatCompletionsClient(
             if (effortKey() !in noStreamOptions) {
                 put("stream_options", buildJsonObject { put("include_usage", true) })
             }
+            // v0.1.02: let a capable model call data tools and update_plan beside its action in one turn (the loop
+            // still runs at most one phone action per turn). A server that refuses the field answers 400 and it is
+            // left out from then on.
+            if (parallel) put("parallel_tool_calls", true)
             effort?.takeIf { it != EffortPolicy.NONE }.let { if (it != null) put("reasoning_effort", it) }
             // Venice preset (2026-12-27): Venice attaches ~1,500 tokens of its own system prompt to every request
             // unless asked not to (include_venice_system_prompt: false), and its reasoning models count reasoning
             // tokens toward max_tokens — turn the default prompt off and leave generous room. Other servers get neither.
             if (com.phoneuse.app.CompatibleEndpoints.isVenice(endpoint.baseUrl)) {
                 put("venice_parameters", buildJsonObject { put("include_venice_system_prompt", false) })
-                put("max_tokens", com.phoneuse.app.CompatibleEndpoints.VENICE_MAX_TOKENS)
+                put("max_tokens", maxOf(com.phoneuse.app.CompatibleEndpoints.VENICE_MAX_TOKENS, outputTokens ?: 0))
+            } else if (outputTokens != null) {
+                put(tokenField, outputTokens)
             }
         }.toString()
 
@@ -222,6 +276,17 @@ class ChatCompletionsClient(
     private fun rejectsStreamOptions(message: String?): Boolean =
         message != null && (message.contains("stream_options", ignoreCase = true) ||
             message.contains("include_usage", ignoreCase = true))
+
+    /** A 400 that names the output-token limit (the field or the amount). */
+    private fun rejectsTokenField(message: String?): Boolean {
+        if (message == null) return false
+        val m = message.lowercase()
+        return "max_tokens" in m || "max_completion_tokens" in m || "max tokens" in m || "max_output_tokens" in m ||
+            "maximum number of tokens" in m || "output token" in m
+    }
+
+    private fun rejectsParallel(message: String?): Boolean =
+        message?.contains("parallel_tool_calls", ignoreCase = true) == true
 
     private suspend fun send(body: String, tools: List<String>, onTextDelta: (String) -> Unit): ModelTurn {
         val url = endpoint.baseUrl + "chat/completions"
@@ -421,19 +486,46 @@ class ChatCompletionsClient(
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val ERROR_BODY_LIMIT = 500
 
-        /** The reasoning step a server accepts; UnoRouter (v0.0.97) only takes low / medium / high / xhigh. */
-        fun effortForServer(baseUrl: String, effort: String?): String? {
-            if (effort == null) return null
-            if (listOf("unorouter.com", "apimaster.ai", "kuaiapi.net", "api.opencheap.si").none { baseUrl.contains(it, ignoreCase = true) }) return effort
-            return when (effort.lowercase()) {
-                "none" -> EffortPolicy.NONE
-                "medium" -> "medium"
-                "high" -> "high"
-                "xhigh", "max" -> "xhigh"
-                "light", "minimal", "low" -> "low"
-                else -> "low"
-            }
+        /**
+         * v0.1.02: the reasoning step is sent as the user chose it, to every server and model. (v0.0.97 mapped
+         * UnoRouter / APIMaster / KuaiAPI / OpenCheap levels in a host whitelist: max→xhigh, low/minimal→low.) A
+         * server that refuses a level now answers 400 and [next] steps the level down by itself.
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun effortForServer(baseUrl: String, effort: String?): String? = effort
+
+        /**
+         * v0.1.02: the output-token budget for one request. A reasoning model spends output tokens on thinking before
+         * the answer or the tool call, so a small default (some OpenAI-compatible servers cap the field at 4,096 or
+         * the model's own reply is cut after the thinking) left replies empty or half-written. The budget grows with
+         * the chosen reasoning level; a server that refuses it answers 400 and [next] halves it (down to
+         * [MIN_OUTPUT_TOKENS]) or drops the field.
+         */
+        fun outputBudget(effort: String?): Int = when (effort?.lowercase()) {
+            "xhigh", "max" -> 32_768
+            "high" -> 24_576
+            "medium" -> 16_384
+            "low", "minimal" -> 12_288
+            else -> 8_192
         }
+
+        /** The least budget a refused request is lowered to before the field itself is dropped. */
+        const val MIN_OUTPUT_TOKENS = 1_024
+
+        /** 400 messages that mean "use max_completion_tokens instead of max_tokens" (OpenAI's newest models). */
+        private val COMPLETION_TOKENS_HINT = Regex("(?i)max_completion_tokens|max_completion|completion_tokens")
+
+        /** baseUrl|model pairs whose output budget was lowered after a refusal. */
+        private val tokenCap: MutableMap<String, Int> = ConcurrentHashMap()
+
+        /** baseUrl|model pairs that take max_completion_tokens. */
+        private val COMPLETION_TOKENS_KEYS: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** baseUrl|model pairs that refused any output-token field. */
+        private val noTokenLimit: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** baseUrl|model pairs that refused parallel_tool_calls. */
+        private val noParallel: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         /** baseUrl|model pairs that rejected reasoning_effort; it is not sent to them again this session. */
         private val noEffort: MutableSet<String> = ConcurrentHashMap.newKeySet()

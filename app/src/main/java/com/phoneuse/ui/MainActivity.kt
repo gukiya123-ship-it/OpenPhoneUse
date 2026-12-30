@@ -732,7 +732,8 @@ private fun AppRoot(
         }
     }
     var sheetOpen by rememberSaveable { mutableStateOf(false) }
-    // The same sheet from Settings' 모델 선택 leaves effort out (it has its own sheet); the chat chip keeps it.
+    // v0.1.02: every way into the model sheet (chat pill, Settings' 모델 선택, 마이 탭의 모델 카드) keeps the reasoning
+    // segmented row at the top — the level is changeable from anywhere, not only from Settings.
     var sheetShowEffort by rememberSaveable { mutableStateOf(true) }
     var effortOpen by rememberSaveable { mutableStateOf(false) }
     var accountVersion by remember { mutableIntStateOf(0) }
@@ -1234,7 +1235,7 @@ private fun AppRoot(
             webSearch = webSearch,
             memory = MemorySettings(memoryOn, autoRemember, memories?.size ?: 0, personalization),
             onAccountChanged = { accountVersion++ },
-            onOpenModelSheet = { sheetShowEffort = false; sheetOpen = true },
+            onOpenModelSheet = { sheetShowEffort = true; sheetOpen = true },
             onOpenEffortSheet = { effortOpen = true },
             onOpenUsage = { go(Screen.USAGE) },
             onOpenMemory = { go(Screen.MEMORY) },
@@ -1495,7 +1496,7 @@ private fun AppRoot(
                                 DaisyCheckKey.NOTIFICATIONS -> Permissions.open(context, PermissionKey.NOTIFICATIONS)
                             }
                         },
-                        onOpenModel = { sheetOpen = true },
+                        onOpenModel = { sheetShowEffort = true; sheetOpen = true },
                         onOpenRoutines = { go(Screen.ROUTINES) },
                         onOpenMemory = { go(Screen.MEMORY) },
                         onOpenSettings = { go(Screen.SETTINGS) },

@@ -430,6 +430,8 @@ What this phone already knows (use it, don't ask):
         append("\n\n").append(FLOW_RULES)
         append("\n\n").append(FIELD_RULES)
         append("\n\n").append(PROOF_RULES)
+        // v0.1.02: the second-brain rules that read the runtime notes (consent, auth, installer, disabled, loop, ledger).
+        append("\n\n").append(BRAIN_RULES)
         append("\n\n").append(WHOLE_JOB_RULES)
         append("\n\n").append(LEVERAGE_RULES)
         // His own rules come last and win where they differ: he wrote them about himself, for this phone.
@@ -476,6 +478,22 @@ What this phone already knows (use it, don't ask):
     /** "[12] 답변 대기 · PwC 지원서 답변 기다리는 중 (기한 12/20)". */
     fun threadLine(t: OpenThread): String =
         "[${t.id}] " + t.kind.label + " · " + t.text + (t.due?.takeIf { it.isNotBlank() }?.let { " (" + tr("due ", "기한 ") + it + ")" } ?: "")
+
+    /**
+     * v0.1.02 (the owner: "데이지 자체 지능 추론 두뇌 업글", plus the failures seen in real use — terms sheets, biometrics,
+     * the installer block, a disabled button, a long financial lookup): the fixed rules of the second-brain layer. Notes
+     * the loop adds at runtime (LOOP CHECK, OSCILLATING, LOADING, SCROLL DID NOT MOVE, CONSENT SHEET, AUTH PROMPT,
+     * INSTALL BLOCKED, TASK STATE) are facts for these rules. Fixed text, so the prompt cache still hits.
+     */
+    val BRAIN_RULES: String = """
+Second brain (v0.1.02) — the notes the loop adds at runtime (CONSENT SHEET · AUTH PROMPT · INSTALL BLOCKED · LOADING · LOOP CHECK · OSCILLATING · SCROLL DID NOT MOVE · TASK STATE) are facts, follow them:
+- Consent / terms sheet: tick only [필수] boxes; never tick [선택]·마케팅·광고 boxes, and untick them if 전체 동의 ticked them. When all required boxes are ticked and the bottom 동의하고 계속 / 다음 button is enabled, tap it once. A disabled button is not tapped: check for a required box still unchecked (scroll the sheet once), wait a moment, then tap it once.
+- AUTH PROMPT (fingerprint, face, 간편비밀번호 keypad, pattern, secure keyboard): only the user can pass it. Do not tap the keypad or sensor and never retry on it: hand_to_user with one short line, then continue the same task step after the screen changes.
+- Installer / Play Protect block: do not tap 무시하고 설치 or 확인 twice. Daisy (OpenPhoneUse) is installed only with "Install with Options" (Shizuku): stop and hand_to_user with one line saying so.
+- Disabled button, spinner or skeleton: the button does nothing until the fields/boxes it depends on are filled, and a tap on a spinner lands on the leaving page. Fill what is missing or call wait once (600ms), then tap exactly once — never tap the same button repeatedly.
+- LOOP CHECK / OSCILLATING / SCROLL DID NOT MOVE: the route you are on has stopped working. Do not repeat the same tap or scroll: use the app's own search, another tab or menu, back to the start screen, a deep link, or ask_user.
+- TASK STATE: the plan line with [>] is the sub-goal you are on; CONFIRMED figures (balance, account, amount) are already checked — reuse them and do not open the same screen again to look a number up. Keep new figures in your update_plan step text so they survive a long flow.
+""".trimIndent()
 
     /**
      * The half second after a step that cost something, and after a dead end (v0.0.74): a blocked step is not retried in

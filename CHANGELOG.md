@@ -4,6 +4,21 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.1.02] - 2026-12-30
+
+**데이지 두뇌 v0.1.02 — 자체 판단·실행 루프를 업그레이드했어요: 약관 동의 시트(필수만 체크), 지문·간편비밀번호·패턴·보안키보드 인증 화면 일시정지, 설치기/Play Protect 차단 안내, 비활성 버튼 연타 차단, 루프·왕복 스크롤·로딩 감지, 확인한 숫자·계획 원장, 그리고 광고 닫기·스크롤·화면 전환 고속화.**
+
+- **약관/동의 시트 자동 처리 (`ConsentSheet`).** `[필수]`는 체크, `[선택]`·마케팅은 체크하지 않고(전체 동의로 선택까지 켜졌으면 해제), 하단 `동의하고 계속` 버튼은 필수만 모두 체크돼 활성일 때 한 번만 누릅니다. 비활성 버튼은 누르지 않고 왜 안 되는지 안내하며, 결제·주문·송금·삭제·해지 화면은 절대 건드리지 않습니다. 모델 호출 전에 `ToolExecutor`가 직접 처리하고, 모델에게는 체크박스별 상태 노트를 줍니다.
+- **인증 화면 감지 (`AuthGate`).** 지문·얼굴·간편비밀번호 키패드·패턴·보안 키보드는 사용자 몫으로 즉시 인식해 헛클릭 없이 `hand_to_user`로 멈추고, 인증이 끝나면 같은 단계부터 이어갑니다. 삼성 패스 자동완성 칩은 생체인증으로 오인하지 않습니다.
+- **설치기 차단 안내 (`InstallerGate`).** Play Protect·패키지 설치기가 앱 설치를 막으면 `무시하고 설치`를 반복하지 않고 `Install with Options`(Shizuku) 안내로 멈춥니다.
+- **두 번째 두뇌 (`BrainAdvisor`).** 같은 화면 3회 이상(LOOP CHECK), 두 화면 왕복(OSCILLATING), 안 움직이는 스크롤(SCROLL DID NOT MOVE), 로딩 중 화면(LOADING)을 감지해 한 번씩 조언하고, `update_plan` 체크리스트와 화면에서 확인한 숫자(잔액·예수금·주문가능 금액 등)를 `TASK STATE` 원장으로 4스텝마다 보여 줍니다.
+- **비활성 버튼 탭 거부 (`ToolExecutor`).** `enabled=false`인 버튼은 누르지 않고 무엇을 먼저 채워야 하는지 알려 줍니다.
+- **고속 패스.** 광고·팝업·동의·로컬 스텝 클릭 뒤에는 전체 settle 대신 quick settle로 화면 변화를 바로 읽습니다(`MAX_CLEARS` 8). 스크롤 스와이프 85~120 ms(64~76%), 스캔 80~110 ms, 스크롤 settle 42/28 ms·360/190 ms 캡, 탭 settle 240/90/760 ms, 앱/링크 전환 settle 720/1500 ms·첫 샘플 620 ms, 창 대기 상한 1000 ms·14 ms 폴링. 스크롤 중 정지 판정은 한 번 더 확인한 뒤 내립니다.
+- **프롬프트 (`AgentPrompt.BRAIN_RULES`).** 위 런타임 노트(약관·인증·설치기·비활성·루프·원장)를 따르는 고정 규칙 블록을 추가했습니다(프롬프트 캐시 유지).
+- **어디서든 추론 선택 (`ModelProviders.effortCap`·`ChatCompletionsClient`·`MainActivity`).** 모든 공급자·모델(OpenAI ChatGPT/API 키, Claude, Grok, Gemini, 호환 서버, OpenCheap 753개 포함)에서 여섯 단계(끄기·낮음·보통·높음·매우 높음·최대)를 고를 수 있게 했습니다 — 공급자별 상한(`high`)과 서버별 화이트리스트 매핑(`max→xhigh`, `light→low`)을 없앴고, 채팅 상단 알약·Settings 모델 선택·마이 탭 모델 카드 어느 경로로 모델 시트를 열어도 맨 위에 추론 강도 줄이 나옵니다. 서버가 해당 단계를 400으로 거절하면 `max→xhigh→high→medium→low`로 조용히 한 단계씩 내려 재시도하고, 끝내 거절하면 그 모델에서 추론 파라미터만 뺍니다.
+- **모델 성능 최대 뽑기 (`ChatCompletionsClient`·`ClaudeClient`·`AccessibilityDeviceController`).** OpenAI 호환 요청에 추론 강도에 따라 8k~32k 출력 토큰 한도(`max_tokens`)와 `parallel_tool_calls: true`를 보내고, 400이 나면 `max_completion_tokens`로 필드 교체 → 한도 절반 하향 → 필드 제외 순으로 자동 재시도합니다. Claude는 `output_config.effort` 단계 하향과 `max_tokens` 64k(거절 시 절반 하향)로 늘렸습니다. 단계별 화면 캡처는 1440 px · 품질 76(기존 1280 · 70)으로 한국어 라벨 판독을 높였고, 모델 클라이언트에는 강제 `temperature`가 없습니다(유지).
+- 단위 테스트: `V102EffortTest`, `V102EffortUiTest` 추가.
+
 ## [0.1.01] - 2026-12-30
 
 **오픈칩(OpenCheap)에서 연결가능한 모델을 다 연결했어요 — `/v1/models`가 알려주는 753개 모델이 전부 목록·검색·선택되고, 실측 통과 모델 9개가 모델 선택 화면 맨 위 추천으로 서요. 설정에서 API 프리셋을 바꾸면 그 서버의 키가 자동으로 따라 바뀝니다.**

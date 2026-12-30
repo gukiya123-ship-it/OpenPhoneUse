@@ -27,7 +27,7 @@ import kotlinx.serialization.json.contentOrNull
  */
 internal enum class AppSetting(val key: String, val hint: String, val values: List<String> = emptyList()) {
     MODEL("model", "the main model id, or auto", listOf("auto")),
-    REASONING_EFFORT("reasoning_effort", "how hard the model thinks per step", listOf("low", "medium", "high", "xhigh", "max")),
+    REASONING_EFFORT("reasoning_effort", "how hard the model thinks per step", listOf("none", "low", "medium", "high", "xhigh", "max")),
     VOICE_POLISH("voice_polish", "clean up dictated words with a fast model", listOf("true", "false")),
     SCREENSHOT_MODE("screenshot_mode", "what screen picture the model gets", listOf("auto", "always", "off")),
     HARNESS("harness", "the supervisor that plans and checks a run", listOf("true", "false")),
@@ -125,7 +125,7 @@ internal class SettingsModule(private val settings: SettingsStore?) : ToolModule
             AppSetting.MODEL -> setModel(store, value) ?: return fail(modelRefusal(store, value))
             AppSetting.REASONING_EFFORT -> {
                 val level = ReasoningEffort.entries.firstOrNull { it.wire == value }
-                    ?: return fail("reasoning_effort takes low/medium/high/xhigh/max")
+                    ?: return fail("reasoning_effort takes none/low/medium/high/xhigh/max")
                 store.setReasoningEffort(level)
                 "reasoning_effort=${level.wire}" + fromNextMessage()
             }

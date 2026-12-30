@@ -1264,14 +1264,14 @@ class AgentLoopTest {
     }
 
     @Test fun speculationPollsGentlyAndConfirmsBeforeRestarting() {
-        assertEquals(120L, Speculation.POLL_MS)
-        assertEquals(50L, Speculation.FIRST_POLL_MS)
+        assertEquals(90L, Speculation.POLL_MS)
+        assertEquals(40L, Speculation.FIRST_POLL_MS)
         assertEquals(1, Speculation.MAX_RESTARTS)
         assertEquals(2, Speculation.CONFIRM_POLLS)
-        assertEquals(50L, Speculation.pollDelay(0))
-        assertEquals(50L, Speculation.pollDelay(1))
-        assertEquals(100L, Speculation.pollDelay(2))
-        assertEquals(120L, Speculation.pollDelay(3))
+        assertEquals(40L, Speculation.pollDelay(0))
+        assertEquals(40L, Speculation.pollDelay(1))
+        assertEquals(80L, Speculation.pollDelay(2))
+        assertEquals(90L, Speculation.pollDelay(3))
     }
 
     @Test fun aTimedOutModelCallIsResumedOnceThenFailsPlainly() = runTest {

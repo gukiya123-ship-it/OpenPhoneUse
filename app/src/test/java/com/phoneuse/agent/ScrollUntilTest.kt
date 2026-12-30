@@ -224,8 +224,8 @@ class ScrollUntilTest {
     }
 
     @Test fun theFastPauseIsMuchShorterThanTheSwipePause() {
-        assertEquals(70L, ScrollUntil.FAST_SETTLE_MS)
-        assertEquals(80L, ScrollUntil.SETTLE_MS)
+        assertEquals(32L, ScrollUntil.FAST_SETTLE_MS)
+        assertEquals(45L, ScrollUntil.SETTLE_MS)
         assertTrue(ScrollUntil.FAST_SETTLE_MS < ScrollUntil.SETTLE_MS)
     }
 }

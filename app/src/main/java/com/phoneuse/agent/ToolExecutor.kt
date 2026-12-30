@@ -308,6 +308,9 @@ class ToolExecutor(
     /** Ad pages closed by the app itself in this run (see [AdTab]); past [MAX_AD_TABS] the model handles them. */
     private var adTabs = 0
 
+    /** Consent-sheet steps taken by the app itself in this run (see [ConsentSheet]); bounded per run. */
+    private var consentSteps = 0
+
     /** Whether another [LocalUiStep] click may be taken now. */
     private fun localStepAllowed(now: Long): Boolean =
         localSteps < MAX_LOCAL_STEPS && (localSteps == 0 || now - lastLocalAt >= LOCAL_STEP_COOLDOWN_MS)
@@ -644,6 +647,17 @@ class ToolExecutor(
                 // A point on a page that never stops loading is a guess at a moving target (the tap is refused).
                 if (now.busy && t.index == null) throw StepFail("the screen is still loading; wait a moment")
                 val long = tool == "long_press"
+                // v0.1.02: a disabled control does nothing until the fields or boxes it depends on are filled.
+                // Tapping it anyway was a dead tap the model then repeated: refuse it here with what to do first.
+                val tapIndex = t.index
+                val tappedNode = tapIndex?.let { now.elements[it] }
+                if (tapIndex != null && tappedNode != null && !tappedNode.enabled) {
+                    val name = now.fullLabels[tapIndex]?.take(40).orEmpty().ifEmpty { "element [$tapIndex]" }
+                    return "STOPPED: \"$name\" is disabled right now, so it was not tapped. A disabled button turns active " +
+                        "only after its required fields or boxes are filled — do that first (scroll the screen once if a " +
+                        "required box may be below the fold), wait a moment if the screen is still loading, then tap it " +
+                        "exactly once."
+                }
                 // The tap guard (v0.0.55, see [AntiMisfire]): a place this screen already ignored twice is refused
                 // before anything is touched, and a screen the tree cannot name is not tapped by a guessed point.
                 val label = t.index?.let { now.fullLabels[it] }?.takeIf { it.isNotBlank() }
@@ -1484,6 +1498,15 @@ class ToolExecutor(
         val before = baseline?.packageName
         var screen = readTree()
         var cleared = 0
+        // v0.1.02: a step the app took by itself (popup, local step, consent, ad tab) is followed by a quick
+        // settle — it ends at the first quiet point instead of waiting out the full tap settle, so the chain of
+        // self-taken steps (and the read the model then gets) is a beat faster.
+        suspend fun afterClear(baselineText: String): CompressedScreen {
+            lastRead = null
+            device.settleQuick(baselineText, SettleKind.ACTION)
+            seenInterruptions = device.interruptions()
+            return readTree()
+        }
         while (cleared < MAX_CLEARS) {
             // Guide mode (v0.0.75): the screen is the user's. A popup, an intro page or an ad tab is closed by his own
             // finger — the run points at what to press instead of tidying his screen for him.
@@ -1492,10 +1515,7 @@ class ToolExecutor(
             if (popup != null) {
                 if (!device.click(popup.close, false)) break
                 cleared++
-                lastRead = null
-                device.settleAfterAction(screen.text, SettleKind.ACTION)
-                seenInterruptions = device.interruptions()
-                screen = readTree()
+                screen = afterClear(screen.text)
                 continue
             }
             // A step the screen itself makes unambiguous, with no model call: a permission grant over the app being
@@ -1508,11 +1528,24 @@ class ToolExecutor(
                 localSteps++
                 lastLocalAt = System.currentTimeMillis()
                 cleared++
-                lastRead = null
-                device.settleAfterAction(screen.text, SettleKind.ACTION)
-                seenInterruptions = device.interruptions()
-                screen = readTree()
+                screen = afterClear(screen.text)
                 continue
+            }
+            // v0.1.02: a terms / consent sheet — tick only the unchecked [필수] boxes, untick a [선택] box that is
+            // ticked, then press the enabled agree/continue button once everything required is ticked (see
+            // [ConsentSheet]). Bounded per run; never on a screen about money, sending, deleting or cancelling.
+            if (consentSteps < MAX_CONSENT_STEPS) {
+                val consent = ConsentSheet.nextTap(screen)
+                if (consent != null) {
+                    val printBefore = ScreenJournal.fingerprint(screen)
+                    if (!device.click(consent.node, false)) break
+                    consentSteps++
+                    cleared++
+                    screen = afterClear(screen.text)
+                    // A box that changed nothing after its tap is left to the model instead of being tapped again.
+                    if (ScreenJournal.fingerprint(screen) == printBefore) break
+                    continue
+                }
             }
             // An ad or redirect that opened a page of its own (a browser tab, a store page) while we acted: one back
             // returns to the task, so the model never spends a step on the ad (see [AdTab]). Bounded per run.
@@ -1522,10 +1555,7 @@ class ToolExecutor(
             ) {
                 adTabs++
                 cleared++
-                lastRead = null
-                device.settleAfterAction(screen.text, SettleKind.ACTION)
-                seenInterruptions = device.interruptions()
-                screen = readTree()
+                screen = afterClear(screen.text)
                 continue
             }
             break
@@ -1769,8 +1799,11 @@ class ToolExecutor(
         /** Steps of the app's own (see [LocalUiStep]) in one run; past this the model handles such screens. */
         private const val MAX_LOCAL_STEPS = 4
 
-        /** Screens the app clears by itself (a popup, a local step, an ad tab) before giving the screen to the model. */
-        private const val MAX_CLEARS = 3
+        /** Screens the app clears by itself (a popup, a local step, a consent box, an ad tab) before giving the screen to the model. */
+        private const val MAX_CLEARS = 8
+
+        /** Consent-sheet clicks (a box tick, then the agree button) the app takes itself in one run. */
+        private const val MAX_CONSENT_STEPS = 12
 
         /** Ad pages closed by a back press in one run (see [AdTab]). */
         private const val MAX_AD_TABS = 6

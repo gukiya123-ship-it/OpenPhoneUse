@@ -57,6 +57,18 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
         return !failAll
     }
 
+    /**
+     * When set, accessibility clicks ([click]) are recorded and answered with this; null keeps the interface's
+     * default false (the executor then falls back to a real touch, as it always did in these tests).
+     */
+    var clickResult: Boolean? = null
+
+    override suspend fun click(node: UiNode, long: Boolean): Boolean {
+        val answer = clickResult ?: return false
+        record("click(${node.text ?: node.contentDescription ?: node.className},${if (long) "long" else "tap"})")
+        return if (failAll) false else answer
+    }
+
     override suspend fun longPress(x: Int, y: Int): Boolean {
         record("longPress($x,$y)")
         return !failAll

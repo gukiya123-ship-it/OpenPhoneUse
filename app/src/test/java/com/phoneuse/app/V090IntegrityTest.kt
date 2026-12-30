@@ -590,8 +590,8 @@ class V090IntegrityTest {
 
     @Test fun theVersionAndChangelogAreBumped() {
         val build = file("app/build.gradle.kts")
-        assertTrue(build.contains("versionCode = 101"))
-        assertTrue(build.contains("versionName = \"0.1.01\""))
+        assertTrue(build.contains("versionCode = 102"))
+        assertTrue(build.contains("versionName = \"0.1.02\""))
         val changelog = file("CHANGELOG.md")
         assertTrue(changelog.contains("## [0.0.90] - 2026-12-25"))
         assertTrue(changelog.contains("## [0.0.89] - 2026-12-25"))
