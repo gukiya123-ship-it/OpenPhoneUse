@@ -148,13 +148,19 @@ class JoyParityTest {
     }
 
     @Test fun terraMigration() {
-        fun plan(master: String = "a", mix: String = "m", stored: String = "u", seeded: Boolean = false,
+        fun plan(master: String = "a", mix: String = "m", openCheap: String = "", stored: String = "u", seeded: Boolean = false,
                  base: String = CompatibleEndpoints.UNOROUTER_BASE_URL, mode: AuthMode = AuthMode.COMPATIBLE) =
-            TerraSeed.plan(seeded,mode,base,stored,"u",master,mix)
-        assertEquals("a",plan()!!.key)
-        assertEquals(TerraSeed.MIX,plan("")!!.base)
-        assertEquals(ReasoningEffort.HIGH,plan("")!!.effort)
+            TerraSeed.plan(seeded,mode,base,stored,"u",master,mix,openCheap)
+        // v0.1.01 personal build order: OpenCheap first, then KuaiAPI Mix, then APIMaster.
+        assertEquals("o", plan(openCheap = "o")!!.key)
+        assertEquals(CompatibleEndpoints.OPENCHEAP_BASE_URL, plan(openCheap = "o")!!.base)
+        assertEquals("m", plan()!!.key)
+        assertEquals(TerraSeed.MIX, plan("")!!.base)
+        assertEquals("a", plan(mix = "")!!.key)
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, plan(mix = "")!!.base)
+        assertEquals(ReasoningEffort.HIGH, plan("")!!.effort)
         assertNull(plan("",""))
+        assertNull(plan("","",""))
         assertNull(plan(stored=""))
         assertNull(plan(stored="custom"))
         assertNull(plan(seeded=true))
