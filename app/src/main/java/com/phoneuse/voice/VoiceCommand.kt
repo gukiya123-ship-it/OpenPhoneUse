@@ -36,6 +36,7 @@ internal class VoiceCommand {
 
     companion object {
         const val WINDOW_MS = 7_000L
+        fun wakeOnly(words: String) = Hotword.compact(words) in prefixes
         private val prefixes = Hotword.PHRASES.flatMap { listOf(it, "하이$it", "hi$it") }
             .sortedByDescending { it.length }
         private val ending = Regex("(줘|주세요|줄래|해봐|보내|열어|틀어|찾아|알려|검색해|실행해|취소해|멈춰|중지해|예약해|저장해|계속해|읽어|보여|확인해)요?$")

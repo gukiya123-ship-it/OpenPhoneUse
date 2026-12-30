@@ -127,7 +127,12 @@ class HotwordService : Service() {
     private var micBusyStreak = 0
 
     /** When the recognizer last said anything: a session that goes quiet on its own is replaced. */
-    private var lastCallbackAt = 0L
+    private val progress = HotwordProgress()
+
+    // Ask for a final when the provider ignores the silence extras. Never dispatch partial text.
+    private val finishWake = Runnable {
+        if (running && listening && direct) runCatching { recognizer?.stopListening() }
+    }
 
     /** When a wake last failed to open the sheet, so the idle line does not wipe the one thing to act on. */
     private var cannotOpenAt = 0L
@@ -170,7 +175,7 @@ class HotwordService : Service() {
 
     /**
      * A session the engine has abandoned (a lost connection, a provider that never calls back) would leave the
-     * microphone open and nothing listening. Any callback counts as life, so a long utterance is never cut.
+     * microphone open and nothing listening. Level readings alone do not prove recognition is working.
      *
      * It only ticks while a session is open ([watch] / [unwatch]): with the mic closed — app in front, a call, a
      * wake's pause — there is nothing to watch, and a timer waking the CPU every five seconds for hours is battery
@@ -179,9 +184,12 @@ class HotwordService : Service() {
     private val watchdog = object : Runnable {
         override fun run() {
             if (!running || recognizer == null) return
-            if (SystemClock.elapsedRealtime() - lastCallbackAt > WATCHDOG_MS) {
+            if (progress.stalled(SystemClock.elapsedRealtime(), WATCHDOG_MS)) {
                 Log.w(TAG, "the recognizer went quiet; opening another session")
-                restart(0, recreate = false)
+                if (engineInUse == VoiceEngine.OnDevice) onDeviceFailed = true
+                report(HotwordStatus.Kind.ENGINE_ERROR, "no results")
+                restart(HotwordPolicy.SILENCE_MS, recreate = true)
+                return
             }
             main.postDelayed(this, WATCHDOG_CHECK_MS)
         }
@@ -401,6 +409,9 @@ class HotwordService : Service() {
         listening = true
         val id = ++session
         ear.reset()
+        listeningSince = SystemClock.elapsedRealtime()
+        progress.start(listeningSince)
+        sessionReady = false
         try {
             r.setRecognitionListener(Listener(id))
             // One intent for the service's whole life: the same extras on every restart were an allocation every
@@ -408,12 +419,10 @@ class HotwordService : Service() {
             r.startListening(if (direct) commandIntent else listenIntent)
         } catch (e: RuntimeException) {
             Log.w(TAG, "could not start listening", e)
+            if (engine == VoiceEngine.OnDevice) onDeviceFailed = true
             restart(HotwordPolicy.SILENCE_MS, recreate = true)
             return
         }
-        lastCallbackAt = SystemClock.elapsedRealtime()
-        listeningSince = lastCallbackAt
-        sessionReady = false
         watch()
         // v0.0.86: the line follows at once ("듣고 있어요") and the engine gets READY_TIMEOUT_MS to confirm the
         // microphone is really open (onReadyForSpeech); a session that never does is reported and retried.
@@ -487,6 +496,7 @@ class HotwordService : Service() {
     }
 
     private fun unwatch() {
+        main.removeCallbacks(finishWake)
         main.removeCallbacks(watchdog)
         main.removeCallbacks(readyTimeout)
     }
@@ -661,7 +671,6 @@ class HotwordService : Service() {
         /** Only a session that reached this point counts as started: errors before it back off. */
         override fun onReadyForSpeech(params: Bundle?) {
             if (id != session) return
-            touch()
             // The microphone is ours again (v0.0.75): a run of ERROR_AUDIOs built up while a call or the voice sheet
             // held it (each one lengthening the cool-down), and without this the wake word stayed deaf for the longest
             // of them after the call ended. A session that reached "ready" is proof the microphone came back.
@@ -671,51 +680,43 @@ class HotwordService : Service() {
             report(HotwordStatusRule.listening())
         }
 
-        private var beganAt: Long? = null
-
         override fun onBeginningOfSpeech() {
-            if (id != session) return
-            touch()
-            if (beganAt == null) beganAt = lastCallbackAt
+            if (id == session && progress.beganAt == null) progress.speech(SystemClock.elapsedRealtime())
         }
 
-        /**
-         * The engine calls this many times a second; the watchdog only needs to know the session is alive, so the
-         * clock is written at most once a second instead of on every level reading.
-         */
         override fun onRmsChanged(rmsdB: Float) {
-            if (id == session) {
-                // v0.0.73: the level is the ear's, so a session that ends after speech is replaced at once.
-                ear.onLevel(rmsdB)
-                if (SystemClock.elapsedRealtime() - lastCallbackAt >= RMS_TOUCH_MS) {
-                    lastCallbackAt = SystemClock.elapsedRealtime()
-                }
-            }
+            if (id == session) ear.onLevel(rmsdB)
         }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = touch()
+        override fun onEndOfSpeech() {
+            if (id == session) main.removeCallbacks(finishWake)
+        }
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
         /** Partial text wakes it at once: the phrase is usually the first thing said, and a sentence carries on. */
         override fun onPartialResults(partialResults: Bundle?) {
             if (id != session) return
-            touch()
             val words = text(partialResults) ?: return
+            // Some providers skip onBeginningOfSpeech. Keep the earliest evidence for late finals.
+            if (!progress.partial(words, SystemClock.elapsedRealtime())) return
+            main.removeCallbacks(finishWake)
+            if (direct && VoiceCommand.wakeOnly(words)) main.postDelayed(finishWake, 1_800L)
             worked()
             if (!direct && Hotword.matches(words)) wake()
         }
 
         override fun onResults(results: Bundle?) {
             if (id != session) return
-            touch()
             val words = text(results)
+            if (words != null) progress.finalWords()
             if (direct && words != null) {
                 if (!wantListen() || ReadAloud.speaking.value || VoiceBridge.activeSession.value != null) {
                     quiet()
                     sync()
                     return
                 }
-                val order = commands.accept(words, lastCallbackAt, beganAt ?: lastCallbackAt)
+                val now = SystemClock.elapsedRealtime()
+                val order = commands.accept(words, now, progress.beganAt ?: now)
                 if (order != null) {
                     worked()
                     alert()
@@ -730,7 +731,7 @@ class HotwordService : Service() {
                     if (!waiting && !AppGraph.runner.steerOrSend(order)) {
                         android.widget.Toast.makeText(this@HotwordService, tr("Command declined", "명령을 접수하지 못했어요"), android.widget.Toast.LENGTH_SHORT).show()
                     }
-                    restart(HotwordCadence.FIRST_MS)
+                    restart(if (waiting) 80L else HotwordCadence.FIRST_MS)
                     return
                 }
             } else if (words != null && Hotword.matches(words)) {
@@ -753,7 +754,6 @@ class HotwordService : Service() {
 
         override fun onError(error: Int) {
             if (id != session) return
-            touch()
             val silence = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
             val retry = HotwordPolicy.afterError(error, engineInUse, quietEndings, engineErrors, screenOn)
             if (silence) quietEndings++
@@ -773,6 +773,13 @@ class HotwordService : Service() {
                     micBlockedUntil = SystemClock.elapsedRealtime() + quietFor
                     report(HotwordStatus.Kind.MIC_BUSY)
                 }
+                error == SpeechRecognizer.ERROR_NO_MATCH && engineInUse == VoiceEngine.OnDevice &&
+                    !onDeviceFailed && progress.missed(ear.heardVoice()) -> {
+                    onDeviceFailed = true
+                    report(HotwordStatus.Kind.ENGINE_ERROR, errorName(error))
+                    restart(HotwordPolicy.SILENCE_MS, recreate = true)
+                    return
+                }
                 silence -> Unit
                 retry.fallback && engineInUse == VoiceEngine.OnDevice && !onDeviceFailed -> {
                     // The on-device recognizer cannot listen here: the installed one takes over for the rest of
@@ -788,10 +795,6 @@ class HotwordService : Service() {
                 }
             }
             restart(if (silence) ear.gapFor(retry.delayMs) else retry.delayMs, recreate = retry.recreate || retry.fallback)
-        }
-
-        private fun touch() {
-            if (id == session) lastCallbackAt = SystemClock.elapsedRealtime()
         }
 
         /** Words came back: the engine works, so the failure count starts over. */
@@ -944,7 +947,7 @@ class HotwordService : Service() {
         private const val WAKE_NOTIFICATION_ID = 4019
         private const val REQUEST_WAKE = 4019
 
-        /** The longest a session may stay silent before it is replaced (any callback counts as life). */
+        /** The longest a session may stay silent before it is replaced. */
         private const val WATCHDOG_MS = 25_000L
         private const val WATCHDOG_CHECK_MS = 5_000L
 
@@ -954,9 +957,6 @@ class HotwordService : Service() {
 
         /** v0.0.86: how long after the service is created the line may still say "켜는 중…" before the guard looks again. */
         private const val STARTING_GUARD_MS = 1_500L
-
-        /** How often a voice level reading is allowed to refresh the watchdog's clock (see [Listener.onRmsChanged]). */
-        private const val RMS_TOUCH_MS = 1_000L
 
         /** The longest a taken-microphone cool-down grows to, so a long recording is not fought. */
         private const val MAX_MIC_BUSY_MS = 30_000L

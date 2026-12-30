@@ -5,6 +5,34 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VoiceCommandTest {
+    @Test fun partialStartsTheClockWithoutDispatching() {
+        val progress = HotwordProgress()
+        progress.start(0)
+        voice.accept("데이지야", 100)
+        assertEquals(true, VoiceCommand.wakeOnly("데 이 지 야!"))
+        assertEquals(false, VoiceCommand.wakeOnly("데이지야 지도 열어줘"))
+        assertEquals(true, progress.partial("지도", 7000))
+        assertEquals(false, progress.partial("지도", 8100))
+        assertEquals(true, progress.stalled(8100, 1100))
+        progress.partial("지도 열어", 8200)
+        assertEquals("지도 열어줘", voice.accept("지도 열어줘", 9100, progress.beganAt!!))
+        progress.start(10000)
+        assertNull(progress.beganAt)
+    }
+
+    @Test fun stalledRecognitionAndRepeatedSpeechMisses() {
+        val progress = HotwordProgress()
+        progress.start(1)
+        repeat(10) { assertEquals(false, progress.missed(false)) }
+        assertEquals(true, progress.stalled(25001, 25000))
+        progress.speech(25001)
+        assertEquals(false, progress.stalled(25002, 25000))
+        repeat(2) { assertEquals(false, progress.missed(true)) }
+        assertEquals(true, progress.missed(true))
+        progress.finalWords()
+        assertEquals(false, progress.missed(true))
+    }
+
     private val voice = VoiceCommand()
 
     @Test fun inlineAndDuplicate() {
