@@ -324,14 +324,17 @@ class V102BrainTest {
         // A visit is counted when the run arrives at a different screen; rereading the same screen is not a loop.
         val same = brain.onStep(1, "screenshot", "OK", a, a)
         assertTrue(same.toString(), same.none { it.contains("LOOP CHECK") })
-        // b → a: 2nd arrival, no note yet.
-        val n1 = brain.onStep(2, "tap", "OK", b, a)
+        // a → b → a: 2nd arrival at a, no note yet (b's first arrival).
+        assertTrue(brain.onStep(2, "tap", "OK", a, b).none { it.contains("LOOP CHECK") })
+        val n1 = brain.onStep(3, "tap", "OK", b, a)
         assertTrue(n1.toString(), n1.none { it.contains("LOOP CHECK") })
-        // b → a again: 3rd visit → the loop note is sent.
-        val n2 = brain.onStep(3, "tap", "OK", b, a)
+        // a → b → a again: 3rd arrival at a → the loop note is sent.
+        assertTrue(brain.onStep(4, "tap", "OK", a, b).none { it.contains("LOOP CHECK") })
+        val n2 = brain.onStep(5, "tap", "OK", b, a)
         assertTrue(n2.toString(), n2.any { it.contains("LOOP CHECK") })
         // The same pattern is not sent again on the fourth visit.
-        val n3 = brain.onStep(4, "tap", "OK", b, a)
+        assertTrue(brain.onStep(6, "tap", "OK", a, c).none { it.contains("LOOP CHECK") })
+        val n3 = brain.onStep(7, "tap", "OK", c, a)
         assertTrue(n3.toString(), n3.none { it.contains("LOOP CHECK") })
     }
 

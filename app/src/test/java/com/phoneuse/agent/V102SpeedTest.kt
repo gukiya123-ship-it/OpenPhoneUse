@@ -131,7 +131,7 @@ class V102SpeedTest {
         assertTrue(smooth.contains("const val SWIPE_MS_MIN = 85L"))
         assertTrue(smooth.contains("const val SWIPE_MS_MAX = 120L"))
         assertTrue(smooth.contains("const val STEP = 0.70f"))
-        assertTrue(smooth.contains("const val JUMP_SHARE = 0.84f"))
+        assertTrue(smooth.contains("const val JUMP_SHARE = 0.78f"))
 
         val until = file("src/main/java/com/phoneuse/agent/ScrollUntil.kt")
         assertTrue(until.contains("const val SETTLE_MS = 45L"))
