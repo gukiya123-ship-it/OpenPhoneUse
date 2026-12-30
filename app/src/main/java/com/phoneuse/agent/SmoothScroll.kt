@@ -17,19 +17,18 @@ import kotlin.math.abs
  */
 object SmoothScroll {
     /** One swipe lasts this long; longer for a longer move, never outside [SWIPE_MS_MIN]..[SWIPE_MS_MAX]. */
-    const val SWIPE_MS = 130L
-    const val SWIPE_MS_MIN = 110L
-    const val SWIPE_MS_MAX = 150L
+    const val SWIPE_MS = 105L
+    const val SWIPE_MS_MIN = 85L
+    const val SWIPE_MS_MAX = 120L
 
     /**
-     * Share of the scrollable box one swipe moves: a little over half the screen, so a long list crosses in one or
-     * two flicks, with the other half still on screen either side of it. The reach is longer than a page's third
-     * because the finger's own glide carries it further, and the glide is drawn as a decelerating curve
-     * (the controller's [line] strokes), not a jump.
+     * Share of the scrollable box one swipe moves: a little over two thirds of the screen, so a long list crosses in
+     * one flick, with a third still on screen either side of it. v0.1.02 raised it from 58%-68% and cut the duration
+     * to 85-120 ms: the same reach in three quarters of the time, so scrolling feels immediate.
      */
-    const val STEP_MIN = 0.58f
-    const val STEP_MAX = 0.68f
-    const val STEP = 0.63f
+    const val STEP_MIN = 0.64f
+    const val STEP_MAX = 0.76f
+    const val STEP = 0.70f
 
     /** The middle of the screen an element is brought into, away from the bars and the very edges. */
     const val SAFE_TOP = 0.10f
@@ -39,21 +38,20 @@ object SmoothScroll {
      * Content that moved this share of the screen more than the swipe asked for jumped (a list reset, a redraw).
      * Above the longest step ([STEP_MAX]), so an ordinary swipe is never mistaken for a jump.
      */
-    const val JUMP_SHARE = 0.75f
+    const val JUMP_SHARE = 0.84f
 
     /** Swipes one reveal may take before it gives the screen back to the model. */
     const val MAX_REVEAL_SWIPES = 3
 
     /**
-     * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): the same reach as a single scroll (50%-60% of the
-     * viewport) over 110-150 ms, so a long feed moves between reads at a steady flick instead of a crawl. Half the
-     * screen still overlaps between two reads, so an item that was visible is never carried past unseen.
+     * A scan's swipe (see [com.phoneuse.agent.ScrollUntil]): the same reach as a single scroll (64%-76% of the
+     * viewport) over 80-110 ms, so a long feed moves between reads at a steady flick instead of a crawl.
      */
-    const val SCAN_STEP_MIN = 0.58f
-    const val SCAN_STEP_MAX = 0.68f
-    const val SCAN_STEP = 0.63f
-    const val SCAN_MS_MIN = 110L
-    const val SCAN_MS_MAX = 150L
+    const val SCAN_STEP_MIN = 0.64f
+    const val SCAN_STEP_MAX = 0.76f
+    const val SCAN_STEP = 0.70f
+    const val SCAN_MS_MIN = 80L
+    const val SCAN_MS_MAX = 110L
 
     /** A lane a swipe may use stays clear of a control; shorter than this and it cannot hold a swipe of its own. */
     const val LANE_MIN = 0.30f

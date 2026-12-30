@@ -27,14 +27,14 @@ object Speculation {
      * and that meant a full accessibility-tree walk every 15-45 ms in another app's process: the operated app itself
      * stuttered and looked frozen. v0.0.78 checks about 8 times a second instead (first check at 50 ms).
      */
-    const val POLL_MS = 120L
+    const val POLL_MS = 90L
 
     /**
      * The first checks of a step come sooner than [POLL_MS]: a button press that opens a page does so at once, and
      * waiting the full interval to notice it only delays the next model call. The wait then grows back to [POLL_MS],
      * so a screen that stays still costs no more reads than before.
      */
-    const val FIRST_POLL_MS = 50L
+    const val FIRST_POLL_MS = 40L
 
     /**
      * How long to wait before check number [iteration] of this step: [FIRST_POLL_MS], twice that, and so on up to

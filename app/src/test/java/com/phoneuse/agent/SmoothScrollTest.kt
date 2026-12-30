@@ -6,28 +6,28 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The numbers behind a scroll: over half a screen per flick, 110-150 ms of ease-out, and no jump. */
+/** The numbers behind a scroll (v0.1.02): over two thirds of a screen per flick, 85-120 ms of ease-out, and no jump. */
 class SmoothScrollTest {
     private val viewport = Bounds(0, 0, 1080, 2400)
 
     @Test
     fun aStepCoversHalfTheScreenAndTheLongestCoversSixtyPercent() {
-        assertEquals(0.58f, SmoothScroll.stepFraction(0, 2400), 0.001f)
-        assertEquals(0.58f, SmoothScroll.stepFraction(60, 2400), 0.001f)
-        assertEquals(0.58f, SmoothScroll.stepFraction(1320, 2400), 0.001f)
-        assertEquals(0.68f, SmoothScroll.stepFraction(2400, 2400), 0.001f)
+        assertEquals(0.64f, SmoothScroll.stepFraction(0, 2400), 0.001f)
+        assertEquals(0.64f, SmoothScroll.stepFraction(60, 2400), 0.001f)
+        assertEquals(0.64f, SmoothScroll.stepFraction(1320, 2400), 0.001f)
+        assertEquals(0.76f, SmoothScroll.stepFraction(2400, 2400), 0.001f)
         // A viewport it cannot measure falls back to the default step, not to a jump.
         assertEquals(SmoothScroll.STEP, SmoothScroll.stepFraction(600, 0), 0.001f)
     }
 
     @Test
     fun aFlickLastsBetween110And150Ms() {
-        assertEquals(110L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(130L, SmoothScroll.durationFor(0.63f))
-        assertEquals(150L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+        assertEquals(85L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
+        assertEquals(102L, SmoothScroll.durationFor(SmoothScroll.STEP))
+        assertEquals(120L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         // Outside the range it is clamped, so no caller can ask for a crawl or for an instant jump.
-        assertEquals(110L, SmoothScroll.durationFor(0.1f))
-        assertEquals(150L, SmoothScroll.durationFor(5f))
+        assertEquals(85L, SmoothScroll.durationFor(0.1f))
+        assertEquals(120L, SmoothScroll.durationFor(5f))
     }
 
     @Test
@@ -45,9 +45,9 @@ class SmoothScrollTest {
     fun aScanFlickMovesTheSameHalfScreenInAboutATenthOfASecond() {
         val s = SmoothScroll.scanStroke(viewport, "down")
         assertTrue("${s.fraction}", s.fraction in SmoothScroll.SCAN_STEP_MIN..SmoothScroll.SCAN_STEP_MAX)
-        assertTrue("${s.ms}", s.ms in 110L..150L)
-        assertEquals(0.63f, s.fraction, 0.001f)
-        assertEquals(130L, s.ms)
+        assertTrue("${s.ms}", s.ms in 80L..110L)
+        assertEquals(0.70f, s.fraction, 0.001f)
+        assertEquals(95L, s.ms)
         // "left" reveals content to the left: the finger travels right, as with one scroll.
         val left = SmoothScroll.scanStroke(viewport, "left")
         assertTrue("${left.x1} -> ${left.x2}", left.x2 > left.x1)
@@ -58,7 +58,7 @@ class SmoothScrollTest {
         val justBelow = Bounds(100, 2380, 900, 2390)
         val s = SmoothScroll.revealStroke(justBelow, viewport)
         assertTrue(s != null)
-        assertTrue("${s!!.fraction}", s.fraction in 0.58f..0.68f)
+        assertTrue("${s!!.fraction}", s.fraction in 0.64f..0.76f)
         // One flick of half the screen puts it well inside the safe middle instead of the very edge.
         val moved = justBelow.top - (2400 * s.fraction).toInt()
         assertTrue("$moved", moved in 100..2000)
@@ -91,8 +91,8 @@ class SmoothScrollTest {
 
     @Test
     fun theJumpLineSitsAboveTheLongestStep() {
-        // A step is at most 60% of the screen; only something past 75% is a jump the report should mention.
-        assertEquals(0.75f, SmoothScroll.JUMP_SHARE, 0.001f)
+        // A step is at most 76% of the screen; only something past 84% is a jump the report should mention.
+        assertEquals(0.84f, SmoothScroll.JUMP_SHARE, 0.001f)
         assertTrue(SmoothScroll.JUMP_SHARE > SmoothScroll.STEP_MAX)
     }
 }

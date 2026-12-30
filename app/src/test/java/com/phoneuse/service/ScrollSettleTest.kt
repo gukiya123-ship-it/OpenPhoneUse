@@ -14,9 +14,9 @@ class ScrollSettleTest {
         assertTrue("gap ${ScrollSettle.FULL.stableGapMs}", ScrollSettle.FULL.stableGapMs < tap.stableGapMs)
         assertTrue("cap ${ScrollSettle.FULL.capMs}", ScrollSettle.FULL.capMs < tap.capMs)
         assertTrue("animated ${ScrollSettle.FULL.animatedCapMs}", ScrollSettle.FULL.animatedCapMs < tap.animatedCapMs)
-        // v0.0.77: 55 / 36 (was 65 / 40) — a scroll settles one beat sooner.
-        assertEquals(55L, ScrollSettle.FULL.quietMs)
-        assertEquals(36L, ScrollSettle.FULL.stableGapMs)
+        // v0.0.77: 55 / 36 (was 65 / 40); v0.1.02: 42 / 28 — a scroll settles one beat sooner again.
+        assertEquals(42L, ScrollSettle.FULL.quietMs)
+        assertEquals(28L, ScrollSettle.FULL.stableGapMs)
         assertTrue(ScrollSettle.QUICK.quietMs <= ScrollSettle.FULL.quietMs)
         assertTrue(ScrollSettle.QUICK.capMs < ScrollSettle.FULL.capMs)
     }

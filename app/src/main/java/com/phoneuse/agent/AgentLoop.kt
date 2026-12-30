@@ -339,6 +339,10 @@ class AgentLoop(
         }
         // Where the run has been: a revisited screen says so (facts for the model to judge, no rules).
         val journal = ScreenJournal()
+        // v0.1.02 second brain: loop/oscillation/loading/scroll-end notes and the plan + confirmed-figure ledger.
+        val brain = BrainAdvisor()
+        // Screens whose consent / installer note was already sent (one note per screen, not every step).
+        val brainNoted = HashSet<String>()
         fun annotate(output: String, step: Int, action: String, screen: CompressedScreen?): String {
             val seen = screen?.let { journal.revisit(step, action, it) } ?: return output
             return ScreenJournal.withNote(output, seen)
@@ -373,10 +377,36 @@ class AgentLoop(
         // it); two steps later on the same wall it is asked to change the approach or hand over instead of tapping on.
         val wallsNoted = HashSet<Int>()
         var stepsOnWall = 0
+        // v0.1.02: an auth prompt (fingerprint / passcode keypad / pattern / secure keyboard) is the user's own step.
+        var authActive: AuthGate.Kind? = null
         suspend fun noteWall(screen: CompressedScreen?) {
+            val auth = AuthGate.detect(screen)
+            if (screen == null) {
+                progress?.screen(null)
+                stepsOnWall = 0
+                authActive = null
+                return
+            }
+            if (auth != null) {
+                // The progress line keeps naming a biometric wall as before; a passcode pad has no wall kind.
+                progress?.screen(if (auth == AuthGate.Kind.BIOMETRIC) LoginWall.Kind.BIOMETRIC else null)
+                val authKey = ScreenJournal.fingerprint(screen) * 17 + auth.ordinal
+                if (wallsNoted.add(authKey)) {
+                    input += InputItem.UserText(AuthGate.note(auth, AuthGate.alternative(screen)))
+                    emit(AgentEvent.Note(AuthGate.line(auth)))
+                }
+                authActive = auth
+                stepsOnWall = 0
+                return
+            }
+            if (authActive != null) {
+                // The user passed the auth prompt: carry on from the same step.
+                authActive = null
+                input += InputItem.UserText(AuthGate.resumeNote())
+            }
             val wall = LoginWall.detect(screen)
             progress?.screen(wall)
-            if (screen == null || wall == null) {
+            if (wall == null) {
                 stepsOnWall = 0
                 return
             }
@@ -400,6 +430,7 @@ class AgentLoop(
             addTips(input, observed.screen, tipped)
             addGuide(input, observed.screen, guided)
             noteWall(current)
+            brain.screenSeen(0, current)
         }
 
         // Where each step's items start in the input (for compaction: the last few steps are kept whole).
@@ -811,6 +842,24 @@ class AgentLoop(
                 reroute.after(call, stepPackage ?: current?.packageName, failedStep)
                 if (!guideStep) verify.observe(call.name, description, result.output, failedStep)
                 if (result.screen != null) noteWall(result.screen)
+                // v0.1.02 second brain: loop / oscillation / loading / scroll-end notes, the consent-sheet and
+                // installer notes, and the plan + confirmed-figure ledger. Facts and advice only; nothing acts.
+                if (!guideStep && call.name != "finish" && result.finishedSummary == null) {
+                    for (note in brain.onStep(step, call.name, result.output, screenBefore, result.screen)) {
+                        input += InputItem.UserText(note)
+                    }
+                    result.screen?.let { screen ->
+                        val fp = ScreenJournal.fingerprint(screen)
+                        ConsentSheet.note(screen)?.let {
+                            if (brainNoted.add("consent|$fp")) input += InputItem.UserText(it)
+                        }
+                        InstallerGate.detect(screen)?.let { kind ->
+                            if (brainNoted.add("installer|${kind.ordinal}|$fp")) input += InputItem.UserText(InstallerGate.note(kind))
+                        }
+                    }
+                    brain.stateNote(step)?.let { input += InputItem.UserText(it) }
+                }
+                if (call.name == PlanModule.NAME) brain.onPlan(call.argumentsJson)
                 if (learn != null && !guideStep) {
                     if (failedStep) learn.fail(stepPackage, description, result.output) else learn.pass(stepPackage, description)
                 }

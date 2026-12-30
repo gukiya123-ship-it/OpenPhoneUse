@@ -155,18 +155,18 @@ class RunProgressTest {
 
     @Test fun aStepIs50To60PercentOfTheViewport() {
         assertEquals(SmoothScroll.STEP_MIN, SmoothScroll.stepFraction(10, 2400), 0.001f)
-        assertEquals(0.58f, SmoothScroll.stepFraction(1320, 2400), 0.001f)
+        assertEquals(0.64f, SmoothScroll.stepFraction(1320, 2400), 0.001f)
         assertEquals(SmoothScroll.STEP_MAX, SmoothScroll.stepFraction(2000, 2400), 0.001f)
-        // Half the screen is the floor: a small gap still moves the list in one readable glide.
-        assertEquals(0.58f, SmoothScroll.STEP_MIN, 0.001f)
-        assertEquals(0.68f, SmoothScroll.STEP_MAX, 0.001f)
+        // v0.1.02: the floor is 64% of the screen and the ceiling 76%, so a long list crosses in one flick.
+        assertEquals(0.64f, SmoothScroll.STEP_MIN, 0.001f)
+        assertEquals(0.76f, SmoothScroll.STEP_MAX, 0.001f)
     }
 
     @Test fun aSwipeTakesBetween110And150Ms() {
-        assertEquals(110L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
-        assertEquals(150L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
+        assertEquals(85L, SmoothScroll.durationFor(SmoothScroll.STEP_MIN))
+        assertEquals(120L, SmoothScroll.durationFor(SmoothScroll.STEP_MAX))
         val mid = SmoothScroll.durationFor(SmoothScroll.STEP)
-        assertTrue("$mid", mid in 110L..150L)
+        assertTrue("$mid", mid in 85L..120L)
     }
 
     @Test fun aDownSwipeMovesTheFingerUpAndStaysInsideTheBox() {
