@@ -12,7 +12,32 @@ object CompatibleEndpoints {
     data class Preset(val name: String, val baseUrl: String, val needsKey: Boolean = true)
 
     const val OPENCHEAP_BASE_URL = "https://api.opencheap.si/v1/"
-    const val OPENCHEAP_MODEL = "opencheap/gpt-6.1-terra"
+    /**
+     * v0.1.01: OpenCheap's own `/v1/models` lists bare ids (`gpt-6.1-terra`) and `POST /v1/chat/completions` answers
+     * them directly (measured 2026-12-30: HTTP 200 "OK", $0.14/$0.70 per 1M, provider Surplus). The v0.1.00 preset's
+     * `opencheap/gpt-6.1-terra` still routes, but it is not an id the server lists.
+     */
+    const val OPENCHEAP_MODEL = "gpt-6.1-terra"
+
+    /**
+     * v0.1.01, the owner's "오픈 칩에서 연결가능한 모델 다 연결해줘": OpenCheap's `/v1/models` returned 753 ids on
+     * 2026-12-30. These are the picks the owner's key actually answered that day — text "OK", a `get_weather` tool
+     * call, and (marked) a 64px red image read back as "Red":
+     *   gpt-6.1-terra       $0.14/$0.70    2.2s  tools OK, vision OK  (default)
+     *   gpt-6.3-astra       $1.90/$9.50    2.6s  tools OK             (flagship)
+     *   gpt-6.2-sol         $0.19/$0.95    2.8s  tools OK
+     *   claude-sonnet-5.6   $1.68/$8.40    1.8s  tools OK, vision OK
+     *   claude-opus-5.6     $3.36/$16.80   2.3s  tools OK
+     *   claude-haiku-5.5    $0.07/$0.35    1.5s  tools OK
+     *   gemini-3.8-flash    $0.34/$1.71    2.3s  tools OK, vision OK
+     *   gemini-4-argon      $2.70/$13.49   3.4s  tools OK
+     *   deepseek-v4.1-flash $0.02/$0.06    1.5s  tools OK
+     * Every other id the server lists is one search away in the model sheet (the list is loaded from `/v1/models`).
+     */
+    val OPENCHEAP_MODELS = listOf(
+        "gpt-6.1-terra", "gpt-6.3-astra", "gpt-6.2-sol", "claude-sonnet-5.6", "claude-opus-5.6",
+        "claude-haiku-5.5", "gemini-3.8-flash", "gemini-4-argon", "deepseek-v4.1-flash",
+    )
 
     val PRESETS = listOf(
         Preset("UnoRouter", "https://api.unorouter.com/v1/"),
@@ -45,7 +70,8 @@ object CompatibleEndpoints {
         ),
         // KuaiAPI (v0.0.97 preset, kept for the user to pick again).
         "kuaiapi.net" to listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"),
-        "api.opencheap.si" to listOf(OPENCHEAP_MODEL),
+        // v0.1.01: the verified OpenCheap picks first; the server's own `/v1/models` list (753 ids) is loaded beside them.
+        "api.opencheap.si" to OPENCHEAP_MODELS,
         "apimaster.ai" to listOf(
             "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-6.3-astra", "claude-haiku-5-5", "claude-sonnet-5-5",
         ),
@@ -121,6 +147,40 @@ object CompatibleEndpoints {
 
     fun isOpenCheap(baseUrl: String): Boolean =
         baseUrl.trimEnd('/').equals(OPENCHEAP_BASE_URL.trimEnd('/'), ignoreCase = true)
+
+    /**
+     * v0.1.01, the owner's "API 바꿀때 키도 자동으로 바뀌게해줘": the key this personal build carries for [baseUrl]'s
+     * own server — the field of `assets/personal.properties` that holds the owner's key for it, else the key the build
+     * was compiled with. Empty for a server the build carries no key for, and in every public build, so switching
+     * servers never sends a key the build did not bring.
+     */
+    fun carriedKey(baseUrl: String): String = when {
+        isOpenCheap(baseUrl) -> carried("opencheap.apiKey", com.phoneuse.BuildConfig.OPENCHEAP_KEY)
+        isKuaiApi(baseUrl) -> carried("kuaimix.apiKey", com.phoneuse.BuildConfig.KUAIMIX_KEY)
+        isApiMaster(baseUrl) -> carried("apimaster.apiKey", com.phoneuse.BuildConfig.APIMASTER_KEY)
+        isUnoRouter(baseUrl) -> carried("unorouter.apiKey", com.phoneuse.BuildConfig.UNOROUTER_KEY)
+        isOpenLux(baseUrl) -> carried("openlux.apiKey", com.phoneuse.BuildConfig.OPENLUX_KEY)
+        isVenice(baseUrl) -> PersonalSeed.get("venice.apiKey")
+        sameServer(baseUrl, "https://api.cheaperinference.com/v1/") ->
+            carried("cheaperinference.apiKey", com.phoneuse.BuildConfig.CHEAPERINFERENCE_KEY)
+        else -> ""
+    }
+
+    private fun carried(seedField: String, buildKey: String): String =
+        PersonalSeed.get(seedField).ifBlank { buildKey }.trim()
+
+    private fun sameServer(a: String, b: String): Boolean =
+        a.trimEnd('/').equals(b.trimEnd('/'), ignoreCase = true)
+
+    /**
+     * The per-server slot an OpenAI-compatible key is kept under (v0.1.01): leaving a server files its key here and
+     * coming back reads it again, so each preset (`OpenCheap`, `KuaiAPI Mix`, `APIMaster`, `UnoRouter`, …) brings its
+     * own key when the server changes.
+     */
+    fun keySlot(baseUrl: String): String {
+        val host = displayHost(baseUrl).lowercase().map { if (it.isLetterOrDigit()) it else '_' }.joinToString("")
+        return "compat_slot_$host"
+    }
 
     /** Whether [baseUrl] is KuaiAPI's own server (a kept preset). */
     fun isKuaiApi(baseUrl: String): Boolean =

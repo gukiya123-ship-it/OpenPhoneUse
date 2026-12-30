@@ -207,7 +207,13 @@ object ModelProviders {
             when (mode) {
                 AuthMode.CLAUDE -> ClaudeClient.listModels(ClaudeClient.sdkClient(apiKey))
                 AuthMode.GROK, AuthMode.GEMINI -> ChatCompletionsClient.listModels(endpoint(mode)!!, apiKey, http).filter(::chatCapable)
-                AuthMode.COMPATIBLE -> ChatCompletionsClient.listModels(compatibleEndpoint(baseUrl), apiKey, http).filter(::chatCapable)
+                AuthMode.COMPATIBLE -> {
+                    val listed = ChatCompletionsClient.listModels(compatibleEndpoint(baseUrl), apiKey, http)
+                    // v0.1.01, the owner's "오픈 칩에서 연결가능한 모델 다 연결해줘": OpenCheap's own `/v1/models` list
+                    // (753 ids on 2026-12-30) is the whole catalog the key can reach, so every id it returns is
+                    // offered and searchable. Other servers keep the chat-only filter.
+                    if (CompatibleEndpoints.isOpenCheap(baseUrl)) listed else listed.filter(::chatCapable)
+                }
                 // [apiKey] is the plan sign-in's access token: the account's own catalog, in the server's order.
                 AuthMode.CHATGPT -> com.phoneuse.auth.PlanModels.list(http, apiKey)
                 AuthMode.API_KEY -> com.phoneuse.auth.PlanModels.list(http, apiKey).filter(::openAiChatModel).sorted()

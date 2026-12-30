@@ -248,18 +248,45 @@ class SettingsStore internal constructor(
      * picked for the old one and the one its list offered are dropped.
      */
     suspend fun setCompatibleBaseUrl(baseUrl: String) {
+        val before = store.data.first()
+        val currentBase = before[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
+        if (currentBase == baseUrl) return
+        // v0.1.01, the owner's "API 바꿀때 키도 자동으로 바뀌게해줘": every server keeps its own key. The key of the
+        // server being left is filed under that server's slot, and the key of the server being switched to (its slot,
+        // else the key this build carries for it) becomes the OpenAI-compatible key.
+        val leavingKey = KeyText.key(openStored(before, ModelProviders.KEY_COMPATIBLE))
+        if (leavingKey.isNotBlank()) writeSecret(CompatibleEndpoints.keySlot(currentBase), leavingKey)
         store.edit { prefs ->
-            if (prefs[COMPATIBLE_BASE_URL] == baseUrl) return@edit
             prefs[COMPATIBLE_BASE_URL] = baseUrl
             prefs.remove(ModelProviders.modelPref(AuthMode.COMPATIBLE))
             prefs.remove(ModelProviders.autoPref(AuthMode.COMPATIBLE))
             prefs.remove(ModelProviders.autoLightPref(AuthMode.COMPATIBLE))
         }
+        writeSecret(ModelProviders.KEY_COMPATIBLE, compatibleKeyFor(baseUrl).ifBlank { null })
+    }
+
+    /**
+     * The key saved for [baseUrl]'s server: that server's own slot first (a key the user saved there), else the key
+     * this personal build carries for it ([CompatibleEndpoints.carriedKey]). Empty when there is none.
+     */
+    suspend fun compatibleKeyFor(baseUrl: String): String {
+        val prefs = store.data.first()
+        openStored(prefs, CompatibleEndpoints.keySlot(baseUrl))?.takeIf { it.isNotBlank() }?.let { return KeyText.key(it) }
+        return KeyText.key(CompatibleEndpoints.carriedKey(baseUrl))
     }
 
     suspend fun setProviderKey(mode: AuthMode, v: String) {
         val name = ModelProviders.secretName(mode) ?: return
-        if (name == KEY_API) setApiKey(v) else writeSecret(name, cleanKey(v).ifEmpty { null })
+        if (name == KEY_API) setApiKey(v) else {
+            val key = cleanKey(v)
+            writeSecret(name, key.ifEmpty { null })
+            // v0.1.01: the OpenAI-compatible key is also kept under the server it was entered for, so switching to
+            // another preset and back brings it again (see [setCompatibleBaseUrl]).
+            if (mode == AuthMode.COMPATIBLE) {
+                val base = store.data.first()[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
+                writeSecret(CompatibleEndpoints.keySlot(base), key.ifEmpty { null })
+            }
+        }
     }
 
     /** Board Memory "기억 끄기": memories are neither put into the prompt nor saved; on by default. */
@@ -661,7 +688,7 @@ class SettingsStore internal constructor(
         val sealed = prefs[secretKey(key)] ?: return false
         if (openSecret(sealed) != null) return false
         // A readable plain fallback still holds the value (see [writeSecret]), so nothing is in trouble.
-        if (key in PLAIN_FALLBACK && !prefs[plainKey(key)].isNullOrEmpty()) return false
+        if (plainFallback(key) && !prefs[plainKey(key)].isNullOrEmpty()) return false
         return runCatching { openSecret(sealSecret("probe")) }.getOrNull() == null
     }
 
@@ -678,7 +705,7 @@ class SettingsStore internal constructor(
             }
             return
         }
-        val fallback = key in PLAIN_FALLBACK
+        val fallback = plainFallback(key)
         val sealed = try {
             sealSecret(value)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -949,7 +976,7 @@ class SettingsStore internal constructor(
         prefs[secretKey(key)]?.let { sealed ->
             openSecret(sealed)?.takeIf { it.isNotEmpty() }?.let { return it }
         }
-        if (key !in PLAIN_FALLBACK) return null
+        if (!plainFallback(key)) return null
         return prefs[plainKey(key)]?.takeIf { it.isNotEmpty() }
     }
 
@@ -966,6 +993,7 @@ class SettingsStore internal constructor(
         migrateSpeed()
         migrateGatesV77()
         migrateModelV97()
+        migrateOpenCheapModelV101()
     }
 
     /**
@@ -1070,6 +1098,24 @@ class SettingsStore internal constructor(
                 prefs[REASONING] = ReasoningEffort.HIGH.name
             }
             prefs[MODEL_V97] = true
+        }
+    }
+
+    /**
+     * v0.1.01: OpenCheap's `/v1/models` lists bare ids (`gpt-6.1-terra`) and the server answers them directly. A
+     * v0.1.00 phone saved the namespaced `opencheap/gpt-6.1-terra` the old preset carried; move it once to the bare id
+     * the server's own list holds, so the picker shows it as the selected preset row.
+     */
+    private suspend fun migrateOpenCheapModelV101() {
+        if (store.data.first()[MODEL_V101] == true) return
+        store.edit { prefs ->
+            val base = prefs[COMPATIBLE_BASE_URL] ?: CompatibleEndpoints.DEFAULT_BASE_URL
+            val key = ModelProviders.modelPref(AuthMode.COMPATIBLE)
+            val saved = prefs[key]
+            if (CompatibleEndpoints.isOpenCheap(base) && saved != null && saved.startsWith("opencheap/")) {
+                prefs[key] = saved.removePrefix("opencheap/")
+            }
+            prefs[MODEL_V101] = true
         }
     }
 
@@ -1220,6 +1266,7 @@ class SettingsStore internal constructor(
         /** Set once v0.0.97 has checked every gate again and moved the model to gpt-6.2-sol · high. */
         private val GATES_V97 = booleanPreferencesKey("gates_open_v97")
         private val MODEL_V97 = booleanPreferencesKey("model_v97")
+        private val MODEL_V101 = booleanPreferencesKey("model_v101")
         private val FAST_MODE = booleanPreferencesKey("fast_mode")
         private val SUPERVISOR_MODEL = stringPreferencesKey("supervisor_model")
         private val SUPERVISOR_EFFORT = stringPreferencesKey("supervisor_effort")
@@ -1348,5 +1395,10 @@ class SettingsStore internal constructor(
             ModelProviders.KEY_GEMINI,
             ModelProviders.KEY_COMPATIBLE,
         )
+
+        /** v0.1.01: the per-server OpenAI-compatible key slots (`compat_slot_<host>`) keep the same plain fallback. */
+        private const val COMPAT_SLOT_PREFIX = "compat_slot_"
+
+        private fun plainFallback(key: String): Boolean = key in PLAIN_FALLBACK || key.startsWith(COMPAT_SLOT_PREFIX)
     }
 }

@@ -238,7 +238,12 @@ fun ModelSettingsContent(
     // the same "gpt" family as the newer gpt-6.2-sol). It measured PASS on screen vision + tool calls on APIMaster
     // #275 (2026-12-25: $0.028/$0.141 per 1M, 1.4-3.1 s, exact tap coordinates), so it stays at the top as the fast
     // screen-control pick.
-    val all = (FAST_SCREEN_MODELS.filter { it in everyId } + ModelCatalog.latest(everyId, keep = model).filter { it !in FAST_SCREEN_MODELS }).distinct()
+    // v0.1.01, the owner's "오픈 칩에서 연결가능한 모델 다 연결해줘": the server's own presets stay at the top in
+    // their order (OpenCheap's verified picks: gpt-6.1-terra, gpt-6.3-astra, …) even when a newer generation of the
+    // same family exists, then the fast screen-control pick, then the newest of each family. The search box reaches
+    // every id the server lists (OpenCheap: all 753).
+    val pinned = choices.presets.filter { it in everyId }
+    val all = (pinned + FAST_SCREEN_MODELS.filter { it in everyId } + ModelCatalog.latest(everyId, keep = model).filter { it !in FAST_SCREEN_MODELS }).distinct()
     var query by remember { mutableStateOf("") }
     // What is typed searches every id the provider serves, not only the newest ones shown: an older generation is
     // still pickable by name (see ModelCatalog).
