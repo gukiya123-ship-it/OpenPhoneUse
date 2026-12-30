@@ -2140,6 +2140,9 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
                         urlText = p.baseUrl
                         saved = false
                         urlError = null
+                        // v0.1.01, the owner's "API 바꿀때 키도 자동으로 바뀌게해줘": the key follows the preset —
+                        // that server's saved slot, else the key this personal build carries for it.
+                        scope.launch { keyText = settings.compatibleKeyFor(p.baseUrl) }
                     }
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 fontSize = 13.5.sp, color = if (on) c.accentText else c.text2,
@@ -2156,14 +2159,22 @@ private fun CompatibleServerFields(settings: SettingsStore, account: AccountInfo
     PuButton(if (saved) tr("Saved", "저장됨") else tr("Save", "저장"), {
         when (val parsed = com.phoneuse.app.CompatibleEndpoints.parse(urlText)) {
             is com.phoneuse.app.CompatibleEndpoints.Parsed.Ok -> scope.launch {
-                settings.setCompatibleBaseUrl(parsed.baseUrl)
+                val previousBase = settings.compatibleBaseUrl.first()
+                val previousKey = settings.providerKey(AuthMode.COMPATIBLE).first()
                 val clean = cleanKey(keyText)
-                settings.setProviderKey(AuthMode.COMPATIBLE, clean)
-                keyText = clean
+                val serverChanged = parsed.baseUrl.trimEnd('/') != previousBase.trimEnd('/')
+                // v0.1.01: switching the address files the old server's key under its own slot and brings in the
+                // key of the new server (see SettingsStore.setCompatibleBaseUrl).
+                settings.setCompatibleBaseUrl(parsed.baseUrl)
+                // When only the address changed, the box still holds the key of the server being left; the key saved
+                // for the new server takes its place instead of going out to a server it does not belong to.
+                val next = if (serverChanged && clean == previousKey) settings.providerKey(AuthMode.COMPATIBLE).first() else clean
+                settings.setProviderKey(AuthMode.COMPATIBLE, next)
+                keyText = next
                 urlText = parsed.baseUrl
                 // The read-back is what a request sees: an unreadable Keystore value would go out as no key at all.
                 val stored = settings.providerKey(AuthMode.COMPATIBLE).first()
-                saved = stored == clean
+                saved = stored == next
                 Toast.makeText(context, keyReadBackNotice(saved, stored), Toast.LENGTH_LONG).show()
                 onAccountChanged()
             }

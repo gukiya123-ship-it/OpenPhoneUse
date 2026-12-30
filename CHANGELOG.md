@@ -4,6 +4,15 @@ All notable changes to OpenPhoneUse are listed here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.1.01] - 2026-12-30
+
+**오픈칩(OpenCheap)에서 연결가능한 모델을 다 연결했어요 — `/v1/models`가 알려주는 753개 모델이 전부 목록·검색·선택되고, 실측 통과 모델 9개가 모델 선택 화면 맨 위 추천으로 서요. 설정에서 API 프리셋을 바꾸면 그 서버의 키가 자동으로 따라 바뀝니다.**
+
+- **OpenCheap 전체 모델 (`CompatibleEndpoints`·`ModelProviders`·`ModelSheet`).** `https://api.opencheap.si/v1/models`가 2026-12-30 기준 **753개** 모델을 돌려주고, `gpt-6.1-terra` 같은 맨 id로 `POST /v1/chat/completions`가 바로 응답합니다(HTTP 200 "OK", `$0.14/$0.70` per 1M, 툴콜·비전 통과). OpenCheap 서버는 채팅 모델 필터를 거치지 않고 서버가 주는 753개를 전부 보여 주며, 모델 선택 화면은 실측 통과 추천 9개(`gpt-6.1-terra`, `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-sonnet-5.6`, `claude-opus-5.6`, `claude-haiku-5.5`, `gemini-3.8-flash`, `gemini-4-argon`, `deepseek-v4.1-flash`)를 맨 위에 고정하고 나머지는 검색으로 닿아요. 기본 모델은 `opencheap/gpt-6.1-terra`에서 서버가 실제로 내주는 맨 id `gpt-6.1-terra`로 옮겼고, 저장된 옛 id는 1회 이전(`model_v101`)해요.
+- **프리셋을 바꾸면 키도 자동으로 (`SettingsStore`·`SettingsScreen`).** OpenAI 호환 API 프리셋(`OpenCheap`, `KuaiAPI Mix`, `APIMaster`, `UnoRouter`, `OpenLux`, `Venice` …)을 바꾸면 그 서버에 맞는 키가 입력칸과 저장값에 함께 바뀌어요. 서버별 키 슬롯(`compat_slot_<host>`)이 쓰던 키를 기억하고, personal 빌드의 `opencheap.apiKey`·`kuaimix.apiKey`·`apimaster.apiKey`·`unorouter.apiKey`·`openlux.apiKey`·`venice.apiKey`를 먼저 채워요. 주소만 바꿨을 때 예전 서버의 키가 새 서버로 나가지 않아요.
+- **personal 빌드 1순위 OpenCheap (`TerraSeed`).** 개인 빌드의 키 이전 순서를 `OpenCheap → KuaiAPI Mix → APIMaster`로 정리했어요(v0.1.00 개인 빌드 패치를 코드에 반영).
+- 단위 테스트: `V101OpenCheapTest` 추가, `JoyParityTest`·버전 핀(`V086`~`V097`, `ShizukuShellTest`) 갱신.
+
 ## [0.1.00]
 
 - 라이브 커서, 탭 링, 작업 캡션, 확인 배너, 마이크 5밴드 표시와 종료 알약을 추가했습니다.

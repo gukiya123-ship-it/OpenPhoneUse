@@ -24,27 +24,32 @@ class JoyParityTest {
         assertEquals("gpt-6-luna", ModelProviders.lightModel(prefs, mode))
     }
 
-    @Test fun openCheapUsesOnlyTheNamespacedTerraModel() {
+    @Test fun openCheapUsesTheServersOwnBareTerraModel() {
         val url = "https://api.opencheap.si/v1/"
         assertTrue(CompatibleEndpoints.PRESETS.any { it.name == "OpenCheap" && it.baseUrl == url })
         assertTrue(CompatibleEndpoints.isOpenCheap(url.dropLast(1)))
         assertFalse(CompatibleEndpoints.isOpenCheap("https://api.opencheap.si.example/v1/"))
-        assertEquals(listOf("opencheap/gpt-6.1-terra"), CompatibleEndpoints.modelPresets(url))
+        // v0.1.01: the server lists bare ids (`gpt-6.1-terra`), and its verified picks come first.
+        assertEquals(CompatibleEndpoints.OPENCHEAP_MODELS, CompatibleEndpoints.modelPresets(url))
+        assertEquals("gpt-6.1-terra", CompatibleEndpoints.OPENCHEAP_MODELS.first())
         val prefs = androidx.datastore.preferences.core.mutablePreferencesOf(ModelProviders.BASE_URL to url)
-        assertEquals("opencheap/gpt-6.1-terra", ModelProviders.defaultModel(prefs, AuthMode.COMPATIBLE))
+        assertEquals("gpt-6.1-terra", ModelProviders.defaultModel(prefs, AuthMode.COMPATIBLE))
     }
 
-    @Test fun openCheapFollowsMasterAndMix() {
-        fun plan(master: String, mix: String, stored: String = "u") =
+    @Test fun openCheapFollowsMixAndMasterInThePersonalBuildOrder() {
+        fun plan(master: String, mix: String, openCheap: String = "o", stored: String = "u") =
             TerraSeed.plan(false, AuthMode.COMPATIBLE, CompatibleEndpoints.UNOROUTER_BASE_URL,
-                stored, "u", master, mix, "o")
-        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, plan("a", "m")!!.base)
-        assertEquals(TerraSeed.MIX, plan("", "m")!!.base)
-        val fallback = plan("", "")!!
+                stored, "u", master, mix, openCheap)
+        // v0.1.01 personal build order: OpenCheap first, then KuaiAPI Mix, then APIMaster.
+        assertEquals(CompatibleEndpoints.OPENCHEAP_BASE_URL, plan("a", "m")!!.base)
+        assertEquals(TerraSeed.MIX, plan("a", "m", "")!!.base)
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, plan("a", "", "")!!.base)
+        val fallback = plan("", "", "o")!!
         assertEquals("https://api.opencheap.si/v1/", fallback.base)
-        assertEquals("opencheap/gpt-6.1-terra", fallback.model)
+        assertEquals("gpt-6.1-terra", fallback.model)
         assertEquals(ReasoningEffort.HIGH, fallback.effort)
-        assertNull(plan("", "", "custom"))
+        assertNull(plan("", "", "o", "custom"))
+        assertNull(plan("", "", "o", ""))
         assertNull(plan("", "", ""))
     }
 
@@ -143,13 +148,19 @@ class JoyParityTest {
     }
 
     @Test fun terraMigration() {
-        fun plan(master: String = "a", mix: String = "m", stored: String = "u", seeded: Boolean = false,
+        fun plan(master: String = "a", mix: String = "m", openCheap: String = "", stored: String = "u", seeded: Boolean = false,
                  base: String = CompatibleEndpoints.UNOROUTER_BASE_URL, mode: AuthMode = AuthMode.COMPATIBLE) =
-            TerraSeed.plan(seeded,mode,base,stored,"u",master,mix)
-        assertEquals("a",plan()!!.key)
-        assertEquals(TerraSeed.MIX,plan("")!!.base)
-        assertEquals(ReasoningEffort.HIGH,plan("")!!.effort)
+            TerraSeed.plan(seeded,mode,base,stored,"u",master,mix,openCheap)
+        // v0.1.01 personal build order: OpenCheap first, then KuaiAPI Mix, then APIMaster.
+        assertEquals("o", plan(openCheap = "o")!!.key)
+        assertEquals(CompatibleEndpoints.OPENCHEAP_BASE_URL, plan(openCheap = "o")!!.base)
+        assertEquals("m", plan()!!.key)
+        assertEquals(TerraSeed.MIX, plan("")!!.base)
+        assertEquals("a", plan(mix = "")!!.key)
+        assertEquals(CompatibleEndpoints.APIMASTER_BASE_URL, plan(mix = "")!!.base)
+        assertEquals(ReasoningEffort.HIGH, plan("")!!.effort)
         assertNull(plan("",""))
+        assertNull(plan("","",""))
         assertNull(plan(stored=""))
         assertNull(plan(stored="custom"))
         assertNull(plan(seeded=true))
