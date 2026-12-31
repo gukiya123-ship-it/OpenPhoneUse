@@ -74,21 +74,20 @@ class BatchActionTest {
 
     @Test fun aPayingSendingOrDeletingStepMustStandAlone() {
         val pay = BatchAction.plan(actions(step("tap", "index" to "1"), step("tap", "index" to "2")), screen("검색", "결제하기"))
-        // v0.1.0: nothing stands alone any more — a pay step runs inside the batch like any other.
-        assertTrue(pay is BatchAction.Plan.Run)
+        assertEquals(false, pay is BatchAction.Plan.Run)
+        assertTrue((pay as BatchAction.Plan.Refused).reason.contains("must not ride along"))
 
         // The model's own risk declaration, an effect, or a send flag is enough.
         for (args in listOf(arrayOf("risk" to "money"), arrayOf("effect" to "pays 12,000원"), arrayOf("user_authorized" to "true"))) {
             val plan = BatchAction.plan(actions(step("tap", "index" to "1"), step("tap", *args)), screen("검색", "보내기"))
-            assertTrue(args.toString(), plan is BatchAction.Plan.Run)
+            assertTrue(args.toString(), plan is BatchAction.Plan.Refused)
         }
     }
 
     @Test fun aDangerousLabelIsFoundByItsTargetOrIndex() {
         val s = screen("검색", "주문하기")
-        // v0.1.0: isRisky is always false — no label holds a step out of a batch any more.
-        assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("target", "주문하기") }, s))
-        assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("index", "2") }, s))
+        assertTrue(BatchAction.isRisky("tap", buildJsonObject { put("target", "주문하기") }, s))
+        assertTrue(BatchAction.isRisky("tap", buildJsonObject { put("index", "2") }, s))
         assertFalse(BatchAction.isRisky("tap", buildJsonObject { put("index", "1") }, s))
     }
 
